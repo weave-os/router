@@ -27,7 +27,7 @@ func (g AuthoritativeGuards) Judge(pin sessionpin.Pin, pinFound bool, fresh rout
 	confidence, scored := DecisionConfidence(fresh)
 	verdict.Confidence = confidence
 	unconfident := scored && confidence < g.ConfidenceThreshold
-	if FreshIsMoreExpensive(pin.Model, fresh.Model, inputTokens) {
+	if FreshIsUpgrade(pin, fresh, inputTokens) {
 		if g.UpgradeGate && unconfident {
 			verdict.Hold = AuthoritativeHoldUpgradeConfidenceLow
 		}
@@ -45,8 +45,5 @@ func (g AuthoritativeGuards) Judge(pin sessionpin.Pin, pinFound bool, fresh rout
 		verdict.Hold = AuthoritativeHoldDowngradeHysteresis
 		return verdict
 	}
-	verdict.ShadowHysteresisTurns = g.ShadowHysteresisTurns
-	verdict.HysteresisWouldHold = g.ShadowHysteresisTurns > 0 && verdict.DowngradeVotes < g.ShadowHysteresisTurns
-	verdict.ConfidenceWouldHold = unconfident
 	return verdict
 }

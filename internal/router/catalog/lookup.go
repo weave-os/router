@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -10,10 +11,16 @@ import (
 
 var byID map[string]Model
 
+var spendReportingByID map[string]Model
+
 func init() {
 	byID = make(map[string]Model, len(Models))
 	for _, m := range Models {
 		byID[m.ID] = m
+	}
+	spendReportingByID = make(map[string]Model, len(SpendReportingModels))
+	for _, m := range SpendReportingModels {
+		spendReportingByID[m.ID] = m
 	}
 }
 
@@ -27,6 +34,25 @@ func ByID(id string) (Model, bool) {
 		}
 	}
 	return Model{}, false
+}
+
+func PricedModel(id string) (Model, bool) {
+	for _, candidate := range []string{id, router.StripDateSuffix(id)} {
+		if target, ok := SpendReportingAliases[candidate]; ok {
+			candidate = target
+		}
+		if m, ok := byID[candidate]; ok {
+			return m, true
+		}
+		if m, ok := spendReportingByID[candidate]; ok {
+			return m, true
+		}
+	}
+	return Model{}, false
+}
+
+func PricedModels() []Model {
+	return append(slices.Clone(Models), SpendReportingModels...)
 }
 
 func CodexSubscriptionModels() []string {
@@ -57,7 +83,21 @@ func ResolveBinding(id string, available map[string]struct{}) (ProviderBinding, 
 	return ProviderBinding{}, false
 }
 
+func ResolveBindingPreferring(id, preferred string, available map[string]struct{}, custom map[string][]string) (ProviderBinding, bool) {
+	return ResolveBindingPreferringInstallation(id, preferred, available, custom, Preference{})
+}
+
 func RoutableBindings(m Model) []ProviderBinding {
+	out := make([]ProviderBinding, 0, len(m.Providers))
+	for _, b := range m.Providers {
+		if !b.SubscriptionOverflowOnly && !b.ForceModelOnly {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+func ForceServableBindings(m Model) []ProviderBinding {
 	out := make([]ProviderBinding, 0, len(m.Providers))
 	for _, b := range m.Providers {
 		if !b.SubscriptionOverflowOnly {
@@ -111,22 +151,7 @@ func BindingFor(id, provider string) (ProviderBinding, bool) {
 }
 
 func ResolveBindingWithCustom(id string, available map[string]struct{}, custom map[string][]string) (ProviderBinding, bool) {
-	if b, ok := ResolveBinding(id, available); ok {
-		return b, true
-	}
-	m, ok := ByID(id)
-	if !ok {
-		return ProviderBinding{}, false
-	}
-	provider := CustomProviderFor(id, available, custom)
-	if provider == "" {
-		return ProviderBinding{}, false
-	}
-	binding := ProviderBinding{Provider: provider}
-	if len(m.Providers) > 0 {
-		binding.Price = m.Providers[0].Price.WithoutInferenceGeoPremium()
-	}
-	return binding, true
+	return ResolveBindingWithCustomPreferring(id, available, custom, Preference{})
 }
 
 func CustomProviderFor(id string, available map[string]struct{}, custom map[string][]string) string {
@@ -162,22 +187,7 @@ func customProvidersFor(id string, available map[string]struct{}, custom map[str
 }
 
 func EnumerateBindingsWithCustom(id string, available map[string]struct{}, custom map[string][]string) []IndexedBinding {
-	out := EnumerateBindings(id, available)
-	customProviders := customProvidersFor(id, available, custom)
-	if len(customProviders) == 0 {
-		return out
-	}
-	m, _ := ByID(id)
-	next := len(m.Providers)
-	for _, provider := range customProviders {
-		binding := ProviderBinding{Provider: provider}
-		if len(m.Providers) > 0 {
-			binding.Price = m.Providers[0].Price.WithoutInferenceGeoPremium()
-		}
-		out = append(out, IndexedBinding{Index: next, ProviderBinding: binding})
-		next++
-	}
-	return out
+	return EnumerateBindingsWithCustomPreferring(id, available, custom, Preference{})
 }
 
 func AvailableBindings(id string, available map[string]struct{}) []ProviderBinding {
@@ -195,16 +205,36 @@ type IndexedBinding struct {
 }
 
 func EnumerateBindings(id string, available map[string]struct{}) []IndexedBinding {
+	return enumerateBindings(id, available, false)
+}
+
+func EnumerateBindingsForTurn(id string, available map[string]struct{}, forced bool, preference ...Preference) []IndexedBinding {
+	return enumerateBindings(id, available, forced, preference...)
+}
+
+func enumerateBindings(id string, available map[string]struct{}, includeForceModelOnly bool, preferences ...Preference) []IndexedBinding {
 	m, ok := ByID(id)
 	if !ok {
 		return nil
 	}
+	var preference Preference
+	if len(preferences) > 0 {
+		preference = preferences[0]
+	}
 	out := make([]IndexedBinding, 0, len(m.Providers))
 	for index, b := range m.Providers {
-		if _, ok := available[b.Provider]; ok && !b.SubscriptionOverflowOnly {
-			out = append(out, IndexedBinding{Index: index, ProviderBinding: b})
+		if _, ok := available[b.Provider]; !ok {
+			continue
 		}
+		if !preference.admits(b) {
+			continue
+		}
+		if b.ForceModelOnly && !includeForceModelOnly {
+			continue
+		}
+		out = append(out, IndexedBinding{Index: index, ProviderBinding: b})
 	}
+	sortByPreference(out, preference)
 	return out
 }
 
@@ -272,6 +302,12 @@ func TierFor(id string) Tier {
 	return m.Tier
 }
 
+func IsTierUpgrade(fromModel, toModel string) bool {
+	fromTier := TierFor(fromModel)
+	toTier := TierFor(toModel)
+	return fromTier != TierUnknown && toTier != TierUnknown && toTier > fromTier
+}
+
 func AdvisorRankFor(id string) (rank int, ok bool) {
 	m, found := ByID(id)
 	return m.AdvisorRank, found && m.AdvisorRank > 0
@@ -289,7 +325,14 @@ const DefaultContextWindow = 128_000
 
 func ContextWindowFor(id string) int {
 	m, ok := ByID(id)
-	if !ok || m.ContextWindow <= 0 {
+	if !ok {
+		return DefaultContextWindow
+	}
+	return m.ContextWindowOrDefault()
+}
+
+func (m Model) ContextWindowOrDefault() int {
+	if m.ContextWindow <= 0 {
 		return DefaultContextWindow
 	}
 	return m.ContextWindow
@@ -372,6 +415,11 @@ func AllPrimaryPricing() map[string]Pricing {
 			continue
 		}
 		out[m.ID] = m.Providers[0].Price
+	}
+	for retired := range RetiredModels {
+		if m, ok := spendReportingByID[retired]; ok && len(m.Providers) > 0 {
+			out[retired] = m.Providers[0].Price
+		}
 	}
 	return out
 }

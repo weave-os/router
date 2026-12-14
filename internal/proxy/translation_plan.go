@@ -110,6 +110,7 @@ func (s *Service) planTranslation(req router.Request) TranslationPlan {
 	}
 
 	plan.Enforced = requirements.CitationsOrSearch ||
+		(requirements.SourceFormat == router.WireFormatGemini && requirements.NativeOnly) ||
 		s.translationCompatibilityMode == TranslationCompatibilityEnforce ||
 		((requirements.NativeOnly || requirements.SourceFormat == router.WireFormatGemini) && s.translationCompatibilityMode != TranslationCompatibilityOff)
 	constraints, valid := translationConstraints(requirements)
@@ -117,7 +118,7 @@ func (s *Service) planTranslation(req router.Request) TranslationPlan {
 		plan.Intrinsic = plan.Enforced
 		return plan
 	}
-	if len(constraints) > 0 {
+	if len(constraints) > 0 && !req.DecisionOnly {
 		plan.TargetFamily = constraints[0].TargetFamily
 		candidates := candidateProviders(req.EnabledProviders, s.engine.Clients().NameSet())
 		for _, constraint := range constraints {
@@ -171,7 +172,8 @@ func translationConstraints(req router.TranslationRequirements) ([]translationCo
 	if req.NativeOnly && !addSourceNative("native_wire_family_required") {
 		return nil, false
 	}
-	if req.SourceFormat == router.WireFormatGemini && !req.NativeOnly && !addSourceNative("native_wire_family_required") {
+	geminiCrossFormat := req.SourceFormat == router.WireFormatGemini && req.CrossFormatEmit
+	if req.SourceFormat == router.WireFormatGemini && !req.NativeOnly && !geminiCrossFormat && !addSourceNative("native_wire_family_required") {
 		return nil, false
 	}
 
@@ -180,12 +182,13 @@ func translationConstraints(req router.TranslationRequirements) ([]translationCo
 		code    string
 	}{
 		{req.ReasoningReplay, "reasoning_replay_native_required"},
-		{req.ReasoningSignature, "reasoning_signature_native_required"},
+		{req.ReasoningSignature && !geminiCrossFormat, "reasoning_signature_native_required"},
 		{req.PromptCacheControl, "prompt_cache_control_native_required"},
 		{req.CitationsOrSearch, "citations_or_search_native_required"},
 		{req.StructuredOutput, "structured_output_native_required"},
 		{req.Audio, "audio_input_native_required"},
 		{req.Files, "file_input_native_required"},
+		{req.RestrictedToolCallers, "restricted_tool_callers_native_required"},
 	} {
 		if semantic.present && !addSourceNative(semantic.code) {
 			return nil, false

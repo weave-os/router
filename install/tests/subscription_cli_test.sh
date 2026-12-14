@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 
 set -euo pipefail
+# The installer honours $BROWSER; keep these tests from launching a real browser.
+unset BROWSER
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 installer="${INSTALLER:-$script_dir/../install.sh}"
@@ -45,6 +47,7 @@ case "$url" in
     printf '%s' '{"authorization_code":"authorization-code","code_verifier":"pkce-verifier"}'
     ;;
   */v1/oauth/token)
+    [ -z "${FAKE_CLAUDE_EXCHANGE:-}" ] || cp "$data_file" "$FAKE_CLAUDE_EXCHANGE"
     printf '%s' "$FAKE_CLAUDE_RESPONSE"
     ;;
   */oauth/token)
@@ -61,9 +64,9 @@ case "$url" in
       exit 0
     fi
     if [ -n "$data_file" ]; then
-      jq -e '.refresh_token | startswith("refresh-")' "$data_file" >/dev/null
+      jq -e '(.refresh_token // .access_token) | startswith("refresh-") or startswith("access-")' "$data_file" >/dev/null
       jq -c . "$data_file" >>"$FAKE_ENROLLMENTS"
-      jq '{id:"opaque-1",provider,external_account_id,display_name,enabled:true}' "$data_file" >"$out"
+      jq '{id:"opaque-1",provider,external_account_id:(.external_account_id // "chatgpt-test"),display_name,enabled:true}' "$data_file" >"$out"
       [ "$want_status" = "true" ] && printf '201'
     else
       printf '%s' '[{"id":"opaque-1","provider":"codex","external_account_id":"chatgpt-test","display_name":"Codex Org: codex@example.test","enabled":true}]' >"$out"
@@ -177,6 +180,10 @@ for provider in claude codex; do
     exit 1
   }
   grep -Fq "https://app.weaveos.com/home/router/settings/subscriptions?reconnect=$provider" <<<"$hosted_output"
+  case "$provider" in
+    claude) grep -Fq 'one-year login' <<<"$hosted_output" ;;
+    codex) grep -Fq 'Codex access token' <<<"$hosted_output" ;;
+  esac
   grep -Fxq "https://app.weaveos.com/home/router/settings/subscriptions?reconnect=$provider" "$FAKE_BROWSER_LOG"
   if grep -Eq 'oauth|deviceauth|subscriptions/accounts' "$FAKE_CURL_LOG"; then
     echo "hosted $provider login enrolled through the router key" >&2
@@ -241,6 +248,7 @@ if pid == 0:
     os.execvpe("bash", ["bash", installer, "login", "codex", "--base-url", "https://router.example.test", "--quiet"], os.environ)
 
 output = bytearray()
+answered_method = False
 deadline = time.monotonic() + 30
 while True:
     remaining = deadline - time.monotonic()
@@ -261,6 +269,9 @@ while True:
     # reintroduced; the assertion below still reports that it appeared.
     if b"Install scope:" in output:
         os.write(fd, b"\n")
+    if b"Choose 1 or 2 [1]:" in output and not answered_method:
+        os.write(fd, b"2\n")
+        answered_method = True
 
 _, status = os.waitpid(pid, 0)
 if b"Install scope:" in output:
@@ -269,11 +280,110 @@ if b"Install scope:" in output:
 if b"Codex subscription enrolled." not in output:
     sys.stderr.write(output.decode(errors="replace"))
     raise SystemExit("interactive login did not complete")
+for tradeoff in (b"Codex access token", b"ChatGPT sign-in", b"can sign the seat out"):
+    if tradeoff not in output:
+        raise SystemExit("Codex login did not explain the method tradeoffs")
 if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0:
     raise SystemExit("interactive login failed")
 PY
 
-env "${common_env[@]}" python3 "$script_dir/claude_login_test.py" "$installer"
+: >"$FAKE_BROWSER_LOG"
+env "${common_env[@]}" bash "$installer" login codex token --base-url https://router.weaveos.com --non-interactive --quiet >/dev/null
+grep -Fxq "https://app.weaveos.com/home/router/settings/subscriptions?reconnect=codex&method=token" "$FAKE_BROWSER_LOG" \
+  || { echo 'hosted login dropped the chosen Codex method' >&2; exit 1; }
+
+for rejected_method in "claude standard" "codex bogus" "codex token extra"; do
+  # shellcheck disable=SC2086
+  if method_output="$(env "${common_env[@]}" bash "$installer" login $rejected_method --base-url https://router.example.test --non-interactive --quiet 2>&1)"; then
+    echo "login accepted '$rejected_method'" >&2
+    exit 1
+  fi
+  grep -Eq "one-year login|Unknown Codex login method|one method" <<<"$method_output"
+done
+if token_output="$(env "${common_env[@]}" bash "$installer" login codex token --base-url https://router.example.test --non-interactive --quiet 2>&1)"; then
+  echo 'access-token login ran without a terminal' >&2
+  exit 1
+fi
+grep -Fq 'requires an interactive terminal' <<<"$token_output"
+
+: >"$FAKE_ENROLLMENTS"
+env "${common_env[@]}" python3 - "$installer" <<'PY'
+import json
+import os
+import pty
+import select
+import sys
+import termios
+import time
+
+def wait_for_hidden_input(fd):
+    deadline = time.monotonic() + 10
+    while termios.tcgetattr(fd)[3] & termios.ECHO:
+        if time.monotonic() > deadline:
+            raise SystemExit("token prompt did not turn off terminal echo")
+        time.sleep(0.01)
+
+def run(args, answers):
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execvpe("bash", ["bash", sys.argv[1], "login", *args, "--base-url", "https://router.example.test", "--quiet"], os.environ)
+    output = bytearray()
+    pending = list(answers)
+    deadline = time.monotonic() + 30
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            os.kill(pid, 9)
+            raise SystemExit("timed out waiting for access-token login")
+        ready, _, _ = select.select([fd], [], [], remaining)
+        if not ready:
+            continue
+        try:
+            chunk = os.read(fd, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        output.extend(chunk)
+        while pending and pending[0][0] in output:
+            prompt, answer = pending.pop(0)
+            if prompt == b"(hidden):":
+                wait_for_hidden_input(fd)
+            os.write(fd, answer)
+    _, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status), bytes(output)
+
+future = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 30 * 86400))
+token_answers = [(b"(hidden):", b"access-codex-fixture\n"), (b"(YYYY-MM-DD):", future.encode() + b"\n")]
+status, output = run(["codex", "token"], token_answers)
+if status != 0 or b"Codex subscription enrolled from an access token." not in output:
+    sys.stderr.write(output.decode(errors="replace"))
+    raise SystemExit("access-token login failed")
+if b"access-codex-fixture" in output:
+    raise SystemExit("access token echoed to the terminal")
+status, output = run(["codex"], [(b"Choose 1 or 2 [1]:", b"\n")] + token_answers)
+if status != 0 or b"Codex subscription enrolled from an access token." not in output:
+    sys.stderr.write(output.decode(errors="replace"))
+    raise SystemExit("default Codex login did not use an access token")
+enrollments = [json.loads(line) for line in open(os.environ["FAKE_ENROLLMENTS"])]
+assert len(enrollments) == 2, enrollments
+for enrollment in enrollments:
+    assert enrollment == {"provider": "codex", "access_token": "access-codex-fixture", "expires_at": future + "T00:00:00Z"}, enrollment
+
+beyond_one_year = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 400 * 86400))
+status, output = run(["codex", "token"], [token_answers[0], (b"(YYYY-MM-DD):", beyond_one_year.encode() + b"\n")])
+if status == 0 or b"expire within a year" not in output:
+    raise SystemExit("access token expiring after a year was not refused")
+past = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 86400))
+status, output = run(["codex", "token"], [token_answers[0], (b"(YYYY-MM-DD):", past.encode() + b"\n")])
+if status == 0 or b"already passed" not in output:
+    raise SystemExit("expired access token was not refused")
+assert len(open(os.environ["FAKE_ENROLLMENTS"]).read().splitlines()) == 2, "expired token enrolled"
+PY
+
+env "${common_env[@]}" FAKE_CLAUDE_EXCHANGE="$work/claude-exchange.json" python3 "$script_dir/claude_login_test.py" "$installer"
+jq -e '.expires_in == 31536000' "$work/claude-exchange.json" >/dev/null \
+  || { echo 'Claude login did not request the one-year login' >&2; exit 1; }
 
 status_output="$(env "${common_env[@]}" bash "$installer" status --base-url https://router.example.test --quiet)"
 grep -Fq 'Key      rk_…cret accepted' <<<"$status_output"

@@ -12,14 +12,15 @@ import (
 )
 
 type accountResponse struct {
-	ID                string                        `json:"id"`
-	Provider          auth.SubscriptionProvider     `json:"provider"`
-	ExternalAccountID string                        `json:"external_account_id"`
-	DisplayName       string                        `json:"display_name,omitempty"`
-	Enabled           bool                          `json:"enabled"`
-	State             auth.SubscriptionAccountState `json:"state"`
-	CooldownUntil     *time.Time                    `json:"cooldown_until,omitempty"`
-	CreatedAt         time.Time                     `json:"created_at"`
+	ID                  string                        `json:"id"`
+	Provider            auth.SubscriptionProvider     `json:"provider"`
+	ExternalAccountID   string                        `json:"external_account_id"`
+	DisplayName         string                        `json:"display_name,omitempty"`
+	Enabled             bool                          `json:"enabled"`
+	State               auth.SubscriptionAccountState `json:"state"`
+	CooldownUntil       *time.Time                    `json:"cooldown_until,omitempty"`
+	CredentialExpiresAt *time.Time                    `json:"credential_expires_at,omitempty"`
+	CreatedAt           time.Time                     `json:"created_at"`
 }
 
 type poolAccountResponse struct {
@@ -32,9 +33,22 @@ type poolAccountResponse struct {
 
 type createAccountRequest struct {
 	Provider          auth.SubscriptionProvider `json:"provider" binding:"required"`
-	ExternalAccountID string                    `json:"external_account_id" binding:"required"`
+	ExternalAccountID string                    `json:"external_account_id"`
 	DisplayName       string                    `json:"display_name,omitempty"`
-	RefreshToken      string                    `json:"refresh_token" binding:"required"`
+	RefreshToken      string                    `json:"refresh_token"`
+	AccessToken       string                    `json:"access_token"`
+	ExpiresAt         *time.Time                `json:"expires_at"`
+}
+
+func (r createAccountRequest) credential() (auth.SubscriptionCredentialKind, []byte, bool) {
+	switch {
+	case r.RefreshToken != "" && r.AccessToken == "" && r.ExpiresAt == nil && r.ExternalAccountID != "":
+		return auth.SubscriptionCredentialOAuth, []byte(r.RefreshToken), true
+	case r.AccessToken != "" && r.RefreshToken == "" && r.ExpiresAt != nil:
+		return auth.SubscriptionCredentialAccessToken, []byte(r.AccessToken), true
+	default:
+		return "", nil, false
+	}
 }
 
 type updateAccountRequest struct {
@@ -93,7 +107,7 @@ func listAccountsHandler(authSvc *auth.Service) gin.HandlerFunc {
 		}
 		response := make([]accountResponse, 0, len(accounts))
 		for _, account := range accounts {
-			response = append(response, accountResponse{ID: account.ID, Provider: account.Provider, ExternalAccountID: account.ExternalAccountID, DisplayName: account.DisplayName, Enabled: account.Enabled, State: account.State, CooldownUntil: account.CooldownUntil, CreatedAt: account.CreatedAt})
+			response = append(response, accountResponse{ID: account.ID, Provider: account.Provider, ExternalAccountID: account.ExternalAccountID, DisplayName: account.DisplayName, Enabled: account.Enabled, State: account.State, CooldownUntil: account.CooldownUntil, CredentialExpiresAt: account.CredentialExpiresAt, CreatedAt: account.CreatedAt})
 		}
 		c.JSON(http.StatusOK, response)
 	}
@@ -112,17 +126,22 @@ func createAccountHandler(authSvc *auth.Service) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_subscription_account"})
 			return
 		}
+		credentialKind, credential, ok := request.credential()
+		if !ok {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_subscription_account"})
+			return
+		}
 		owner, err := middleware.SubscriptionOwnerLive(c, authSvc)
 		if err != nil {
 			abortSubscriptionOwnerError(c, key, err)
 			return
 		}
-		account, err := authSvc.AddSubscriptionAccount(c.Request.Context(), auth.CreateSubscriptionAccountParams{Owner: owner, Provider: request.Provider, ExternalAccountID: request.ExternalAccountID, DisplayName: request.DisplayName, RefreshToken: []byte(request.RefreshToken), InstallationExternalID: installation.ExternalID})
+		account, err := authSvc.AddSubscriptionAccount(c.Request.Context(), auth.CreateSubscriptionAccountParams{Owner: owner, Provider: request.Provider, ExternalAccountID: request.ExternalAccountID, DisplayName: request.DisplayName, RefreshToken: credential, CredentialKind: credentialKind, CredentialExpiresAt: request.ExpiresAt, InstallationExternalID: installation.ExternalID})
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "subscription_account_rejected"})
 			return
 		}
-		c.JSON(http.StatusCreated, accountResponse{ID: account.ID, Provider: account.Provider, ExternalAccountID: account.ExternalAccountID, DisplayName: account.DisplayName, Enabled: account.Enabled, State: account.State, CreatedAt: account.CreatedAt})
+		c.JSON(http.StatusCreated, accountResponse{ID: account.ID, Provider: account.Provider, ExternalAccountID: account.ExternalAccountID, DisplayName: account.DisplayName, Enabled: account.Enabled, State: account.State, CredentialExpiresAt: account.CredentialExpiresAt, CreatedAt: account.CreatedAt})
 	}
 }
 

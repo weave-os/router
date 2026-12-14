@@ -90,6 +90,8 @@ type messagesTurnDispatch struct {
 	respSummary             translate.ResponseSummary
 	reqStats                providers.RequestMutationStats
 	marker                  string
+	firstRouted             bool
+	firstRoutedDecorator    *translate.NonStreamingTextDecorationWriter
 	toolValidator           *toolcheck.Validator
 	setExtractor            func(e *telemetry.UsageExtractor)
 	anthropicPrelude        *requestNoticeStream
@@ -109,13 +111,18 @@ func dispatchMessagesTurn(ctx, credentialCtx context.Context, t *messagesTurnDis
 	if err != nil {
 		return ctx, err
 	}
+	if !t.firstRouted {
+		t.firstRouted = claimFirstRoutedPrompt(ctx, t.s, t.log, t.facts.APIKeyID, t.routeRes.TurnType, t.agentShadowMode || t.env.StructuredJSONOutput())
+	}
 	clientSink := t.w
 	if t.env.Stream() && !t.agentShadowMode {
 		var closeKeepalive func()
 		clientSink, t.streamCost, closeKeepalive = anthropicStreamSink(t.w, t.s.ingress.Keepalive, func() string {
-			return t.s.feedbackFooter(ctx, requestcontext.ClientIdentityFrom(ctx).ClientApp, t.routeRes.TurnType, t.footerEchoed)
+			return combineFirstRoutedFooter(t.firstRouted, t.s.feedbackFooter(ctx, requestcontext.ClientIdentityFrom(ctx).ClientApp, t.routeRes.TurnType, t.footerEchoed))
 		})
 		defer closeKeepalive()
+	} else {
+		clientSink, t.firstRoutedDecorator = wrapFirstRoutedResponseSink(clientSink, translate.FormatAnthropic, t.env.Stream(), t.firstRouted, "")
 	}
 	t.prepareSinks(ctx, clientSink)
 	t.proxyStart = t.s.clock.Now()
@@ -124,6 +131,8 @@ func dispatchMessagesTurn(ctx, credentialCtx context.Context, t *messagesTurnDis
 	defer t.inferenceSpan.End()
 	fundingCtx := t.prepareAttempt(ctx, credentialCtx)
 	ctx, err = t.dispatchAttempts(ctx, fundingCtx)
+	t.proxyErr = finalizeFirstRoutedDecorator(t.proxyErr, t.firstRoutedDecorator)
+	releaseUndeliveredFirstRoutedPrompt(ctx, t.s, t.log, t.facts.APIKeyID, t.firstRouted, firstRoutedDelivered(t.env.Stream(), t.proxyErr, t.preludeBuf, t.firstRoutedDecorator))
 	if err != nil {
 		return ctx, err
 	}
@@ -178,6 +187,9 @@ func (t *messagesTurnDispatch) prepareSinks(ctx context.Context, clientSink http
 func (t *messagesTurnDispatch) prepareAttempt(ctx, credentialCtx context.Context) context.Context {
 	announcementTurn := announcementTurnFor(t.routeRes, t.replayedModel)
 	t.marker = suppressMarkerIfRequested(ctx, t.r.Header, modelSelectionMarkerForRequest(t.s.strategyPorts, ctx, announcementTurn, routingMarkerFor(announcementTurn), t.decision.Model, ""))
+	if t.marker == "" && pickedModelNoticeDue(ctx, t.routeRes, t.env) {
+		t.marker = suppressMarkerIfRequested(ctx, t.r.Header, pickedModelNotice(t.decision.Model))
+	}
 	muteSlowStartFor(ctx, t.routeRes)
 	fundingCtx := ctx
 	if credentials.CredentialsFromContext(fundingCtx) == nil {
@@ -196,6 +208,7 @@ func (t *messagesTurnDispatch) prepareAttempt(ctx, credentialCtx context.Context
 		}
 	}
 	t.anthropicTierAttemptFor = func(targetOpts translate.EmitOptions, prep providers.PreparedRequest, targetNotice translate.RouterNotice) *anthropicTierAttempt {
+		targetNotice = withFirstRoutedPromptPrefix(targetNotice, t.firstRouted, t.env.Stream(), false)
 		return &anthropicTierAttempt{
 			s:             t.s,
 			log:           t.log,
@@ -239,13 +252,14 @@ func (t *messagesTurnDispatch) prepareAttempt(ctx, credentialCtx context.Context
 		streamCost:              t.streamCost,
 		extractor:               &t.extractor,
 		toolValidator:           t.toolValidator,
+		firstRouted:             t.firstRouted,
 	}
 	return fundingCtx
 }
 
 func (t *messagesTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context) (context.Context, error) {
 	buildAttempt := func(target router.Decision, targetOpts translate.EmitOptions, targetMarker string, fundingCtx context.Context) (dispatch.UpstreamAttempt, error) {
-		return buildMessagesAttempt(ctx, t.attemptDeps, target, targetOpts, targetMarker, fundingCtx)
+		return buildMessagesAttempt(ctx, t.attemptDeps, target, routingpolicy.WithForcedTurnPlaceholderSignatures(targetOpts, t.routeRes), targetMarker, fundingCtx)
 	}
 	attempt, attemptBuildErr := buildAttempt(t.decision, t.opts, t.marker, fundingCtx)
 	if attemptBuildErr != nil && !translate.IsIntrinsicallyIncompatible(attemptBuildErr) {
@@ -255,7 +269,7 @@ func (t *messagesTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context)
 
 	t.rescue = &dispatch.MessagesRescue{
 		RescueChain: &dispatch.RescueChain{
-			RescuePorts: rescuePortsFor(t.s), Markers: rescueMarkers{t.s.strategyPorts, t.r.Header, t.routeRes, t.s.credentials.UsageObserver},
+			RescuePorts: rescuePortsFor(t.s), Markers: rescueMarkers{t.s.strategyPorts, t.r.Header, t.routeRes, t.s.credentials.UsageObserver, sessionLeftPlanOf(t.s)},
 			HTTPRequest:      t.r,
 			Log:              t.log,
 			Env:              t.env,
@@ -335,7 +349,7 @@ func (t *messagesTurnDispatch) finishTurn(ctx context.Context) error {
 		decision: t.decision, tt: t.tt, stickyHit: t.stickyHit, pinAgeSec: t.pinAgeSec, routeMs: t.routeMs,
 		reqPricing: t.reqPricing, actPricing: t.actPricing, opts: t.opts, effortServed: t.effortServed, contentCap: t.contentCap, policyOutcomeCap: t.policyOutcomeCap,
 		preludeBuf: t.preludeBuf, refusalObs: t.refusalObs, toolUseObs: t.toolUseObs, streamCut: t.streamCut, proxyStart: t.proxyStart, proxyErr: t.proxyErr,
-		crossFormat: t.crossFormat, extractor: t.extractor, respSummary: t.respSummary, reqStats: t.reqStats, marker: t.marker, fastServed: t.fastServed,
+		crossFormat: t.crossFormat, extractor: t.extractor, respSummary: t.respSummary, reqStats: t.reqStats, marker: shownRoutingMarker(t.marker, t.anthropicPrelude), fastServed: t.fastServed,
 		rescue: t.rescue, winnerIdx: t.winnerIdx, finalProvider: t.finalProvider, proxyMs: t.proxyMs,
 	})
 }

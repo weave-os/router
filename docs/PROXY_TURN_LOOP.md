@@ -35,7 +35,7 @@ Operator-facing behavior of the same features is in [CONFIGURATION.md](CONFIGURA
   turn (which carries the unstripped message in history) never reads.
   `TestForceModelCommand_PinKeyIsDerivedFromUnstrippedOpeningMessage` pins this
   on both the Anthropic and OpenAI chat paths.
-- Force-model and `/beta` keys omit the opening message so they cover every
+- Force-model keys omit the opening message so they cover every
   thread in one client session. Codex full-history forks are re-keyed by agent
   path so they do not share the parent's automatic pin.
 - `bindRequestLogger` promotes the request logger (not just attaches it) so the
@@ -51,8 +51,10 @@ Operator-facing behavior of the same features is in [CONFIGURATION.md](CONFIGURA
    Session state (force pins, sticky pins, usage bypass, passthrough, planner
    stays) is not consulted. Utility hard pins stay exempt and report
    `policy_pin_honoured=false`.
-2. A user force (`/force-model`, `x-weave-force-model`) outranks every
-   automatic fast path, including hard pins and deployment-wide model disables.
+2. Classifier turns skip a user force (`/force-model`, `x-weave-force-model`)
+   and report `x-router-force-model-skipped: classifier` when a force was
+   present. On other turns a user force outranks automatic fast paths,
+   including hard pins and deployment-wide model disables.
    It is still dropped per request when the model is excluded, its provider is
    not enabled for the request, or the turn carries images the model cannot
    read. A dropped force sets `ForcedPinDropped` and constrains the fresh
@@ -121,17 +123,47 @@ Operator-facing behavior of the same features is in [CONFIGURATION.md](CONFIGURA
 ## Handover summarizer and the credential boundary
 
 The model-switch handover in `turnloop.go` runs the summarizer on the
-caller's own credentials for the summarizer's provider when the request carries
-them. Otherwise the summarizer
-runs on deployment credentials, with request credentials cleared, only when
-the request itself uses deployment credentials. A BYOK or client-keyed request
-without matching summarizer credentials skips summarization and keeps the full
-(or client-compacted) history, so a tenant's history never reaches the
-summarizer on the deployment key. Claude subscription OAuth tokens cannot fund
-the synthetic summarizer call and are ignored for it.
+installation's stored BYOK key for the summarizer's provider. If the
+organization cannot pay that key's BYOK fee (`billing.ByokFeeUnpayable`), the
+handover skips summarization instead. Without such a key, a request that is
+not router-keyed uses its inbound provider API key for the summarizer's
+provider. Otherwise the summarizer runs on deployment credentials, with request
+credentials cleared, only when the turn itself is deployment-funded: the
+deployment is not BYOK-only (`Brokerage.BYOKOnly`), the installation has no
+stored BYOK keys, the request carries no subscription token (a Claude or Codex
+OAuth token, or a Cloud Code sign-in in `X-Weave-Cloud-Code-Authorization`)
+and, without a router key, no inbound provider API key. Every other case skips
+summarization and keeps the full (or client-compacted) history: a BYOK-only
+deployment, stored keys only for other providers, a subscription token, an
+inbound key only for another provider, or an unpayable BYOK fee. A tenant's
+history therefore never reaches the summarizer on the deployment key.
+Subscription tokens cannot fund the synthetic summarizer call and are never
+used for it. A request authenticated with a router key ignores an inbound
+provider API key here, as the main dispatch path does: the summarizer never
+runs on that key, and the key alone does not make the turn
+non-deployment-funded.
 
 The guard is pinned by
 `TestTurnLoop_HandoverSkippedWhenStoredBYOKKeyIsForAnotherProvider`.
+
+## Client-selected model passthrough
+
+When `X-Weave-Model-Passthrough: 1` marks a request, the router serves the
+client-selected model as-is. One compatibility exception keeps Weave Auto
+subagents routed: on `/v1/messages`, a Claude Code subagent identified by its
+metadata or billing marker requesting `catalog.WeaveAutoSubagentStandInModel`
+is routed instead of passed through. Main-loop
+picks, non-stand-in models, org routing-policy passthrough/assigned modes, and
+blind-experiment arms are unchanged. A subagent that deliberately requests the
+stand-in is indistinguishable from one that inherited it and is routed too.
+Owner: `internal/routingpolicy`
+(`ShouldClearClientModelPassthrough`). Removal condition: remove once the
+Claude Code installer no longer advertises a concrete `behavesAs` model for
+Weave Auto or Claude Code sends `weave-auto` for subagents.
+
+The drift test checks the catalog constant against `behavesAs` in
+`CLAUDE_WEAVE_AUTO_OPTION` in `install/install.sh` and the Weave Auto option in
+`install/npm/windows.js`.
 
 ## Force-model name resolution
 

@@ -85,8 +85,9 @@ func (s *Service) rescueDecisions(ctx context.Context, failed router.Decision, c
 	}
 	automaticExcluded := s.rescueExcludedModels(ctx)
 	imageCount := requestcontext.RequestImageCountFromContext(ctx)
+	preferredProvider, planProviders := preferredProviderForRequest(ctx), planProvidersForRequest(ctx, s, nil)
 	providerFor := func(id string) (string, bool) {
-		return siblingProvider(id, candidateProviders, available, imageCount)
+		return siblingProvider(id, candidateProviders, available, imageCount, catalog.PreferredProviderFor(id, preferredProvider, planProviders))
 	}
 	return s.rescueWalkOrReadmitCooling(ctx, failed, candidates, reason, excludedModels, automaticExcluded, est, sigSavings, outputReserve, providerFor)
 }
@@ -116,7 +117,7 @@ func (s *Service) rescueWalkOrReadmitCooling(
 	if len(decisions) > 0 || reason != ReasonSiblingFailover {
 		return decisions
 	}
-	if overloaded := slices.Sorted(maps.Keys(s.throttling.Overload.OpenModels(ctx, overloadOrg(ctx)))); len(overloaded) > 0 {
+	if overloaded := slices.Sorted(maps.Keys(s.throttling.Overload.OpenModels(ctx, overloadOrg(ctx), overloadIsolated(ctx)))); len(overloaded) > 0 {
 		if decisions = s.readmissionWalk(ctx, failed, candidates, overloaded, reason, excludedModels, est, sigSavings, outputReserve, providerFor); len(decisions) > 0 {
 			return decisions
 		}
@@ -171,7 +172,7 @@ func (s *Service) readmissionWalk(
 		}
 	}
 	readmitExcluded = candidatefilter.MergeExcludedModels(readmitExcluded, s.controlPlaneExcludedModels(ctx))
-	for model := range s.throttling.Overload.OpenModels(ctx, overloadOrg(ctx)) {
+	for model := range s.throttling.Overload.OpenModels(ctx, overloadOrg(ctx), overloadIsolated(ctx)) {
 		if !slices.Contains(readmit, model) {
 			readmitExcluded[model] = struct{}{}
 		}
@@ -314,7 +315,7 @@ func (s *Service) subscriptionSiblingAllowed(ctx context.Context) bool {
 
 func rescueCredentialContext(ctx context.Context, rescueProvider string) context.Context {
 	creds := credentials.CredentialsFromContext(ctx)
-	if creds == nil || !creds.OAuth || oauthCredentialProvider(creds) == rescueProvider {
+	if creds == nil || !creds.OAuth || creds.Source != requestcontext.SourceGoogleSubscription && oauthCredentialProvider(creds) == rescueProvider {
 		return ctx
 	}
 	return credentials.ClearCredentials(ctx)
@@ -375,7 +376,11 @@ func siblingCandidateOrder(md *router.RoutingMetadata) []string {
 	return order
 }
 
-func siblingProvider(model string, resolved map[string]string, available map[string]struct{}, imageCount int) (string, bool) {
+func siblingProvider(model string, resolved map[string]string, available map[string]struct{}, imageCount int, preferences ...catalog.Preference) (string, bool) {
+	var preferred catalog.Preference
+	if len(preferences) > 0 {
+		preferred = preferences[0]
+	}
 	if p, ok := resolved[model]; ok && p != "" {
 		if _, keyed := available[p]; keyed {
 			binding, known := catalog.BindingFor(model, p)
@@ -385,14 +390,14 @@ func siblingProvider(model string, resolved map[string]string, available map[str
 		}
 	}
 	if imageCount > 0 {
-		for _, binding := range catalog.EnumerateBindings(model, available) {
+		for _, binding := range catalog.EnumerateBindingsPreferring(model, available, preferred) {
 			if binding.AcceptsImageCount(imageCount) {
 				return binding.Provider, true
 			}
 		}
 		return "", false
 	}
-	binding, ok := catalog.ResolveBinding(model, available)
+	binding, ok := catalog.ResolveBindingForInstallation(model, available, preferred)
 	if !ok {
 		return "", false
 	}

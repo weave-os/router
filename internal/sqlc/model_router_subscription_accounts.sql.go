@@ -107,7 +107,7 @@ WHERE id = $2::uuid
   AND enabled = TRUE
   AND token_refresh_lease_id = $1::uuid
   AND token_refresh_version = $5::bigint
-RETURNING id, api_key_id, provider, external_account_id, refresh_token_ciphertext, enabled, cooldown_until, created_at, updated_at, access_token_ciphertext, access_token_expires_at, token_refresh_lease_until, token_refresh_lease_id, token_refresh_version, subscriber_id, health_state, display_name, provider_user_id, credential_rejection_count, credential_first_rejected_at, credential_last_rejection_reason, token_refreshed_at
+RETURNING id, api_key_id, provider, external_account_id, refresh_token_ciphertext, enabled, cooldown_until, created_at, updated_at, access_token_ciphertext, access_token_expires_at, token_refresh_lease_until, token_refresh_lease_id, token_refresh_version, subscriber_id, health_state, display_name, provider_user_id, credential_rejection_count, credential_first_rejected_at, credential_last_rejection_reason, token_refreshed_at, quota_reactivated_at, credential_kind, credential_expires_at
 )
 INSERT INTO router.subscription_credential_events
  (account_id, subscriber_id, provider, event_kind, reason, token_refresh_version,
@@ -153,7 +153,7 @@ type DisableModelRouterSubscriptionAccountIfRefreshHolderParams struct {
 //	  AND enabled = TRUE
 //	  AND token_refresh_lease_id = $1::uuid
 //	  AND token_refresh_version = $5::bigint
-//	RETURNING id, api_key_id, provider, external_account_id, refresh_token_ciphertext, enabled, cooldown_until, created_at, updated_at, access_token_ciphertext, access_token_expires_at, token_refresh_lease_until, token_refresh_lease_id, token_refresh_version, subscriber_id, health_state, display_name, provider_user_id, credential_rejection_count, credential_first_rejected_at, credential_last_rejection_reason, token_refreshed_at
+//	RETURNING id, api_key_id, provider, external_account_id, refresh_token_ciphertext, enabled, cooldown_until, created_at, updated_at, access_token_ciphertext, access_token_expires_at, token_refresh_lease_until, token_refresh_lease_id, token_refresh_version, subscriber_id, health_state, display_name, provider_user_id, credential_rejection_count, credential_first_rejected_at, credential_last_rejection_reason, token_refreshed_at, quota_reactivated_at, credential_kind, credential_expires_at
 //	)
 //	INSERT INTO router.subscription_credential_events
 //	 (account_id, subscriber_id, provider, event_kind, reason, token_refresh_version,
@@ -243,7 +243,9 @@ SELECT external_account_id,
        token_refresh_lease_id,
        enabled,
        health_state,
-       cooldown_until
+       cooldown_until,
+       credential_kind,
+       credential_expires_at
 FROM router.model_router_subscription_accounts
 WHERE id = $1::uuid
   AND (subscriber_id = $2::uuid
@@ -269,6 +271,8 @@ type GetModelRouterSubscriptionCredentialRecordRow struct {
 	Enabled                bool
 	HealthState            string
 	CooldownUntil          pgtype.Timestamp
+	CredentialKind         string
+	CredentialExpiresAt    pgtype.Timestamp
 }
 
 // Load encrypted credentials and the refresh version used for optimistic CAS.
@@ -285,7 +289,9 @@ type GetModelRouterSubscriptionCredentialRecordRow struct {
 //	       token_refresh_lease_id,
 //	       enabled,
 //	       health_state,
-//	       cooldown_until
+//	       cooldown_until,
+//	       credential_kind,
+//	       credential_expires_at
 //	FROM router.model_router_subscription_accounts
 //	WHERE id = $1::uuid
 //	  AND (subscriber_id = $2::uuid
@@ -306,6 +312,8 @@ func (q *Queries) GetModelRouterSubscriptionCredentialRecord(ctx context.Context
 		&i.Enabled,
 		&i.HealthState,
 		&i.CooldownUntil,
+		&i.CredentialKind,
+		&i.CredentialExpiresAt,
 	)
 	return i, err
 }
@@ -383,7 +391,9 @@ SELECT id,
        cooldown_until,
        created_at,
        updated_at,
-       credential_rejection_count
+       credential_rejection_count,
+       credential_kind,
+       credential_expires_at
 FROM router.model_router_subscription_accounts
 WHERE subscriber_id = $1::uuid
    OR (subscriber_id IS NULL AND api_key_id = $2::uuid)
@@ -410,6 +420,8 @@ type ListModelRouterSubscriptionAccountsRow struct {
 	CreatedAt                pgtype.Timestamp
 	UpdatedAt                pgtype.Timestamp
 	CredentialRejectionCount int32
+	CredentialKind           string
+	CredentialExpiresAt      pgtype.Timestamp
 }
 
 // Account state is scoped by owner so a router key can never manage another
@@ -430,7 +442,9 @@ type ListModelRouterSubscriptionAccountsRow struct {
 //	       cooldown_until,
 //	       created_at,
 //	       updated_at,
-//	       credential_rejection_count
+//	       credential_rejection_count,
+//	       credential_kind,
+//	       credential_expires_at
 //	FROM router.model_router_subscription_accounts
 //	WHERE subscriber_id = $1::uuid
 //	   OR (subscriber_id IS NULL AND api_key_id = $2::uuid)
@@ -459,6 +473,8 @@ func (q *Queries) ListModelRouterSubscriptionAccounts(ctx context.Context, arg L
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.CredentialRejectionCount,
+			&i.CredentialKind,
+			&i.CredentialExpiresAt,
 		); err != nil {
 			return nil, err
 		}
@@ -484,7 +500,9 @@ SELECT id,
        cooldown_until,
        created_at,
        updated_at,
-       credential_rejection_count
+       credential_rejection_count,
+       credential_kind,
+       credential_expires_at
 FROM router.model_router_subscription_accounts
 WHERE enabled = TRUE
   AND health_state NOT IN ('reconnect_required', 'disabled')
@@ -515,6 +533,8 @@ type ListModelRouterSubscriptionAccountsDueForKeepWarmRow struct {
 	CreatedAt                pgtype.Timestamp
 	UpdatedAt                pgtype.Timestamp
 	CredentialRejectionCount int32
+	CredentialKind           string
+	CredentialExpiresAt      pgtype.Timestamp
 }
 
 // Seats idle past the keep-warm age, in random order so seats that keep failing cannot starve the rest. Cooling-down and mid-refresh seats are skipped.
@@ -532,7 +552,9 @@ type ListModelRouterSubscriptionAccountsDueForKeepWarmRow struct {
 //	       cooldown_until,
 //	       created_at,
 //	       updated_at,
-//	       credential_rejection_count
+//	       credential_rejection_count,
+//	       credential_kind,
+//	       credential_expires_at
 //	FROM router.model_router_subscription_accounts
 //	WHERE enabled = TRUE
 //	  AND health_state NOT IN ('reconnect_required', 'disabled')
@@ -565,6 +587,8 @@ func (q *Queries) ListModelRouterSubscriptionAccountsDueForKeepWarm(ctx context.
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.CredentialRejectionCount,
+			&i.CredentialKind,
+			&i.CredentialExpiresAt,
 		); err != nil {
 			return nil, err
 		}
@@ -596,6 +620,7 @@ SELECT account.id, account.subscriber_id, account.api_key_id, account.provider,
        CASE WHEN account.subscriber_id = $1::uuid THEN 'personal' ELSE 'shared' END AS tier,
        (account.access_token_ciphertext IS NULL)::boolean AS access_token_missing,
        account.token_refresh_version,
+       account.quota_reactivated_at,
        -- A successful refresh clears the reason but keeps the rolling strikes.
        (CASE WHEN account.credential_last_rejection_reason IS NULL THEN 0
              ELSE account.credential_rejection_count END)::integer AS credential_rejection_count
@@ -643,6 +668,7 @@ type ListModelRouterSubscriptionCandidatesRow struct {
 	Tier                     string
 	AccessTokenMissing       bool
 	TokenRefreshVersion      int64
+	QuotaReactivatedAt       pgtype.Timestamptz
 	CredentialRejectionCount int32
 }
 
@@ -668,6 +694,7 @@ type ListModelRouterSubscriptionCandidatesRow struct {
 //	       CASE WHEN account.subscriber_id = $1::uuid THEN 'personal' ELSE 'shared' END AS tier,
 //	       (account.access_token_ciphertext IS NULL)::boolean AS access_token_missing,
 //	       account.token_refresh_version,
+//	       account.quota_reactivated_at,
 //	       -- A successful refresh clears the reason but keeps the rolling strikes.
 //	       (CASE WHEN account.credential_last_rejection_reason IS NULL THEN 0
 //	             ELSE account.credential_rejection_count END)::integer AS credential_rejection_count
@@ -716,6 +743,7 @@ func (q *Queries) ListModelRouterSubscriptionCandidates(ctx context.Context, arg
 			&i.Tier,
 			&i.AccessTokenMissing,
 			&i.TokenRefreshVersion,
+			&i.QuotaReactivatedAt,
 			&i.CredentialRejectionCount,
 		); err != nil {
 			return nil, err
@@ -828,7 +856,7 @@ SET credential_rejection_count = CASE
     updated_at = CURRENT_TIMESTAMP
 FROM previous
 WHERE account.id = previous.id
-RETURNING account.id, account.api_key_id, account.provider, account.external_account_id, account.refresh_token_ciphertext, account.enabled, account.cooldown_until, account.created_at, account.updated_at, account.access_token_ciphertext, account.access_token_expires_at, account.token_refresh_lease_until, account.token_refresh_lease_id, account.token_refresh_version, account.subscriber_id, account.health_state, account.display_name, account.provider_user_id, account.credential_rejection_count, account.credential_first_rejected_at, account.credential_last_rejection_reason, account.token_refreshed_at, previous.credential_last_rejection_reason AS previous_reason
+RETURNING account.id, account.api_key_id, account.provider, account.external_account_id, account.refresh_token_ciphertext, account.enabled, account.cooldown_until, account.created_at, account.updated_at, account.access_token_ciphertext, account.access_token_expires_at, account.token_refresh_lease_until, account.token_refresh_lease_id, account.token_refresh_version, account.subscriber_id, account.health_state, account.display_name, account.provider_user_id, account.credential_rejection_count, account.credential_first_rejected_at, account.credential_last_rejection_reason, account.token_refreshed_at, account.quota_reactivated_at, account.credential_kind, account.credential_expires_at, previous.credential_last_rejection_reason AS previous_reason
 ), recorded AS (
  INSERT INTO router.subscription_credential_events
   (account_id, subscriber_id, provider, event_kind, reason, provider_error_type,
@@ -912,7 +940,7 @@ type RecordModelRouterSubscriptionCredentialRejectionRow struct {
 //	    updated_at = CURRENT_TIMESTAMP
 //	FROM previous
 //	WHERE account.id = previous.id
-//	RETURNING account.id, account.api_key_id, account.provider, account.external_account_id, account.refresh_token_ciphertext, account.enabled, account.cooldown_until, account.created_at, account.updated_at, account.access_token_ciphertext, account.access_token_expires_at, account.token_refresh_lease_until, account.token_refresh_lease_id, account.token_refresh_version, account.subscriber_id, account.health_state, account.display_name, account.provider_user_id, account.credential_rejection_count, account.credential_first_rejected_at, account.credential_last_rejection_reason, account.token_refreshed_at, previous.credential_last_rejection_reason AS previous_reason
+//	RETURNING account.id, account.api_key_id, account.provider, account.external_account_id, account.refresh_token_ciphertext, account.enabled, account.cooldown_until, account.created_at, account.updated_at, account.access_token_ciphertext, account.access_token_expires_at, account.token_refresh_lease_until, account.token_refresh_lease_id, account.token_refresh_version, account.subscriber_id, account.health_state, account.display_name, account.provider_user_id, account.credential_rejection_count, account.credential_first_rejected_at, account.credential_last_rejection_reason, account.token_refreshed_at, account.quota_reactivated_at, account.credential_kind, account.credential_expires_at, previous.credential_last_rejection_reason AS previous_reason
 //	), recorded AS (
 //	 INSERT INTO router.subscription_credential_events
 //	  (account_id, subscriber_id, provider, event_kind, reason, provider_error_type,
@@ -994,6 +1022,54 @@ func (q *Queries) ReleaseModelRouterSubscriptionRefreshLease(ctx context.Context
 		arg.SubscriberID,
 		arg.APIKeyID,
 		arg.LeaseID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const resetModelRouterSubscriptionAccountQuota = `-- name: ResetModelRouterSubscriptionAccountQuota :execrows
+UPDATE router.model_router_subscription_accounts
+SET health_state = 'active',
+    cooldown_until = NULL,
+    quota_reactivated_at = CURRENT_TIMESTAMP,
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = $1::uuid
+  AND (subscriber_id = $2::uuid
+       OR (subscriber_id IS NULL AND api_key_id = $3::uuid))
+  AND enabled = TRUE
+  AND health_state = 'exhausted'
+  AND cooldown_until = $4::timestamp
+`
+
+type ResetModelRouterSubscriptionAccountQuotaParams struct {
+	ID                  uuid.UUID
+	SubscriberID        pgtype.UUID
+	APIKeyID            pgtype.UUID
+	ProbedCooldownUntil pgtype.Timestamp
+}
+
+// Clears a quota exhaustion the provider has confirmed is over before the recorded reset time.
+// The probed cooldown fences out an exhaustion another replica recorded while the probe ran.
+//
+//	UPDATE router.model_router_subscription_accounts
+//	SET health_state = 'active',
+//	    cooldown_until = NULL,
+//	    quota_reactivated_at = CURRENT_TIMESTAMP,
+//	    updated_at = CURRENT_TIMESTAMP
+//	WHERE id = $1::uuid
+//	  AND (subscriber_id = $2::uuid
+//	       OR (subscriber_id IS NULL AND api_key_id = $3::uuid))
+//	  AND enabled = TRUE
+//	  AND health_state = 'exhausted'
+//	  AND cooldown_until = $4::timestamp
+func (q *Queries) ResetModelRouterSubscriptionAccountQuota(ctx context.Context, arg ResetModelRouterSubscriptionAccountQuotaParams) (int64, error) {
+	result, err := q.db.Exec(ctx, resetModelRouterSubscriptionAccountQuota,
+		arg.ID,
+		arg.SubscriberID,
+		arg.APIKeyID,
+		arg.ProbedCooldownUntil,
 	)
 	if err != nil {
 		return 0, err
@@ -1161,7 +1237,7 @@ SET health_state = CASE
     END,
     updated_at = CURRENT_TIMESTAMP
 WHERE id IN (SELECT previous.id FROM previous)
-RETURNING id, api_key_id, provider, external_account_id, refresh_token_ciphertext, enabled, cooldown_until, created_at, updated_at, access_token_ciphertext, access_token_expires_at, token_refresh_lease_until, token_refresh_lease_id, token_refresh_version, subscriber_id, health_state, display_name, provider_user_id, credential_rejection_count, credential_first_rejected_at, credential_last_rejection_reason, token_refreshed_at
+RETURNING id, api_key_id, provider, external_account_id, refresh_token_ciphertext, enabled, cooldown_until, created_at, updated_at, access_token_ciphertext, access_token_expires_at, token_refresh_lease_until, token_refresh_lease_id, token_refresh_version, subscriber_id, health_state, display_name, provider_user_id, credential_rejection_count, credential_first_rejected_at, credential_last_rejection_reason, token_refreshed_at, quota_reactivated_at, credential_kind, credential_expires_at
 ), recorded AS (
 INSERT INTO router.subscription_credential_events
  (account_id, subscriber_id, provider, event_kind, reason, token_refresh_version,
@@ -1230,7 +1306,7 @@ type UpdateModelRouterSubscriptionAccountHealthRow struct {
 //	    END,
 //	    updated_at = CURRENT_TIMESTAMP
 //	WHERE id IN (SELECT previous.id FROM previous)
-//	RETURNING id, api_key_id, provider, external_account_id, refresh_token_ciphertext, enabled, cooldown_until, created_at, updated_at, access_token_ciphertext, access_token_expires_at, token_refresh_lease_until, token_refresh_lease_id, token_refresh_version, subscriber_id, health_state, display_name, provider_user_id, credential_rejection_count, credential_first_rejected_at, credential_last_rejection_reason, token_refreshed_at
+//	RETURNING id, api_key_id, provider, external_account_id, refresh_token_ciphertext, enabled, cooldown_until, created_at, updated_at, access_token_ciphertext, access_token_expires_at, token_refresh_lease_until, token_refresh_lease_id, token_refresh_version, subscriber_id, health_state, display_name, provider_user_id, credential_rejection_count, credential_first_rejected_at, credential_last_rejection_reason, token_refreshed_at, quota_reactivated_at, credential_kind, credential_expires_at
 //	), recorded AS (
 //	INSERT INTO router.subscription_credential_events
 //	 (account_id, subscriber_id, provider, event_kind, reason, token_refresh_version,
@@ -1344,6 +1420,8 @@ func (q *Queries) UpdateModelRouterSubscriptionAccountState(ctx context.Context,
 const updateModelRouterSubscriptionRefreshToken = `-- name: UpdateModelRouterSubscriptionRefreshToken :execrows
 UPDATE router.model_router_subscription_accounts
 SET refresh_token_ciphertext = $1::bytea,
+    credential_kind = 'oauth',
+    credential_expires_at = NULL,
     health_state = 'unknown',
     credential_rejection_count = 0,
     credential_first_rejected_at = NULL,
@@ -1371,6 +1449,8 @@ type UpdateModelRouterSubscriptionRefreshTokenParams struct {
 //
 //	UPDATE router.model_router_subscription_accounts
 //	SET refresh_token_ciphertext = $1::bytea,
+//	    credential_kind = 'oauth',
+//	    credential_expires_at = NULL,
 //	    health_state = 'unknown',
 //	    credential_rejection_count = 0,
 //	    credential_first_rejected_at = NULL,
@@ -1433,7 +1513,9 @@ adopted AS (
   SET subscriber_id = $3::uuid,
       provider_user_id = NULLIF($6::text, ''),
       refresh_token_ciphertext = $7::bytea,
-      display_name = COALESCE($8::text, display_name),
+      credential_kind = COALESCE(NULLIF($8::varchar, ''), 'oauth'),
+      credential_expires_at = $9::timestamp,
+      display_name = COALESCE($10::text, display_name),
       enabled = TRUE,
       health_state = 'unknown',
       cooldown_until = NULL,
@@ -1449,15 +1531,16 @@ adopted AS (
       updated_at = CURRENT_TIMESTAMP
   WHERE id = (SELECT id FROM owned)
   RETURNING id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at
+            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at
 ),
 inserted AS (
   INSERT INTO router.model_router_subscription_accounts (
-    subscriber_id, api_key_id, provider, external_account_id, provider_user_id, refresh_token_ciphertext, display_name
+    subscriber_id, api_key_id, provider, external_account_id, provider_user_id, refresh_token_ciphertext, display_name,
+    credential_kind, credential_expires_at
   )
-  SELECT $3::uuid, $9::uuid, $1::varchar,
+  SELECT $3::uuid, $11::uuid, $1::varchar,
          $2::varchar, NULLIF($6::text, ''), $7::bytea,
-         $8::text
+         $10::text, COALESCE(NULLIF($8::varchar, ''), 'oauth'), $9::timestamp
   WHERE ($1::varchar <> 'codex' OR NULLIF($6::text, '') IS NOT NULL)
     AND NOT EXISTS (SELECT 1 FROM owned)
     AND NOT EXISTS (SELECT 1 FROM router.model_router_subscription_accounts AS physical
@@ -1469,7 +1552,7 @@ inserted AS (
                 WHERE subject.id = $3::uuid AND subject.projection_complete AND subject.revoked_at IS NULL
                   AND access.installation_id = $4::uuid AND access.access_enabled AND installation.deleted_at IS NULL)
   RETURNING id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at,
+            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at,
             TRUE::boolean AS inserted
 ),
 registered AS (
@@ -1479,14 +1562,14 @@ registered AS (
   ON CONFLICT DO NOTHING
 )
 SELECT id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at,
+       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at,
        FALSE::boolean AS inserted,
        (SELECT subscriber_id IS NULL FROM owned)::boolean AS adopted,
        (SELECT subscriber_id FROM owned)::uuid AS previous_subscriber_id
 FROM adopted
 UNION ALL
 SELECT id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at,
+       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at,
        inserted::boolean,
        FALSE::boolean AS adopted,
        NULL::uuid AS previous_subscriber_id
@@ -1501,6 +1584,8 @@ type UpsertModelRouterSubscriptionAccountForSubscriberParams struct {
 	AllowReassignment      bool
 	ProviderUserID         string
 	RefreshTokenCiphertext []byte
+	CredentialKind         string
+	CredentialExpiresAt    pgtype.Timestamp
 	DisplayName            *string
 	APIKeyID               pgtype.UUID
 }
@@ -1518,6 +1603,8 @@ type UpsertModelRouterSubscriptionAccountForSubscriberRow struct {
 	HealthState            string
 	CooldownUntil          pgtype.Timestamp
 	CreatedAt              pgtype.Timestamp
+	CredentialKind         string
+	CredentialExpiresAt    pgtype.Timestamp
 	Inserted               bool
 	Adopted                bool
 	PreviousSubscriberID   uuid.UUID
@@ -1564,7 +1651,9 @@ type UpsertModelRouterSubscriptionAccountForSubscriberRow struct {
 //	  SET subscriber_id = $3::uuid,
 //	      provider_user_id = NULLIF($6::text, ''),
 //	      refresh_token_ciphertext = $7::bytea,
-//	      display_name = COALESCE($8::text, display_name),
+//	      credential_kind = COALESCE(NULLIF($8::varchar, ''), 'oauth'),
+//	      credential_expires_at = $9::timestamp,
+//	      display_name = COALESCE($10::text, display_name),
 //	      enabled = TRUE,
 //	      health_state = 'unknown',
 //	      cooldown_until = NULL,
@@ -1580,15 +1669,16 @@ type UpsertModelRouterSubscriptionAccountForSubscriberRow struct {
 //	      updated_at = CURRENT_TIMESTAMP
 //	  WHERE id = (SELECT id FROM owned)
 //	  RETURNING id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-//	            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at
+//	            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at
 //	),
 //	inserted AS (
 //	  INSERT INTO router.model_router_subscription_accounts (
-//	    subscriber_id, api_key_id, provider, external_account_id, provider_user_id, refresh_token_ciphertext, display_name
+//	    subscriber_id, api_key_id, provider, external_account_id, provider_user_id, refresh_token_ciphertext, display_name,
+//	    credential_kind, credential_expires_at
 //	  )
-//	  SELECT $3::uuid, $9::uuid, $1::varchar,
+//	  SELECT $3::uuid, $11::uuid, $1::varchar,
 //	         $2::varchar, NULLIF($6::text, ''), $7::bytea,
-//	         $8::text
+//	         $10::text, COALESCE(NULLIF($8::varchar, ''), 'oauth'), $9::timestamp
 //	  WHERE ($1::varchar <> 'codex' OR NULLIF($6::text, '') IS NOT NULL)
 //	    AND NOT EXISTS (SELECT 1 FROM owned)
 //	    AND NOT EXISTS (SELECT 1 FROM router.model_router_subscription_accounts AS physical
@@ -1600,7 +1690,7 @@ type UpsertModelRouterSubscriptionAccountForSubscriberRow struct {
 //	                WHERE subject.id = $3::uuid AND subject.projection_complete AND subject.revoked_at IS NULL
 //	                  AND access.installation_id = $4::uuid AND access.access_enabled AND installation.deleted_at IS NULL)
 //	  RETURNING id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-//	            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at,
+//	            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at,
 //	            TRUE::boolean AS inserted
 //	),
 //	registered AS (
@@ -1610,14 +1700,14 @@ type UpsertModelRouterSubscriptionAccountForSubscriberRow struct {
 //	  ON CONFLICT DO NOTHING
 //	)
 //	SELECT id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-//	       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at,
+//	       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at,
 //	       FALSE::boolean AS inserted,
 //	       (SELECT subscriber_id IS NULL FROM owned)::boolean AS adopted,
 //	       (SELECT subscriber_id FROM owned)::uuid AS previous_subscriber_id
 //	FROM adopted
 //	UNION ALL
 //	SELECT id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-//	       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at,
+//	       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at,
 //	       inserted::boolean,
 //	       FALSE::boolean AS adopted,
 //	       NULL::uuid AS previous_subscriber_id
@@ -1631,6 +1721,8 @@ func (q *Queries) UpsertModelRouterSubscriptionAccountForSubscriber(ctx context.
 		arg.AllowReassignment,
 		arg.ProviderUserID,
 		arg.RefreshTokenCiphertext,
+		arg.CredentialKind,
+		arg.CredentialExpiresAt,
 		arg.DisplayName,
 		arg.APIKeyID,
 	)
@@ -1648,6 +1740,8 @@ func (q *Queries) UpsertModelRouterSubscriptionAccountForSubscriber(ctx context.
 		&i.HealthState,
 		&i.CooldownUntil,
 		&i.CreatedAt,
+		&i.CredentialKind,
+		&i.CredentialExpiresAt,
 		&i.Inserted,
 		&i.Adopted,
 		&i.PreviousSubscriberID,

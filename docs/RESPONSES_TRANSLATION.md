@@ -74,6 +74,13 @@ stream, or in passthrough mode forwards a native Responses upstream.
   next message or function-call item. It is held until that item opens, so a
   reasoning-only turn writes nothing and stays retryable as an empty
   completion. There is no `encrypted_content` to carry.
+- A tool call that carries a Gemini thought signature is preceded by an
+  `rs_gsig_*` `reasoning` item whose `encrypted_content` holds the projected
+  `call_id` and the signature, because the `call_id` itself is clamped to 64
+  characters. Codex echoes it on the next turn; conversion re-embeds the
+  signature into that call's `call_id` (and its output's) and drops the item,
+  and the native OpenAI body strips it, so Gemini models stay eligible for
+  signed history.
 - Passthrough drops upstream `Content-Length` and `Content-Encoding`. The Codex
   subscription backend omits `Content-Type` on SSE, so the first event is
   inspected and the stream committed as `text/event-stream` exactly once.

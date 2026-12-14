@@ -109,6 +109,9 @@ func (s *Service) selectableSubscriptionProviders(ctx context.Context, headers h
 	if codexToken != "" && !credentials.CodexSubscriptionSuppressed(ctx) && !codexLoginSpent(ctx, s.credentials.UsageObserver, codexToken, s.codexExtraCreditsAllowed()) {
 		available[providers.ProviderOpenAI] = struct{}{}
 	}
+	if requestcontext.CloudCodeSubscriptionCreds(headers) != nil {
+		available[providers.ProviderGoogle] = struct{}{}
+	}
 	for provider, creds := range credentials.BuildCredentialsMap(credentials.ExternalKeysFromContext(ctx)) {
 		if len(creds.APIKey) > 0 && (provider == providers.ProviderAnthropic || provider == providers.ProviderOpenAI) {
 			available[provider] = struct{}{}

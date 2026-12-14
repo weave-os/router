@@ -428,3 +428,19 @@ func TestSlowStartNoticeIsRouterOwned(t *testing.T) {
 	require.Contains(t, text, "took 41s")
 	assert.True(t, translate.IsRouterNoticeText(text), "replay cleanup recognizes the wire text")
 }
+
+func TestNoticeDeliveryReportsShownModelSelection(t *testing.T) {
+	delivery := noticeDelivery(context.Background(), httptest.NewRecorder(), translate.FormatOpenAI)
+	assert.Empty(t, delivery.ShownModelSelection())
+
+	_, err := delivery.Deliver(translate.NewRouterNotice(translate.NoticeModelSelection, "seat pick\n\n", "model", ""))
+	require.NoError(t, err)
+	_, err = delivery.Deliver(translate.NewRouterNotice(syntheticNoticeKind, "status\n\n", "model", ""))
+	require.NoError(t, err)
+	assert.Equal(t, "seat pick\n\n", delivery.ShownModelSelection(), "other notice kinds leave the shown selection")
+
+	delivery.ResetAttempt(true)
+	assert.Equal(t, "seat pick\n\n", delivery.ShownModelSelection(), "a retained prelude keeps what the client saw")
+	delivery.ResetAttempt(false)
+	assert.Empty(t, delivery.ShownModelSelection(), "a discarded attempt showed nothing")
+}

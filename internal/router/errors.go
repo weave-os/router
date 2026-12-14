@@ -16,3 +16,10 @@ var ErrRoutingUnavailable = errors.New("router: routing unavailable")
 var ErrHMMUnavailable = errors.New("hmm: policy router unavailable")
 
 var ErrDecisionModelUnavailable = errors.New("decision model classifier unavailable")
+
+func IsRoutingRejection(err error) bool {
+	return errors.Is(err, ErrAllowlistEmptiesPool) ||
+		errors.Is(err, ErrNoEligibleProvider) ||
+		errors.Is(err, ErrInvalidRoutingKnobs) ||
+		errors.Is(err, ErrPolicyPinUnavailable)
+}

@@ -15,7 +15,6 @@ import (
 	anthropicapi "weave-os/router/internal/api/anthropic"
 	classifierapi "weave-os/router/internal/api/classifier"
 	feedbackapi "weave-os/router/internal/api/feedback"
-	geminiapi "weave-os/router/internal/api/gemini"
 	openaiapi "weave-os/router/internal/api/openai"
 	subscriptionsapi "weave-os/router/internal/api/subscriptions"
 	"weave-os/router/internal/auth"
@@ -81,29 +80,52 @@ func ParseDefaultStrategy(raw string) (router.Strategy, error) {
 }
 
 type Features struct {
-	StartupDatabasePing      func(context.Context) error
-	TrafficCapture           trafficcapture.Recorder
-	PolicyPinEnabled         bool
-	ServingAdmission         *middleware.ServingAdmissionConfig
-	TestPlans                *policyregistry.TestPlanTools
-	SubscriberAllowance      *entitlement.Service
-	SubscriptionPoolsEnabled bool
-	SubscriptionLogins       admin.SubscriptionLoginFlow
-	SubscriptionRefresh      subscriptions.AccountRefresher
-	PolicyStatus             admin.PolicyStatusSource
-	RoutingDistribution      admin.DistributionRosterSource
-	RosterCatalogID          func(string) string
-	TaskDomainPreview        taskdomain.Previewer
-	SeatUsage                admin.SeatUsageReader
-	SubscriptionCoverage     credentials.SubscriptionCoverage
-	CustomerFunding          credentials.CustomerFunding
-	DefaultStrategy          router.Strategy
-	InternalServiceToken     string
-	Admin                    admin.Config
-	ContentCaptureMode       capture.Mode
-	TelemetryQueries         turnrecord.Queries
-	FeedbackLinks            *feedback.Links
-	EscalationAdmin          admin.EscalationAdmin
+	StartupDatabasePing           func(context.Context) error
+	TrafficCapture                trafficcapture.Recorder
+	PolicyPinEnabled              bool
+	ServingAdmission              *middleware.ServingAdmissionConfig
+	TestPlans                     *policyregistry.TestPlanTools
+	SubscriberAllowance           *entitlement.Service
+	SubscriptionPoolsEnabled      bool
+	SubscriptionLogins            admin.SubscriptionLoginFlow
+	SubscriptionRefresh           subscriptions.AccountRefresher
+	PolicyStatus                  admin.PolicyStatusSource
+	Version                       admin.VersionDetails
+	UIDisabled                    bool
+	RoutingDistribution           admin.DistributionRosterSource
+	RosterCatalogID               func(string) string
+	TaskDomainPreview             taskdomain.Previewer
+	SeatUsage                     admin.SeatUsageReader
+	SubscriptionCoverage          credentials.SubscriptionCoverage
+	CustomerFunding               credentials.CustomerFunding
+	DefaultStrategy               router.Strategy
+	InternalServiceToken          string
+	Admin                         admin.Config
+	ContentCaptureMode            capture.Mode
+	TelemetryQueries              turnrecord.Queries
+	FeedbackLinks                 *feedback.Links
+	EscalationAdmin               admin.EscalationAdmin
+	UsageAnalytics                *analytics.UsageService
+	RouteRateLimiter              middleware.RouteRateLimiter
+	RouteDefaultRequestsPerMinute int
+}
+
+func registerAnalytics(engine *gin.Engine, authSvc *auth.Service, analyticsSvc *analytics.Service, features Features) {
+	if analyticsSvc != nil {
+		analyticsGroup := engine.Group("/v1/analytics",
+			middleware.WithTimeout(analyticsTimeout),
+			middleware.WithAnalyticsDeprecation(),
+			middleware.WithAnalyticsKey(authSvc),
+			middleware.WithAnalyticsRateLimit(middleware.AnalyticsRequestsPerMinute),
+		)
+		analyticsGroup.GET("/routing-decisions", analyticsapi.RoutingDecisionsHandler(analyticsSvc))
+		analyticsGroup.GET("/models", analyticsapi.ModelsHandler())
+		analyticsGroup.GET("/schema", analyticsapi.SchemaHandler())
+	}
+	if features.InternalServiceToken != "" && features.UsageAnalytics != nil {
+		internalAnalytics := engine.Group("/internal/v1/analytics", middleware.WithTimeout(analyticsTimeout), middleware.WithInternalServiceAuth(features.InternalServiceToken))
+		internalAnalytics.GET("/usage", analyticsapi.UsageHandler(features.UsageAnalytics))
+	}
 }
 
 func registerInternalEscalation(internalGroup *gin.RouterGroup, escalationAdmin admin.EscalationAdmin) {
@@ -124,23 +146,23 @@ func (f Features) defaultStrategy() router.Strategy {
 	return f.DefaultStrategy
 }
 
+func registerValidate(adminAuthed *gin.RouterGroup, authSvc *auth.Service, billingSvc *billing.Service, features Features) {
+	adminAuthed.GET("/validate", admin.ValidateHandler)
+	for surface, routePath := range map[string]string{"messages": requestcontext.RoutePathMessages, "responses": requestcontext.RoutePathResponses} {
+		var fundingCheck []gin.HandlerFunc
+		if features.SubscriberAllowance != nil {
+			fundingCheck = append(fundingCheck, middleware.WithCallerSubscriber(authSvc), middleware.WithSubscriberAllowance(features.SubscriberAllowance, middleware.CoverageForRoute(routePath, features.SubscriptionCoverage)))
+		}
+		if billingSvc != nil {
+			funding := middleware.FundingForRoute(routePath, features.CustomerFunding)
+			fundingCheck = append(fundingCheck, middleware.WithBalanceCheck(billingSvc, billing.MinBalanceMicros, funding), middleware.RequireFundingWhenCreditsDenied(funding))
+		}
+		adminAuthed.GET("/validate/funding/"+surface, append(fundingCheck, admin.FundingDryRunPassedHandler)...)
+	}
+}
+
 func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Services, hmmModels admin.HMMRosterSource, mode DeploymentMode, billingSvc *billing.Service, readinessChecker admin.HealthChecker, hmmRosterSources map[router.Strategy]policy.RosterSource, analyticsSvc *analytics.Service, features Features) {
-	engine.Use(func(c *gin.Context) {
-		c.Header("Access-Control-Expose-Headers", strings.Join([]string{
-			requestcontext.HeaderRouterDecision,
-			requestcontext.HeaderRouterProvider,
-			requestcontext.HeaderRouterModel,
-			requestcontext.HeaderRouterContextWindow,
-			requestcontext.HeaderRouterFallbackFrom,
-			requestcontext.HeaderRouterFallbackAttempt,
-			requestcontext.HeaderRouterCostUSD,
-			requestcontext.HeaderRouterCostInputUSD,
-			requestcontext.HeaderRouterCostOutputUSD,
-			requestcontext.HeaderRouterCacheReadTokens,
-			requestcontext.HeaderRouterCacheCreationTokens,
-		}, ", "))
-		c.Next()
-	})
+	engine.Use(nosniffHeaders(), exposeRouterHeaders())
 	if features.TrafficCapture != nil {
 		engine.Use(middleware.WithTrafficCapture(features.TrafficCapture))
 	}
@@ -153,8 +175,8 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	var subscriberAllowanceMiddleware []gin.HandlerFunc
 	var subscriberProductScopeMiddleware []gin.HandlerFunc
 	if features.SubscriberAllowance != nil {
-		subscriberAllowanceMiddleware = []gin.HandlerFunc{middleware.WithSubscriberAllowance(features.SubscriberAllowance, features.SubscriptionCoverage)}
-		subscriberProductScopeMiddleware = []gin.HandlerFunc{middleware.WithSubscriberProductScope(features.SubscriberAllowance)}
+		subscriberAllowanceMiddleware = []gin.HandlerFunc{middleware.WithCallerSubscriber(authSvc), middleware.WithSubscriberAllowance(features.SubscriberAllowance, features.SubscriptionCoverage)}
+		subscriberProductScopeMiddleware = []gin.HandlerFunc{middleware.WithCallerSubscriber(authSvc), middleware.WithSubscriberProductScope(features.SubscriberAllowance)}
 	}
 	var servingAdmissionMiddleware []gin.HandlerFunc
 	if features.ServingAdmission != nil {
@@ -180,7 +202,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	engine.GET("/readyz", middleware.WithTimeout(readinessTimeout), admin.ReadinessHandler(readinessChecker))
 	engine.GET("/startupz", middleware.WithTimeout(startupTimeout), admin.StartupHandler(features.StartupDatabasePing))
 
-	engine.GET("/v1/version", middleware.WithTimeout(healthTimeout), admin.VersionHandler(features.PolicyStatus))
+	engine.GET("/v1/version", middleware.WithTimeout(healthTimeout), admin.VersionHandler(features.PolicyStatus, features.Version))
 	routingCatalog := services.RoutingCatalog
 	registeredStrategies, strategyAvailability := registeredStrategyAvailability(routingCatalog)
 	defaultStrategy := middleware.NormalizeRouterStrategyDefault(features.defaultStrategy(), registeredStrategies...)
@@ -205,8 +227,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 			internalGroup.DELETE("/test-plans/launches/:id", admin.InternalTestPlanRevokeHandler(features.TestPlans))
 		}
 		internalGroup.POST("/provider-keys/models", admin.InternalListUpstreamModelsHandler(authSvc, services.UpstreamModels))
-		internalGroup.POST("/session-issuers", admin.InternalRegisterSessionIssuerHandler(authSvc))
-		internalGroup.DELETE("/session-issuers/:installationID/:kid", admin.InternalRevokeSessionIssuerHandler(authSvc))
+		registerInternalInstallationAdmin(internalGroup, authSvc)
 		registerInternalSubscriptions(engine, internalGroup, authSvc, features, internalToken)
 
 		internalGroup.GET("/inference-policies", admin.InternalInferencePoliciesHandler(services.InferencePlans))
@@ -224,7 +245,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	threadHandlers = append(threadHandlers, classifierapi.StartThreadHandler(services.ClassifierThreads))
 	engine.POST("/v1/router/threads", threadHandlers...)
 	adminAuthed.Use(servingAdmissionMiddleware...)
-	adminAuthed.GET("/validate", admin.ValidateHandler)
+	registerValidate(adminAuthed, authSvc, billingSvc, features)
 	adminAuthed.POST("/v1/client-events", admin.ClientEventHandler(authSvc))
 	if authSvc.SubscriptionAccountsEnabled() {
 		subscriptionGroup := engine.Group("/v1", middleware.WithTimeout(subscriptionAccountTimeout), middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission))
@@ -232,7 +253,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 		subscriptionsapi.Register(subscriptionGroup, authSvc)
 	}
 
-	if mode == DeploymentModeSelfHosted {
+	if mode == DeploymentModeSelfHosted && !features.UIDisabled {
 		engine.GET("/", func(c *gin.Context) { c.Redirect(http.StatusFound, "/ui") })
 		registerUIStatic(engine, "./assets/ui")
 
@@ -271,15 +292,13 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 		mgmt.PUT("/routing-preferences", admin.UpdateRoutingPreferencesHandler(authSvc))
 		mgmt.GET("/content-capture", admin.GetContentCaptureHandler(authSvc, features.ContentCaptureMode))
 		mgmt.PUT("/content-capture", admin.UpdateContentCaptureHandler(authSvc, features.ContentCaptureMode))
-		mgmt.GET("/fast-mode-models", admin.GetFastModeModelsHandler(authSvc))
-		mgmt.PUT("/fast-mode-models", admin.UpdateFastModeModelsHandler(authSvc))
+		registerInstallationModelRoutes(mgmt, authSvc, hmmModels, services.ResolveModelName)
 		if hmmModels != nil {
 			mgmt.GET("/excluded-models", admin.GetExcludedModelsHandler(authSvc, routingCatalog))
 			mgmt.PUT("/excluded-models", admin.UpdateExcludedModelsHandler(authSvc, routingCatalog))
 			mgmt.GET("/allowed-models", admin.GetAllowedModelsHandler(authSvc))
 			mgmt.PUT("/allowed-models", admin.UpdateAllowedModelsHandler(authSvc, routingCatalog))
-			mgmt.GET("/excluded-providers", admin.GetExcludedProvidersHandler(authSvc, hmmModels, routingCatalog))
-			mgmt.PUT("/excluded-providers", admin.UpdateExcludedProvidersHandler(authSvc, hmmModels, routingCatalog))
+			registerInstallationProviderRoutes(mgmt, authSvc, hmmModels, routingCatalog)
 		}
 	}
 
@@ -345,7 +364,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	chatCompletionGroup.POST("/v1/chat/completions", openaiapi.ChatCompletionHandler(services.ChatCompletions, authSvc, services.ErrorVocab))
 	chatCompletionWithoutPolicyPinGroup := engine.Group("", chatCompletionWithoutPolicyPin...)
 	chatCompletionWithoutPolicyPinGroup.POST("/v1/responses", openaiapi.ResponsesHandler(services.Responses, authSvc, services.ErrorVocab))
-	chatCompletionWithoutPolicyPinGroup.POST("/v1beta/models/:modelAction", geminiapi.GenerateContentHandler(services.GenerateContent, authSvc, services.ErrorVocab))
+	registerGeminiRoutes(chatCompletionWithoutPolicyPinGroup, authSvc, services)
 
 	registerClientPassthroughRoutes(engine, authSvc, services, byokRequiresOptIn, servingAdmissionMiddleware, features)
 
@@ -357,10 +376,10 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	sessionCostGroup.GET("/v1/sessions/:session_id/cost", admin.SessionCostHandler(features.TelemetryQueries))
 
 	routeMiddleware := []gin.HandlerFunc{
-		middleware.WithTimeout(routeTimeout),
+		middleware.WithRouteErrorEnvelope(), middleware.WithTimeout(routeTimeout),
 		middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission),
 	}
-	routeMiddleware = append(routeMiddleware, servingAdmissionMiddleware...)
+	routeMiddleware = append(append(routeMiddleware, middleware.WithInstallationRouteRateLimit(features.RouteRateLimiter, features.RouteDefaultRequestsPerMinute)), servingAdmissionMiddleware...)
 	routeMiddleware = append(routeMiddleware, subscriberProductScopeMiddleware...)
 	if billingSvc != nil {
 		routeMiddleware = append(routeMiddleware,
@@ -381,13 +400,14 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	)
 	routeMiddleware = append(routeMiddleware, policyPinMiddleware...)
 	routeMiddleware = append(routeMiddleware, middleware.WithClassifierThread(services.ClassifierThreadAdmission, strategyAvailability))
-	routeGroup := engine.Group("", routeMiddleware...)
-	routeGroup.POST("/v1/route", anthropicapi.RouteHandler(services.Router))
+	registerRouteDecisions(engine.Group("", routeMiddleware...), authSvc, services)
+	registerRouteUsage(engine, authSvc, byokRequiresOptIn, services, features)
 
 	previewMiddleware := []gin.HandlerFunc{
 		middleware.WithTimingEntry(),
 		middleware.WithTimeout(routeTimeout),
 		middleware.WithAuth(authSvc, byokRequiresOptIn, features.ServingAdmission),
+		middleware.WithInstallationRouteRateLimit(features.RouteRateLimiter, features.RouteDefaultRequestsPerMinute),
 	}
 	previewMiddleware = append(previewMiddleware, servingAdmissionMiddleware...)
 	previewMiddleware = append(previewMiddleware, subscriberProductScopeMiddleware...)
@@ -402,16 +422,7 @@ func RegisterWithFeatures(engine *gin.Engine, authSvc *auth.Service, services Se
 	previewGroup := engine.Group("", previewMiddleware...)
 	previewGroup.POST("/v1/route/preview", anthropicapi.PreviewRouteHandler(services.RoutePreviewer))
 
-	if analyticsSvc != nil {
-		analyticsGroup := engine.Group("/v1/analytics",
-			middleware.WithTimeout(analyticsTimeout),
-			middleware.WithAnalyticsKey(authSvc),
-			middleware.WithAnalyticsRateLimit(middleware.AnalyticsRequestsPerMinute),
-		)
-		analyticsGroup.GET("/routing-decisions", analyticsapi.RoutingDecisionsHandler(analyticsSvc))
-		analyticsGroup.GET("/models", analyticsapi.ModelsHandler())
-		analyticsGroup.GET("/schema", analyticsapi.SchemaHandler())
-	}
+	registerAnalytics(engine, authSvc, analyticsSvc, features)
 
 	if features.FeedbackLinks.Enabled() {
 		feedbackGroup := engine.Group("/v1/feedback", middleware.WithTimeout(feedbackTimeout))
@@ -482,4 +493,18 @@ func registerStrategyDiscovery(discovery gin.IRoutes, hmmRosterSources map[route
 	if len(hmmRosterSources) > 0 && features.RosterCatalogID != nil {
 		discovery.GET("/v1/router/hmm-roster", middleware.WithTimeout(readinessTimeout), admin.HMMRosterHandler(hmmRosterSources, features.RosterCatalogID))
 	}
+}
+
+func registerInstallationProviderRoutes(mgmt *gin.RouterGroup, authSvc *auth.Service, hmmModels admin.HMMRosterSource, routingCatalog admin.RoutingCatalog) {
+	mgmt.GET("/excluded-providers", admin.GetExcludedProvidersHandler(authSvc, hmmModels, routingCatalog))
+	mgmt.PUT("/excluded-providers", admin.UpdateExcludedProvidersHandler(authSvc, hmmModels, routingCatalog))
+	mgmt.GET("/preferred-provider", admin.GetPreferredProviderHandler(authSvc, hmmModels))
+	mgmt.PUT("/preferred-provider", admin.UpdatePreferredProviderHandler(authSvc, hmmModels, routingCatalog))
+}
+
+func registerInstallationModelRoutes(mgmt *gin.RouterGroup, authSvc *auth.Service, hmmModels admin.HMMRosterSource, resolveModel auth.ModelNameResolver) {
+	mgmt.GET("/fast-mode-models", admin.GetFastModeModelsHandler(authSvc))
+	mgmt.PUT("/fast-mode-models", admin.UpdateFastModeModelsHandler(authSvc))
+	mgmt.GET("/route-decision-models", admin.GetRouteDecisionModelsHandler(authSvc))
+	mgmt.PUT("/route-decision-models", admin.UpdateRouteDecisionModelsHandler(authSvc, hmmModels, resolveModel))
 }

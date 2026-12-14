@@ -18,6 +18,7 @@ func (e *RequestEnvelope) TranslationRequirements(endpoint router.TranslationEnd
 	switch e.format {
 	case FormatAnthropic:
 		req.SourceFormat = router.WireFormatAnthropic
+		req.RestrictedToolCallers = anthropicRestrictedToolCallers(e.body)
 		req.ReasoningReplay = gjson.GetBytes(e.body, "thinking").Exists() || hasContentType(e.body, "thinking")
 		req.ReasoningSignature = gjson.GetBytes(e.body, "messages.#(content.#.signature!=\"\")").Exists()
 		req.PromptCacheControl = containsKey(e.body, "cache_control")
@@ -33,8 +34,9 @@ func (e *RequestEnvelope) TranslationRequirements(endpoint router.TranslationEnd
 		req.CitationsOrSearch = len(e.NativeServerTools()) > 0
 	case FormatGemini:
 		req.SourceFormat = router.WireFormatGemini
+		req.NativeOnly = geminiReferencesCachedContent(gjson.ParseBytes(e.body))
 		req.ReasoningSignature = containsKey(e.body, "thoughtSignature") || containsKey(e.body, "thought_signature")
-		req.StructuredOutput = gjson.GetBytes(e.body, "generationConfig.responseSchema").Exists()
+		req.StructuredOutput = geminiStructuredOutput(e.body)
 		req.CitationsOrSearch = len(e.NativeServerTools()) > 0
 		req.Audio, req.Files = geminiMediaRequirements(e.body)
 	case FormatOpenAIResponses:
@@ -127,7 +129,7 @@ func geminiMediaRequirements(body []byte) (audio, files bool) {
 			switch {
 			case strings.HasPrefix(mimeType, "audio/"):
 				audio = true
-			case !strings.HasPrefix(mimeType, "image/"):
+			case !strings.HasPrefix(mimeType, "image/") || !geminiMediaFetchable(media):
 				files = true
 			}
 			return !audio || !files
@@ -135,4 +137,29 @@ func geminiMediaRequirements(body []byte) (audio, files bool) {
 		return !audio || !files
 	})
 	return audio, files
+}
+
+func geminiReferencesCachedContent(root gjson.Result) bool {
+	for _, field := range [...]string{"cachedContent", "cached_content"} {
+		value := root.Get(field)
+		if value.Type != gjson.Null && (value.Type != gjson.String || value.Str != "") {
+			return true
+		}
+	}
+	return false
+}
+
+func geminiStructuredOutput(body []byte) bool {
+	config := geminiPartField(gjson.ParseBytes(body), "generationConfig", "generation_config")
+	return geminiPartField(config, "responseSchema", "response_schema").Exists() ||
+		geminiPartField(config, "responseJsonSchema", "response_json_schema").Exists() ||
+		strings.EqualFold(geminiPartField(config, "responseMimeType", "response_mime_type").String(), "application/json")
+}
+
+func geminiMediaFetchable(media gjson.Result) bool {
+	uri := media.Get("fileUri").String()
+	if uri == "" {
+		uri = media.Get("file_uri").String()
+	}
+	return uri == "" || strings.HasPrefix(uri, "https://") || strings.HasPrefix(uri, "http://")
 }

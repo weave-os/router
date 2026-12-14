@@ -69,7 +69,7 @@ func TestExactRollbackRestoresProfileInventoryAndRetainsSessions(t *testing.T) {
 	require.Equal(t, session.ActivationID, retained.ActivationID)
 	require.Equal(t, session.Selection, retained.Selection)
 	_, err = policyregistry.SelectSessionRelease(nil, projection, rollback.Snapshot, selectionSets, testRegistryRoot, servingEpoch.Add(time.Minute))
-	require.ErrorContains(t, err, "default fallback is forbidden")
+	require.ErrorIs(t, err, policyregistry.ErrAssignedProfileUnserved)
 	fresh, err := policyregistry.SelectSessionRelease(nil, policyregistry.AdmissionProjection{Target: initialSet.Target}, rollback.Snapshot, selectionSets, testRegistryRoot, servingEpoch.Add(time.Minute))
 	require.NoError(t, err)
 	require.Equal(t, rollback.Activation.ID, fresh.ActivationID)

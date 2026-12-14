@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 
+import httpx
 import numpy as np
 import pytest
 import respx
@@ -205,3 +206,65 @@ async def test_embed_returns_the_same_vectors_with_or_without_stats() -> None:
     assert len(plain) == len(with_stats) == 2
     for left, right in zip(plain, with_stats, strict=True):
         np.testing.assert_array_equal(left, right)
+
+
+def _counting_client_factory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[httpx.AsyncClient]:
+    created: list[httpx.AsyncClient] = []
+    real_client = embedding_module.httpx.AsyncClient
+
+    def counting_client(*args: object, **kwargs: object) -> httpx.AsyncClient:
+        client = real_client(*args, **kwargs)
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(embedding_module.httpx, "AsyncClient", counting_client)
+    return created
+
+
+@respx.mock
+async def test_google_embedder_reuses_one_client_and_closes_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Uncached turns must not pay a fresh connection setup per embed call."""
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    respx.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        "gemini-embedding-2:batchEmbedContents?key=test-key"
+    ).mock(return_value=Response(200, json={"embeddings": [{"values": [1, 2, 3]}]}))
+    created = _counting_client_factory(monkeypatch)
+
+    embedder = GoogleEmbedder(contract())
+    await embedder.embed(["first"])
+    await embedder.embed(["second"])
+
+    assert len(created) == 1
+    assert not embedder.client.is_closed
+
+    await embedder.aclose()
+
+    assert embedder.client.is_closed
+
+
+@respx.mock
+async def test_openai_compatible_embedder_reuses_one_client_and_closes_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HMM_EMBEDDING_BASE_URL", "https://embed.example/v1")
+    respx.post("https://embed.example/v1/embeddings").mock(
+        return_value=Response(
+            200, json={"data": [{"index": 0, "embedding": [1, 2, 3]}]}
+        )
+    )
+    created = _counting_client_factory(monkeypatch)
+
+    embedder = OpenAICompatibleEmbedder(contract())
+    await embedder.embed(["first"])
+    await embedder.embed(["second"])
+
+    assert len(created) == 1
+
+    await embedder.aclose()
+
+    assert embedder.client.is_closed

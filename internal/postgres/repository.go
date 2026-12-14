@@ -3,18 +3,22 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/postgres/dbbudget"
 	"weave-os/router/internal/sqlc"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 type Repository struct {
 	Installations             auth.InstallationRepository
 	APIKeys                   auth.APIKeyRepository
+	FirstRoutedPromptClaimer  conversation.FirstRoutedPromptClaimer
 	ExternalAPIKeys           auth.ExternalAPIKeyRepository
 	Users                     auth.UserRepository
 	ClusterModelLists         auth.ClusterModelListRepository
@@ -26,14 +30,17 @@ type Repository struct {
 	Telemetry                 *TelemetryRepo
 	Feedback                  *FeedbackRepo
 	Analytics                 *AnalyticsRepo
+	Usage                     *UsageRepo
 	FlagDefinitions           *FlagDefinitionRepo
 	GlobalAutomaticExclusions *GlobalAutomaticExclusionRepo
 }
 
 func NewRepository(tx sqlc.DBTX, encryptor auth.Encryptor) *Repository {
+	apiKeys := &apiKeyRepo{tx: tx}
 	return &Repository{
 		Installations:             &installationRepo{tx: tx},
-		APIKeys:                   &apiKeyRepo{tx: tx},
+		APIKeys:                   apiKeys,
+		FirstRoutedPromptClaimer:  apiKeys,
 		ExternalAPIKeys:           NewExternalAPIKeyRepo(tx, encryptor),
 		Users:                     NewUserRepository(tx),
 		ClusterModelLists:         NewClusterModelListRepo(tx),
@@ -45,6 +52,7 @@ func NewRepository(tx sqlc.DBTX, encryptor auth.Encryptor) *Repository {
 		Telemetry:                 NewTelemetryRepo(tx),
 		Feedback:                  NewFeedbackRepo(tx),
 		Analytics:                 NewAnalyticsRepo(tx),
+		Usage:                     NewUsageRepo(tx),
 		FlagDefinitions:           NewFlagDefinitionRepo(tx),
 		GlobalAutomaticExclusions: NewGlobalAutomaticExclusionRepo(tx),
 	}
@@ -207,6 +215,33 @@ func (r *installationRepo) UpdateExcludedProviders(ctx context.Context, external
 		return auth.ErrInstallationNotFound
 	}
 	return nil
+}
+
+func (r *installationRepo) UpdatePreferredProvider(ctx context.Context, externalID, id string, provider string) error {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return err
+	}
+	q := dbbudget.Queries(r.tx)
+	rows, err := q.UpdateModelRouterInstallationPreferredProvider(ctx, sqlc.UpdateModelRouterInstallationPreferredProviderParams{
+		ID:                parsed,
+		ExternalID:        externalID,
+		PreferredProvider: provider,
+	})
+	if err != nil {
+		return err
+	}
+	if rows > 0 {
+		return nil
+	}
+	_, err = q.GetModelRouterInstallation(ctx, sqlc.GetModelRouterInstallationParams{ID: parsed, ExternalID: externalID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return auth.ErrInstallationNotFound
+	}
+	if err != nil {
+		return err
+	}
+	return auth.ErrPreferredProviderExcluded
 }
 
 func (r *installationRepo) UpdateRoutingPreference(ctx context.Context, externalID, id string, qualityWeight *float64) error {
@@ -415,6 +450,26 @@ func (r *apiKeyRepo) MarkUsed(ctx context.Context, id string) (bool, error) {
 		return updatedRows > 0, err
 	}
 	return false, queries.RefreshModelRouterAPIKeyLastUsed(ctx, parsed)
+}
+
+func (r *apiKeyRepo) ClaimFirstRoutedPrompt(ctx context.Context, id string) (bool, error) {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return false, err
+	}
+	updatedRows, err := dbbudget.Queries(r.tx).ClaimModelRouterAPIKeyFirstRoutedPrompt(ctx, parsed)
+	if err != nil {
+		return false, err
+	}
+	return updatedRows > 0, nil
+}
+
+func (r *apiKeyRepo) ReleaseFirstRoutedPrompt(ctx context.Context, id string) error {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return err
+	}
+	return dbbudget.Queries(r.tx).ReleaseModelRouterAPIKeyFirstRoutedPrompt(ctx, parsed)
 }
 
 func (r *apiKeyRepo) SoftDelete(ctx context.Context, installationID, id string) (int64, error) {

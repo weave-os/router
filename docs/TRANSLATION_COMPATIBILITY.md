@@ -11,6 +11,31 @@ prompt-cache controls, and detailed usage. The initial hard checks are native
 Responses extension unions, native Gemini ingress, and image input on known
 text-only models.
 
+`RestrictedToolCallers` records an Anthropic tool's `allowed_callers` when
+the array names any caller other than `direct`. An omitted field and
+`["direct"]` add no requirement. Mixed direct/programmatic caller
+lists retain the requirement because translation would otherwise remove the
+programmatic calling guidance. Native Anthropic emission preserves caller names,
+including both `code_execution_20260120` and `code_execution_20260521`.
+An empty or malformed explicit `allowed_callers` value also requires native
+preservation so its upstream validation is not bypassed by dropping the field.
+
+In `enforce` mode this requirement uses the existing Anthropic-native provider
+constraint. In `off` and `shadow` it records the
+`restricted_tool_callers_native_required` diagnostic for incompatible providers
+and does not filter providers on its own. When another requirement already
+enforces the plan, for example a search turn that keeps `CitationsOrSearch`,
+providers are still filtered and this diagnostic is marked enforced with the
+rest of the plan.
+It remains set when search scoping releases the separate `CitationsOrSearch`
+requirement on an advertised-only turn. Native tool declarations and other
+requirements keep their existing rollout behavior.
+
+Anthropic describes `allowed_callers` as model guidance, not a hard API
+restriction. This compatibility requirement preserves that guidance; it does
+not enforce which caller actually invokes a tool. See
+[programmatic tool calling](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling).
+
 Responses-specific projection, passthrough and stream translation behavior is
 described in [RESPONSES_TRANSLATION.md](RESPONSES_TRANSLATION.md).
 
@@ -38,8 +63,12 @@ passed through a fast hash.
 Native Responses requirements select the OpenAI-compatible family and forward
 the original client body with only the routed model changed. This preserves
 custom, namespace, built-in, and unknown Responses unions instead of reducing
-them to function tools. Gemini ingress selects the native Gemini family before
-routing; it no longer reaches the late unsupported-cross-format path.
+them to function tools. Gemini ingress normally selects a native provider.
+Antigravity can route across providers, but a `cachedContent` (`cached_content`)
+reference requires native Gemini in every rollout mode. The reference is sent
+unchanged; the router does not fetch or copy cached inputs. If there is no
+eligible native provider, the router returns a compatibility error without
+dispatching to a provider that would omit the cached context.
 
 ## Observability
 
@@ -70,9 +99,8 @@ rules; each is pinned by a translate unit test that fails when it is broken.
   terminal finish, never on role-only, null or usage-only keepalives.
 - A turn with a `tool_use` block always ends with `stop_reason: tool_use`; a
   `tool_calls` finish with no surviving tool block is demoted to `end_turn`.
-- The text-only-turn recovery nudge fires only for tool-bearing requests whose
-  turn opens with leaked tool-call markup, never after a truncated
-  (`length`) turn, a suppressed tool call or on Gemini 3.x.
+- The router never synthesizes a `tool_use` block: a turn with no surviving
+  tool call reaches the client as the upstream produced it.
 - Anthropic thinking reaches Chat clients as `reasoning_content`, streamed as
   `delta.reasoning_content`. The thinking signature and `redacted_thinking`
   have no Chat field and are dropped.

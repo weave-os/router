@@ -67,6 +67,9 @@ func FamilyDuplicates(ids []string) []Duplicate {
 	}
 	byFamily := make(map[string][]member)
 	for _, id := range ids {
+		if m, known := ByID(id); known && m.ForceModelOnly {
+			continue
+		}
 		family, version, ok := FamilyAndVersion(id)
 		if !ok {
 			continue

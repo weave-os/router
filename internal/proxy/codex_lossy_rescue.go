@@ -3,18 +3,47 @@ package proxy
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/router/turntype"
+	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/subscriptions"
+	"weave-os/router/internal/translate"
 )
 
-func codexLossyRescueNeeded(ctx context.Context, s *Service, headers http.Header) func(model string) bool {
-	return func(model string) bool {
+func codexLossyRescueNeeded(ctx context.Context, s *Service, headers http.Header, nativeBody []byte) func(conversion translate.ResponsesConversion) bool {
+	return func(conversion translate.ResponsesConversion) bool {
+		constraints, valid := translationConstraints(conversion.Requirements)
+		if provider, forced := forcedProviderForResponsesTurn(ctx, s, headers, nativeBody, conversion.Body); forced && (!valid || !supportsAllConstraints(provider, constraints)) {
+			observability.FromContext(ctx).Info("Forced model is outside the Responses wire family; converting native-only history lossily",
+				"forced_provider", provider)
+			return true
+		}
+		model := conversion.Model
 		return s.codexSubscriptionExhausted(ctx, headers) && !s.credentials.LinkedSeatCanCover(ctx, providers.ProviderOpenAI, model) &&
 			(requestcontext.CodexSubscriptionCanAttemptModel(model) || !codexPoolHasFreeSeat(ctx, s))
 	}
+}
+
+func forcedProviderForResponsesTurn(ctx context.Context, s *Service, headers http.Header, nativeBody, chatBody []byte) (string, bool) {
+	if raw := strings.TrimSpace(headers.Get(requestcontext.ForceModelHeader)); raw != "" {
+		_, provider, known := resolveForceModel(raw)
+		return provider, known
+	}
+	env, err := translate.ParseOpenAI(chatBody)
+	if err != nil {
+		return "", false
+	}
+	turnCtx := context.WithValue(ctx, nativeResponsesBodyContextKey{}, nativeBody)
+	apiKeyID := requestcontext.APIKeyIDFromContext(ctx)
+	threadKey := deriveSessionKeyForRequest(turnCtx, env, apiKeyID)
+	isSubagent := turntype.IsSubAgent(env, subAgentHintForRequest(turnCtx, headers.Get("x-weave-subagent-type")), openCodeCaller(requestcontext.ClientIdentityFrom(ctx)))
+	pin, found, _ := routingpolicy.NewForceModelPins(s.pinStore, s.clock.Now).Load(ctx, deriveForceModelSessionKeyForRequest(turnCtx, env, apiKeyID, threadKey), sessionKeyHex(threadKey), isSubagent)
+	return pin.Provider, found
 }
 
 func codexPoolHasFreeSeat(ctx context.Context, s *Service) bool {

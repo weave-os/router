@@ -64,7 +64,7 @@ var routerTokenScalarTable = map[string]map[string]RouterTokenScalars{
 		"claude-sonnet-5":  {Input: 1, Output: 1, CacheWrite: 1, CacheRead: 1},
 		"claude-opus-5":    {Input: 1, Output: 1, CacheWrite: 1, CacheRead: 1},
 	},
-	"claude-fable-5-1": {
+	"claude-fable-5-2": {
 		"gpt-5.6-luna":     {Input: 1, Output: 1, CacheWrite: 1, CacheRead: 1},
 		"gpt-5.6-terra":    {Input: 1, Output: 1, CacheWrite: 1, CacheRead: 1},
 		"gpt-5.6-sol":      {Input: 1, Output: 1, CacheWrite: 1, CacheRead: 1},

@@ -2,11 +2,15 @@ package proxy
 
 import (
 	"context"
+	"crypto/subtle"
 
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/flags"
+	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/subscriptions/entitlement"
 	"weave-os/router/internal/telemetry"
@@ -23,6 +27,22 @@ func applyServingTelemetry(ctx context.Context, telemetry *turnrecord.InsertTele
 	telemetry.ServingProfileVersion = identity.ProfileRevision
 	telemetry.ServingReleaseID = identity.ReleaseID
 	telemetry.ServingBindingID = identity.BindingID
+	servedPolicySHA256 := telemetry.ServingRecipe.PolicySHA256
+	telemetry.ServingRecipe.ServingRecipe = identity.Recipe
+	if servedPolicySHA256 != "" {
+		telemetry.ServingRecipe.PolicySHA256 = servedPolicySHA256
+	}
+	telemetry.ServingRecipe.EffectiveStrategy = telemetry.Strategy
+	if telemetry.ServingRecipe.EffectiveStrategy == "" {
+		telemetry.ServingRecipe.EffectiveStrategy = string(router.StrategySelectionFromContext(ctx).Effective())
+	}
+	if overrides, found := flags.StoredOverridesFromContext(ctx); found {
+		digest, err := overrides.Digest()
+		if err != nil {
+			observability.FromContext(ctx).Error("Failed to digest flag overrides for turn telemetry", "err", err)
+		}
+		telemetry.ServingRecipe.FlagOverridesSHA256 = digest
+	}
 }
 
 func applySubscriberTelemetry(ctx context.Context, telemetry *turnrecord.InsertTelemetryParams) {
@@ -98,7 +118,7 @@ func telemetryCapacitySource(ctx context.Context, credentialSource string) entit
 		return entitlement.CapacitySourceLinkedClaude
 	case requestcontext.SourceCodexSubscription:
 		return entitlement.CapacitySourceLinkedCodex
-	case requestcontext.SourceBYOK:
+	case requestcontext.SourceBYOK, requestcontext.SourceGoogleSubscription:
 		return ""
 	}
 	if _, ok := entitlement.CoverageFromContext(ctx); ok {
@@ -153,7 +173,7 @@ func (s *Service) applySubscriptionSpanTelemetry(ctx context.Context, attrs *tel
 		attrs.String("credential.source", source)
 	}
 	if source == requestcontext.SourceSubscription || source == requestcontext.SourceSubscriptionOverage {
-		if creds := credentials.CredentialsFromContext(ctx); creds != nil && creds.OAuth && creds.SubscriptionPlan == providers.SubscriptionPlanEnterprise {
+		if creds := credentials.CredentialsFromContext(ctx); creds != nil && creds.OAuth && servedClaudeSubscriptionPlan(ctx, creds) == providers.SubscriptionPlanEnterprise {
 			attrs.Bool("subscription.claude_enterprise", true)
 		}
 	}
@@ -170,6 +190,17 @@ func (s *Service) applySubscriptionSpanTelemetry(ctx context.Context, attrs *tel
 	if telemetry.FinalModelFamily != "" {
 		attrs.String("model.final_family", telemetry.FinalModelFamily)
 	}
+}
+
+func servedClaudeSubscriptionPlan(ctx context.Context, creds *requestcontext.Credentials) providers.SubscriptionPlan {
+	if creds.SubscriptionPlan != "" {
+		return creds.SubscriptionPlan
+	}
+	usage, _ := ctx.Value(credentials.ManagedSubscriptionUsageContextKey{}).(*credentials.ManagedSubscriptionUsage)
+	if usage == nil || usage.Finished || usage.AttemptedClaudeCredentials == nil || subtle.ConstantTimeCompare(usage.AttemptedClaudeCredentials.APIKey, creds.APIKey) != 1 {
+		return ""
+	}
+	return usage.AttemptedClaudeCredentials.SubscriptionPlan
 }
 
 func applySubscriptionDecisionSpanTelemetry(ctx context.Context, attrs *telemetry.AttrBuilder, requestedModel, selectedModel string) {

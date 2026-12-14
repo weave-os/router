@@ -29,8 +29,9 @@ import (
 // methods checkUserMonthlySpendLimit and the debit hook touch matter; the rest
 // satisfy the billing.Repo interface.
 type capturingBillingRepo struct {
-	userSpent int64
-	userLimit *int64
+	userSpent   int64
+	userGranted int64
+	userLimit   *int64
 
 	mu     sync.Mutex
 	debits []billing.DebitParams
@@ -49,8 +50,8 @@ func (r *capturingBillingRepo) DebitInference(_ context.Context, p billing.Debit
 func (r *capturingBillingRepo) GetAPIKeySpend(context.Context, string) (int64, *int64, bool, error) {
 	return 0, nil, false, nil
 }
-func (r *capturingBillingRepo) GetUserMonthlySpendAndLimit(context.Context, string, string) (int64, *int64, error) {
-	return r.userSpent, r.userLimit, nil
+func (r *capturingBillingRepo) GetUserMonthlySpendAndLimit(context.Context, string, string) (int64, *int64, int64, error) {
+	return r.userSpent, r.userLimit, r.userGranted, nil
 }
 func (r *capturingBillingRepo) GetOrgMonthlySpendAndLimit(context.Context, string) (int64, *int64, error) {
 	return 0, nil, nil
@@ -95,6 +96,7 @@ func TestProxyMessages_OverEngineerCap_CoveringSubscription_ServesFreeNo402(t *t
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	req.Header.Set("Authorization", "Bearer "+subToken)
+	req.Header.Set("User-Agent", "claude-cli/2.1.302 (external, cli)")
 	body := []byte(`{"model":"claude-sonnet-4-6","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
 
 	require.NoError(t, svc.ProxyMessages(ctx, body, rec, req),
@@ -138,6 +140,7 @@ func TestProxyMessages_OverEngineerCap_WarningAlreadyShown_NotRepeated(t *testin
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	req.Header.Set("Authorization", "Bearer "+subToken)
+	req.Header.Set("User-Agent", "claude-cli/2.1.302 (external, cli)")
 	body := []byte(`{"model":"claude-sonnet-4-6","stream":true,"messages":[{"role":"user","content":"hi"},` +
 		`{"role":"assistant","content":[{"type":"text","text":"✦ **Weave Router** → a Weave router spend cap has been reached, so this turn is running on your own Anthropic subscription and paid model fallback is disabled.\n\nhello"}]},` +
 		`{"role":"user","content":"again"}]}`)

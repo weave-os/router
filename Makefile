@@ -76,7 +76,7 @@ test-statusline: ## Run the cc-statusline.sh regression tests (offline)
 	@bash install/tests/context-status_test.sh
 
 setup-install-tests: ## Install npm dependencies before running offline installer tests
-	@npm install --prefix install/npm --ignore-scripts --package-lock=false --no-audit --no-fund
+	@npm ci --prefix install/npm --ignore-scripts --no-audit --no-fund
 
 test-install: ## Run offline installer regression tests (after make setup-install-tests)
 	@bash install/tests/jq_bootstrap_test.sh
@@ -85,7 +85,9 @@ test-install: ## Run offline installer regression tests (after make setup-instal
 	@bash install/tests/codex_install_test.sh
 	@bash install/tests/build_skill_install_test.sh
 	@bash install/tests/opencode_install_test.sh
+	@bash install/tests/oauth_browser_test.sh
 	@bash install/tests/copilot_install_test.sh
+	@bash install/tests/antigravity_install_test.sh
 	@bash install/tests/claude_desktop_install_test.sh
 	@node --test install/tests/desktop_shim_test.js
 	@python3 -m unittest discover -s install/pi-router/test -p 'test_*.py'
@@ -104,6 +106,8 @@ test-install: ## Run offline installer regression tests (after make setup-instal
 	@bash install/tests/context_window_test.sh
 	@bash install/tests/claude_weave_auto_test.sh
 	@bash install/tests/client_events_test.sh
+	@bash install/tests/beta_channel_test.sh
+	@bash install/tests/device_signin_test.sh
 
 embed-registry: ## Re-embed install/directives.tsv + registry.sh into install.sh
 	@bash install/scripts/embed-registry.sh

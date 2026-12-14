@@ -1255,7 +1255,7 @@ func TestCrossFormat_AnthropicToGemini_EmptyToolInput(t *testing.T) {
 	require.True(t, ok, "args must be a JSON object")
 	assert.Empty(t, args)
 }
-func TestCrossFormat_GeminiToAnthropic_IsUnsupported(t *testing.T) {
+func TestCrossFormat_GeminiToAnthropic_TranslatesRequest(t *testing.T) {
 	body := []byte(`{
 		"model": "gemini-2.5-pro",
 		"contents": [{"role": "user", "parts": [{"text": "hello"}]}]
@@ -1263,11 +1263,13 @@ func TestCrossFormat_GeminiToAnthropic_IsUnsupported(t *testing.T) {
 	env, err := translate.ParseGemini(body)
 	require.NoError(t, err)
 
-	_, err = env.PrepareAnthropic(http.Header{}, translate.EmitOptions{TargetModel: "claude-sonnet-4-20250514"})
-	assert.Error(t, err, "Gemini→Anthropic request translation is not implemented and must return an error")
+	prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{TargetModel: "claude-sonnet-4-20250514"})
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-4-20250514", gjson.GetBytes(prep.Body, "model").String())
+	assert.Equal(t, "hello", gjson.GetBytes(prep.Body, "messages.0.content.0.text").String())
 }
 
-func TestCrossFormat_GeminiToOpenAI_IsUnsupported(t *testing.T) {
+func TestCrossFormat_GeminiToOpenAI_TranslatesRequest(t *testing.T) {
 	body := []byte(`{
 		"model": "gemini-2.5-pro",
 		"contents": [{"role": "user", "parts": [{"text": "hello"}]}]
@@ -1275,9 +1277,12 @@ func TestCrossFormat_GeminiToOpenAI_IsUnsupported(t *testing.T) {
 	env, err := translate.ParseGemini(body)
 	require.NoError(t, err)
 
-	_, err = env.PrepareOpenAI(http.Header{}, translate.EmitOptions{TargetModel: "gpt-4", TargetProvider: "openai"})
-	assert.Error(t, err, "Gemini→OpenAI request translation is not implemented and must return an error")
+	prep, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{TargetModel: "gpt-4", TargetProvider: "openai"})
+	require.NoError(t, err)
+	assert.Equal(t, "gpt-4", gjson.GetBytes(prep.Body, "model").String())
+	assert.Equal(t, "user", gjson.GetBytes(prep.Body, "messages.0.role").String())
 }
+
 func TestCrossFormat_OpenAIToAnthropic_ScalarFieldsCarriedThrough(t *testing.T) {
 	body := []byte(`{
 		"model": "gpt-4",
@@ -1316,7 +1321,7 @@ func TestCrossFormat_OpenAIToAnthropic_FableOmitsSamplingParams(t *testing.T) {
 	require.NoError(t, err)
 
 	prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
-		TargetModel: "claude-fable-5-1", Capabilities: router.Lookup("claude-fable-5-1"), TargetProvider: "anthropic",
+		TargetModel: "claude-fable-5-2", Capabilities: router.Lookup("claude-fable-5-2"), TargetProvider: "anthropic",
 	})
 	require.NoError(t, err)
 
@@ -1328,7 +1333,7 @@ func TestCrossFormat_OpenAIToAnthropic_FableOmitsSamplingParams(t *testing.T) {
 
 func TestCrossFormat_AnthropicToAnthropic_FableOmitsSamplingParams(t *testing.T) {
 	body := []byte(`{
-		"model":"claude-fable-5-1",
+		"model":"claude-fable-5-2",
 		"messages":[{"role":"user","content":"hi"}],
 		"temperature":0.4,
 		"top_p":0.8,
@@ -1338,7 +1343,7 @@ func TestCrossFormat_AnthropicToAnthropic_FableOmitsSamplingParams(t *testing.T)
 	require.NoError(t, err)
 
 	prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
-		TargetModel: "claude-fable-5-1", Capabilities: router.Lookup("claude-fable-5-1"),
+		TargetModel: "claude-fable-5-2", Capabilities: router.Lookup("claude-fable-5-2"),
 	})
 	require.NoError(t, err)
 
@@ -1397,6 +1402,61 @@ func TestCrossFormat_AnthropicToOpenAI_ReasoningModelOmitsStop(t *testing.T) {
 	doc := unmarshalBody(t, prep.Body)
 	_, hasStop := doc["stop"]
 	assert.False(t, hasStop, "gpt-5.x rejects stop on chat/completions")
+}
+
+func TestCrossFormat_AnthropicToOpenAI_NeonOverOpenRouterKeepsStop(t *testing.T) {
+	body := []byte(`{
+		"model": "claude-sonnet-5",
+		"stream": true,
+		"messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}],
+		"stop_sequences": ["STOP"]
+	}`)
+	env, err := translate.ParseAnthropic(body)
+	require.NoError(t, err)
+
+	prep, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{
+		TargetModel:    router.ModelGemini4Neon,
+		TargetProvider: "openrouter",
+		Capabilities:   router.Lookup(router.ModelGemini4Neon),
+	})
+	require.NoError(t, err)
+
+	doc := unmarshalBody(t, prep.Body)
+	stop, hasStop := doc["stop"]
+	require.True(t, hasStop, "gemini-family reasoning models accept stop sequences on the chat/completions wire")
+	assert.Equal(t, []interface{}{"STOP"}, stop)
+}
+
+func TestCrossFormat_OpenAIToOpenAI_NeonOverOpenRouterKeepsStop(t *testing.T) {
+	body := []byte(`{
+		"model": "gemini-4-neon",
+		"stream": true,
+		"messages": [{"role": "user", "content": "hi"}],
+		"stop": ["STOP"]
+	}`)
+	env, err := translate.ParseOpenAI(body)
+	require.NoError(t, err)
+
+	prep, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{
+		TargetModel:    router.ModelGemini4Neon,
+		TargetProvider: "openrouter",
+		Capabilities:   router.Lookup(router.ModelGemini4Neon),
+	})
+	require.NoError(t, err)
+
+	doc := unmarshalBody(t, prep.Body)
+	stop, hasStop := doc["stop"]
+	require.True(t, hasStop)
+	assert.Equal(t, []interface{}{"STOP"}, stop)
+
+	prepGPT, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{
+		TargetModel:    "gpt-5.4-mini",
+		TargetProvider: "openai",
+		Capabilities:   router.Lookup("gpt-5.4-mini"),
+	})
+	require.NoError(t, err)
+	_, gptHasStop := unmarshalBody(t, prepGPT.Body)["stop"]
+	assert.False(t, gptHasStop, "gpt-family reasoning models still reject stop")
 }
 
 func TestCrossFormat_OpenAIToGemini_ScalarFieldsCarriedThrough(t *testing.T) {

@@ -271,6 +271,7 @@ func ModelSet(ids []string) map[string]struct{} {
 
 type PrefilterRequest struct {
 	Envelope                 *translate.RequestEnvelope
+	RequestedModel           string
 	ImageCount               int
 	OutputReserve            int
 	Eligibility              credentials.Eligibility
@@ -292,11 +293,23 @@ type Prefiltered struct {
 	OverflowEstimate  int
 }
 
+func WithModel(models map[string]struct{}, model string) map[string]struct{} {
+	if _, present := models[model]; model == "" || present {
+		return models
+	}
+	out := make(map[string]struct{}, len(models)+1)
+	for id := range models {
+		out[id] = struct{}{}
+	}
+	out[model] = struct{}{}
+	return out
+}
+
 func Prefilter(req PrefilterRequest) Prefiltered {
 	env, available := req.Envelope, req.Available
 	enabled, customBindings := req.Eligibility.EnabledProviders, req.Eligibility.CustomBindings
 	var out Prefiltered
-	excluded, unsigned := ExcludeGemini3xOnUnsignedHistory(env, req.Excluded, available)
+	excluded, unsigned := ExcludeGemini3xOnUnsignedHistory(env, req.Excluded, WithModel(available, req.RequestedModel))
 	out.UnsignedHistory = unsigned
 	if req.ExcludeAdvisorOutranking {
 		excluded, out.AdvisorOutranking = req.AdvisorExclusions(excluded)

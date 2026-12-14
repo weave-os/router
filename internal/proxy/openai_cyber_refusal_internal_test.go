@@ -252,8 +252,8 @@ func outcomeOf(gate *cyberRefusalGate, rec *httptest.ResponseRecorder) cyberGate
 }
 
 // Resetting before each write emulates stateless framing while retaining the
-// same write boundaries. After release, refusal matching deliberately remains
-// per-write, so splitting that text can change its observed flag.
+// same write boundaries. After release, refusal matching frames events on its
+// own scanner, so the reset leaves its observed flag alone.
 func TestCyberRefusalGate_FragmentationMatchesStatelessFraming(t *testing.T) {
 	fixtures := []struct {
 		name string
@@ -419,4 +419,35 @@ func TestCyberRefusalGate_HoldsFailureAfterMetadata(t *testing.T) {
 	assert.True(t, gate.failureWithheld)
 	assert.Empty(t, gate.releaseEvent)
 	assert.Empty(t, rec.Body.String())
+}
+
+const responsesKeepaliveFrame = "event: keepalive\n" +
+	`data: {"type":"keepalive","sequence_number":2}` + "\n\n"
+
+func TestCyberRefusalGate_HoldsFailureAfterKeepalive(t *testing.T) {
+	rec := httptest.NewRecorder()
+	gate := newCyberRefusalGate(rec, false).holdPreOutputFailure()
+
+	_, err := gate.Write([]byte(responsesCreatedFrame + responsesMetadataFrame + responsesKeepaliveFrame + responsesOverloadFailedFrame))
+	require.NoError(t, err)
+	require.NoError(t, gate.Finalize())
+
+	assert.True(t, gate.failureWithheld)
+	assert.Empty(t, gate.releaseEvent)
+	assert.Empty(t, rec.Body.String())
+}
+
+func TestCyberRefusalGate_HoldsKeepaliveUntilOutput(t *testing.T) {
+	rec := httptest.NewRecorder()
+	gate := newCyberRefusalGate(rec, false).holdPreOutputFailure()
+
+	_, err := gate.Write([]byte(responsesCreatedFrame + responsesKeepaliveFrame))
+	require.NoError(t, err)
+	assert.Empty(t, rec.Body.String())
+
+	_, err = gate.Write([]byte(responsesMessageItemFrame))
+	require.NoError(t, err)
+
+	assert.Equal(t, "response.output_item.added", gate.releaseEvent)
+	assert.Equal(t, responsesCreatedFrame+responsesKeepaliveFrame+responsesMessageItemFrame, rec.Body.String())
 }

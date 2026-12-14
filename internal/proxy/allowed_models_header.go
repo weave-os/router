@@ -3,9 +3,11 @@ package proxy
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
+	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/candidates"
@@ -20,6 +22,7 @@ const AllowlistOverrideReasonPrefix = "allowlist_override:"
 type RequestAllowedModels struct {
 	Requested []string
 	Effective []string
+	Caller    []string
 }
 
 type AllowedModelsHeaderError struct {
@@ -30,15 +33,16 @@ func (e *AllowedModelsHeaderError) Error() string {
 	return fmt.Sprintf("invalid %s header: %s", requestcontext.AllowedModelsHeader, e.Reason)
 }
 
-func ParseAllowedModelsHeader(raw string, installationAllowed []string) (RequestAllowedModels, error) {
+func ParseAllowedModelsHeader(raw string, installationAllowed []string, routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) (RequestAllowedModels, error) {
 	requested := make([]string, 0, 4)
 	seen := make(map[string]struct{}, 4)
+	fromAlias := returnedModelNameResolver(routeDecisionAliases, gatewayModelAliases)
 	for _, part := range strings.Split(raw, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
-		canonical, _, known := resolveForceModel(part)
+		canonical, _, known := resolveForceModel(fromAlias(part))
 		if !known {
 			return RequestAllowedModels{}, &AllowedModelsHeaderError{Reason: fmt.Sprintf("%q is not a known model", part)}
 		}
@@ -69,7 +73,59 @@ func ParseAllowedModelsHeader(raw string, installationAllowed []string) (Request
 			}
 		}
 	}
-	return RequestAllowedModels{Requested: requested, Effective: effective}, nil
+	return RequestAllowedModels{Requested: requested, Effective: effective, Caller: requested}, nil
+}
+
+type returnedModelNameIndex struct {
+	exact  map[string]string
+	folded map[string]string
+}
+
+func returnedModelNameResolver(routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) func(string) string {
+	installation := indexReturnedModelNames(routeDecisionAliases)
+	gatewayNames := indexReturnableGatewayNames(routeDecisionAliases, gatewayModelAliases)
+	return func(name string) string {
+		key := foldRouteDecisionAlias(name)
+		for _, index := range []returnedModelNameIndex{installation, gatewayNames} {
+			if model, ok := index.exact[name]; ok {
+				return model
+			}
+			if model, ok := index.folded[key]; ok {
+				return model
+			}
+		}
+		return name
+	}
+}
+
+func indexReturnedModelNames(aliases map[string]string) returnedModelNameIndex {
+	index := returnedModelNameIndex{exact: make(map[string]string, len(aliases)), folded: make(map[string]string, len(aliases))}
+	ambiguous := make(map[string]struct{})
+	ambiguousFolded := make(map[string]struct{})
+	for model, alias := range aliases {
+		alias = strings.TrimSpace(alias)
+		addReturnedModelName(index.exact, ambiguous, alias, model)
+		addReturnedModelName(index.folded, ambiguousFolded, foldRouteDecisionAlias(alias), model)
+	}
+	for name := range ambiguous {
+		delete(index.exact, name)
+	}
+	for key := range ambiguousFolded {
+		delete(index.folded, key)
+	}
+	return index
+}
+
+func addReturnedModelName(names map[string]string, ambiguous map[string]struct{}, name, model string) {
+	if existing, ok := names[name]; ok && existing != model {
+		ambiguous[name] = struct{}{}
+	}
+	names[name] = model
+}
+
+func foldRouteDecisionAlias(name string) string {
+	_, name = routingpolicy.StripEffortSuffix(name)
+	return routingpolicy.FoldModelSpelling(strings.ToLower(strings.TrimSpace(name)))
 }
 
 func requestAllowedModelsFromContext(ctx context.Context) (RequestAllowedModels, bool) {
@@ -124,7 +180,7 @@ func (s *Service) readmitForcedModel(
 ) map[string]struct{} {
 	excluded := req.Candidates.ExcludedModels
 	bypassesAllowlist := len(s.gatewayProvidersForRequest(ctx)) > 0 && !modelPermittedByAllowlist(ctx, pin.Model)
-	if modelInRequestSubset(ctx, pin.Model) && !bypassesAllowlist {
+	if !bypassesAllowlist || !callerAllowsModel(ctx, pin.Model) {
 		return excluded
 	}
 	if _, ok := excluded[pin.Model]; !ok {
@@ -161,4 +217,35 @@ func (s *Service) readmitForcedModel(
 func requestAllowedModelsPresent(ctx context.Context) bool {
 	_, ok := requestAllowedModelsFromContext(ctx)
 	return ok
+}
+
+type requestSubsetForcePins struct {
+	ctx context.Context
+	res *routingpolicy.TurnRoute
+}
+
+const forcedPinDropOutsideAllowedModels = "outside_request_allowed_models"
+
+func callerAllowsModel(ctx context.Context, model string) bool {
+	allowed, _ := ctx.Value(requestcontext.RequestAllowedModelsContextKey{}).(RequestAllowedModels)
+	return len(allowed.Caller) == 0 || slices.Contains(allowed.Caller, model)
+}
+
+func (r requestSubsetForcePins) serves(pin sessionpin.Pin) bool {
+	if callerAllowsModel(r.ctx, pin.Model) {
+		return true
+	}
+	r.res.ForcedPinDropped = true
+	r.res.ForcedPinModel = pin.Model
+	r.res.ForcedPinDropReason = forcedPinDropOutsideAllowedModels
+	observability.FromContext(r.ctx).Info("Forced session pin dropped for this turn", "pin_model", pin.Model, "pin_provider", pin.Provider, "drop_reason", forcedPinDropOutsideAllowedModels)
+	return false
+}
+
+func (r requestSubsetForcePins) load(pin sessionpin.Pin, found, cleared bool) (sessionpin.Pin, bool, bool) {
+	return pin, found && r.serves(pin), cleared
+}
+
+func (r requestSubsetForcePins) suppressed(pin sessionpin.Pin, cleared bool) bool {
+	return cleared || !r.serves(pin)
 }

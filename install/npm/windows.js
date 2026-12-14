@@ -9,6 +9,8 @@ const { emitKeypressEvents } = require("node:readline");
 const readline = require("node:readline/promises");
 const { stdin, stdout } = require("node:process");
 const TOML = require("smol-toml");
+// Same status install.sh uses for a key the router refused.
+const EXIT_KEY_REJECTED = 3;
 const git = require("isomorphic-git");
 
 const defaultBaseUrl = process.env.WEAVE_ROUTER_URL || "https://router.weaveos.com";
@@ -18,6 +20,19 @@ const claudeAttribution = {
   pr: "🤖 Generated with [Weave Router](https://router.weaveos.com)",
 };
 const legacyAttributionPR = "🤖 Generated with [Weave Router](https://router.workweave.ai)";
+const antigravityLauncherMarker = "# Weave Router Antigravity launcher.";
+const antigravityAppMarker = "Weave Router Antigravity App launcher.";
+const antigravityManagedSettings = { modelProvider: "gemini" };
+
+function isManagedAntigravitySettings(filePath) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    const keys = parsed && !Array.isArray(parsed) && typeof parsed === "object" ? Object.keys(parsed) : [];
+    return keys.length === 1 && keys[0] === "modelProvider" && parsed.modelProvider === "gemini";
+  } catch {
+    return false;
+  }
+}
 
 let patchToml;
 
@@ -25,7 +40,7 @@ async function main() {
   ({ patch: patchToml } = await import("@decimalturn/toml-patch"));
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
-    console.log("Usage: npx @weave-os/router [--claude|--codex|--opencode|--pi|--copilot] [--wire anthropic|openai] [--scope user|project] [--dir PATH] [--base-url URL] [--email EMAIL] [--return-url URL] [--non-interactive] [--no-attribution] [--uninstall]");
+    console.log("Usage: npx @weave-os/router [--claude|--codex|--opencode|--pi|--copilot|--antigravity] [--wire anthropic|openai] [--scope user|project] [--dir PATH] [--base-url URL] [--email EMAIL] [--return-url URL] [--non-interactive] [--no-attribution] [--uninstall]");
     console.log("On Windows, install and uninstall run natively in Node.js; no Git Bash or jq is needed.");
     return;
   }
@@ -38,6 +53,7 @@ async function main() {
     options.returnUrl = validReturnUrl(process.env.WEAVE_ROUTER_RETURN_URL, "WEAVE_ROUTER_RETURN_URL");
   }
   if (options.target === "copilot" && options.scope === "project") throw new Error("--copilot installs in user scope only (Copilot CLI has no project-level providers.json).");
+  if (options.target === "antigravity" && options.scope === "project") throw new Error("--antigravity installs in user scope only. Drop --scope project, or use --dir for a throwaway install.");
   if (options.wire && options.target !== "copilot") throw new Error("--wire only applies to --copilot.");
   if (options.scope === "project" && !options.directory) {
     options.directory = findGitRoot(process.cwd());
@@ -47,7 +63,13 @@ async function main() {
   const root = path.resolve(options.directory || process.env.USERPROFILE || process.env.HOME);
   const target = options.target || (options.nonInteractive ? "claude" : await selectTarget());
   if (target === "copilot" && options.scope === "project") throw new Error("--copilot installs in user scope only (Copilot CLI has no project-level providers.json).");
+  if (target === "antigravity" && options.scope === "project") throw new Error("--antigravity installs in user scope only. Drop --scope project, or use --dir for a throwaway install.");
   const paths = configPaths(root, target, options.scope, options.explicitDirectory);
+  if (target === "antigravity") {
+    refuseSymlink(path.join(root, ".weave"));
+    refuseSymlink(path.dirname(paths.config));
+    refuseSymlink(path.dirname(paths.keyFile));
+  }
   for (const filePath of Object.values(paths).filter(Boolean)) {
     if (options.scope === "project") refuseSymlink(path.dirname(filePath));
     refuseSymlink(filePath);
@@ -70,17 +92,28 @@ async function main() {
   if (!key) throw new Error("No key provided.");
 
   const routerIsHealthy = await probe(`${baseUrl}/health`, {});
-  const keyIsValid = await probe(`${baseUrl}/validate`, { "X-Weave-Router-Key": key });
-  if (!keyIsValid) console.warn("Warning: could not validate the key. Check the router URL and key if requests fail.");
+  const keyStatus = await probeStatus(`${baseUrl}/validate`, { "X-Weave-Router-Key": key });
+  const keyIsValid = keyStatus >= 200 && keyStatus < 300;
+  const keyIsRejected = keyStatus === 401 || keyStatus === 403;
+  if (keyIsRejected) console.error("The router did not recognize this key. Copy the full key from the dashboard and re-run.");
+  else if (!keyIsValid) console.warn("Warning: could not validate the key. Check the router URL and key if requests fail.");
 
   const email = options.email || process.env.WEAVE_USER_EMAIL || "";
   if (/[\x00-\x1f\x7f]/.test(email)) throw new Error("Email must not contain control characters.");
   if (target === "claude") installClaude(paths, baseUrl, key, email, options.attribution);
-  else if (target === "codex") installCodex(paths, baseUrl, key, email);
+  else if (target === "codex") installCodex(paths, baseUrl, key, email, await fetchCodexHideWeaveAuto(baseUrl, key, email));
   else if (target === "opencode") installOpenCode(paths, baseUrl, key, email);
   else if (target === "copilot") installCopilot(paths, baseUrl, key, email, options.wire);
+  else if (target === "antigravity") installAntigravity(paths, baseUrl, key);
   else installPi(paths, baseUrl, key, email);
   console.log(`Weave Router configured for ${target} at ${paths.config}.`);
+  if (target === "antigravity") {
+    console.log(`Put ${path.dirname(paths.config)} first on your PATH, ahead of the Antigravity CLI, so agy runs through the router.`);
+  }
+  if (keyIsRejected && options.nonInteractive) {
+    process.exitCode = EXIT_KEY_REJECTED;
+    return;
+  }
   if (!options.returnUrl) return;
   if (!routerIsHealthy || !keyIsValid) {
     console.warn("Skipping return URL because router verification did not complete successfully.");
@@ -106,7 +139,25 @@ function safeUrlProtocol(value) {
 }
 
 function probe(url, headers) {
-  return fetch(url, { headers, signal: AbortSignal.timeout(5000) }).then((response) => response.ok).catch(() => false);
+  return probeStatus(url, headers).then((status) => status >= 200 && status < 300);
+}
+
+// Resolves to the HTTP status, or 0 when the router could not be reached.
+function probeStatus(url, headers) {
+  return fetch(url, { headers, signal: AbortSignal.timeout(5000) }).then((response) => response.status).catch(() => 0);
+}
+
+async function fetchCodexHideWeaveAuto(baseUrl, key, email) {
+  try {
+    const response = await fetch(`${baseUrl}/v1/display-settings`, {
+      headers: { "X-Weave-Router-Key": key, ...(email ? { "X-Weave-User-Email": email } : {}) },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return false;
+    return (await response.json())?.hide_weave_auto === true;
+  } catch {
+    return false;
+  }
 }
 
 // explorer.exe can exit without opening anything, and `cmd /c start` would parse the URL's '&' query separators as shell syntax.
@@ -123,7 +174,7 @@ function parseArgs(args) {
   const options = { mode: "install", scope: "user", target: null, nonInteractive: false, explicitDirectory: false, help: false, attribution: true };
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
-    if (["--claude", "--codex", "--opencode", "--pi", "--copilot"].includes(arg)) options.target = arg.slice(2);
+    if (["--claude", "--codex", "--opencode", "--pi", "--copilot", "--antigravity"].includes(arg)) options.target = arg.slice(2);
     else if (arg === "--uninstall") options.mode = "uninstall";
     else if (arg === "--non-interactive") options.nonInteractive = true;
     else if (arg === "--no-attribution") options.attribution = false;
@@ -169,6 +220,18 @@ function configPaths(root, target, scope, directory) {
   if (target === "copilot") {
     const copilotRoot = directory ? path.join(root, ".copilot") : process.env.COPILOT_HOME || path.join(root, ".copilot");
     return { config: path.join(copilotRoot, "providers.json"), settings: path.join(copilotRoot, "settings.json"), parked: path.join(copilotRoot, ".weave-parked.json") };
+  }
+  if (target === "antigravity") {
+    const weaveDir = path.join(root, ".weave");
+    const antigravityDir = path.join(weaveDir, "antigravity");
+    const binDir = path.join(weaveDir, "bin");
+    return {
+      config: path.join(binDir, "agy.cmd"),
+      unixLauncher: path.join(binDir, "agy"),
+      appLauncher: path.join(binDir, "antigravity-app"),
+      keyFile: path.join(antigravityDir, "router_key"),
+      settings: path.join(antigravityDir, "settings.json"),
+    };
   }
   const piRoot = path.join(root, ".pi", scope === "project" || directory ? "" : "agent");
   return { config: path.join(piRoot, "models.json"), settings: path.join(piRoot, "settings.json"), state: path.join(piRoot, ".weave-router-state.json") };
@@ -239,7 +302,15 @@ function installClaude(paths, baseUrl, key, email, attribution) {
   const localSettings = paths.localConfig ? readJson(paths.localConfig) : null;
   const state = readJson(paths.state);
   state.env ||= {};
-  for (const field of ["ANTHROPIC_BASE_URL", "ENABLE_TOOL_SEARCH", "CLAUDE_CODE_AUTO_MODE_SERVER"]) state.env[field] ||= { exists: Object.hasOwn(settings.env || {}, field), value: settings.env?.[field] };
+  const nativeInstalled = Boolean(state.env.ANTHROPIC_BASE_URL);
+  // Earlier installs opted out of auto mode's server-side review; the router forwards it now.
+  if (state.env.CLAUDE_CODE_AUTO_MODE_SERVER) {
+    restoreField(settings.env, "CLAUDE_CODE_AUTO_MODE_SERVER", state.env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
+    delete state.env.CLAUDE_CODE_AUTO_MODE_SERVER;
+  }
+  // A shell install wrote the opt-out beside the router key without native state; after a native install a "0" is the user's.
+  if (!nativeInstalled) dropUntrackedAutoModeOptOut([settings, localSettings]);
+  for (const field of ["ANTHROPIC_BASE_URL", "ENABLE_TOOL_SEARCH"]) state.env[field] ||= { exists: Object.hasOwn(settings.env || {}, field), value: settings.env?.[field] };
   state.attribution ||= Object.fromEntries(Object.keys(claudeAttribution).map((field) => [field, { exists: Object.hasOwn(settings.attribution || {}, field), value: settings.attribution?.[field] }]));
   state.originalAppHeaders ||= {
     config: (settings.env?.ANTHROPIC_CUSTOM_HEADERS || "").split("\n").filter((header) => /^X-App:/i.test(header)),
@@ -267,7 +338,6 @@ function installClaude(paths, baseUrl, key, email, attribution) {
     settings.env.ANTHROPIC_CUSTOM_HEADERS = [...previousHeaders, ...routerHeaders].filter(Boolean).join("\n");
   }
   settings.env.ENABLE_TOOL_SEARCH = "true";
-  settings.env.CLAUDE_CODE_AUTO_MODE_SERVER = "0";
   const modelSettings = localSettings || settings;
   const modelUnset = !process.env.ANTHROPIC_MODEL && [settings, localSettings, readJson(path.join(process.env.USERPROFILE || process.env.HOME, ".claude", "settings.json"))].every((layer) => !layer || (!Object.hasOwn(layer, "model") && !layer.env?.ANTHROPIC_MODEL));
   modelSettings.modelPicker = { ...(modelSettings.modelPicker || {}) };
@@ -288,15 +358,21 @@ function installClaude(paths, baseUrl, key, email, attribution) {
   writeJson(paths.state, state);
 }
 
-function installCodex(paths, baseUrl, key, email) {
+function installCodex(paths, baseUrl, key, email, hideWeaveAuto = false) {
   const settings = readToml(paths.config);
   const state = readJson(paths.state);
+  const needsWeaveAutoRollout = settings.model_providers?.weave?.http_headers?.["X-Weave-Model-Passthrough"] !== "1";
   state.modelProvider ||= { exists: Object.hasOwn(settings, "model_provider") && settings.model_provider !== "weave", value: settings.model_provider !== "weave" ? settings.model_provider : undefined };
+  if (!hideWeaveAuto && needsWeaveAutoRollout) {
+    state.model ||= { exists: Object.hasOwn(settings, "model") && settings.model !== "weave-auto", value: settings.model !== "weave-auto" ? settings.model : undefined };
+  }
   writeJson(paths.state, state);
-  const currentModel = settings.model;
-  const hasUserModel = typeof currentModel === "string" && currentModel !== "weave-auto";
   settings.model_provider = "weave";
-  if (!hasUserModel) settings.model = "weave-auto";
+  if (hideWeaveAuto) {
+    if (settings.model === "weave-auto") delete settings.model;
+  } else if (needsWeaveAutoRollout || !settings.model) {
+    settings.model = "weave-auto";
+  }
   settings.model_providers ||= {};
   settings.model_providers.weave = {
     name: "Weave Router",
@@ -308,6 +384,7 @@ function installCodex(paths, baseUrl, key, email) {
       "X-Weave-Router-Key": key,
       ...(email ? { "X-Weave-User-Email": email } : {}),
       "X-App": "codex",
+      "X-Weave-Model-Passthrough": "1",
       "X-Weave-Codex-Native-Model-Pin": "1",
       "X-Weave-Codex-Model-Catalog": "1",
     },
@@ -360,6 +437,78 @@ function installCopilot(paths, baseUrl, key, email, requestedWire) {
   writeJson(paths.settings, settings);
 }
 
+function installAntigravity(paths, baseUrl, key) {
+  const endpoint = `${baseUrl}/antigravity`;
+  if (!/^https?:$/.test(safeUrlProtocol(endpoint))) {
+    throw new Error(`Router URL must be an http:// or https:// URL: ${baseUrl}`);
+  }
+  if (/[\r\n'"&|<>%^!]/.test(endpoint)) {
+    throw new Error(`Router URL contains characters unsupported in Windows batch launchers: ${endpoint}`);
+  }
+  if (fs.existsSync(paths.config) && !readText(paths.config).includes(antigravityLauncherMarker)) {
+    throw new Error(`Refusing to overwrite user-owned ${paths.config}.`);
+  }
+  if (fs.existsSync(paths.settings) && !isManagedAntigravitySettings(paths.settings)) {
+    throw new Error(`Refusing to overwrite user-owned ${paths.settings}.`);
+  }
+  const launcherLines = [
+    "@echo off",
+    `rem ${antigravityLauncherMarker}`,
+    "rem Runs the Antigravity CLI through the Weave Router.",
+    "rem npx @weave-os/router --uninstall --antigravity removes it.",
+    "setlocal EnableExtensions DisableDelayedExpansion",
+    "",
+    'set "SELF_PATH=%~f0"',
+    'set "SELF_DIR=%~dp0"',
+    'for %%I in ("%~dp0..\\antigravity") do set "ANTIGRAVITY_DIR=%%~fI"',
+    'set "KEY_FILE=%ANTIGRAVITY_DIR%\\router_key"',
+    'set "SETTINGS_FILE=%ANTIGRAVITY_DIR%\\settings.json"',
+    `set "ENDPOINT=${endpoint}"`,
+    'set "REAL_AGY="',
+    'set "REAL_EXT="',
+    "",
+    'set "WHERE_EXE=%SystemRoot%\\System32\\where.exe"',
+    'if not exist "%WHERE_EXE%" set "WHERE_EXE=where"',
+    'set "FINDSTR_EXE=%SystemRoot%\\System32\\findstr.exe"',
+    'if not exist "%FINDSTR_EXE%" set "FINDSTR_EXE=findstr"',
+    'for /f "usebackq delims=" %%I in (`"%WHERE_EXE%" $PATH:agy 2^>nul`) do call :check_candidate "%%~fI" "%%~dpI" "%%~xI"',
+    "if not defined REAL_AGY (",
+    "  echo agy: the Antigravity CLI is not on PATH 1>&2",
+    "  endlocal & exit /b 127",
+    ")",
+    "",
+    'set "GEMINI_API_KEY="',
+    'if exist "%KEY_FILE%" set /p "GEMINI_API_KEY="<"%KEY_FILE%"',
+    'set "GOOGLE_GEMINI_BASE_URL=%ENDPOINT%"',
+    'if /i "%REAL_EXT%"==".cmd" goto :run_batch',
+    'if /i "%REAL_EXT%"==".bat" goto :run_batch',
+    '"%REAL_AGY%" --settings "%SETTINGS_FILE%" %*',
+    'set "EXIT_CODE=%ERRORLEVEL%"',
+    "endlocal & exit /b %EXIT_CODE%",
+    "",
+    ":run_batch",
+    'call "%REAL_AGY%" --settings "%SETTINGS_FILE%" %*',
+    'set "EXIT_CODE=%ERRORLEVEL%"',
+    "endlocal & exit /b %EXIT_CODE%",
+    "",
+    ":check_candidate",
+    "if defined REAL_AGY goto :eof",
+    'if /i "%~1"=="%SELF_PATH%" goto :eof',
+    'if /i "%~2"=="%SELF_DIR%" goto :eof',
+    'if /i not "%~3"==".exe" (',
+    `  "%FINDSTR_EXE%" /c:"${antigravityLauncherMarker}" "%~1" >nul 2>&1`,
+    "  if not errorlevel 1 goto :eof",
+    ")",
+    'set "REAL_AGY=%~1"',
+    'set "REAL_EXT=%~3"',
+    "goto :eof",
+    "",
+  ];
+  writeJson(paths.settings, antigravityManagedSettings);
+  writeText(paths.config, launcherLines.join("\r\n"), 0o755);
+  writeText(paths.keyFile, `${key}\n`, 0o600);
+}
+
 function installPi(paths, baseUrl, key, email) {
   const models = readJson(paths.config);
   models.providers ||= {};
@@ -394,7 +543,8 @@ function uninstall(paths, target) {
     if (!fs.existsSync(paths.state) && ![settings.env?.ANTHROPIC_CUSTOM_HEADERS, localSettings?.env?.ANTHROPIC_CUSTOM_HEADERS].some((headers) => /^X-Weave-Router-Key:/m.test(headers || ""))) return;
     restoreField(settings.env, "ANTHROPIC_BASE_URL", state.env?.ANTHROPIC_BASE_URL, state.installedBaseUrl || settings.env?.ANTHROPIC_BASE_URL);
     restoreField(settings.env, "ENABLE_TOOL_SEARCH", state.env?.ENABLE_TOOL_SEARCH, "true");
-    restoreField(settings.env, "CLAUDE_CODE_AUTO_MODE_SERVER", state.env?.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
+    if (state.env?.CLAUDE_CODE_AUTO_MODE_SERVER) restoreField(settings.env, "CLAUDE_CODE_AUTO_MODE_SERVER", state.env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
+    if (!state.env?.ANTHROPIC_BASE_URL) dropUntrackedAutoModeOptOut([settings, localSettings]);
     for (const layer of [settings, localSettings]) if (layer) stripClaudeWeaveAuto(layer);
     const customHeaders = (headerBlock, originalAppHeaders) => {
       const preservedHeaders = (headerBlock || "").split("\n").filter((header) => !/^X-Weave-(?:Router-Key|User-Email|User-Name|Model-Passthrough):/i.test(header) && !/^X-App:\s*claude-code\s*$/i.test(header));
@@ -420,8 +570,10 @@ function uninstall(paths, target) {
     if (!fs.existsSync(paths.config)) return;
     const settings = readToml(paths.config);
     if (!settings.model_providers?.weave?.http_headers?.["X-Weave-Router-Key"]) return;
-    restoreField(settings, "model_provider", readJson(paths.state).modelProvider, "weave");
-    if (settings.model === "weave-auto") delete settings.model;
+    const state = readJson(paths.state);
+    restoreField(settings, "model_provider", state.modelProvider, "weave");
+    if (!Object.hasOwn(settings, "model") && state.model?.exists) settings.model = state.model.value;
+    else restoreField(settings, "model", state.model, "weave-auto");
     delete settings.model_providers?.weave;
     if (settings.model_providers && !Object.keys(settings.model_providers).length) delete settings.model_providers;
     writeToml(paths.config, settings);
@@ -457,6 +609,26 @@ function uninstall(paths, target) {
     }
     writeJson(paths.config, settings);
     fs.rmSync(paths.parked, { force: true });
+  } else if (target === "antigravity") {
+    const ownedPaths = [
+      [paths.config, antigravityLauncherMarker],
+      [paths.unixLauncher, antigravityLauncherMarker],
+      [paths.appLauncher, antigravityAppMarker],
+    ];
+    if (!ownedPaths.some(([filePath]) => fs.existsSync(filePath)) && !fs.existsSync(paths.keyFile) && !fs.existsSync(paths.settings)) return;
+    for (const [filePath, marker] of ownedPaths) {
+      if (!fs.existsSync(filePath)) continue;
+      if (readText(filePath).includes(marker)) fs.rmSync(filePath, { force: true });
+      else console.warn(`Leaving user-owned ${filePath} untouched.`);
+    }
+    fs.rmSync(paths.keyFile, { force: true });
+    if (fs.existsSync(paths.settings)) {
+      if (isManagedAntigravitySettings(paths.settings)) fs.rmSync(paths.settings, { force: true });
+      else console.warn(`Leaving user-owned ${paths.settings} untouched.`);
+    }
+    for (const dir of [path.dirname(paths.keyFile), path.dirname(paths.config), path.dirname(path.dirname(paths.keyFile))]) {
+      try { fs.rmdirSync(dir); } catch {}
+    }
   } else {
     if (!fs.existsSync(paths.config) && !fs.existsSync(paths.settings)) return;
     const models = readJson(paths.config);
@@ -472,6 +644,12 @@ function uninstall(paths, target) {
       writeJson(paths.settings, settings);
     }
     fs.rmSync(paths.state, { force: true });
+  }
+}
+
+function dropUntrackedAutoModeOptOut(layers) {
+  for (const layer of layers) {
+    if (layer?.env?.CLAUDE_CODE_AUTO_MODE_SERVER === "0" && /^X-Weave-Router-Key:/m.test(layer.env.ANTHROPIC_CUSTOM_HEADERS || "")) delete layer.env.CLAUDE_CODE_AUTO_MODE_SERVER;
   }
 }
 
@@ -494,6 +672,7 @@ function readInstalledKey(paths, target, trackedProjectPaths) {
     if (target === "codex") return readToml(paths.config).model_providers?.weave?.http_headers?.["X-Weave-Router-Key"] || "";
     if (target === "opencode") return readJson(paths.config).provider?.weave?.options?.headers?.["X-Weave-Router-Key"] || "";
     if (target === "copilot") return (readJson(paths.config).providers || []).find((entry) => entry.name === "weave")?.headers?.["X-Weave-Router-Key"] || "";
+    if (target === "antigravity") return readText(paths.keyFile).split(/\r?\n/)[0]?.trim() || "";
     return readJson(paths.config).providers?.weave?.headers?.["X-Weave-Router-Key"] || "";
   } catch { return ""; }
 }
@@ -501,8 +680,8 @@ function readInstalledKey(paths, target, trackedProjectPaths) {
 async function selectTarget() {
   const terminal = readline.createInterface({ input: stdin, output: stdout });
   try {
-    const answer = (await terminal.question("Install target: [1] Claude Code (default), [2] Codex, [3] OpenCode, [4] pi, [5] Copilot CLI: ")).trim();
-    return ({ "": "claude", "1": "claude", "2": "codex", "3": "opencode", "4": "pi", "5": "copilot" })[answer] || (() => { throw new Error("Choose 1, 2, 3, 4, or 5."); })();
+    const answer = (await terminal.question("Install target: [1] Claude Code (default), [2] Codex, [3] OpenCode, [4] pi, [5] Copilot CLI, [6] Antigravity CLI: ")).trim();
+    return ({ "": "claude", "1": "claude", "2": "codex", "3": "opencode", "4": "pi", "5": "copilot", "6": "antigravity" })[answer] || (() => { throw new Error("Choose 1, 2, 3, 4, 5, or 6."); })();
   } finally { terminal.close(); }
 }
 
@@ -555,10 +734,10 @@ function writeJson(filePath, value) { writeText(filePath, `${JSON.stringify(valu
 function readToml(filePath) { return TOML.parse(readText(filePath), { integersAsBigInt: true }); }
 function writeToml(filePath, settings) { writeText(filePath, patchToml(readText(filePath), settings)); }
 function readText(filePath) { try { return fs.readFileSync(filePath, "utf8"); } catch (error) { if (error.code === "ENOENT") return ""; throw error; } }
-function writeText(filePath, value) {
+function writeText(filePath, value, mode = 0o600) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const temporaryPath = `${filePath}.weave-${process.pid}.tmp`;
-  fs.writeFileSync(temporaryPath, value, { mode: 0o600 });
+  fs.writeFileSync(temporaryPath, value, { mode });
   fs.renameSync(temporaryPath, filePath);
 }
 function refuseSymlink(filePath) {

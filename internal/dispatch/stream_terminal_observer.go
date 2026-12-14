@@ -114,7 +114,13 @@ func (o *StreamTerminalObserver) observeEvent(event []byte) {
 		case anthropicMessageStartEvent:
 			o.state.MarkStarted()
 		case anthropicMessageStopEvent, ingress.StreamErrorEvent:
-			o.state.MarkEnded()
+			if !gjson.ValidBytes(payload) {
+				return
+			}
+			terminal := gjson.ParseBytes(payload)
+			if terminal.IsObject() && terminal.Get("type").Str == kind {
+				o.state.MarkEnded()
+			}
 		}
 	case NativeStreamOpenAIChat:
 		if len(payload) == 0 {
@@ -125,18 +131,41 @@ func (o *StreamTerminalObserver) observeEvent(event []byte) {
 			return
 		}
 		o.state.MarkStarted()
-		if upstreamErr := gjson.GetBytes(payload, "error"); upstreamErr.Exists() && upstreamErr.Type != gjson.Null {
+		if !gjson.ValidBytes(payload) {
+			return
+		}
+		frame := gjson.ParseBytes(payload)
+		if !frame.IsObject() {
+			return
+		}
+		if isOpenAIChatTerminalError(frame.Get("error")) {
 			o.state.MarkEnded()
 			return
 		}
-		o.observeChatChoices(payload)
+		o.observeChatChoices(frame)
 	}
 }
 
-func (o *StreamTerminalObserver) observeChatChoices(payload []byte) {
-	gjson.GetBytes(payload, "choices").ForEach(func(_, choice gjson.Result) bool {
+func (o *StreamTerminalObserver) observeChatChoices(frame gjson.Result) {
+	choices := frame.Get("choices")
+	if !choices.IsArray() {
+		return
+	}
+	malformed := false
+	choices.ForEach(func(_, choice gjson.Result) bool {
+		if !choice.IsObject() {
+			malformed = true
+			return false
+		}
+		return true
+	})
+	if malformed {
+		return
+	}
+	choices.ForEach(func(_, choice gjson.Result) bool {
 		index := choice.Get("index").Int()
-		if choice.Get("finish_reason").String() != "" {
+		finishReason := choice.Get("finish_reason")
+		if finishReason.Type == gjson.String && finishReason.Str != "" {
 			if o.finishedChoices == nil {
 				o.finishedChoices = make(map[int64]struct{})
 			}
@@ -152,6 +181,10 @@ func (o *StreamTerminalObserver) observeChatChoices(payload []byte) {
 		}
 		return true
 	})
+}
+
+func isOpenAIChatTerminalError(upstreamErr gjson.Result) bool {
+	return upstreamErr.Exists() && (upstreamErr.IsObject() || (upstreamErr.Type == gjson.String && upstreamErr.Str != ""))
 }
 
 func IsStreamTerminalMissing(err error) bool {

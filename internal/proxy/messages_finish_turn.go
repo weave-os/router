@@ -5,11 +5,9 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
-	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/telemetry/respobserve"
 
-	"weave-os/router/internal/auth"
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
@@ -82,18 +80,12 @@ type messagesFinishedTurn struct {
 }
 
 type messagesTurnUsage struct {
+	settlementTurnUsage
 	nativeRespSummary    bool
 	terminalFinishReason string
 	terminalToolUse      respobserve.LastToolUse
 	endedOnToolUse       bool
 	toolErrorTally       map[string]respobserve.ToolCallTally
-	in                   int
-	out                  int
-	cacheCreation        int
-	cacheRead            int
-	usageMods            catalog.UsageModifiers
-	baselineWarmPrefill  int
-	requestedInputCost   float64
 }
 
 func finishMessagesTurn(ctx context.Context, s *Service, t *messagesFinishedTurn) error {
@@ -133,28 +125,22 @@ func messagesTurnUsageFor(ctx context.Context, s *Service, t *messagesFinishedTu
 	terminalToolUse, endedOnToolUse := t.toolUseObs.Terminal()
 	toolErrorTally := respobserve.ToolErrorCounts(t.env.AssistantToolCallOutcomes())
 
-	in, out := t.extractor.Tokens()
-	cacheCreation, cacheRead := t.extractor.CacheTokens()
-	usageMods := t.extractor.UsageModifiers()
-	baselineWarmPrefill := baselineWarmPrefillTokens(t.routeRes, t.requestStart, cacheCreation, cacheRead, t.decision.Model, s.baselineFor(ctx, t.feats.Model), t.req.HistoryTruncated)
-	requestedInputCost := catalog.CounterfactualInputCost(in, cacheCreation, cacheRead, baselineWarmPrefill, t.reqPricing, t.decision.Provider, usageMods)
-	if t.responseBuffer != nil && t.proxyErr == nil {
-		setRouterCostHeaders(t.w.Header(), routerResponseCostFromPricing(t.actPricing, t.decision.Provider, in, out, cacheCreation, cacheRead, usageMods))
-	}
-	return messagesTurnUsage{nativeRespSummary: nativeRespSummary, terminalFinishReason: terminalFinishReason, terminalToolUse: terminalToolUse, endedOnToolUse: endedOnToolUse, toolErrorTally: toolErrorTally, in: in, out: out, cacheCreation: cacheCreation, cacheRead: cacheRead, usageMods: usageMods, baselineWarmPrefill: baselineWarmPrefill, requestedInputCost: requestedInputCost}
+	core := settlementUsageFor(settlementUsageFacts{
+		extractor: t.extractor, routeRes: t.routeRes, requestStart: t.requestStart,
+		decisionModel: t.decision.Model, baselineModel: s.baselineFor(ctx, t.feats.Model), historyTruncated: t.req.HistoryTruncated,
+		reqPricing: t.reqPricing, actPricing: t.actPricing, decisionProvider: t.decision.Provider,
+		setCostHeaders: t.responseBuffer != nil && t.proxyErr == nil, headers: t.w.Header(),
+	})
+	return messagesTurnUsage{settlementTurnUsage: core, nativeRespSummary: nativeRespSummary, terminalFinishReason: terminalFinishReason, terminalToolUse: terminalToolUse, endedOnToolUse: endedOnToolUse, toolErrorTally: toolErrorTally}
 }
 
 func recordMessagesUpstream(ctx context.Context, s *Service, t *messagesFinishedTurn, usage messagesTurnUsage) observationContext {
-	upstreamBuilder, obs := recordUpstreamSpan(ctx, s.clock, upstreamSpan{
+	return recordSettlementUpstream(ctx, s, settlementUpstreamFacts{
 		extendedAttrs: true, taskArm: t.taskArm, respSummary: t.respSummary, refusal: t.refusalObs, fastServed: t.fastServed, crossFormat: t.crossFormat,
-		facts: t.facts, feats: t.feats, decision: t.decision, provider: t.finalProvider, routeRes: &t.routeRes, sessionKey: t.sessionKey,
-		extractor: t.extractor, inputTokens: usage.in, outputTokens: usage.out, cacheCreation: usage.cacheCreation, cacheRead: usage.cacheRead, usageMods: usage.usageMods,
-		requestedInputCost: usage.requestedInputCost, baselineWarmPrefill: usage.baselineWarmPrefill, reqPricing: t.reqPricing, actPricing: t.actPricing,
-		subscriptionServed: s.costNeutralSubscriptionServed(ctx), proxyMs: t.proxyMs, requestStart: t.requestStart, proxyStart: t.proxyStart, proxyErr: t.proxyErr,
-		effortServed: t.effortServed, captureMode: s.effectiveCaptureMode(ctx), strategyPorts: s.strategyPorts, strategy: t.strategy,
-		subscriptionAttrs: func(b *telemetry.AttrBuilder) {
-			s.applySubscriptionSpanTelemetry(ctx, b, t.feats.Model, t.decision.Model)
-		},
+		facts: t.facts, feats: t.feats, decision: t.decision, spanProvider: t.finalProvider, finalProvider: t.finalProvider, routeRes: &t.routeRes, sessionKey: t.sessionKey,
+		extractor: t.extractor, usage: usage.settlementTurnUsage, reqPricing: t.reqPricing, actPricing: t.actPricing,
+		proxyMs: t.proxyMs, routeMs: t.routeMs, requestStart: t.requestStart, proxyStart: t.proxyStart, proxyErr: t.proxyErr,
+		effortServed: t.effortServed, strategy: t.strategy, shadowMode: t.agentShadowMode, callLogBody: t.body, contentCap: t.contentCap,
 		dispatch: &upstreamSpanDispatch{
 			primaryProvider: t.rescue.PrimaryProvider, primaryModel: t.rescue.PrimaryModel, fallbackAttempts: t.winnerIdx,
 			failoverUsed: t.rescue.FailoverUsed, failoverAttempted: t.rescue.FailoverAttempted,
@@ -166,17 +152,6 @@ func recordMessagesUpstream(ctx context.Context, s *Service, t *messagesFinished
 			},
 		},
 	})
-	respBody, respTrunc := capturedResponse(t.contentCap)
-	if !t.agentShadowMode {
-		s.recordCallLog(ctx, upstreamBuilder.Build(), t.routeMs, t.proxyErr, t.body, respBody, respTrunc)
-	}
-	telemetry.Flush(ctx)
-
-	if !t.agentShadowMode {
-		s.recordTurnUsage(ctx, withServedCacheWriteTTL(t.routeRes, t.extractor), t.finalProvider, t.decision.ServedIdentity(), usage.in, usage.out, usage.cacheCreation, usage.cacheRead, t.extractor.OutputLimitReached())
-		clearRecoveredCooldown(ctx, s, t.routeRes, t.decision.Model, t.proxyErr)
-	}
-	return obs
 }
 
 func messagesSubscriberTelemetry(ctx context.Context, s *Service, t *messagesFinishedTurn, usage messagesTurnUsage, obs observationContext) *turnrecord.InsertTelemetryParams {
@@ -197,9 +172,28 @@ func messagesSubscriberTelemetry(ctx context.Context, s *Service, t *messagesFin
 			)
 			s.evictPinAfterDegenerateResponse(ctx, t.strategy, t.stickyHit, t.decision.Reason, t.facts.InstallationID, t.routeRes.SessionKey, stickyStateRole(t.routeRes))
 		}
-		tel := messagesTelemetryRow(ctx, s, t, usage, obs)
+		tel := settlementTelemetryRow(ctx, s, settlementRowFacts{
+			installationID: t.facts.InstallationID.String(), requestID: t.facts.RequestID, requestStart: t.requestStart,
+			requestedModel: t.feats.Model, decision: t.decision, decisionProvider: t.decision.Provider,
+			contextSnapshot: contextSnapshotJSONForDecision(t.w.Header(), t.facts.RequestID, t.feats.Model, t.decision.Model, t.decision.Provider, t.requestStart, s.clock.Now()),
+			stickyHit:       t.stickyHit, pinTier: t.routeRes.PinTier, pinAgeSec: t.pinAgeSec, embedInput: t.embedInput, estimatedInputTokens: int32(t.feats.Tokens),
+			usage: usage.settlementTurnUsage, reqPricing: t.reqPricing, actPricing: t.actPricing, routeMs: t.routeMs, upstreamLatencyMs: t.proxyMs,
+			crossFormat: t.crossFormat, statusErr: t.proxyErr, obs: obs, captureMode: obs.CaptureMode, extractor: t.extractor,
+			includeCache1h: true, includeSpeedGeo: true, includeLimitHeaders: true, includeFinishReasons: true, includeToolBlocks: true, includeClassifier: true,
+			respSummary: t.respSummary, nativeRespSummary: usage.nativeRespSummary,
+			lastToolUseName: usage.terminalToolUse.Name, lastToolUseInput: int32PtrIfKnown(int32(usage.terminalToolUse.InputBytes), usage.endedOnToolUse),
+			toolErrorCounts:     respobserve.ToolErrorCountsJSON(usage.toolErrorTally),
+			autonomyAppendFired: boolPtrOrNil(autonomyAppendFired(t.opts, t.finalProvider)), workspaceAppendFired: boolPtrOrNil(workspaceAppendFired(t.opts, t.finalProvider)),
+			failoverUsed: boolPtrTrue(t.rescue.FailoverUsed), failoverAttempted: boolPtrTrue(t.rescue.FailoverAttempted),
+			sessionKey: t.sessionKey[:], role: t.routeRes.PinRole, turnType: string(t.routeRes.TurnType),
+			toolResultBytes: toolResultBytesPtr(t.inboundLastUser, t.tt), userPrompt: &t.inboundUserPrompt,
+			errorClass:           classifyTurnError(t.proxyErr, t.respSummary.StopReason, t.respSummary.InvalidToolArgsBlocks),
+			failureOwner:         turnFailureOwnerAfterFinish(ctx, t.proxyErr, classifyTurnError(t.proxyErr, t.respSummary.StopReason, t.respSummary.InvalidToolArgsBlocks), usage.terminalFinishReason),
+			latestToolCallCounts: t.inboundLatestToolCalls,
+			deviceID:             t.facts.Client.DeviceID, clientSessionID: t.facts.Client.SessionID, clientApp: t.facts.Client.TelemetryClientApp(),
+			credentialKeyPrefix: credentialKeyPrefix, credentialKeySuffix: credentialKeySuffix, credentialSource: credSource,
+		})
 		tel.DegenerateShadow = boolPtrOrNil(degenerateShadow)
-		tel.CredentialKeyPrefix, tel.CredentialKeySuffix, tel.CredentialSource = credentialKeyPrefix, credentialKeySuffix, credSource
 		applyServedTurnTelemetry(ctx, s.strategyPorts, &tel, t.routeRes, t.decision, t.effortServed)
 		signalTurn := t.tt == turntype.MainLoop || t.tt == turntype.ToolResult
 		applyTurnSignalTelemetry(&tel, t.inboundSpiralSignals, t.inboundSpiralReasons,
@@ -212,146 +206,29 @@ func messagesSubscriberTelemetry(ctx context.Context, s *Service, t *messagesFin
 	return subscriberTelemetry
 }
 
-func messagesTelemetryRow(ctx context.Context, s *Service, t *messagesFinishedTurn, usage messagesTurnUsage, obs observationContext) turnrecord.InsertTelemetryParams {
-	return turnrecord.InsertTelemetryParams{
-		InstallationID:           t.facts.InstallationID.String(),
-		APIKeyID:                 requestcontext.APIKeyIDFromContext(ctx),
-		RequestID:                t.facts.RequestID,
-		SpanType:                 "router.upstream",
-		TraceID:                  t.facts.RequestID,
-		Timestamp:                t.requestStart,
-		RequestedModel:           t.feats.Model,
-		DecisionModel:            t.decision.Model,
-		DecisionProvider:         t.decision.Provider,
-		DecisionReason:           telemetryDecisionReason(ctx, t.decision.Reason),
-		RequestedAllowedModels:   requestedAllowedModelsForTelemetry(ctx),
-		EstimatedInputTokens:     int32(t.feats.Tokens),
-		ContextSnapshot:          contextSnapshotJSONForDecision(t.w.Header(), t.facts.RequestID, t.feats.Model, t.decision.Model, t.decision.Provider, t.requestStart, s.clock.Now()),
-		StickyHit:                t.stickyHit,
-		PinTier:                  t.routeRes.PinTier,
-		EmbedInput:               t.embedInput,
-		InputTokens:              int32(usage.in),
-		OutputTokens:             int32(usage.out),
-		RequestedInputCostUSD:    usage.requestedInputCost,
-		RequestedOutputCostUSD:   catalog.EffectiveOutputCost(catalog.PromptTokens(usage.in, usage.cacheCreation, usage.cacheRead, t.decision.Provider), usage.out, t.reqPricing, usage.usageMods),
-		ActualInputCostUSD:       catalog.EffectiveInputCost(usage.in, usage.cacheCreation, usage.cacheRead, t.actPricing, t.decision.Provider, usage.usageMods),
-		ActualOutputCostUSD:      catalog.EffectiveOutputCost(catalog.PromptTokens(usage.in, usage.cacheCreation, usage.cacheRead, t.decision.Provider), usage.out, t.actPricing, usage.usageMods),
-		RouteLatencyMs:           t.routeMs,
-		UpstreamLatencyMs:        t.proxyMs,
-		TotalLatencyMs:           s.clock.Now().Sub(t.requestStart).Milliseconds(),
-		CrossFormat:              t.crossFormat,
-		UpstreamStatusCode:       int32(upstreamStatus(t.proxyErr)),
-		CandidateModels:          obs.CandidateModels,
-		ChosenScore:              obs.ChosenScore,
-		CandidateScores:          obs.CandidateScores,
-		Propensity:               obs.Propensity,
-		Strategy:                 obs.Strategy,
-		RouteID:                  obs.RouteID,
-		PolicyRouteKey:           obs.PolicyRouteKey,
-		PolicyArtifactID:         obs.PolicyArtifactID,
-		PolicyArtifactSHA256:     obs.PolicyArtifactSHA256,
-		RosterVersion:            obs.RosterVersion,
-		ClassifierArtifactID:     obs.ClassifierArtifactID,
-		ClassifierArtifactSHA256: obs.ClassifierArtifactSHA256,
-		ClassifierPredictedLabel: obs.ClassifierPredictedLabel,
-		ClassifierClassOrder:     obs.ClassifierClassOrder,
-		ClassifierProbabilities:  obs.ClassifierProbabilities,
-		SelectionPolicyReleaseID: obs.SelectionPolicyReleaseID,
-		SelectionPolicySHA256:    obs.SelectionPolicySHA256,
-		SelectionHeadGeneration:  int64PtrIf(obs.SelectionHeadGeneration > 0, obs.SelectionHeadGeneration),
-		SelectionTrace:           obs.SelectionTrace,
-		SidecarSchemaVersion:     obs.SidecarSchemaVersion,
-		TrainingAllowed:          obs.TrainingAllowed,
-		CaptureMode:              obs.CaptureMode,
-		DebugRef:                 obs.DebugRef,
-		TTFTMs:                   obs.TTFTMs,
-		CacheCreationTokens:      cacheTokenPtr(usage.cacheCreation),
-		CacheCreation1hTokens:    cacheCreation1hPtr(usage.cacheCreation, usage.usageMods.CacheCreation1h),
-		CacheReadTokens:          cacheTokenPtr(usage.cacheRead),
-		Speed:                    string(t.extractor.Speed()),
-		InferenceGeo:             string(t.extractor.InferenceGeo()),
-		ReasoningTokens:          cacheTokenPtr(t.extractor.ReasoningTokens()),
-		DeviceID:                 t.facts.Client.DeviceID,
-		SessionID:                t.facts.Client.SessionID,
-		RouterUserID:             auth.UserIDFrom(ctx),
-		ClientApp:                t.facts.Client.TelemetryClientApp(),
-		TurnType:                 string(t.routeRes.TurnType),
-		RolloutID:                obs.RolloutID,
-		UpstreamFinishReason:     stringPtrOrEmpty(t.respSummary.UpstreamFinishReason),
-		StopReason:               stringPtrOrEmpty(t.respSummary.StopReason),
-		ToolUseBlocks:            int32PtrIfKnown(int32(t.respSummary.ToolUseBlocks), t.respSummary.StopReason != ""),
-		InvalidToolArgsBlocks:    int32PtrIfKnown(int32(t.respSummary.InvalidToolArgsBlocks), t.respSummary.StopReason != "" && !usage.nativeRespSummary),
-		LastToolUseName:          usage.terminalToolUse.Name,
-		LastToolUseInputBytes:    int32PtrIfKnown(int32(usage.terminalToolUse.InputBytes), usage.endedOnToolUse),
-		ToolErrorCounts:          respobserve.ToolErrorCountsJSON(usage.toolErrorTally),
-		AutonomyAppendFired:      boolPtrOrNil(autonomyAppendFired(t.opts, t.finalProvider)),
-		WorkspaceAppendFired:     boolPtrOrNil(workspaceAppendFired(t.opts, t.finalProvider)),
-		FailoverUsed:             boolPtrTrue(t.rescue.FailoverUsed),
-		FailoverAttempted:        boolPtrTrue(t.rescue.FailoverAttempted),
-		SessionKey:               t.sessionKey[:],
-		Role:                     t.routeRes.PinRole,
-		FreshDecisionModel:       obs.FreshDecisionModel,
-		FreshCandidateScores:     obs.FreshCandidateScores,
-		PinAgeSec:                int64PtrIf(t.stickyHit && t.pinAgeSec > 0, t.pinAgeSec),
-		ToolResultBytes:          toolResultBytesPtr(t.inboundLastUser, t.tt),
-		UserPrompt:               &t.inboundUserPrompt,
-		ErrorClass:               classifyTurnError(t.proxyErr, t.respSummary.StopReason, t.respSummary.InvalidToolArgsBlocks),
-		FailureOwner:             turnFailureOwnerAfterFinish(ctx, t.proxyErr, classifyTurnError(t.proxyErr, t.respSummary.StopReason, t.respSummary.InvalidToolArgsBlocks), usage.terminalFinishReason),
-		LatestToolCallCounts:     t.inboundLatestToolCalls,
-		UnifiedLimitHeaders:      credentials.UnifiedLimitHeadersJSON(ctx),
-		CodexLimitHeaders:        credentials.CodexLimitHeadersJSON(ctx),
-	}
-}
-
 func settleMessagesTurn(ctx context.Context, s *Service, t *messagesFinishedTurn, usage messagesTurnUsage, subscriberTelemetry *turnrecord.InsertTelemetryParams) {
-	var subscriberSettlement subscriberSettlementState
-	if turnUsageBillable(ctx, t.proxyErr, usage.in, usage.out, usage.cacheCreation, usage.cacheRead) && !t.agentShadowMode {
-		subscriberSettlement = s.emitBilling(ctx, t.facts.RequestID, t.facts.ExternalID, t.feats.Model, t.decision, t.actPricing, t.routeRes, usage.in, usage.out, usage.cacheCreation, usage.cacheRead, usage.usageMods)
-	}
-	if subscriberTelemetry != nil {
-		applyTelemetrySettlement(subscriberTelemetry, turnUsageBillable(ctx, t.proxyErr, usage.in, usage.out, usage.cacheCreation, usage.cacheRead), subscriberSettlement)
-		s.fireTelemetry(ctx, *subscriberTelemetry)
-	}
+	state, billable := settlementBilling(ctx, s, settlementBillingFacts{
+		requestID: t.facts.RequestID, externalID: t.facts.ExternalID, requestedModel: t.feats.Model,
+		decision: t.decision, actPricing: t.actPricing, routeRes: t.routeRes, usage: usage.settlementTurnUsage,
+		proxyErr: t.proxyErr, shadowMode: t.agentShadowMode,
+	})
+	settlementFire(ctx, s, subscriberTelemetry, billable, state)
 }
 
 func strikeMessagesArms(ctx context.Context, s *Service, t *messagesFinishedTurn) []any {
-	armDemoted := ""
-	var armDemotionReasonValue sessionpin.DemotionReason
-	rescuedArmDemoted := ""
-	var rescuedArmDemotionReason sessionpin.DemotionReason
-	if !t.agentShadowMode && !t.routeRes.CallerModelPassthrough {
-		s.maybeEvictPinAfterUpstreamErr(ctx, t.stickyHit, t.proxyErr, t.decision.Reason, routingpolicy.SessionTarget{Strategy: t.strategy, InstallationID: t.facts.InstallationID, SessionKey: t.routeRes.SessionKey}, stickyStateRole(t.routeRes))
-
-		armDemoted = s.maybeDemoteArmAfterCommittedStreamFailure(ctx, t.preludeBuf.Committed(), t.routeRes.HardPinned, t.proxyErr, t.decision.Model, t.decision.Reason, routingpolicy.SessionTarget{Strategy: t.strategy, InstallationID: t.facts.InstallationID, SessionKey: t.routeRes.SessionKey}, stickyStateRole(t.routeRes), t.routeRes.PinRole)
-		if armDemoted != "" {
-			armDemotionReasonValue = sessionpin.DemotionReasonCommittedStreamFailure
-		}
-
-		primaryModelRescueRan := t.rescue.SiblingRescueRan || t.decision.Model != t.rescue.PrimaryModel
-		if providers.IsResponseHeaderTimeout(t.rescue.PrimaryFailureErr) && (primaryModelRescueRan || t.proxyErr != nil) {
-			rescuedArmDemoted, rescuedArmDemotionReason = s.maybeStrikeArmAfterRescuedFailure(ctx, primaryModelRescueRan, t.routeRes.HardPinned, t.rescue.PrimaryFailureErr, t.rescue.PrimaryDecision, routingpolicy.SessionTarget{Strategy: t.strategy, InstallationID: t.facts.InstallationID, SessionKey: t.routeRes.SessionKey}, stickyStateRole(t.routeRes), t.routeRes.PinRole)
-		} else {
-			rescuedArmDemoted, rescuedArmDemotionReason = s.maybeStrikeArmAfterRescuedFailure(ctx, t.rescue.SiblingRescueRan, t.routeRes.HardPinned, t.rescue.RescuedPrimaryErr, t.rescue.RescuedPrimary, routingpolicy.SessionTarget{Strategy: t.strategy, InstallationID: t.facts.InstallationID, SessionKey: t.routeRes.SessionKey}, stickyStateRole(t.routeRes), t.routeRes.PinRole)
-		}
-		s.strikeRescuedModelsForTurn(ctx, t.proxyErr, t.decision, t.routeRes.HardPinned, t.routeRes.SessionKey, stickyStateRole(t.routeRes), t.routeRes.PinRole)
-		if t.proxyErr != nil {
-			unrescuedStallDemoted := s.maybeDemoteArmAfterUnrescuedStall(ctx, t.rescue.SiblingRescueRan, t.preludeBuf.Committed(), t.routeRes.HardPinned, t.rescue.PrimarySubscriptionArmFailure, t.rescue.PrimaryDecision, routingpolicy.SessionTarget{Strategy: t.strategy, InstallationID: t.facts.InstallationID, SessionKey: t.routeRes.SessionKey}, stickyStateRole(t.routeRes), t.routeRes.PinRole)
-			if armDemoted == "" && unrescuedStallDemoted != "" {
-				armDemoted = unrescuedStallDemoted
-				armDemotionReasonValue = sessionpin.DemotionReasonUnrescuedStall
-			}
-		}
-
-		s.maybeExpireDeadArmPin(ctx, t.strategy, t.rescue.DeadArmRejected, t.decision.Reason, t.facts.InstallationID, t.routeRes.SessionKey, stickyStateRole(t.routeRes))
-		s.maybeExpireSubscriptionArmPin(ctx, t.strategy, t.rescue.PrimarySubscriptionArmFailure, t.decision.Reason, t.facts.InstallationID, t.routeRes.SessionKey, stickyStateRole(t.routeRes))
-
-		if !t.rescue.BaselineAttempted {
-			s.maybeDisableProviderAfterOverload(ctx, t.stickyHit, t.proxyErr, t.finalProvider, t.decision.Reason, routingpolicy.SessionTarget{Strategy: t.strategy, InstallationID: t.facts.InstallationID, SessionKey: t.routeRes.SessionKey}, stickyStateRole(t.routeRes), t.routeRes.PinRole)
-		}
-
-		s.maybeRepinOnRefusal(ctx, t.strategy, t.refusalObs, t.routeRes.SessionKey, stickyStateRole(t.routeRes), t.decision)
-	}
-	return armStrikeLogFieldsWithPrimaryReason(armDemoted, armDemotionReasonValue, rescuedArmDemoted, rescuedArmDemotionReason)
+	primaryModelRescueRan := t.rescue.SiblingRescueRan || t.decision.Model != t.rescue.PrimaryModel
+	return strikeSettlementArms(ctx, s, settlementStrikeFacts{
+		run:      !t.agentShadowMode && !t.routeRes.CallerModelPassthrough,
+		strategy: t.strategy, installationID: t.facts.InstallationID, routeRes: t.routeRes, decision: t.decision,
+		stickyHit: t.stickyHit, proxyErr: t.proxyErr, committed: t.preludeBuf.Committed(), finalProvider: t.finalProvider,
+		siblingRescueRan: t.rescue.SiblingRescueRan, primaryModelRescueRan: primaryModelRescueRan, headerTimeoutStrikeRan: primaryModelRescueRan,
+		primaryFailureErr: t.rescue.PrimaryFailureErr, rescuedPrimaryErr: t.rescue.RescuedPrimaryErr,
+		primaryDecision: t.rescue.PrimaryDecision, rescuedPrimary: t.rescue.RescuedPrimary,
+		subscriptionArmFailureErr: t.rescue.PrimarySubscriptionArmFailure, deadArmRejected: t.rescue.DeadArmRejected,
+		baselineAttempted: t.rescue.BaselineAttempted, overloadFirst: false,
+		includeStrikeRescuedModels: true, includeEvictPin: true, includeExpireDeadArm: true, includeExpireSubscription: true,
+		stallOverwriteDemotion: false, repinRefusalObs: t.refusalObs,
+	})
 }
 
 func completeMessagesTurn(ctx context.Context, s *Service, t *messagesFinishedTurn, usage messagesTurnUsage, armStrikeFields []any) {
@@ -361,7 +238,7 @@ func completeMessagesTurn(ctx context.Context, s *Service, t *messagesFinishedTu
 		t.streamCut.NoteCut(t.proxyErr)
 	}
 	servedCredentialSource, servedSubscriptionTier := s.servedCredentialLogValues(ctx)
-	t.log.Info("ProxyMessages complete", append(append([]any{"requested_model", t.feats.Model, "baseline_model", s.baselineFor(ctx, t.feats.Model), "decision_model", t.decision.Model, "decision_provider", t.decision.Provider, "primary_provider", t.rescue.PrimaryProvider, "primary_model", t.rescue.PrimaryModel, "fallback_attempts", t.winnerIdx, "failover_used", t.rescue.FailoverUsed, "failover_attempted", t.rescue.FailoverAttempted, "subscription_failover", t.rescue.SubscriptionFailoverUsed, "decision_reason", t.decision.Reason, "requested_tier", t.routeRes.RequestedTier.String(), "decision_tier", catalog.TierFor(t.decision.Model).String(), "embedded_tokens", len(t.promptText) / 4, "total_input_tokens", t.feats.Tokens, "context_estimate_tokens", t.overflowEstimate, "has_tools", t.feats.HasTools, "message_count", t.feats.MessageCount, "last_kind", t.feats.LastKind, "last_preview", s.zdrLogField(ctx, t.feats.LastPreview), "embed_input", t.embedInput, "cross_format", t.crossFormat, "sticky_hit", t.stickyHit, "route_ms", t.routeMs, "proxy_ms", t.proxyMs, "proxy_err", t.proxyErr, "error_class", classifyTurnError(t.proxyErr, t.respSummary.StopReason, t.respSummary.InvalidToolArgsBlocks), "failure_owner", turnFailureOwnerAfterFinish(ctx, t.proxyErr, classifyTurnError(t.proxyErr, t.respSummary.StopReason, t.respSummary.InvalidToolArgsBlocks), usage.terminalFinishReason), "upstream_err_body", s.zdrLogField(ctx, providers.UpstreamErrorBodyMessage(t.proxyErr)), "upstream_status", upstreamStatus(t.proxyErr), "upstream_finish_reason", t.respSummary.UpstreamFinishReason, "resp_stop_reason", t.respSummary.StopReason, "resp_refusal", t.refusalObs.Refused, "resp_refusal_category", t.refusalObs.Category, "stop_reason_promoted", t.respSummary.StopReasonPromoted, "tool_use_blocks", t.respSummary.ToolUseBlocks, "invalid_tool_args_blocks", t.respSummary.InvalidToolArgsBlocks, "last_tool_use_name", usage.terminalToolUse.Name, "last_tool_use_input_bytes", usage.terminalToolUse.InputBytes, "ended_on_tool_use", usage.endedOnToolUse, "tool_error_counts", usage.toolErrorTally, "text_only_turn_nudged", t.respSummary.TextOnlyTurnNudged, "stop_reason_demoted", t.respSummary.StopReasonDemoted, "suppressed_tool_calls", t.respSummary.SuppressedToolCalls, "tool_call_invalid_blocks", len(t.respSummary.ToolCallIssues), "cc_only_tools_stripped", t.reqStats.CCOnlyToolsStripped, "cc_task_reminders_stripped", t.reqStats.CCTaskRemindersStripped, "gemini_reminder_injected", t.reqStats.GeminiReminderInjected, "gemini_validated_tool_mode", t.reqStats.GeminiValidatedToolMode, "resp_output_tokens", t.respSummary.OutputTokens, "resp_reasoning_tokens", t.extractor.ReasoningTokens(), "prelude_committed", t.preludeBuf.Committed(), "routing_marker", t.marker, "prior_served_model", t.routeRes.PriorServedModel, "hard_pinned", t.routeRes.HardPinned, "credential_source", servedCredentialSource, "client_app", requestcontext.CompletionLogClientApp(t.facts.Client), "subscription_tier", servedSubscriptionTier}, append(append(append(armStrikeFields, plannerLogFields(t.routeRes)...), t.streamCut.CompletionLogFields()...), t.rateLimit.CompletionLogFields()...)...), downgradeShadowLogFields(t.routeRes)...)...)
+	t.log.Info("ProxyMessages complete", append([]any{"requested_model", t.feats.Model, "baseline_model", s.baselineFor(ctx, t.feats.Model), "decision_model", t.decision.Model, "decision_provider", t.decision.Provider, "primary_provider", t.rescue.PrimaryProvider, "primary_model", t.rescue.PrimaryModel, "fallback_attempts", t.winnerIdx, "failover_used", t.rescue.FailoverUsed, "failover_attempted", t.rescue.FailoverAttempted, "subscription_failover", t.rescue.SubscriptionFailoverUsed, "decision_reason", t.decision.Reason, "requested_tier", t.routeRes.RequestedTier.String(), "decision_tier", catalog.TierFor(t.decision.Model).String(), "embedded_tokens", len(t.promptText) / 4, "total_input_tokens", t.feats.Tokens, "context_estimate_tokens", t.overflowEstimate, "has_tools", t.feats.HasTools, "message_count", t.feats.MessageCount, "last_kind", t.feats.LastKind, "last_preview", s.zdrLogField(ctx, t.feats.LastPreview), "embed_input", t.embedInput, "cross_format", t.crossFormat, "sticky_hit", t.stickyHit, "route_ms", t.routeMs, "proxy_ms", t.proxyMs, "proxy_err", t.proxyErr, "error_class", classifyTurnError(t.proxyErr, t.respSummary.StopReason, t.respSummary.InvalidToolArgsBlocks), "failure_owner", turnFailureOwnerAfterFinish(ctx, t.proxyErr, classifyTurnError(t.proxyErr, t.respSummary.StopReason, t.respSummary.InvalidToolArgsBlocks), usage.terminalFinishReason), "upstream_err_body", s.zdrLogField(ctx, providers.UpstreamErrorBodyMessage(t.proxyErr)), "upstream_status", upstreamStatus(t.proxyErr), "upstream_finish_reason", t.respSummary.UpstreamFinishReason, "resp_stop_reason", t.respSummary.StopReason, "resp_refusal", t.refusalObs.Refused, "resp_refusal_category", t.refusalObs.Category, "stop_reason_promoted", t.respSummary.StopReasonPromoted, "tool_use_blocks", t.respSummary.ToolUseBlocks, "invalid_tool_args_blocks", t.respSummary.InvalidToolArgsBlocks, "last_tool_use_name", usage.terminalToolUse.Name, "last_tool_use_input_bytes", usage.terminalToolUse.InputBytes, "ended_on_tool_use", usage.endedOnToolUse, "tool_error_counts", usage.toolErrorTally, "stop_reason_demoted", t.respSummary.StopReasonDemoted, "suppressed_tool_calls", t.respSummary.SuppressedToolCalls, "tool_call_invalid_blocks", len(t.respSummary.ToolCallIssues), "cc_only_tools_stripped", t.reqStats.CCOnlyToolsStripped, "cc_task_reminders_stripped", t.reqStats.CCTaskRemindersStripped, "gemini_reminder_injected", t.reqStats.GeminiReminderInjected, "gemini_validated_tool_mode", t.reqStats.GeminiValidatedToolMode, "resp_output_tokens", t.respSummary.OutputTokens, "resp_reasoning_tokens", t.extractor.ReasoningTokens(), "prelude_committed", t.preludeBuf.Committed(), "routing_marker", t.marker, "prior_served_model", t.routeRes.PriorServedModel, "hard_pinned", t.routeRes.HardPinned, "credential_source", servedCredentialSource, "client_app", requestcontext.CompletionLogClientApp(t.facts.Client), "subscription_tier", servedSubscriptionTier}, append(append(append(armStrikeFields, plannerLogFields(t.routeRes)...), t.streamCut.CompletionLogFields()...), t.rateLimit.CompletionLogFields()...)...)...)
 }
 
 func (s *Service) maybeRepinOnRefusal(ctx context.Context, strategy router.Strategy, obs *respobserve.RefusalObserver, sessionKey [sessionpin.SessionKeyLen]byte, role string, served router.Decision) {

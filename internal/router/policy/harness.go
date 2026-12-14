@@ -3,13 +3,14 @@ package policy
 import "strings"
 
 const (
-	HarnessClaudeCode = "claude_code"
-	HarnessCodex      = "codex"
-	HarnessPi         = "pi"
-	HarnessCursor     = "cursor"
-	HarnessOpenCode   = "opencode"
-	HarnessAPI        = "api"
-	HarnessUnknown    = "unknown"
+	HarnessClaudeCode  = "claude_code"
+	HarnessCodex       = "codex"
+	HarnessPi          = "pi"
+	HarnessCursor      = "cursor"
+	HarnessOpenCode    = "opencode"
+	HarnessAntigravity = "antigravity"
+	HarnessAPI         = "api"
+	HarnessUnknown     = "unknown"
 )
 
 func SelectionHarnessForClientApp(clientApp string) string {
@@ -33,7 +34,7 @@ func HarnessForClientApp(clientApp string) string {
 		return HarnessCursor
 	case "opencode", "open-code":
 		return HarnessOpenCode
-	case "api", "gemini", "gemini-cli":
+	case "api", "gemini", "gemini-cli", "antigravity":
 		return HarnessAPI
 	default:
 		return HarnessUnknown

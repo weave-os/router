@@ -23,6 +23,7 @@ const (
 	SourceSubscription        = "subscription"
 	SourceSubscriptionOverage = "subscription_overage"
 	SourceCodexSubscription   = "codex_subscription"
+	SourceGoogleSubscription  = "google_subscription"
 )
 
 type Credentials struct {

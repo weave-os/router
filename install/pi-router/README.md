@@ -42,9 +42,6 @@ Plain `pi` then connects to the installed endpoint, normally
   a completed acknowledgment. This is reachable branch history, not a query
   of the router's current pin. Structured response headers drive new history;
   older transcripts retain explicit force/clear command acknowledgment support.
-- **Beta routing toggle.** `/beta` toggles the router's beta HMM strategy for
-  the current session. The router confirms whether beta routing is enabled or
-  disabled; run `/beta` again to switch back.
 - **Per-process routing bias.** Static `x-weave-routing-*` knob headers bias the
   router: quality on the main loop and speed + cheap on subagents.
 - **Long tool-loop compaction.** Pi can cross its context threshold inside an
@@ -97,7 +94,8 @@ Plain `pi` then connects to the installed endpoint, normally
 | `WEAVE_ROUTER_URL` | installed `models.json` endpoint, normally hosted | Override router base URL (children inherit it); an unconfigured extension falls back to `http://localhost:8080` |
 | `WEAVE_ROUTER_KEY` | — | Router key (else read from `.weave_router_key`) |
 | `WEAVE_ROUTER_KEY_FILE` | `<agentDir>/.weave_router_key` | Override key file path |
-| `WEAVE_USER_EMAIL` / `WEAVE_USER_NAME` | from `git config` | Identity headers for attribution |
+| `WEAVE_USER_EMAIL` | — | Email identity header for attribution; never read from `git config` |
+| `WEAVE_USER_NAME` | from `git config` | Name identity header for attribution |
 | `WEAVE_PI_DISPATCH_CONCURRENCY` | `4` | Max concurrent subagents |
 | `WEAVE_PI_SUBAGENT_TIMEOUT_MS` | `600000` | Per-subagent timeout |
 | `WEAVE_PI_ALLOW_SUBAGENT_TOOLS` | unset | `1` lets `dispatch` grant subagents write/exec tools (bash, write, edit); default strips them |

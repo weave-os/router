@@ -26,6 +26,16 @@ func TestRoutingTokenPrecedence(t *testing.T) {
 	assert.Equal(t, "fallback", auth.RoutingTokenFromHeaders(headers))
 }
 
+// Gemini-native clients (Antigravity CLI, google-genai SDKs) can only send
+// their configured API key in x-goog-api-key.
+func TestRoutingTokenFallsBackToGoogleAPIKeyHeader(t *testing.T) {
+	headers := make(http.Header)
+	headers.Set("x-goog-api-key", " google ")
+	assert.Equal(t, "google", auth.RoutingTokenFromHeaders(headers))
+	headers.Set("x-api-key", "fallback")
+	assert.Equal(t, "fallback", auth.RoutingTokenFromHeaders(headers))
+}
+
 type gatewayCredentialRepo struct {
 	auth.APIKeyRepository
 	key     *auth.APIKey

@@ -35,23 +35,12 @@ func (s *Service) reportPolicyOutcome(ctx context.Context, res routingpolicy.Tur
 		RouteLatencyMs: routeMs, UpstreamLatencyMs: proxyMs, TurnType: string(res.TurnType), StickyHit: res.StickyHit,
 	}
 	if outcome.AuthoritativeModelMismatch() {
-		log := observability.FromContext(ctx)
-		if isAuthoritativePinHoldMismatch(res, decision) {
-			log.Info(
-				"Authoritative policy model did not match served model",
-				"route_id", routeMetadata.RouteID,
-				"selected_model", routeDecision.Model,
-				"served_model", decision.Model,
-				"pin_tier", res.PinTier,
-			)
-		} else {
-			log.Error(
-				"Authoritative policy model did not match served model",
-				"route_id", routeMetadata.RouteID,
-				"selected_model", routeDecision.Model,
-				"served_model", decision.Model,
-			)
-		}
+		observability.FromContext(ctx).Error(
+			"Authoritative policy model did not match served model",
+			"route_id", routeMetadata.RouteID,
+			"selected_model", routeDecision.Model,
+			"served_model", decision.Model,
+		)
 	}
 	if outcome.Effort.Mismatch {
 		observability.FromContext(ctx).Warn(

@@ -59,10 +59,15 @@ WHERE id = @id::uuid
 
 -- Replaces the per-installation provider exclusion list, scoped to an
 -- external_id to prevent cross-tenant updates. Empty array means "no
--- exclusion". Bumps updated_at so dashboards see the change.
+-- exclusion". Clears a preferred provider the new list excludes. Bumps
+-- updated_at so dashboards see the change.
 -- name: UpdateModelRouterInstallationExcludedProviders :execrows
 UPDATE router.model_router_installations
 SET excluded_providers = @excluded_providers::text[],
+    preferred_provider = CASE
+        WHEN preferred_provider = ANY(@excluded_providers::text[]) THEN ''
+        ELSE preferred_provider
+    END,
     updated_at = NOW()
 WHERE id = @id::uuid
   AND external_id = @external_id::varchar
@@ -160,6 +165,18 @@ WHERE id = @id::uuid
   AND external_id = @external_id::varchar
   AND deleted_at IS NULL;
 
+-- Replaces the per-installation compact /v1/route model map (catalog model id
+-- -> returned name), scoped to an external_id to prevent cross-tenant updates.
+-- NULL clears it back to the route_decision_models flag list. Bumps updated_at
+-- so dashboards see the change.
+-- name: UpdateModelRouterInstallationRouteDecisionModelAliases :execrows
+UPDATE router.model_router_installations
+SET route_decision_model_aliases = sqlc.narg('route_decision_model_aliases')::jsonb,
+    updated_at = NOW()
+WHERE id = @id::uuid
+  AND external_id = @external_id::varchar
+  AND deleted_at IS NULL;
+
 -- Replaces the per-installation fast-mode opt-in list, scoped to an
 -- external_id to prevent cross-tenant updates. Listed models dispatch on the
 -- provider's fast tier; empty array means no model runs fast. Bumps updated_at
@@ -171,3 +188,26 @@ SET fast_mode_models = @fast_mode_models::text[],
 WHERE id = @id::uuid
   AND external_id = @external_id::varchar
   AND deleted_at IS NULL;
+
+-- Sets the per-installation POST /v1/route requests-per-minute limit by
+-- installation id (internal service callers only). NULL falls back to the
+-- router default limit. Bumps updated_at so dashboards see the change.
+-- name: UpdateModelRouterInstallationRouteRequestsPerMinute :execrows
+UPDATE router.model_router_installations
+SET route_requests_per_minute = sqlc.narg('route_requests_per_minute')::integer,
+    updated_at = NOW()
+WHERE id = @id::uuid
+  AND deleted_at IS NULL;
+
+-- Replaces the per-installation preferred routing provider, scoped to an
+-- external_id to prevent cross-tenant updates. Empty string means "no
+-- preference". Matches no row when the installation excludes the provider.
+-- Bumps updated_at so dashboards see the change.
+-- name: UpdateModelRouterInstallationPreferredProvider :execrows
+UPDATE router.model_router_installations
+SET preferred_provider = @preferred_provider::text,
+    updated_at = NOW()
+WHERE id = @id::uuid
+  AND external_id = @external_id::varchar
+  AND deleted_at IS NULL
+  AND NOT (@preferred_provider::text = ANY(excluded_providers));

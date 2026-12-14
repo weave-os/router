@@ -496,7 +496,7 @@ export REQUEST_LOG="$work/update-explicit.log" KEY_LOG="$work/update-explicit.ke
 run_update_project "$update_explicit/repo" --base-url http://127.0.0.1:8080
 check "explicit update endpoint is allowed" "$rc" "0"
 check "explicit update endpoint is called" "$(grep -c '^GET /health ' "$REQUEST_LOG")" "1"
-check "explicit update sends the local key" "$(grep -c 'X-Weave-Router-Key: rk_teammate' "$KEY_LOG")" "1"
+check "explicit update sends the local key" "$(grep 'X-Weave-Router-Key:' "$KEY_LOG" | sort -u)" "X-Weave-Router-Key: rk_teammate"
 
 update_marked="$work/update-marked"
 seed_project_split "$update_marked" "http://127.0.0.1:8080" trusted
@@ -505,7 +505,7 @@ export REQUEST_LOG="$work/update-marked.log" KEY_LOG="$work/update-marked.key"
 run_update_project "$update_marked/repo"
 check "marked self-hosted update is allowed" "$rc" "0"
 check "marked self-hosted update endpoint is called" "$(grep -c '^GET /health ' "$REQUEST_LOG")" "1"
-check "marked self-hosted update sends the local key" "$(grep -c 'X-Weave-Router-Key: rk_teammate' "$KEY_LOG")" "1"
+check "marked self-hosted update sends the local key" "$(grep 'X-Weave-Router-Key:' "$KEY_LOG" | sort -u)" "X-Weave-Router-Key: rk_teammate"
 
 # An explicit --base-url is the user vouching out-of-band, so it overrides the
 # committed value rather than being refused.
@@ -555,27 +555,6 @@ contains "enable with no model id shows usage" "$out" "needs at least one model 
 run_models "$home" -- frobnicate --claude
 check "an unknown sub-command is refused" "$rc" "2"
 contains "an unknown sub-command shows usage" "$out" "Unknown models sub-command"
-
-# ---------- the shipped slash commands ----------
-
-# `models` refuses to guess a client, so every command line the wrapper tells
-# Claude Code to run has to name one. {{SCOPE}} renders empty in user scope,
-# which is exactly where a missing --claude would surface as a hard failure.
-commands_dir="$script_dir/../commands"
-for wrapper in router-models models; do
-  file="$commands_dir/$wrapper.md"
-  if [ ! -f "$file" ]; then
-    no "$wrapper.md is shipped" "a file at $file" "missing"
-    continue
-  fi
-  bad="$(grep -o 'npx @weave-os/router models[^`]*' "$file" | grep -cv -- '--claude' || true)"
-  check "every $wrapper.md command line names a client" "$bad" "0"
-done
-
-# The alias must stay a copy of the primary wrapper, or the two drift.
-check "models.md and router-models.md share one body" \
-  "$(diff <(sed -n '6,$p' "$commands_dir/router-models.md") <(sed -n '6,$p' "$commands_dir/models.md") >/dev/null 2>&1 && echo same || echo differs)" \
-  "same"
 
 echo
 echo "$pass passed, $fail failed"

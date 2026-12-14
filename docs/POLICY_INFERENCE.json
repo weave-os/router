@@ -1,6 +1,6 @@
 {
   "schema_version": "inference_policy_registry_v2",
-  "registry_revision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843",
+  "registry_revision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09",
   "policies": [
     {
       "purpose": "agent_shadow_evaluation",
@@ -476,7 +476,6 @@
         "claude-opus-4-8",
         "claude-opus-5-5",
         "claude-fable-5",
-        "claude-fable-5-1",
         "claude-fable-5-2"
       ],
       "hard_constraints": [

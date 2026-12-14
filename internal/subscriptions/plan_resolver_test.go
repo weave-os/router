@@ -138,3 +138,37 @@ func TestProfileReaderPanicReturnsUnknownWithoutLeakingPanicValue(t *testing.T) 
 	require.Contains(t, logs.String(), "Claude subscription profile lookup panicked")
 	require.NotContains(t, logs.String(), "synthetic-sensitive-panic")
 }
+
+func TestSeatPlanFollowsOnlyReportedProfileReads(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	plan, lookupErr := providers.SubscriptionPlanEnterprise, error(nil)
+	resolver := subscriptions.NewPlanResolver(planReaderFunc(func(context.Context, []byte) (providers.SubscriptionPlan, error) {
+		return plan, lookupErr
+	}), func() time.Time { return now })
+	ctx := context.Background()
+
+	require.Equal(t, providers.SubscriptionPlanEnterprise, resolver.ResolveSeat(ctx, "seat", []byte("synthetic-token")))
+	require.Equal(t, providers.SubscriptionPlanEnterprise, resolver.SeatPlan("seat"))
+	require.Equal(t, providers.SubscriptionPlanUnknown, resolver.SeatPlan("other-seat"))
+
+	start := now
+	now = now.Add(5 * time.Minute)
+	require.Equal(t, providers.SubscriptionPlanEnterprise, resolver.SeatPlan("seat"), "the seat memo outlives the five-minute profile reading")
+
+	now, lookupErr = start.Add(30*time.Minute), errors.New("synthetic profile failure")
+	require.Equal(t, providers.SubscriptionPlanEnterprise, resolver.ResolveSeat(ctx, "seat", []byte("synthetic-token")), "the request keeps the last plan on a failed read")
+	require.Equal(t, providers.SubscriptionPlanEnterprise, resolver.SeatPlan("seat"), "a failed read leaves the reported plan in place")
+
+	now = start.Add(61 * time.Minute)
+	require.Equal(t, providers.SubscriptionPlanUnknown, resolver.SeatPlan("seat"), "a failed read does not extend the seat memo")
+
+	now, lookupErr = now.Add(time.Minute), nil
+	resolver.ResolveSeat(ctx, "seat", []byte("synthetic-token"))
+	plan = providers.SubscriptionPlanMax
+	now = now.Add(5 * time.Minute)
+	resolver.ResolveSeat(ctx, "seat", []byte("synthetic-token"))
+	require.Equal(t, providers.SubscriptionPlanMax, resolver.SeatPlan("seat"), "a fresh read replaces an Enterprise memo")
+
+	var unset *subscriptions.PlanResolver
+	require.Equal(t, providers.SubscriptionPlanUnknown, unset.SeatPlan("seat"))
+}

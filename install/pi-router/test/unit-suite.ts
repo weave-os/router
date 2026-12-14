@@ -7,7 +7,6 @@ import { after } from "node:test";
 const testKeepAlive = setInterval(() => {}, 1_000);
 after(() => clearInterval(testKeepAlive));
 import "./auto-model.test.js";
-import "./beta.test.js";
 import "./force-model.test.js";
 import "./savings.test.js";
 import "./ui.test.js";
@@ -16,6 +15,7 @@ import "./escalation.test.js";
 import "./classifier-thread.test.js";
 import "./routed-model.test.js";
 import "./lsp.test.js";
+import "./identity.test.js";
 
 // Pi 0.74 also requires an extension-shaped default export before evaluating
 // the module. Test registration itself happens through the side-effect imports.

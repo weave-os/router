@@ -20,6 +20,8 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/escalation"
+	"weave-os/router/internal/router/planner"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/translate"
@@ -27,12 +29,12 @@ import (
 
 const handoffTestBody = `{"model":"claude-sonnet-4-6","max_tokens":1024,"stream":false,"metadata":{"user_id":"pi:handoff-test"},"messages":[{"role":"user","content":"Implement the parser and verify its behavior."}]}`
 
-func handoffTestService() (*Service, *betaTestRouter, *betaCaptureProvider, context.Context) {
-	classifier := &betaTestRouter{decision: router.Decision{
+func handoffTestService() (*Service, *captureTestRouter, *captureTestProvider, context.Context) {
+	classifier := &captureTestRouter{decision: router.Decision{
 		Model: "claude-opus-4-7", Provider: providers.ProviderAnthropic,
 		Metadata: &router.RoutingMetadata{PolicyGroup: "high", AuthoritativePerTurnSelection: true},
 	}}
-	upstream := &betaCaptureProvider{}
+	upstream := &captureTestProvider{}
 	svc := withHMMPorts(NewService(nil, dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: upstream}), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
 		WithPiHandoffSecret(strings.Repeat("test-secret-", 4)).
 		WithPolicyStrategy(policy.StrategySpec{Strategy: router.StrategyHMM, Router: classifier, Capabilities: policy.Capabilities{AuthoritativePerTurnSelection: true}})
@@ -114,7 +116,7 @@ func TestPiHandoffRevalidatesSessionConfigurationAndEligibility(t *testing.T) {
 	require.NoError(t, err)
 	env, err := translate.ParseAnthropic(clean)
 	require.NoError(t, err)
-	_, _, req, err := svc.anthropicRoutingRequest(parsed, clean, nil, "handoff-test")
+	_, _, _, req, err := svc.anthropicRoutingRequest(parsed, router.EndpointAnthropicMessages, clean, nil, "handoff-test")
 	require.NoError(t, err)
 	_, err = svc.resumeHandoff(parsed, router.StrategyFromContext(parsed), env, req, false)
 	require.NoError(t, err)
@@ -143,7 +145,7 @@ func TestPiHandoffRevalidatesSessionConfigurationAndEligibility(t *testing.T) {
 
 func TestPiHandoffDisabledAndUtilityTurnsDoNotDispatch(t *testing.T) {
 	svc, classifier, upstream, ctx := handoffTestService()
-	for _, prompt := range []string{"/beta", "/force-model claude-opus-4-7", "/unforce-model"} {
+	for _, prompt := range []string{"/force-model claude-opus-4-7", "/unforce-model"} {
 		body, err := sjson.Set(handoffTestBody, "messages.0.content", prompt)
 		require.NoError(t, err)
 		recorder := httptest.NewRecorder()
@@ -186,7 +188,7 @@ func TestPiHandoffSummaryUsesPreviousModelWithoutReclassifyingOrWritingUsageToIt
 func TestPiHandoffRecordsEscalationOutcomeOnlyAfterContinuation(t *testing.T) {
 	store := newEscalationTestStore()
 	observer := &escalationTestObserver{}
-	upstream := &betaCaptureProvider{}
+	upstream := &captureTestProvider{}
 	svc := newEscalationCompletionService(store, observer, map[string]providers.Client{providers.ProviderAnthropic: upstream}).
 		WithPiHandoffSecret(strings.Repeat("test-secret-", 4))
 	ctx := escalationCompletionContext()
@@ -218,7 +220,7 @@ func TestPiHandoffRejectsConcurrentForceAndCrossSessionCommandsBeforeMutation(t 
 	svc.pinStore = store
 	err = svc.ProxyMessages(ctx, []byte(body), httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), "POST", "/v1/messages", nil))
 	require.ErrorIs(t, err, conversation.ErrHandoffInvalid)
-	for _, prompt := range []string{"/beta", "/force-model claude-opus-4-7", "/unforce-model"} {
+	for _, prompt := range []string{"/force-model claude-opus-4-7", "/unforce-model"} {
 		changed, err := sjson.Set(body, "messages.0.content", prompt)
 		require.NoError(t, err)
 		err = svc.ProxyMessages(ctx, []byte(changed), httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), "POST", "/v1/messages", nil))
@@ -238,16 +240,60 @@ func TestForceParentDoesNotRejectChildHandoff(t *testing.T) {
 	require.NoError(t, err)
 	env, err := translate.ParseAnthropic(clean)
 	require.NoError(t, err)
-	_, _, req, err := svc.anthropicRoutingRequest(parsed, clean, nil, "handoff-test")
+	_, _, _, req, err := svc.anthropicRoutingRequest(parsed, router.EndpointAnthropicMessages, clean, nil, "handoff-test")
 	require.NoError(t, err)
 	claims := conversation.HandoffFromContext(parsed)
 	apiKeyID, _ := parsed.Value(requestcontext.APIKeyIDContextKey{}).(string)
 	installationID := claims.Route.InstallationID
 	controlKey := deriveForceModelSessionKeyForRequest(parsed, env, apiKeyID, claims.Route.SessionKey)
-	_, _, err = (forceModelCommands{svc}).apply(parsed, router.StrategyFromContext(parsed), translate.ForceModelResult{Model: "opus", ParentOnly: true}, installationID, claims.Route.SessionKey, controlKey)
+	_, _, err = (forceModelCommands{s: svc}).apply(parsed, router.StrategyFromContext(parsed), translate.ForceModelResult{Model: "opus", ParentOnly: true}, installationID, claims.Route.SessionKey, controlKey)
 	require.NoError(t, err)
 	_, err = svc.resumeHandoff(parsed, router.StrategyFromContext(parsed), env, req, true)
 	require.NoError(t, err, "parent-only force must preserve a child's prepared continuation")
 	_, err = svc.resumeHandoff(parsed, router.StrategyFromContext(parsed), env, req, false)
 	require.ErrorIs(t, err, conversation.ErrHandoffInvalid, "the force still invalidates a parent continuation")
+}
+
+func TestPiHandoffRestoresOrdinalTailShadow(t *testing.T) {
+	svc, _, _, ctx := handoffTestService()
+	prepared := prepareTestHandoff(t, svc, ctx)
+	body, err := sjson.Set(handoffTestBody, conversation.PiHandoffField, prepared.Token)
+	require.NoError(t, err)
+	parsed, clean, err := svc.parseHandoff(ctx, []byte(body))
+	require.NoError(t, err)
+	claims := conversation.HandoffFromContext(parsed)
+	claims.Route.PinModel = "claude-sonnet-4-6"
+	claims.Route.PinPolicyGroup = "medium"
+	claims.Route.PlannerDecision.Reason = "hmm_confident_upgrade"
+	claims.Route.Fresh = router.Decision{
+		Model:  "claude-opus-4-8",
+		Reason: "hmm_policy_upgrade",
+		Metadata: &router.RoutingMetadata{
+			PolicyGroup:              "high",
+			ClassifierPredictedLabel: "high",
+			ClassifierProbabilities:  map[string]float64{"low": 0.05, "medium": 0.25, "high": 0.45, "maximum": 0.25},
+		},
+	}
+	env, err := translate.ParseAnthropic(clean)
+	require.NoError(t, err)
+	_, _, _, req, err := svc.anthropicRoutingRequest(parsed, router.EndpointAnthropicMessages, clean, nil, "handoff-test")
+	require.NoError(t, err)
+	resumed, err := svc.resumeHandoff(parsed, router.StrategyFromContext(parsed), env, req, false)
+	require.NoError(t, err)
+	shadow := resumed.OrdinalTailShadow()
+	require.True(t, shadow.Computed)
+	require.Equal(t, "medium", shadow.PinPolicyGroup)
+	require.Equal(t, "high", shadow.CandidatePolicyGroup)
+	require.InDelta(t, 0.70, shadow.UpperTailProb, 1e-12)
+
+	claims.Route.PlannerDecision.Reason = planner.ReasonNoPin
+	unpinnedResumed, err := svc.resumeHandoff(parsed, router.StrategyFromContext(parsed), env, req, false)
+	require.NoError(t, err)
+	require.False(t, unpinnedResumed.OrdinalTailShadow().Computed)
+
+	claims.Route.PlannerDecision.Reason = "hmm_confident_upgrade"
+	claims.Route.Fresh.Metadata.Escalation = &escalation.Decision{Constrained: true}
+	floorResumed, err := svc.resumeHandoff(parsed, router.StrategyFromContext(parsed), env, req, false)
+	require.NoError(t, err)
+	require.False(t, floorResumed.OrdinalTailShadow().Computed)
 }

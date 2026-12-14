@@ -24,6 +24,8 @@ const MaxServingRequestIDLength = 128
 
 var ErrSelectionSetLayoutFloor = errors.New("new activations require an artifacts/ selection set")
 
+var ErrAssignedProfileUnserved = errors.New("assigned profile is not in this target's active selection; default fallback is forbidden")
+
 func ValidateServingRequestID(id string) error {
 	if strings.TrimSpace(id) == "" || len(id) > MaxServingRequestIDLength {
 		return errors.New("request ID must be a non-empty string of at most 128 bytes")
@@ -279,7 +281,7 @@ func SelectSessionRelease(previous *SessionReleaseBinding, projection AdmissionP
 			if !exists {
 				return SessionReleaseBinding{}, errors.New("persisted session references an unknown activation")
 			}
-			selected, err := selectionForActivation(activation, previous.ProfileKey, sets, root, projection.Target)
+			selected, err := retainedSelectionForActivation(activation, previous.ProfileKey, sets, root, projection.Target)
 			if err != nil {
 				return SessionReleaseBinding{}, err
 			}
@@ -301,6 +303,14 @@ func SelectSessionRelease(previous *SessionReleaseBinding, projection AdmissionP
 	return SessionReleaseBinding{RoutingModel: routingModel, Target: projection.Target, ActivationID: current.ID, Selection: selection, ProfileKey: projection.ProfileKey, ProfileName: projection.ProfileName, Plan: projection.Plan, EntitlementVersion: projection.EntitlementVersion, EnrollmentGeneration: projection.EnrollmentGeneration, AssignmentGeneration: projection.AssignmentGeneration, RoutingControlsDigest: projection.RoutingControlsDigest, BindingGeneration: generation, CreatedAt: createdAt, LastAdmittedAt: now}, nil
 }
 
+func retainedSelectionForActivation(activation Activation, profileKey string, sets map[string]SelectionSetView, root string, target ServingTarget) (ServingSelection, error) {
+	selection, err := selectionForActivation(activation, profileKey, sets, root, target)
+	if errors.Is(err, ErrAssignedProfileUnserved) {
+		return ServingSelection{}, fmt.Errorf("persisted session profile is absent from its own activation: %v", err)
+	}
+	return selection, err
+}
+
 func selectionForActivation(activation Activation, profileKey string, sets map[string]SelectionSetView, root string, target ServingTarget) (ServingSelection, error) {
 	set, exists := sets[activation.SelectionSet.SHA256]
 	if !exists {
@@ -317,7 +327,7 @@ func selectionForActivation(activation Activation, profileKey string, sets map[s
 	}
 	selection, exists := set.Profiles[profileKey]
 	if !exists {
-		return ServingSelection{}, errors.New("assigned profile unavailable; default fallback is forbidden")
+		return ServingSelection{}, ErrAssignedProfileUnserved
 	}
 	return selection, nil
 }

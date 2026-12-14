@@ -2,6 +2,8 @@ package refusal
 
 import "net/http"
 
+const ProvidersURL = "https://app.weaveos.com/organization/settings/weave-router/providers"
+
 type Kind int
 
 const (
@@ -39,6 +41,8 @@ const (
 	ServingAttributionUnavailable
 	SubscriptionUnavailableForTurn
 	FlagOverridesMalformed
+	UpstreamGatewaySurfaceRejected
+	UpstreamGatewayLoopDetected
 	kindCount
 )
 
@@ -85,6 +89,8 @@ var contracts = [kindCount]Contract{
 	ServingAttributionUnavailable:  {Status: http.StatusServiceUnavailable, Code: "serving_attribution_unavailable", Message: "Request attribution is unavailable."},
 	SubscriptionUnavailableForTurn: {Status: http.StatusPaymentRequired, Code: "subscription_unavailable_for_turn", NoClientRetry: true, Message: "Your subscription can't serve this turn."},
 	FlagOverridesMalformed:         {Status: http.StatusBadRequest, Code: "flag_overrides_malformed", Message: "The flag overrides header is malformed."},
+	UpstreamGatewaySurfaceRejected: {Status: http.StatusForbidden, Code: "upstream_gateway_surface_rejected", Message: "This gateway credential isn't enabled for this endpoint."},
+	UpstreamGatewayLoopDetected:    {Status: http.StatusForbidden, Code: "upstream_gateway_loop_detected", NoClientRetry: true, Message: "This request was already routed by this router; refusing to route it again."},
 }
 
 func (k Kind) Contract() Contract {

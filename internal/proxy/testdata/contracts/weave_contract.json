@@ -174,6 +174,14 @@
     "serving_release_id",
     "serving_binding_id",
     "serving_target",
+    "worker_revision",
+    "worker_image_digest",
+    "worker_configuration_sha256",
+    "serving_policy_sha256",
+    "effective_strategy",
+    "classifier_release_id",
+    "classifier_enabled_variants",
+    "flag_overrides_sha256",
     "boost_optimizer_version",
     "user_prompt",
     "user_prompt_gap_ms",
@@ -181,7 +189,8 @@
     "error_class",
     "failure_owner",
     "latest_tool_call_counts",
-    "context_snapshot"
+    "context_snapshot",
+    "ordinal_tail_shadow"
   ],
   "model_router_request_telemetry_vocabularies": {
     "decision_reason": [
@@ -201,13 +210,11 @@
       "user_forced"
     ],
     "pin_tier": [
-      "authoritative_hmm_downgrade_confidence_low",
-      "authoritative_hmm_downgrade_hysteresis",
-      "authoritative_hmm_upgrade_confidence_low",
       "authoritative_per_turn",
-      "authoritative_sliding_threshold_upgrade",
       "hmm_ev_same_same_model",
       "hmm_ev_stay_ev_negative",
+      "hmm_ev_stay_hmm_downgrade_confidence_low",
+      "hmm_ev_stay_hmm_downgrade_hysteresis",
       "hmm_ev_stay_hmm_upgrade_confidence_low",
       "hmm_ev_switch_hmm_confident_upgrade",
       "hmm_ev_switch_hmm_phase_change",
@@ -782,7 +789,7 @@
       "name": "serving_target",
       "type": "string",
       "nullable": true,
-      "description": "Managed serving target that admitted the turn: staging, prod/stable, or prod/weave-internal."
+      "description": "Managed serving target that admitted the turn: staging, prod/stable, prod/weave-internal, or prod/beta."
     },
     {
       "name": "boost_optimizer_version",

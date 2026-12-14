@@ -47,6 +47,13 @@ func (r *fastModeInstallationRepo) UpdateFastModeModels(_ context.Context, exter
 	r.externalID = externalID
 	return nil
 }
+func (*fastModeInstallationRepo) UpdateRouteRequestsPerMinute(context.Context, string, *int) error {
+	return nil
+}
+
+func (*fastModeInstallationRepo) UpdateRouteDecisionModelAliases(context.Context, string, string, map[string]string) error {
+	return errFastModeRepoNotUsed
+}
 func (*fastModeInstallationRepo) UpdateExcludedModels(context.Context, string, string, []string) error {
 	return errFastModeRepoNotUsed
 }
@@ -55,6 +62,9 @@ func (*fastModeInstallationRepo) UpdateAllowedModels(context.Context, string, st
 }
 func (*fastModeInstallationRepo) UpdateExcludedProviders(context.Context, string, string, []string) error {
 	return errFastModeRepoNotUsed
+}
+func (*fastModeInstallationRepo) UpdatePreferredProvider(ctx context.Context, externalID, id string, provider string) error {
+	return nil
 }
 func (*fastModeInstallationRepo) UpdateRoutingPreference(context.Context, string, string, *float64) error {
 	return errFastModeRepoNotUsed

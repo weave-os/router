@@ -81,7 +81,7 @@ func AnthropicClientAppRefused(ctx context.Context, err error) bool {
 
 func knownThirdPartyClientApp(clientApp string) bool {
 	switch clientApp {
-	case requestcontext.ClientAppCodex, requestcontext.ClientAppCursor, requestcontext.ClientAppGeminiCLI, requestcontext.ClientAppOpencode:
+	case requestcontext.ClientAppCodex, requestcontext.ClientAppCursor, requestcontext.ClientAppGeminiCLI, requestcontext.ClientAppOpencode, requestcontext.ClientAppAntigravity:
 		return true
 	}
 	return false

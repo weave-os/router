@@ -79,6 +79,9 @@ func deriveSessionKeyForRequest(ctx context.Context, env *translate.RequestEnvel
 	if claims := conversation.PiSessionFromContext(ctx); claims != nil && claims.APIKeyID == apiKeyID && piSessionMatches(ctx, claims, env) {
 		return claims.SessionKey
 	}
+	if key, ok := sessionpin.ResumedSessionKey(ctx); ok {
+		return key
+	}
 	key := deriveSessionKey(env, sessionCredentialIdentity(ctx, apiKeyID), clientSessionIDForRequest(ctx, env))
 	if path := codexSubagentPath(ctx); path != "" {
 		digest := sha256.Sum256([]byte("codex_agent:" + sessionKeyHex(key) + ":" + path))
@@ -88,10 +91,7 @@ func deriveSessionKeyForRequest(ctx context.Context, env *translate.RequestEnvel
 	return key
 }
 
-const (
-	forceModelSessionKeyDomain = requestcontext.ForceModelConversationKey
-	betaSessionKeyDomain       = requestcontext.LegacyBetaConversationKey
-)
+const forceModelSessionKeyDomain = requestcontext.ForceModelConversationKey
 
 func deriveForceModelSessionKeyForRequest(
 	ctx context.Context,
@@ -100,15 +100,6 @@ func deriveForceModelSessionKeyForRequest(
 	threadSessionKey [sessionpin.SessionKeyLen]byte,
 ) [sessionpin.SessionKeyLen]byte {
 	return deriveConversationSessionKeyForRequest(ctx, env, apiKeyID, threadSessionKey, forceModelSessionKeyDomain)
-}
-
-func deriveBetaSessionKeyForRequest(
-	ctx context.Context,
-	env *translate.RequestEnvelope,
-	apiKeyID string,
-	threadSessionKey [sessionpin.SessionKeyLen]byte,
-) [sessionpin.SessionKeyLen]byte {
-	return deriveConversationSessionKeyForRequest(ctx, env, apiKeyID, threadSessionKey, betaSessionKeyDomain)
 }
 
 func deriveConversationSessionKeyForRequest(
@@ -124,6 +115,9 @@ func deriveConversationSessionKeyForRequest(
 func clientSessionIDForRequest(ctx context.Context, env *translate.RequestEnvelope) string {
 	if id := requestcontext.ClientIdentityFrom(ctx).SessionID; id != "" {
 		return id
+	}
+	if _, gateway := requestcontext.UpstreamGatewayFrom(ctx); gateway {
+		return ""
 	}
 	if env != nil {
 		return env.ClientSessionID()

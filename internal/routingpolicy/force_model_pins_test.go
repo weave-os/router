@@ -74,3 +74,15 @@ func TestForceModelPinsLoadHistoryServesOnlyLiveRows(t *testing.T) {
 
 	assert.Equal(t, sessionpin.Pin{}, routingpolicy.NewForceModelPins(nil, time.Now).LoadHistory(context.Background(), key, ""))
 }
+
+func TestForceModelPinsLoadServesARetiredPinOnItsSuccessor(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	pins := routingpolicy.NewForceModelPins(newMemPinStore(), func() time.Time { return now })
+	key := [sessionpin.SessionKeyLen]byte{9}
+
+	require.NoError(t, pins.Set(context.Background(), key, uuid.New(), "claude-fable-5-1", "anthropic", "", ""))
+	pin, found, _ := pins.Load(context.Background(), key, "", false)
+
+	require.True(t, found)
+	assert.Equal(t, "claude-fable-5-2", pin.Model)
+}

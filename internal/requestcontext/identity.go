@@ -25,6 +25,8 @@ type ClientIdentity struct {
 
 const OpenCodeSessionHeader = "X-OpenCode-Session"
 
+const OpenCodeV1SessionHeader = "X-OpenCode-Session-Id"
+
 const OpenCodeParentSessionHeader = "X-Parent-Session-Id"
 
 const EvalClientAppPrefix = "weave-eval-"
@@ -53,6 +55,13 @@ func WithClientIdentity(ctx context.Context, id ClientIdentity) context.Context 
 		id.Eval = false
 		id.RolloutID = ""
 	}
+	if upstreamGateway, ok := UpstreamGatewayFrom(ctx); ok {
+		id.Email = ""
+		id.AccountID = ""
+		id.DeviceID = ""
+		id.DisplayName = ""
+		id.SessionID = upstreamGateway.SessionID
+	}
 	return context.WithValue(ctx, ClientIdentityContextKey{}, id)
 }
 
@@ -66,6 +75,9 @@ type identityBag struct {
 func ApplyIdentityHeader(ctx context.Context, upstream *http.Request) {
 	creds := CredentialsFromContext(ctx)
 	if creds == nil || !safeCredentialHeaderDestination(creds, creds.IdentityHeader) {
+		return
+	}
+	if _, gateway := UpstreamGatewayFrom(ctx); gateway {
 		return
 	}
 	value := IdentityHeaderValue(creds.IdentityHeaderFormat, ClientIdentityFrom(ctx))

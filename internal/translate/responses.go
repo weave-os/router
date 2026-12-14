@@ -62,14 +62,13 @@ func validateResponsesRequest(body []byte) error {
 	return nil
 }
 
-func ConvertResponsesToChatCompletions(body []byte) (ResponsesConversion, error) {
-	if err := validateResponsesRequest(body); err != nil {
+func ConvertResponsesToChatCompletions(original []byte) (ResponsesConversion, error) {
+	body, root, err := parseSignedResponsesRequest(original)
+	if err != nil {
 		return ResponsesConversion{}, err
 	}
-
-	root := gjson.ParseBytes(body)
 	result := ResponsesConversion{
-		OriginalBody: body,
+		OriginalBody: original,
 		Requirements: router.TranslationRequirements{
 			SourceFormat: router.WireFormatOpenAI,
 			Endpoint:     router.EndpointOpenAIResponses,
@@ -122,7 +121,7 @@ func ConvertResponsesToChatCompletions(body []byte) (ResponsesConversion, error)
 				result.Report = append(result.Report, ResponseTransform{Code: "responses_unknown_input_native_only", Action: "preserved", Path: "input." + strconv.Itoa(index)})
 				continue
 			}
-			messages = append(messages, msgs...)
+			messages = appendResponsesMessages(messages, msgs)
 		}
 	case input.Type == gjson.String:
 		messages = append(messages, map[string]any{
@@ -174,7 +173,7 @@ func ConvertResponsesToChatCompletions(body []byte) (ResponsesConversion, error)
 	}
 
 	if tc := root.Get("tool_choice"); tc.Exists() && hasTools {
-		out["tool_choice"] = json.RawMessage(tc.Raw)
+		out["tool_choice"] = responsesToolChoiceToChat(tc)
 	}
 	if pt := root.Get("parallel_tool_calls"); pt.Exists() {
 		out["parallel_tool_calls"] = pt.Bool()
@@ -266,100 +265,7 @@ var responsesBadgePattern = regexp.MustCompile(`(?is)\A(?:` + regexp.QuoteMeta(r
 
 const responsesTerminalBadgeSentinel = routerNoticeSentinel
 
-var responsesTerminalBadgePattern = regexp.MustCompile(`(?is)\A` + regexp.QuoteMeta(routerNoticeSentinel) + `.*?\n\n` + rescueDetailExpression)
-
-func StripRoutingBadgeFromResponsesInput(body []byte) ([]byte, error) {
-	input := gjson.GetBytes(body, "input")
-	if !input.IsArray() {
-		return body, nil
-	}
-
-	itemRaws := input.Array()
-	newItemRaws := make([]string, 0, len(itemRaws))
-	changed := false
-	for _, item := range itemRaws {
-		itemType := item.Get("type").Str
-		if itemType != "message" && (itemType != "" || item.Get("role").Str == "") {
-			newItemRaws = append(newItemRaws, item.Raw)
-			continue
-		}
-		if item.Get("role").Str != "assistant" {
-			newItemRaws = append(newItemRaws, item.Raw)
-			continue
-		}
-
-		content := item.Get("content")
-		if content.Type == gjson.String {
-			stripped := stripResponsesTerminalBadges(content.Str)
-			if stripped == content.Str {
-				newItemRaws = append(newItemRaws, item.Raw)
-				continue
-			}
-			if stripped == "" {
-				changed = true
-				continue
-			}
-			newItem, err := replaceResponsesField(item.Raw, "content", stripped)
-			if err != nil {
-				return nil, fmt.Errorf("strip Responses routing badge from string content: %w", err)
-			}
-			newItemRaws = append(newItemRaws, newItem)
-			changed = true
-			continue
-		}
-		if !content.IsArray() {
-			newItemRaws = append(newItemRaws, item.Raw)
-			continue
-		}
-
-		parts := content.Array()
-		newPartRaws := make([]string, len(parts))
-		for i, part := range parts {
-			newPartRaws[i] = part.Raw
-		}
-		itemChanged := false
-		dropItem := false
-	contentParts:
-		for partIndex, part := range parts {
-			switch part.Get("type").Str {
-			case "input_text", "output_text", "text":
-				text := part.Get("text").Str
-				stripped := stripResponsesTerminalBadges(text)
-				if stripped != text {
-					newPart, err := replaceResponsesField(part.Raw, "text", stripped)
-					if err != nil {
-						return nil, fmt.Errorf("strip Responses routing badge from content part: %w", err)
-					}
-					newPartRaws[partIndex] = newPart
-					itemChanged = true
-					changed = true
-				}
-				if stripped == "" && !responsesContentHasBody(parts, partIndex) {
-					dropItem = true
-					changed = true
-				}
-				break contentParts
-			}
-		}
-		if dropItem {
-			continue
-		}
-		if !itemChanged {
-			newItemRaws = append(newItemRaws, item.Raw)
-			continue
-		}
-		newContent := "[" + strings.Join(newPartRaws, ",") + "]"
-		newItem, err := replaceResponsesRawField([]byte(item.Raw), "content", []byte(newContent))
-		if err != nil {
-			return nil, fmt.Errorf("replace Responses content after routing badge strip: %w", err)
-		}
-		newItemRaws = append(newItemRaws, string(newItem))
-	}
-	if !changed {
-		return body, nil
-	}
-	return replaceResponsesRawField(body, "input", []byte("["+strings.Join(newItemRaws, ",")+"]"))
-}
+var responsesTerminalBadgePattern = regexp.MustCompile(`(?is)\A(?:` + regexp.QuoteMeta(routerNoticeSentinel) + `.*?\n\n` + rescueDetailExpression + `|` + firstRoutedPromptPrefixExpression + `)`)
 
 func StripFeedbackFooterFromResponsesInput(body []byte) ([]byte, error) {
 	input := gjson.GetBytes(body, "input")
@@ -381,7 +287,7 @@ func StripFeedbackFooterFromResponsesInput(body []byte) ([]byte, error) {
 		}
 		content := item.Get("content")
 		if content.Type == gjson.String {
-			stripped := feedbackFooterPattern.ReplaceAllString(content.Str, "")
+			stripped := stripReplayedFooterText(content.Str)
 			if stripped == content.Str {
 				newItemRaws = append(newItemRaws, item.Raw)
 				continue
@@ -409,7 +315,7 @@ func StripFeedbackFooterFromResponsesInput(body []byte) ([]byte, error) {
 			switch part.Get("type").Str {
 			case "input_text", "output_text", "text":
 				text := part.Get("text").Str
-				stripped := feedbackFooterPattern.ReplaceAllString(text, "")
+				stripped := stripReplayedFooterText(text)
 				if stripped == text {
 					continue
 				}
@@ -1219,7 +1125,7 @@ func (t *ResponsesWriter) suffixNativeFooter(data []byte, path string) ([]byte, 
 	if text.Type != gjson.String {
 		return data, false
 	}
-	if feedbackFooterPattern.MatchString(text.Str) {
+	if feedbackFooterPattern.MatchString(text.Str) || strings.HasSuffix(text.Str, t.footerText) {
 		return data, false
 	}
 	rewritten, err := sjson.SetBytes(append([]byte(nil), data...), path, text.Str+t.footerText)
@@ -1430,47 +1336,7 @@ func (t *ResponsesWriter) rewriteNativePassthroughFields(data []byte) ([]byte, b
 }
 
 func (t *ResponsesWriter) rewriteNativeNonStreamingBody(data []byte) ([]byte, bool) {
-	if !gjson.ValidBytes(data) {
-		return data, false
-	}
-	root := gjson.ParseBytes(data)
-	output := root.Get("output")
-	if !output.IsArray() || t.computeBadgeText() == "" {
-		return data, false
-	}
-	for index, item := range output.Array() {
-		if !nativeResponsesAssistantMessage(item) {
-			continue
-		}
-		partIndex, ok := firstNativeOutputTextPart(item)
-		if !ok {
-			continue
-		}
-		path := "output." + strconv.Itoa(index) + ".content." + strconv.Itoa(partIndex) + ".text"
-		return t.prefixNativeBadge(data, path)
-	}
-	for _, item := range output.Array() {
-		if item.Get("id").Str != "" && responsesTerminalBadgePattern.MatchString(item.Get("content.0.text").Str) {
-			return data, false
-		}
-	}
-	itemID := newResponsesID("msg")
-	badgeItem, err := json.Marshal(map[string]any{
-		"id": itemID, "type": "message", "status": "completed", "role": "assistant",
-		"content": []any{map[string]any{"type": "output_text", "text": t.computeBadgeText(), "annotations": []any{}}},
-	})
-	if err != nil {
-		return data, false
-	}
-	items := []string{string(badgeItem)}
-	for _, item := range output.Array() {
-		items = append(items, item.Raw)
-	}
-	rewritten, err := sjson.SetRawBytes(data, "output", []byte("["+strings.Join(items, ",")+"]"))
-	if err != nil {
-		return data, false
-	}
-	return rewritten, true
+	return t.rewriteNativeNonStreamingWithFooter(data)
 }
 
 func (t *ResponsesWriter) rewriteNativeResponsesEvent(raw []byte) []byte {
@@ -1888,7 +1754,7 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 	if len(data) == 0 {
 		return nil
 	}
-	if bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
+	if t.completesAtDone(bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]"))) {
 		if err := t.closeOpenItems(); err != nil {
 			return err
 		}
@@ -2049,6 +1915,9 @@ func (t *ResponsesWriter) appendToolCall(idx int, tc gjson.Result) error {
 		mapping = ResponsesToolMapping{Name: entry.Name}
 	}
 	item := &responsesToolItem{mapping: mapping, name: mapping.Name, callID: t.toolLedger.ProjectID(idx, clampOpenAIToolCallID), itemID: newResponsesID(toolCallItemIDPrefix(mapping.Custom))}
+	if err := t.emitGeminiSignatureCarrier(entry.ExternalID, item.callID); err != nil {
+		return err
+	}
 	t.toolItems[idx] = item
 	item.outputIndex = t.nextOutputIndex()
 	if err := t.lifecycle.Output(item.outputIndex); err != nil {
@@ -2091,7 +1960,7 @@ func (t *ResponsesWriter) closeOpenItems() error {
 	t.acceptLedgerCalls()
 
 	if t.textItem != nil && !t.textItem.closed {
-		if t.footerText != "" && !t.sawToolCall && t.finishReason == "stop" && !feedbackFooterPattern.MatchString(t.textItem.text.String()) {
+		if t.footerText != "" && !t.sawToolCall && t.finishReason == "stop" && !feedbackFooterPattern.MatchString(t.textItem.text.String()) && !strings.HasSuffix(t.textItem.text.String(), t.footerText) {
 			t.textItem.text.WriteString(t.footerText)
 			if err := t.emitTextDelta(t.textItem, t.footerText); err != nil {
 				return err
@@ -2371,18 +2240,6 @@ func (t *ResponsesWriter) emitFunctionCallItemDone(item *responsesToolItem) erro
 	return t.writeEvent("response.output_item.done", map[string]any{"output_index": item.outputIndex, "item": call})
 }
 
-func (t *ResponsesWriter) emitCompleted() error {
-	env := t.responseEnvelope("completed")
-	env["output"] = t.assembleOutput()
-	jw := newJSONWriter()
-	writeResponsesUsage(jw, t.UsageFacts())
-	env["usage"] = json.RawMessage(jw.Bytes())
-
-	return t.writeEvent("response.completed", map[string]any{
-		"response": env,
-	})
-}
-
 func (t *ResponsesWriter) emitFailed() error {
 	env := t.responseEnvelope("failed")
 	env["output"] = t.assembleOutput()
@@ -2390,85 +2247,4 @@ func (t *ResponsesWriter) emitFailed() error {
 	return t.writeEvent("response.failed", map[string]any{
 		"response": env,
 	})
-}
-
-func chatCompletionToResponse(body []byte, responseID, model string, createdAt int64, mappings map[string]ResponsesToolMapping, badge, footer string, facts usage.Facts) ([]byte, error) {
-	if !gjson.ValidBytes(body) {
-		return nil, fmt.Errorf("invalid JSON")
-	}
-	root := gjson.ParseBytes(body)
-	if model == "" {
-		model = root.Get("model").Str
-	}
-
-	out := map[string]any{
-		"id":         responseID,
-		"object":     "response",
-		"created_at": createdAt,
-		"status":     "completed",
-		"model":      model,
-	}
-
-	choice := root.Get("choices.0.message")
-	output := []any{}
-	if reasoning := chatDeltaReasoning(choice); reasoning != "" {
-		output = append(output, reasoningOutputItem(newResponsesID(routerReasoningItemIDPrefix), reasoning))
-	}
-	text := badge
-	text += chatContentText(choice.Get("content"))
-	calls, _ := acceptedChatToolCallsWithMappings(choice.Get("tool_calls"), nil, false, mappings)
-	if footer != "" && len(calls) == 0 && !feedbackFooterPattern.MatchString(text) {
-		text += footer
-	}
-	if text != "" {
-		output = append(output, map[string]any{
-			"id":     newResponsesID("msg"),
-			"type":   "message",
-			"status": "completed",
-			"role":   "assistant",
-			"content": []any{map[string]any{
-				"type":        "output_text",
-				"text":        text,
-				"annotations": []any{},
-			}},
-		})
-	}
-	wireIDs := NewToolCallLedger()
-	for index, call := range calls {
-		wireIDs.Upsert(index, call.ID, call.Name)
-		alias := call.Name
-		mapping, mapped := mappings[alias]
-		if !mapped {
-			mapping = ResponsesToolMapping{Name: alias}
-		}
-		item := map[string]any{
-			"id":      newResponsesID(toolCallItemIDPrefix(mapping.Custom)),
-			"status":  "completed",
-			"call_id": wireIDs.ProjectID(index, clampOpenAIToolCallID),
-			"name":    mapping.Name,
-		}
-		if mapping.Namespace != "" {
-			item["namespace"] = mapping.Namespace
-		}
-		if mapping.Custom {
-			input, err := truncationAwareCustomToolInput(call.Arguments, root.Get("choices.0.finish_reason").Str)
-			if err != nil {
-				return nil, err
-			}
-			item["type"] = "custom_tool_call"
-			item["input"] = input
-		} else {
-			item["type"] = "function_call"
-			item["arguments"] = call.Arguments
-			item["encrypted_function_args"] = []string{}
-		}
-		output = append(output, item)
-	}
-	out["output"] = output
-
-	jw := newJSONWriter()
-	writeResponsesUsage(jw, facts)
-	out["usage"] = json.RawMessage(jw.Bytes())
-
-	return json.Marshal(out)
 }

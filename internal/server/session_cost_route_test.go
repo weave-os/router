@@ -86,6 +86,14 @@ func (r readSubjectRepo) GetCredentialSubject(_ context.Context, subjectID, _ st
 	return subject, nil
 }
 
+func (r readSubjectRepo) GetSubscriberForEmail(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
+func (r readSubjectRepo) GetEmailForSubject(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
 type costTelemetry struct {
 	turnrecord.TelemetryRepository
 	installationID string

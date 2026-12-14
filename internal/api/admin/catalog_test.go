@@ -63,7 +63,7 @@ func TestCatalogModelsHandler_ServesCatalogPricesPerRow(t *testing.T) {
 	engine.ServeHTTP(rec, req)
 
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.JSONEq(t, `{"models":[{"model":"claude-haiku-4-5","provider":"anthropic","fast_mode":false,"input_usd_per_1m":1,"output_usd_per_1m":5}]}`, rec.Body.String())
+	assert.JSONEq(t, `{"models":[{"model":"claude-haiku-4-5","provider":"anthropic","fast_mode":false,"input_usd_per_1m":1,"output_usd_per_1m":5,"providers":["anthropic","concentrate_anthropic","concentrate","openrouter"]}]}`, rec.Body.String())
 }
 
 func TestCatalogModelsHandler_EmptyListReturnsEmptyArray(t *testing.T) {
@@ -150,17 +150,22 @@ func TestCatalogModelsHandler_WireShapeContract(t *testing.T) {
 		require.Contains(t, row, "fast_mode")
 		require.Contains(t, row, "input_usd_per_1m")
 		require.Contains(t, row, "output_usd_per_1m")
+		require.Contains(t, row, "providers")
 		assert.IsType(t, "", row["model"])
 		assert.IsType(t, "", row["provider"])
 		assert.IsType(t, false, row["fast_mode"])
 		assert.IsType(t, float64(0), row["input_usd_per_1m"])
 		assert.IsType(t, float64(0), row["output_usd_per_1m"])
+		servingProviders, ok := row["providers"].([]any)
+		require.True(t, ok, "providers is a list: %v", row)
+		require.NotEmpty(t, servingProviders, row)
+		assert.Equal(t, row["provider"], servingProviders[0], "providers leads with the row's provider: %v", row)
 		if row["fast_mode"] == true {
-			require.Len(t, row, 7, "fast-tier rows also carry exact fast prices: %v", row)
+			require.Len(t, row, 8, "fast-tier rows also carry exact fast prices: %v", row)
 			assert.IsType(t, float64(0), row["fast_input_usd_per_1m"])
 			assert.IsType(t, float64(0), row["fast_output_usd_per_1m"])
 		} else {
-			require.Len(t, row, 5, "each row is exactly {model, provider, fast_mode, input_usd_per_1m, output_usd_per_1m}: %v", row)
+			require.Len(t, row, 6, "each row is exactly {model, provider, fast_mode, input_usd_per_1m, output_usd_per_1m, providers}: %v", row)
 		}
 	}
 	assert.Equal(t, "claude-opus-4-6", rows[0]["model"])

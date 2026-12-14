@@ -14,6 +14,9 @@ Anthropic, OpenAI, and Gemini APIs, so you can use it with coding tools or your
 own application. You can use the hosted router or run it yourself with your own
 provider keys. For the best experience, use the managed router hosted by Weave.
 
+> [!TIP]
+> Want to use the router to get the most out of open source models for $10/month? Try [Weave Max](https://weavemax.com), first month free!
+
 The router uses an HMM classifier policy to choose from enabled models.
 It supports streaming, tool calls, and vision.
 
@@ -50,6 +53,22 @@ For client-specific setup, connection checks, switching back, and uninstall, see
 [Router quickstart](https://weaveos.com/router/quickstart), [Claude Code guide](https://weaveos.com/router/claude-code),
 and [Codex CLI guide](https://weaveos.com/router/codex).
 
+### FreeHand (bring your own harness)
+
+Set `WEAVE_ROUTER_API_KEY` to a Weave Router routing key (`rk_…`) and use
+FreeHand's OpenAI Responses provider. No separate FreeHand login is required.
+
+```bash
+freehand --provider openai-responses \
+  --api-base https://router.weaveos.com/v1 \
+  --api-key-env WEAVE_ROUTER_API_KEY \
+  --model weave-auto
+```
+
+For self-hosted setups, use your router's URL ending in `/v1`. FreeHand can
+run shell commands without confirmation; use a sandbox with no unrelated
+credentials for untrusted workspaces or prompts.
+
 ## Run it yourself
 
 You'll need Docker, Go 1.26 or later, a provider API key, and a local checkout.
@@ -70,6 +89,13 @@ at <http://localhost:8080/ui/>. The router key (`rk_...`) is printed during
 setup; use it to authenticate clients. Your provider key is separate and stays in
 `.env.local`. Without an admin password, inference still works but dashboard
 administration is disabled.
+
+> [!NOTE]
+> `make full-setup` runs the local-development stack from the root
+> `docker-compose.yml`, with a stub classifier and fixed credentials. Use it to
+> try the router on your machine; don't deploy it. To run the router in
+> production on your own host, see the
+> [self-hosted production guide](docs/SELF_HOSTED.md).
 
 To connect another supported tool to the local router, add `--local` to its
 installer command, for example:
@@ -105,25 +131,26 @@ real sidecar. See the
 
 ### Architecture
 
-The router, HMM policy sidecar, database, and dashboard run locally. Requests go
-from the router to your configured model provider; you can also send traces to
-an OpenTelemetry collector. The HMM sidecar uses a compatible embedding
-service; its default configuration calls Google's embedding API.
+The local development stack includes the router, classifier, and Postgres.
+Docker Compose uses a stub classifier by default. `make up-hmm` switches to
+the optional frozen HMM sidecar on port `8093`, which uses a compatible
+embedding service (Google's embedding API by default). For production
+deployments, see the [self-hosting guide](docs/SELF_HOSTED.md).
 
 ```mermaid
 flowchart LR
-    client["Claude Code, Codex, opencode,<br/>pi, Cursor, your own app"]
-    router["Router :8080<br/>/v1/messages · /v1/chat/completions<br/>/v1beta/models · /v1/route"]
-    hmm["HMM policy sidecar :8093<br/>local dev: stub by default, make up-hmm"]
+    accTitle: Weave Router local development stack
+    client["Claude Code · Codex<br/>opencode · pi · Cursor<br/>Your own app"]
+    router["Router :8080<br/>/v1/messages<br/>/v1/chat/completions<br/>/v1/responses<br/>/v1beta/models/:action<br/>POST /v1/route<br/>(decision only)<br/>Dashboard /ui"]
+    hmm["Classifier<br/>Stub by default<br/>Optional frozen HMM"]
     pg[("Postgres<br/>installations, rk_ keys,<br/>encrypted BYOK keys, usage")]
-    ui["Dashboard /ui<br/>selfhosted mode only"]
-    providers["Anthropic · OpenAI · Gemini<br/>OpenRouter and any<br/>OpenAI-compatible endpoint"]
+    providers["Model providers<br/>Anthropic · OpenAI · Gemini<br/>OpenRouter and any<br/>OpenAI-compatible endpoint"]
     otel["Your OTLP collector<br/>Honeycomb, Datadog, Grafana"]
 
-    client -->|"rk_… bearer token,<br/>streamed response back"| router
-    router -->|"classify the turn"| hmm
+    client -->|"Request<br/>rk_… bearer token"| router
+    router -->|"Response<br/>(streamed when requested)"| client
+    router -->|"classify request"| hmm
     router -->|"auth, config, usage"| pg
-    pg --> ui
     router -->|"provider key from env or BYOK"| providers
     router -.->|"spans and usage logs"| otel
 
@@ -137,8 +164,9 @@ Compose runs an emulator locally.
 ## API
 
 The router accepts Anthropic Messages (`/v1/messages`), OpenAI Chat Completions
-(`/v1/chat/completions`), and Gemini requests (`/v1beta/models/:action`). To
-inspect a routing decision without sending a request to a model, use
+(`/v1/chat/completions`), OpenAI Responses (`/v1/responses`), and Gemini requests
+(`/v1beta/models/:action`). To inspect a routing decision without sending a
+request to a model, use
 `POST /v1/route`. The [endpoint reference](docs/ENDPOINTS.md) covers health
 checks, response costs, and the other endpoints.
 

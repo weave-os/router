@@ -3,8 +3,10 @@ package proxy
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"testing"
 
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/translate"
 
 	"github.com/stretchr/testify/assert"
@@ -100,28 +102,6 @@ func TestDeriveForceModelSessionKeyForRequest_IsolatesSessionsAndAPIKeys(t *test
 
 	assert.NotEqual(t, keyA, keyB)
 	assert.NotEqual(t, keyA, otherAPIKey)
-}
-
-func TestDeriveBetaSessionKeyForRequest_SharedAcrossThreadsAndDistinctFromForceModel(t *testing.T) {
-	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{SessionID: "shared-session"})
-	parent, err := translate.ParseAnthropic([]byte(`{
-		"messages": [{"role": "user", "content": "parent task"}]
-	}`))
-	require.NoError(t, err)
-	child, err := translate.ParseAnthropic([]byte(`{
-		"messages": [{"role": "user", "content": "compaction summary"}]
-	}`))
-	require.NoError(t, err)
-
-	parentThread := deriveSessionKeyForRequest(ctx, parent, "api-key")
-	childThread := deriveSessionKeyForRequest(ctx, child, "api-key")
-	parentBeta := deriveBetaSessionKeyForRequest(ctx, parent, "api-key", parentThread)
-	childBeta := deriveBetaSessionKeyForRequest(ctx, child, "api-key", childThread)
-
-	assert.Equal(t, parentBeta, childBeta)
-	assert.NotEqual(t, parentBeta, parentThread)
-	assert.NotEqual(t, parentBeta, deriveForceModelSessionKeyForRequest(ctx, parent, "api-key", parentThread))
-	assert.NotEqual(t, parentBeta, deriveBetaSessionKeyForRequest(ctx, parent, "other-api-key", parentThread))
 }
 
 func TestDeriveForceModelSessionKeyForRequest_FallsBackToThreadScope(t *testing.T) {
@@ -221,4 +201,16 @@ func TestDeriveSessionKeyForRequest_SubAgentsKeepSeparatePinsUnderOneSessionID(t
 		deriveSessionKeyForRequest(ctx, subAgent, "api-key"),
 		"sub-agent threads sharing a parent session id must not collapse onto one pin",
 	)
+}
+
+func TestClientSessionIDForRequest_UpstreamGatewayIgnoresBodySession(t *testing.T) {
+	env, err := translate.ParseAnthropic([]byte(`{
+		"metadata": {"user_id": "{\"session_id\":\"body-session\"}"},
+		"messages": [{"role": "user", "content": "hi"}]
+	}`))
+	require.NoError(t, err)
+
+	ctx := requestcontext.WithUpstreamGateway(context.Background(), requestcontext.UpstreamGatewaySession{}, http.Header{})
+	ctx = requestcontext.WithClientIdentity(ctx, ClientIdentity{})
+	assert.Empty(t, clientSessionIDForRequest(ctx, env), "a gateway turn without a session header is served unpinned")
 }

@@ -2,6 +2,7 @@ package requestcontext
 
 const (
 	HeaderRouterDecision            = "x-router-decision"
+	HeaderRouterForceModelSkipped   = "x-router-force-model-skipped"
 	HeaderRouterProvider            = "x-router-provider"
 	HeaderRouterModel               = "x-router-model"
 	HeaderRouterContextWindow       = "x-router-context-window"
@@ -16,6 +17,11 @@ const (
 	HeaderRouterCostOutputUSD       = "x-router-cost-output-usd"
 	HeaderRouterCacheReadTokens     = "x-router-cache-read-tokens"
 	HeaderRouterCacheCreationTokens = "x-router-cache-creation-tokens"
+)
+
+const (
+	HeaderServingReleaseSHA = "X-Weave-Release-SHA"
+	HeaderServingPolicySHA  = "X-Weave-Policy-SHA"
 )
 
 const (

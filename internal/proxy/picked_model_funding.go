@@ -7,7 +7,13 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/routingpolicy"
 )
+
+func withCallerModelFunding(ctx context.Context, route routingpolicy.TurnRoute) context.Context {
+	ctx = requestcontext.WithCallerModelPassthrough(ctx, route.CallerModelPassthrough)
+	return withPickedModelFunding(ctx, route.CallerModelPassthrough, route.Decision.Provider)
+}
 
 func withPickedModelFunding(ctx context.Context, servedAsIs bool, provider string) context.Context {
 	if !auth.ClientModelPassthroughFrom(ctx) {

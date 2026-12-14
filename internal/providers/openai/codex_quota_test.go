@@ -19,6 +19,54 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestProbeCodexQuota_MissingCredentialsDoesNotPanic(t *testing.T) {
+	for _, tc := range []struct {
+		name, accessToken, accountID string
+	}{
+		{name: "missing_account_id", accessToken: "synthetic-token", accountID: ""},
+		{name: "missing_access_token", accessToken: "", accountID: "synthetic-account"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var upstreamCalls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				upstreamCalls.Add(1)
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, `{"rate_limit":{"allowed":true,"limit_reached":false,"primary_window":{"used_percent":20}}}`)
+			}))
+			defer server.Close()
+
+			client := NewClient("", server.URL)
+			client.SetCodexBaseURL(server.URL)
+			var err error
+			require.NotPanics(t, func() {
+				err = client.ProbeCodexQuota(t.Context(), tc.accessToken, tc.accountID)
+			})
+
+			var unavailable *providers.QuotaVerificationUnavailableError
+			require.ErrorAs(t, err, &unavailable)
+			require.Equal(t, providers.QuotaVerificationFailureRequest, unavailable.Failure)
+			require.Zero(t, unavailable.UpstreamStatus)
+			require.Zero(t, upstreamCalls.Load())
+		})
+	}
+}
+
+func TestProbeCodexQuota_IgnoresUnnamedAdditionalRateLimits(t *testing.T) {
+	var usageCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		usageCalls.Add(1)
+		_, _ = io.WriteString(w, `{"rate_limit":{"allowed":true,"limit_reached":false,"primary_window":{"used_percent":20}},"additional_rate_limits":[{"limit_name":"synthetic_feature","rate_limit":{"allowed":false,"limit_reached":true,"primary_window":{"used_percent":100}}}]}`)
+	}))
+	defer server.Close()
+
+	client := NewClient("", server.URL)
+	client.SetCodexBaseURL(server.URL)
+	err := client.ProbeCodexQuota(t.Context(), "synthetic-token", "synthetic-account")
+
+	require.NoError(t, err)
+	require.Equal(t, int32(1), usageCalls.Load())
+}
+
 func TestCodexIncludedQuotaPreflight(t *testing.T) {
 	for _, tc := range []struct {
 		name, quota string
@@ -266,7 +314,7 @@ func TestCodexQuotaVerificationFailureClassification(t *testing.T) {
 func TestCodexQuotaRequestBuildFailureIsClassified(t *testing.T) {
 	client := NewClient("synthetic-paid-key", "")
 	client.SetCodexBaseURL(":invalid")
-	err := client.checkCodexIncludedQuota(context.Background(), "gpt-6.1-sol")
+	err := client.checkCodexIncludedQuota(context.Background(), "gpt-6.1-sol", client.allowCodexExtraCredits)
 	var unavailable *providers.QuotaVerificationUnavailableError
 	require.ErrorAs(t, err, &unavailable)
 	require.Equal(t, providers.QuotaVerificationFailureRequest, unavailable.Failure)
@@ -299,7 +347,7 @@ func TestCodexQuotaParentCancellationIsNotRetryable(t *testing.T) {
 	client.http = &http.Client{Transport: creditsRoundTripper(func(req *http.Request) (*http.Response, error) {
 		return nil, req.Context().Err()
 	})}
-	err := client.checkCodexIncludedQuota(ctx, "gpt-6.1-sol")
+	err := client.checkCodexIncludedQuota(ctx, "gpt-6.1-sol", client.allowCodexExtraCredits)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.False(t, providers.IsRetryable(err))
 }
@@ -311,7 +359,7 @@ func TestCodexReachedTypeKeepsWindowReset(t *testing.T) {
 	defer server.Close()
 	client := NewClient("deployment-key", server.URL)
 	client.SetCodexBaseURL(server.URL)
-	err := client.checkCodexIncludedQuota(codexCtx("test-token", "test-account"), "gpt-6.1-sol")
+	err := client.checkCodexIncludedQuota(codexCtx("test-token", "test-account"), "gpt-6.1-sol", client.allowCodexExtraCredits)
 	var upstream *providers.UpstreamErrorResponse
 	require.ErrorAs(t, err, &upstream)
 	require.Equal(t, http.StatusTooManyRequests, upstream.Status)
@@ -342,7 +390,7 @@ func TestCodexPreflightPublishesAccountQuotaBeforeDenial(t *testing.T) {
 			client.SetCodexBaseURL(server.URL)
 			var observed http.Header
 			ctx := providers.WithUpstreamHeaderObserver(codexCtx("synthetic-token", "synthetic-account"), func(_ context.Context, h http.Header) { observed = h.Clone() })
-			err := client.checkCodexIncludedQuota(ctx, "gpt-6.1-sol")
+			err := client.checkCodexIncludedQuota(ctx, "gpt-6.1-sol", client.allowCodexExtraCredits)
 			require.Equal(t, tc.wantError, err != nil)
 			require.Equal(t, tc.wantObservation, len(observed) > 0)
 			if tc.wantObservation {
@@ -368,7 +416,22 @@ func TestCodexPreflightOmitsOverflowingWindowLength(t *testing.T) {
 	client.SetCodexBaseURL(server.URL)
 	var observed http.Header
 	ctx := providers.WithUpstreamHeaderObserver(codexCtx("synthetic-token", "synthetic-account"), func(_ context.Context, h http.Header) { observed = h.Clone() })
-	require.NoError(t, client.checkCodexIncludedQuota(ctx, "gpt-6.1-sol"))
+	require.NoError(t, client.checkCodexIncludedQuota(ctx, "gpt-6.1-sol", client.allowCodexExtraCredits))
 	require.Equal(t, "40", observed.Get("x-codex-primary-used-percent"))
 	require.Empty(t, observed.Get("x-codex-primary-window-minutes"))
+}
+
+func TestCodexQuotaProbeIgnoresExtraCreditOptIn(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"rate_limit":{"allowed":false,"limit_reached":true,"primary_window":{"used_percent":100}},"credits":{"has_credits":true,"balance":"20"}}`)
+	}))
+	defer server.Close()
+	client := NewClient("", server.URL)
+	client.SetCodexBaseURL(server.URL)
+	client.SetCodexExtraCreditsAllowed(true)
+	require.NoError(t, client.checkCodexIncludedQuota(codexCtx("synthetic-token", "synthetic-account"), "gpt-6.1-sol", client.allowCodexExtraCredits), "turns may spend opted-in credits")
+	err := client.ProbeCodexQuota(context.Background(), "synthetic-token", "synthetic-account")
+	var upstream *providers.UpstreamErrorResponse
+	require.ErrorAs(t, err, &upstream, "a reactivation probe reports included quota only")
+	require.Equal(t, http.StatusTooManyRequests, upstream.Status)
 }

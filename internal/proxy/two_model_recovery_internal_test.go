@@ -319,7 +319,7 @@ func TestTwoModelRecoveryHMMRefreshDoesNotRewriteCooldown(t *testing.T) {
 		Decision: router.Decision{Provider: providers.ProviderAnthropic, Model: freshTurnModel, Reason: hmm.HistoryReason}}
 	for step := 0; step <= 96; step++ {
 		now = rateLimitTestNow.Add(time.Duration(step) * 30 * time.Minute)
-		svc.recordSwitchHistory(context.Background(), res, providers.ProviderAnthropic, freshTurnModel, 0, 0, 0, 0, false)
+		svc.recordSwitchHistory(context.Background(), res, switchHistoryRecord(res, sessionpin.Usage{ServedModel: freshTurnModel, ServedProvider: providers.ProviderAnthropic}))
 		turn := runDemotionTurnLoop(t, svc, context.Background())
 		turn.ReleaseCooldownProbes()
 		if step == 0 {

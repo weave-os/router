@@ -129,6 +129,7 @@ func TestCompactionCrossStrategyHistoryHonorsEligibility(t *testing.T) {
 		{name: "provider disabled", req: router.Request{EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}}}},
 		{name: "model excluded", req: router.Request{Candidates: router.Candidates{ExcludedModels: map[string]struct{}{compactionStrategyModel: {}}}}},
 		{name: "model automatically disabled", req: router.Request{Candidates: router.Candidates{AutomaticExcludedModels: map[string]struct{}{compactionStrategyModel: {}}}}},
+		{name: "model outside allowed", req: router.Request{Candidates: router.Candidates{AllowedModels: map[string]struct{}{policy.PrecompactionDefaultModel: {}}}}},
 		{name: "model unavailable", available: map[string]struct{}{policy.PrecompactionDefaultModel: {}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {

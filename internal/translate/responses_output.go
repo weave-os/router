@@ -2,6 +2,19 @@ package translate
 
 import "sort"
 
+func (t *ResponsesWriter) completesAtDone(done bool) bool {
+	if !done || t.finishReason != "" {
+		return done
+	}
+	for _, entry := range t.toolLedger.Entries() {
+		item, exists := t.toolItems[entry.SourceIndex]
+		if exists && !item.closed && !item.mapping.Custom && entry.Accept(nil).Issue != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func (t *ResponsesWriter) acceptLedgerCalls() {
 	for _, entry := range t.toolLedger.Entries() {
 		var call AcceptedToolCall
@@ -11,6 +24,12 @@ func (t *ResponsesWriter) acceptLedgerCalls() {
 			call = entry.Accept(nil)
 		}
 		if item, exists := t.toolItems[entry.SourceIndex]; exists {
+			arrivedWhole := call.Issue == nil && entry.Arguments.Len() > 0 && !item.mapping.Custom
+			cutOffByFailedStream := !arrivedWhole && !item.closed && t.finishReason == "" && t.lifecycle.State() == StreamFailed
+			if cutOffByFailedStream {
+				delete(t.toolItems, entry.SourceIndex)
+				continue
+			}
 			item.call = call
 			t.sawToolCall = true
 		}
@@ -25,6 +44,10 @@ type indexedOutputItem struct {
 func (t *ResponsesWriter) assembleOutput() []any {
 	items := make([]indexedOutputItem, 0, len(t.toolItems)+len(t.reasoningItems)+1)
 	for _, reasoning := range t.reasoningItems {
+		if reasoning.encryptedContent != "" {
+			items = append(items, indexedOutputItem{reasoning.outputIndex, geminiSignatureCarrierOutputItem(reasoning.itemID, reasoning.encryptedContent)})
+			continue
+		}
 		items = append(items, indexedOutputItem{reasoning.outputIndex, reasoningOutputItem(reasoning.itemID, reasoning.text)})
 	}
 	if t.textItem != nil {

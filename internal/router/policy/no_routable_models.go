@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"weave-os/router/internal/router"
 )
 
 var ErrNoRoutableModels = errors.New("policy: configuration leaves no routable model")
@@ -20,6 +22,17 @@ var ErrContextWindowExceeded = errors.New("policy: request context exceeds every
 
 var ErrImageLimitExceeded = fmt.Errorf(
 	"policy: request images exceed every eligible model's per-request image limit: %w", ErrNoRoutableModels)
+
+func IsRequestLimitRejection(err error) bool {
+	return errors.Is(err, ErrContextWindowExceeded) || errors.Is(err, ErrImageLimitExceeded)
+}
+
+func IsPolicyRejection(err error) bool {
+	return IsRequestLimitRejection(err) ||
+		errors.Is(err, ErrNoRoutableModels) ||
+		errors.Is(err, ErrNoEligibleArm) ||
+		router.IsRoutingRejection(err)
+}
 
 func emptyCandidateError(diagnostics []Diagnostic) error {
 	if slices.ContainsFunc(diagnostics, func(d Diagnostic) bool { return d.Reason == ExclusionContextWindow }) {

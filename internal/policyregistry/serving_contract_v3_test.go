@@ -404,7 +404,7 @@ func TestControllerAtomicallyTransitionsV3CandidateV2ToV4CandidateV3AndRetainsOl
 	unassigned := profileOne
 	unassigned.ProfileKey = "10000000-0000-4000-8000-000000000009"
 	_, err = policyregistry.SelectSessionRelease(nil, unassigned, activatedV4.Snapshot, selectionSetViews, testRegistryRoot, pinnedAt)
-	require.ErrorContains(t, err, "default fallback is forbidden")
+	require.ErrorIs(t, err, policyregistry.ErrAssignedProfileUnserved)
 
 	store.putRuntimeBinding(t, releaseRef.SHA256, testRuntimeBinding(policyregistry.EnvironmentStaging, releaseRef.SHA256))
 	_, err = policyregistry.ReadPreparedSelection(ctx, store, v3Set.Target, "", newSelection)

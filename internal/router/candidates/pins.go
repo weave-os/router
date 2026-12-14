@@ -76,6 +76,7 @@ func AutomaticPinEligible(pin sessionpin.Pin, req router.Request) bool {
 func ForcedPinEligible(pin sessionpin.Pin, req router.Request) bool {
 	req = ReadmitForcedContextEstimate(req, pin.Model)
 	req = ReadmitForcedImageLimit(req, pin.Model)
+	req = readmitPinModelForPlaceholderUnsignedHistory(req, pin)
 	return PinEligible(pin, req)
 }
 

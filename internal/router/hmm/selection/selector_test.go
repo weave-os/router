@@ -100,12 +100,12 @@ func TestSelectorKeepsCrossProviderCandidatesAndAppliesBoundedPreferences(t *tes
 				Arms: []string{
 					"openai/gpt-5.6-sol",
 					"x-ai/grok-4.6",
-					"anthropic/claude-fable-5.1",
+					"anthropic/claude-fable-5.2",
 				},
 				ArmScores: map[string]float64{
 					"openai/gpt-5.6-sol":         30,
 					"x-ai/grok-4.6":              29.8,
-					"anthropic/claude-fable-5.1": 29.7,
+					"anthropic/claude-fable-5.2": 29.7,
 				},
 			},
 		},
@@ -117,7 +117,7 @@ func TestSelectorKeepsCrossProviderCandidatesAndAppliesBoundedPreferences(t *tes
 		CandidateRosterIDs: []string{
 			"openai/gpt-5.6-sol",
 			"x-ai/grok-4.6",
-			"anthropic/claude-fable-5.1",
+			"anthropic/claude-fable-5.2",
 		},
 		PreferredModels: []string{"grok-4.6"},
 	}

@@ -72,11 +72,16 @@ func NormalizeEmail(s string) string {
 }
 
 const (
-	ClientAppClaudeCode = "claude-code"
-	ClientAppCodex      = "codex"
-	ClientAppCursor     = "cursor"
-	ClientAppGeminiCLI  = "gemini-cli"
-	ClientAppOpencode   = "opencode"
+	ClientAppClaudeCode   = "claude-code"
+	ClientAppCodex        = "codex"
+	ClientAppCopilot      = "copilot"
+	ClientAppCursor       = "cursor"
+	ClientAppGeminiCLI    = "gemini-cli"
+	ClientAppOpencode     = "opencode"
+	ClientAppPi           = "pi"
+	ClientAppAntigravity  = "antigravity"
+	ClientAppFreeHand     = "freehand"
+	ClientAppDevinDesktop = "devin-desktop"
 )
 
 var clientAppAliases = map[string]string{
@@ -106,6 +111,8 @@ func NormalizeClientApp(xApp, userAgent string) string {
 		return ClientAppCursor
 	case strings.Contains(ua, "gemini-cli") || strings.Contains(ua, "google-genai"):
 		return ClientAppGeminiCLI
+	case strings.HasPrefix(ua, ClientAppFreeHand+"/"):
+		return ClientAppFreeHand
 	case strings.Contains(ua, "opencode"):
 		return ClientAppOpencode
 	}

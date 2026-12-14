@@ -93,7 +93,8 @@ func parityAnthropicIngress() parityIngress {
 		token:          parityAnthropicToken,
 		byokKey:        parityAnthropicBYOK,
 		subCtx: func() context.Context {
-			ctx := context.WithValue(context.Background(), credentials.AnthropicSubscriptionContextKey{}, parityAnthropicToken)
+			ctx := requestcontext.WithClientIdentity(context.Background(), requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppClaudeCode})
+			ctx = context.WithValue(ctx, credentials.AnthropicSubscriptionContextKey{}, parityAnthropicToken)
 			// These parity cases exercise the explicitly enabled API fallback.
 			return withClaudeCreditFallback(context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, parityInstallationID))
 		},
@@ -135,7 +136,8 @@ func parityCodexIngress() parityIngress {
 		token:          parityCodexToken,
 		byokKey:        parityCodexBYOK,
 		subCtx: func() context.Context {
-			ctx := context.WithValue(context.Background(), credentials.OpenAISubscriptionContextKey{}, parityCodexToken)
+			ctx := requestcontext.WithClientIdentity(context.Background(), requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppCodex})
+			ctx = context.WithValue(ctx, credentials.OpenAISubscriptionContextKey{}, parityCodexToken)
 			ctx = context.WithValue(ctx, credentials.OpenAIAccountIDContextKey{}, parityCodexAccountID)
 			return context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, parityInstallationID)
 		},

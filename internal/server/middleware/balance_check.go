@@ -72,8 +72,9 @@ func WithBalanceCheck(svc *billing.Service, minBalanceMicros int64, funding cred
 				log.Info("Balance check rejected: balance row missing", "organization_id", orgID)
 				abortRefusal(c, kind, gin.H{
 					"top_up_url":         TopUpURL,
+					"providers_url":      refusal.ProvidersURL,
 					"balance_usd_micros": 0,
-					"message":            "Your organization's prepaid credits are depleted. Contact your org admin to add credits.",
+					"message":            "Your organization's prepaid credits are depleted. Add credits, or add a provider key and turn on \"Use my provider keys\" at " + refusal.ProvidersURL + ".",
 				})
 				return
 			}
@@ -110,8 +111,9 @@ func WithBalanceCheck(svc *billing.Service, minBalanceMicros int64, funding cred
 			)
 			abortRefusal(c, kind, gin.H{
 				"top_up_url":         TopUpURL,
+				"providers_url":      refusal.ProvidersURL,
 				"balance_usd_micros": result.BalanceMicros,
-				"message":            "Your organization's prepaid credits are depleted. Contact your org admin to add credits.",
+				"message":            "Your organization's prepaid credits are depleted. Add credits, or add a provider key and turn on \"Use my provider keys\" at " + refusal.ProvidersURL + ".",
 			})
 			return
 		}

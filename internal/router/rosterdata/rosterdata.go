@@ -28,11 +28,12 @@ const (
 type Harness string
 
 const (
-	HarnessAll        Harness = "*"
-	HarnessClaudeCode Harness = "claude_code"
-	HarnessCodex      Harness = "codex"
-	HarnessPI         Harness = "pi"
-	HarnessOpenCode   Harness = "opencode"
+	HarnessAll         Harness = "*"
+	HarnessClaudeCode  Harness = "claude_code"
+	HarnessCodex       Harness = "codex"
+	HarnessPI          Harness = "pi"
+	HarnessOpenCode    Harness = "opencode"
+	HarnessAntigravity Harness = "antigravity"
 )
 
 type Roster struct {
@@ -407,7 +408,7 @@ func validateDynamicCluster(r *Roster, label string, cluster Cluster) error {
 
 func knownHarness(harness Harness) bool {
 	switch harness {
-	case HarnessAll, HarnessClaudeCode, HarnessCodex, HarnessPI, HarnessOpenCode:
+	case HarnessAll, HarnessClaudeCode, HarnessCodex, HarnessPI, HarnessOpenCode, HarnessAntigravity:
 		return true
 	default:
 		return false

@@ -166,6 +166,9 @@ func goldenAsResponses(scenarios []goldenScenario) []goldenScenario {
 		reqs := make([]goldenRequest, len(sc.requests))
 		for i, req := range sc.requests {
 			req.body = goldenChatToResponses(req.body)
+			if sc.name == ingressResponses+"_stream_cut_after_role_chunk" && len(req.headers) == 0 {
+				req.headers = goldenCodexHeaders
+			}
 			reqs[i] = req
 		}
 		sc.requests = reqs
@@ -311,6 +314,9 @@ func goldenGeminiScenarios() []goldenScenario {
 			goldenScenario{name: prefix + "cross_format_decision", ingress: ingressGemini, decisions: []router.Decision{goldenAnthropicDecision},
 				upstreams: map[string][]goldenStep{providers.ProviderAnthropic: {anthropicOK(stream, "never")}},
 				requests:  noTelemetryReq},
+			goldenScenario{name: prefix + "antigravity_cross_format_anthropic", ingress: ingressGemini, decisions: []router.Decision{goldenAnthropicDecision},
+				upstreams: map[string][]goldenStep{providers.ProviderAnthropic: {anthropicOK(stream, "hi")}},
+				requests:  []goldenRequest{{body: goldenGeminiHistoryBody, path: path, headers: map[string]string{"X-App": "antigravity"}}}},
 			goldenScenario{name: prefix + "no_eligible_provider", ingress: ingressGemini, routeErr: router.ErrNoEligibleProvider,
 				upstreams: google(geminiOK(stream, "never")),
 				requests:  noTelemetryReq},

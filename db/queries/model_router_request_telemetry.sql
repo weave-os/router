@@ -54,6 +54,13 @@
 -- normal completion) and failure_owner names who owns that failure. latest_tool_call_counts is {tool: {calls, errors}} over
 -- only the tool results this request delivered, unlike tool_error_counts,
 -- which re-counts the whole history on every turn.
+-- worker_* / serving_policy_sha256 / effective_strategy / classifier_release_id /
+-- classifier_enabled_variants / flag_overrides_sha256 record the recipe a managed worker
+-- actually ran: a retained conversation runs current worker code with its
+-- historical policy and classifier, so serving_release_id alone does not
+-- identify it. flag_overrides_sha256 digests the installation's flag overrides
+-- (deployment defaults are covered by worker_configuration_sha256) and is NULL
+-- when the installation has none. All NULL outside managed serving.
 -- failover_used marks a turn a rescue served; failover_attempted marks any turn
 -- on which a rescue was dispatched, whether or not it served.
 -- name: InsertRequestTelemetry :exec
@@ -232,6 +239,14 @@ INSERT INTO router.model_router_request_telemetry (
     serving_release_id,
     serving_binding_id,
     serving_target,
+    worker_revision,
+    worker_image_digest,
+    worker_configuration_sha256,
+    serving_policy_sha256,
+    effective_strategy,
+    classifier_release_id,
+    classifier_enabled_variants,
+    flag_overrides_sha256,
     boost_optimizer_version,
     user_prompt,
     user_prompt_gap_ms,
@@ -239,7 +254,8 @@ INSERT INTO router.model_router_request_telemetry (
     error_class,
     failure_owner,
     latest_tool_call_counts,
-    context_snapshot
+    context_snapshot,
+    ordinal_tail_shadow
 ) VALUES (
     @installation_id::uuid,
     sqlc.narg('api_key_id')::uuid,
@@ -415,6 +431,14 @@ INSERT INTO router.model_router_request_telemetry (
     sqlc.narg('serving_release_id')::varchar,
     sqlc.narg('serving_binding_id')::varchar,
     sqlc.narg('serving_target')::varchar,
+    sqlc.narg('worker_revision')::varchar,
+    sqlc.narg('worker_image_digest')::varchar,
+    sqlc.narg('worker_configuration_sha256')::varchar,
+    sqlc.narg('serving_policy_sha256')::varchar,
+    sqlc.narg('effective_strategy')::varchar,
+    sqlc.narg('classifier_release_id')::varchar,
+    sqlc.narg('classifier_enabled_variants')::varchar,
+    sqlc.narg('flag_overrides_sha256')::varchar,
     sqlc.narg('boost_optimizer_version')::varchar,
     sqlc.narg('user_prompt')::boolean,
     sqlc.narg('user_prompt_gap_ms')::bigint,
@@ -422,7 +446,8 @@ INSERT INTO router.model_router_request_telemetry (
     sqlc.narg('error_class')::varchar,
     sqlc.narg('failure_owner')::varchar,
     sqlc.narg('latest_tool_call_counts')::jsonb,
-    sqlc.narg('context_snapshot')::jsonb
+    sqlc.narg('context_snapshot')::jsonb,
+    sqlc.narg('ordinal_tail_shadow')::jsonb
 )
 ON CONFLICT (installation_id, request_id, span_type) DO NOTHING;
 
@@ -451,7 +476,7 @@ LIMIT 1;
 -- name: GetTelemetrySummaryAll :one
 SELECT
     COUNT(*)::bigint                                            AS request_count,
-    COALESCE(SUM(input_tokens + output_tokens), 0)::bigint     AS total_tokens,
+    COALESCE(SUM(input_tokens::bigint + output_tokens::bigint), 0)::bigint AS total_tokens,
     COALESCE(SUM(requested_input_cost_usd + requested_output_cost_usd), 0)::bigint AS total_requested_cost_usd,
     COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint       AS total_actual_cost_usd,
     COALESCE(SUM(
@@ -459,7 +484,8 @@ SELECT
         (actual_input_cost_usd + actual_output_cost_usd)
     ), 0)::bigint                                             AS total_savings_usd
 FROM router.model_router_request_telemetry
-WHERE span_type = 'router.upstream'
+WHERE installation_id = ANY (ARRAY(SELECT id FROM router.model_router_installations))
+  AND span_type = 'router.upstream'
   AND timestamp >= @from_time::timestamptz
   AND timestamp < @to_time::timestamptz;
 
@@ -506,7 +532,7 @@ ORDER BY bucket ASC;
 -- name: GetTelemetrySummary :one
 SELECT
     COUNT(*)::bigint                                            AS request_count,
-    COALESCE(SUM(input_tokens + output_tokens), 0)::bigint     AS total_tokens,
+    COALESCE(SUM(input_tokens::bigint + output_tokens::bigint), 0)::bigint AS total_tokens,
     COALESCE(SUM(requested_input_cost_usd + requested_output_cost_usd), 0)::bigint AS total_requested_cost_usd,
     COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint       AS total_actual_cost_usd,
     COALESCE(SUM(
@@ -569,10 +595,11 @@ SELECT
     date_trunc('hour', timestamp)::timestamptz                               AS bucket,
     COALESCE(decision_model, '')::varchar                                    AS decision_model,
     COUNT(*)::bigint                                                          AS request_count,
-    COALESCE(SUM(input_tokens + output_tokens), 0)::bigint                   AS total_tokens,
+    COALESCE(SUM(input_tokens::bigint + output_tokens::bigint), 0)::bigint AS total_tokens,
     COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint AS actual_cost_usd
 FROM router.model_router_request_telemetry
-WHERE span_type = 'router.upstream'
+WHERE installation_id = ANY (ARRAY(SELECT id FROM router.model_router_installations))
+  AND span_type = 'router.upstream'
   AND timestamp >= @from_time::timestamptz
   AND timestamp < @to_time::timestamptz
 GROUP BY date_trunc('hour', timestamp), COALESCE(decision_model, '')
@@ -585,10 +612,11 @@ SELECT
     date_trunc('day', timestamp)::timestamptz                                AS bucket,
     COALESCE(decision_model, '')::varchar                                    AS decision_model,
     COUNT(*)::bigint                                                          AS request_count,
-    COALESCE(SUM(input_tokens + output_tokens), 0)::bigint                   AS total_tokens,
+    COALESCE(SUM(input_tokens::bigint + output_tokens::bigint), 0)::bigint AS total_tokens,
     COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint AS actual_cost_usd
 FROM router.model_router_request_telemetry
-WHERE span_type = 'router.upstream'
+WHERE installation_id = ANY (ARRAY(SELECT id FROM router.model_router_installations))
+  AND span_type = 'router.upstream'
   AND timestamp >= @from_time::timestamptz
   AND timestamp < @to_time::timestamptz
 GROUP BY date_trunc('day', timestamp), COALESCE(decision_model, '')
@@ -601,10 +629,11 @@ SELECT
     date_trunc('week', timestamp)::timestamptz                               AS bucket,
     COALESCE(decision_model, '')::varchar                                    AS decision_model,
     COUNT(*)::bigint                                                          AS request_count,
-    COALESCE(SUM(input_tokens + output_tokens), 0)::bigint                   AS total_tokens,
+    COALESCE(SUM(input_tokens::bigint + output_tokens::bigint), 0)::bigint AS total_tokens,
     COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint AS actual_cost_usd
 FROM router.model_router_request_telemetry
-WHERE span_type = 'router.upstream'
+WHERE installation_id = ANY (ARRAY(SELECT id FROM router.model_router_installations))
+  AND span_type = 'router.upstream'
   AND timestamp >= @from_time::timestamptz
   AND timestamp < @to_time::timestamptz
 GROUP BY date_trunc('week', timestamp), COALESCE(decision_model, '')
@@ -617,7 +646,7 @@ SELECT
     date_trunc('hour', timestamp)::timestamptz                               AS bucket,
     COALESCE(decision_model, '')::varchar                                    AS decision_model,
     COUNT(*)::bigint                                                          AS request_count,
-    COALESCE(SUM(input_tokens + output_tokens), 0)::bigint                   AS total_tokens,
+    COALESCE(SUM(input_tokens::bigint + output_tokens::bigint), 0)::bigint AS total_tokens,
     COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint AS actual_cost_usd
 FROM router.model_router_request_telemetry
 WHERE installation_id = @installation_id::uuid
@@ -634,7 +663,7 @@ SELECT
     date_trunc('day', timestamp)::timestamptz                                AS bucket,
     COALESCE(decision_model, '')::varchar                                    AS decision_model,
     COUNT(*)::bigint                                                          AS request_count,
-    COALESCE(SUM(input_tokens + output_tokens), 0)::bigint                   AS total_tokens,
+    COALESCE(SUM(input_tokens::bigint + output_tokens::bigint), 0)::bigint AS total_tokens,
     COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint AS actual_cost_usd
 FROM router.model_router_request_telemetry
 WHERE installation_id = @installation_id::uuid
@@ -651,7 +680,7 @@ SELECT
     date_trunc('week', timestamp)::timestamptz                               AS bucket,
     COALESCE(decision_model, '')::varchar                                    AS decision_model,
     COUNT(*)::bigint                                                          AS request_count,
-    COALESCE(SUM(input_tokens + output_tokens), 0)::bigint                   AS total_tokens,
+    COALESCE(SUM(input_tokens::bigint + output_tokens::bigint), 0)::bigint AS total_tokens,
     COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint AS actual_cost_usd
 FROM router.model_router_request_telemetry
 WHERE installation_id = @installation_id::uuid
@@ -946,7 +975,7 @@ GROUP BY t.session_id;
 SELECT
     date_trunc(@granularity::text, timestamp)::timestamptz AS bucket,
     COALESCE(decision_model, '')::text AS decision_model,
-    (credential_source IN ('subscription', 'codex_subscription'))::boolean AS subscription_served,
+    COALESCE(credential_source IN ('subscription', 'codex_subscription'), false)::boolean AS subscription_served,
     (CASE
         WHEN blind_experiment_arm = 'passthrough' OR decision_reason = 'cluster_argmax' THEN 'passthrough'
         WHEN decision_reason LIKE 'user_forced%' THEN 'forced'
@@ -956,8 +985,7 @@ SELECT
         WHEN decision_reason LIKE '%\_hard\_pin' OR decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough') THEN 'utility'
         ELSE 'router_pick'
     END)::text AS decision_type,
-    (lower(COALESCE(requested_model, '')) IN ('weave', 'auto', 'weave-auto')
-        OR lower(COALESCE(requested_model, '')) LIKE 'weave-hmm-%')::boolean AS automatic_alias,
+    (CASE WHEN lower(COALESCE(requested_model, '')) = 'weave-auto-efficient' THEN 'weave-auto-efficient' ELSE '' END)::text AS comparison_routing_model,
     COUNT(*)::bigint AS request_count,
     COALESCE(SUM(input_tokens), 0)::bigint AS input_tokens,
     COALESCE(SUM(output_tokens), 0)::bigint AS output_tokens,
@@ -1094,7 +1122,7 @@ SELECT
     COALESCE(t.requested_model, '')::text AS requested_model,
     COALESCE(t.decision_model, '')::text AS decision_model,
     COALESCE(array_agg(DISTINCT t.decision_provider) FILTER (WHERE COALESCE(t.decision_provider, '') <> ''), '{}')::text[] AS providers,
-    (t.credential_source IN ('subscription', 'codex_subscription'))::boolean AS subscription_served,
+    COALESCE(t.credential_source IN ('subscription', 'codex_subscription'), false)::boolean AS subscription_served,
     (CASE
         WHEN t.blind_experiment_arm = 'passthrough' OR t.decision_reason = 'cluster_argmax' THEN 'passthrough'
         WHEN t.decision_reason LIKE 'user_forced%' THEN 'forced'
@@ -1104,8 +1132,7 @@ SELECT
         WHEN t.decision_reason LIKE '%\_hard\_pin' OR t.decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough') THEN 'utility'
         ELSE 'router_pick'
     END)::text AS decision_type,
-    (lower(COALESCE(t.requested_model, '')) IN ('weave', 'auto', 'weave-auto')
-        OR lower(COALESCE(t.requested_model, '')) LIKE 'weave-hmm-%')::boolean AS automatic_alias,
+    (CASE WHEN lower(COALESCE(t.requested_model, '')) = 'weave-auto-efficient' THEN 'weave-auto-efficient' ELSE '' END)::text AS comparison_routing_model,
     MIN(t.timestamp)::timestamptz AS started_at,
     MAX(t.timestamp)::timestamptz AS finished_at,
     COUNT(*)::bigint AS request_count,
@@ -1134,7 +1161,7 @@ SELECT
     COALESCE(MAX(u.email), '')::text AS email,
     date_trunc(@granularity::text, t.timestamp)::timestamptz AS bucket,
     COALESCE(t.decision_model, '')::text AS decision_model,
-    (t.credential_source IN ('subscription', 'codex_subscription'))::boolean AS subscription_served,
+    COALESCE(t.credential_source IN ('subscription', 'codex_subscription'), false)::boolean AS subscription_served,
     (CASE
         WHEN t.blind_experiment_arm = 'passthrough' OR t.decision_reason = 'cluster_argmax' THEN 'passthrough'
         WHEN t.decision_reason LIKE 'user_forced%' THEN 'forced'
@@ -1144,8 +1171,7 @@ SELECT
         WHEN t.decision_reason LIKE '%\_hard\_pin' OR t.decision_reason IN ('usage_bypass', 'classifier_subscription_passthrough') THEN 'utility'
         ELSE 'router_pick'
     END)::text AS decision_type,
-    (lower(COALESCE(t.requested_model, '')) IN ('weave', 'auto', 'weave-auto')
-        OR lower(COALESCE(t.requested_model, '')) LIKE 'weave-hmm-%')::boolean AS automatic_alias,
+    (CASE WHEN lower(COALESCE(t.requested_model, '')) = 'weave-auto-efficient' THEN 'weave-auto-efficient' ELSE '' END)::text AS comparison_routing_model,
     COUNT(*)::bigint AS request_count,
     COALESCE(SUM(t.input_tokens), 0)::bigint AS input_tokens,
     COALESCE(SUM(t.output_tokens), 0)::bigint AS output_tokens,

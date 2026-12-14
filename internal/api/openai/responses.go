@@ -35,7 +35,9 @@ func ResponsesHandler(svc Responses, authSvc *auth.Service, vocab ingress.ErrorV
 		observability.LogServerProxyRequestShape(c, body)
 		defer observability.RecordServerProxyResponseID(c)()
 
-		ctx := requestcontext.WithClientIdentity(c.Request.Context(), requestcontext.ClientIdentityFromHeaders(c.Request.Header))
+		identity := requestcontext.ClientIdentityFromHeaders(c.Request.Header)
+		identity.DeviceID = requestcontext.CodexInstallationID(c.Request.Header, body)
+		ctx := requestcontext.WithClientIdentity(c.Request.Context(), identity)
 		ctx = auth.ResolveUserFromContext(ctx, authSvc, middleware.InstallationFrom(c), middleware.APIKeyFrom(c), requestcontext.CallerFrom(ctx))
 		ctx, err = auth.ResolveRoutingAssignment(ctx, authSvc, middleware.InstallationFrom(c), requestcontext.CallerFrom(ctx))
 		if err != nil {

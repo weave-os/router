@@ -22,7 +22,6 @@ import (
 	"weave-os/router/internal/anthropicfederation"
 	"weave-os/router/internal/api/admin"
 	"weave-os/router/internal/auth"
-	"weave-os/router/internal/billing"
 	"weave-os/router/internal/config"
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
@@ -62,7 +61,6 @@ import (
 	"weave-os/router/internal/router/llmescalation"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/sessionpin"
-	"weave-os/router/internal/router/sessionstrategy"
 	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/server"
 	"weave-os/router/internal/server/middleware"
@@ -194,29 +192,7 @@ func main() {
 	anthropicPassthroughEligible := false
 	openaiPassthroughEligible := false
 
-	var billingSvc *billing.Service
-	if deploymentMode == server.DeploymentModeManaged {
-		byokFeeRate := parseEnvFloat("BYOK_FEE_RATE", billing.DefaultByokFeeRate)
-		billingRepo := postgres.NewBillingRepo(pool)
-		bootCtx, bootCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		tablesExist, billingCheckErr := billingRepo.BillingTablesExist(bootCtx)
-		bootCancel()
-		switch {
-		case billingCheckErr != nil:
-			logger.Warn("Boot billing health check errored; defaulting to billing-enabled in managed mode", "err", billingCheckErr)
-			billingSvc = billing.NewService(billingRepo).WithByokFeeRate(byokFeeRate)
-		case !tablesExist:
-			logger.Warn("Billing tables missing from router schema; staying in BYOK-only mode. Apply db migration 0006_credit_billing to enable billing.")
-		default:
-			billingSvc = billing.NewService(billingRepo).WithByokFeeRate(byokFeeRate)
-			logger.Info("Router billing enabled", "min_balance_usd_micros", billing.MinBalanceMicros, "byok_fee_rate", byokFeeRate)
-		}
-	}
-
-	if billingSvc != nil {
-		billingSvc.WithInternalTestPrepaid(servingpostgres.NewInternalTestBook(pool))
-		billingSvc.WithDelegatedSpend(postgres.NewBillingRepo(pool))
-	}
+	billingSvc := configureBilling(deploymentMode, logger, pool)
 	byokOnly := deploymentMode == server.DeploymentModeManaged && billingSvc == nil
 
 	anthropicKey := ""
@@ -381,25 +357,9 @@ func main() {
 			})
 	}
 
-	{
-		waferAnthropicKey := ""
-		if !byokOnly {
-			waferAnthropicKey = config.GetOr(providers.APIKeyEnvVar(providers.ProviderWaferAnthropic), "")
-		}
-		waferMessagesBaseURL := anthropic.WaferMessagesBaseURL
-		providerMap[providers.ProviderWaferAnthropic] = anthropic.NewClient(
-			waferAnthropicKey, waferMessagesBaseURL,
-			anthropic.WithAuthScheme(anthropic.AuthBearer),
-			anthropic.WithModelListHTTPClient(discoveryHTTPClient)).
-			WithProtectedHeaders(http.Header{"Wafer-ZDR": []string{"required"}}).
-			WithModelIDMap(upstreamIDsForProvider(providers.ProviderWaferAnthropic))
-		if waferAnthropicKey != "" {
-			envKeyedProviders[providers.ProviderWaferAnthropic] = struct{}{}
-			logger.Info("Wafer Anthropic provider enabled", "base_url", waferMessagesBaseURL)
-		} else {
-			logger.Info("Wafer Anthropic provider registered (BYOK only — set WAFER_API_KEY for deployment-level use)", "base_url", waferMessagesBaseURL)
-		}
-	}
+	registerWaferAnthropicProvider(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
+
+	registerConcentrateProviders(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
 
 	{
 		bedrockRegion := config.GetOr("AWS_REGION", "us-east-1")
@@ -450,7 +410,7 @@ func main() {
 		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
 			providers.ProviderGoogle, "Google (Gemini) native", "GOOGLE_API_KEY", googleBaseURL, byokOnly,
 			func(key, baseURL string) providers.Client {
-				return googleProvider.NewNativeClient(key, baseURL)
+				return googleProvider.NewNativeClient(key, baseURL).WithCloudCodeBaseURL(config.GetOr("ANTIGRAVITY_CLOUD_CODE_URL", googleProvider.CloudCodeBaseURL))
 			})
 	}
 
@@ -473,21 +433,9 @@ func main() {
 		panic(err)
 	}
 
-	var admissionDecisions *policyregistry.AdmissionDecisionCache
-	if servingTargetConfigured() {
-		target := policyregistry.ServingTarget(config.MustGet("ROUTER_SERVING_TARGET"))
-		environment, err := target.Environment()
-		if err != nil {
-			panic(err)
-		}
-		admissions, err := servingpostgres.NewServingAdmissionRepo(pool, environment)
-		if err != nil {
-			panic(err)
-		}
-		admissionDecisions, err = policyregistry.NewAdmissionDecisionCache(admissions, 10000, 30*time.Second, time.Now)
-		if err != nil {
-			panic(err)
-		}
+	admissionDecisions, err := buildAdmissionDecisions(pool)
+	if err != nil {
+		panic(err)
 	}
 	cache := auth.NewLRUAPIKeyCache(10000, 50000, 5*time.Minute, 60*time.Second)
 	userCache := auth.NewLRUUserCache(50000, 10*time.Minute)
@@ -535,12 +483,12 @@ func main() {
 		WithWIFTokenSource(buildWIFTokenSource(logger)).
 		WithAnthropicFederationTokenSource(buildAnthropicFederationTokenSource(deploymentMode)).
 		WithEntraTokenSource(buildEntraTokenSource(logger)).
-		WithFlagOverridesDisabled(flagOverridesDisabled).
-		WithSessionSpendCaps(billingSvc != nil)
+		WithFlagOverridesDisabled(flagOverridesDisabled).WithSessionSpendCaps(billingSvc != nil).
+		WithUpstreamGatewayIssuers(upstreamGatewayIssuers(logger)).WithUpstreamGatewayIssuerStore(postgres.NewUpstreamGatewayIssuerRepo(pool), time.Now)
 	subscriptionPoolsEnabled := config.GetOr("ROUTER_SUBSCRIPTION_POOLS_ENABLED", "false") == "true"
-	subscriptionRuntime, subscriptionLogins := buildSubscriptionRuntime(subscriptionPoolsEnabled, authSvc, repo.SubscriptionAccounts, logger)
+	subscriptionRuntime, subscriptionLogins := buildSubscriptionRuntime(subscriptionPoolsEnabled, authSvc, repo.SubscriptionAccounts, subscriptionQuotaProber(providerMap[providers.ProviderOpenAI]), logger)
 
-	subCtx, subCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	subCtx, subCancel := context.WithTimeout(context.Background(), replicaSubscriptionStartupBudget)
 	subscriptionName, deleteSubscription, err := routerpubsub.CreateReplicaSubscription(
 		subCtx, pubsubClient, pubsubProjectID, pubsubTopicID, pubsubSubscriptionPrefix,
 	)
@@ -668,13 +616,8 @@ func main() {
 	bandSwapEnabled := config.GetOr("ROUTER_BAND_SWAP", "false") == "true"
 	turnSignalCaptureEnabled := config.GetOr("ROUTER_TURN_SIGNAL_CAPTURE_ENABLED", "true") == "true"
 
-	textRepetitionBreakEnabled := config.GetOr("ROUTER_TEXT_REPETITION_BREAK_ENABLED", "true") == "true"
 	prefixTrimFreeSwitch := config.GetOr("ROUTER_PREFIX_TRIM_FREE_SWITCH", "true") == "true"
-	hmmConfig, err := hmmConfigFromEnv()
-	if err != nil {
-		logger.Error("Invalid HMM configuration; refusing to boot", "err", err)
-		panic(err)
-	}
+	hmmConfig := hmmConfigFromEnv()
 	policyDeadlineFallback := config.GetOr("ROUTER_POLICY_DEADLINE_FALLBACK", "false") == "true"
 	policyDeadlineDefaultModel := config.GetOr("ROUTER_POLICY_DEADLINE_DEFAULT_MODEL", "")
 	handoverProviderName := config.GetOr("ROUTER_HANDOVER_PROVIDER", providers.ProviderAnthropic)
@@ -824,7 +767,7 @@ func main() {
 			hmmRosterSources[router.StrategyHMMQwen] = rosterSource
 		}
 		if topic := strings.TrimSpace(config.GetOr("PUBSUB_TOPIC_ROUTER_POLICY_INVALIDATION", "")); topic != "" {
-			subscriptionCtx, cancelSubscription := context.WithTimeout(context.Background(), 30*time.Second)
+			subscriptionCtx, cancelSubscription := context.WithTimeout(context.Background(), policyReleaseSubscriptionStartupBudget)
 			subscriptionName, cleanup, err := routerpubsub.CreateReplicaSubscription(subscriptionCtx, pubsubClient, pubsubProjectID, topic, config.GetOr("PUBSUB_SUBSCRIPTION_ROUTER_POLICY_INVALIDATION", topic))
 			cancelSubscription()
 			if err != nil {
@@ -927,19 +870,11 @@ func main() {
 		flags.KeySubscriptionExhaustedOpenRouterOnly:  boolDefault(false),
 		flags.KeyPlanUserClusterLists:                 boolDefault(false),
 		flags.KeyTurnSignalCapture:                    boolDefault(turnSignalCaptureEnabled),
-		flags.KeyTextRepetitionBreak:                  boolDefault(textRepetitionBreakEnabled),
 		flags.KeyPlannerEnabled:                       boolDefault(continuityConfig.PlannerEnabled),
 		flags.KeyScoreToolResultTurns:                 boolDefault(continuityConfig.ScoreToolResultTurns),
-		flags.KeyHMMToolResultHold:                    boolDefault(false),
 		flags.KeyPrefixTrimFreeSwitch:                 boolDefault(prefixTrimFreeSwitch),
-		flags.KeyAuthoritativeUpgradeGate:             boolDefault(hmmConfig.UpgradeGate),
-		flags.KeyAuthoritativeUpgradePolicy:           string(hmmConfig.UpgradePolicy),
-		flags.KeyAuthoritativeUpgradeVotes:            strconv.Itoa(hmmConfig.UpgradeVotes),
 		flags.KeyAuthoritativeDowngradeGate:           boolDefault(hmmConfig.DowngradeGate),
-		flags.KeyAuthoritativeUpgradeSlidingThreshold: boolDefault(hmmConfig.UpgradeSlidingThreshold),
 		flags.KeyHMMDowngradeHysteresisTurns:          strconv.Itoa(hmmConfig.DowngradeHysteresisTurns),
-		flags.KeyHMMDowngradeHysteresisShadowTurns:    strconv.Itoa(hmmConfig.DowngradeHysteresisShadowTurns),
-		flags.KeyAuthorityCacheShadow:                 boolDefault(hmmConfig.AuthorityCacheShadow),
 		flags.KeySwitchDecideShadow:                   boolDefault(true),
 		flags.KeyAgreementShadowEpoch:                 "0",
 		flags.KeySiblingFailover:                      boolDefault(siblingFailover),
@@ -962,8 +897,6 @@ func main() {
 		flags.KeyCyberRefusalFallback:                 cyberRefusalFallbackModel,
 		flags.KeyAnthropicServerFallback:              boolDefault(anthropicServerSideFallback),
 	}, hardPinExplore, ccOrchToolsCrossVendor, escapeNormalize, continuityConfig.Planner))
-
-	var sessionStrategyStore sessionstrategy.Store = postgres.NewSessionStrategyRepo(pool)
 
 	escalationStore := postgres.NewEscalationRepo(pool)
 	escalationDashboardStore := postgres.NewEscalationDashboardRepo(pool)
@@ -1012,12 +945,12 @@ func main() {
 	proxySvc := proxy.WithDeps(proxy.WithStrategyPorts(proxy.NewService(nil, dispatch.NewClients(providerMap), telemetryEmitter, pinStore, hardPinExplore, hardPinProvider, hardPinModel, repo.Telemetry), hmm.ServingPorts()), proxy.Deps{
 		Telemetry: proxy.TelemetryDeps{Clock: time.Now, SessionTurnClock: sessionTurnClock, ContentCapture: captureMode, ContentCaptureMaxBytes: captureMaxBytes, Billing: billingSvc, Flags: &proxy.TelemetryFlags{
 			TurnSignalCapture: turnSignalCaptureEnabled, NativeAnthropicResponseSignals: nativeAnthropicResponseSignals, NativeOpenAIResponseSignals: nativeOpenAIResponseSignals}},
-		Conversation: conversation.Config{Summarizer: summarizer, RouterFeedbackStore: repo.Telemetry, SessionStrategies: sessionStrategyStore,
-			FeedbackLinks: feedbackLinks, PiHandoffSecret: config.GetOr("ROUTER_PI_HANDOFF_SECRET", ""), TextRepetitionBreak: &textRepetitionBreakEnabled},
+		Conversation: conversation.Config{Summarizer: summarizer, RouterFeedbackStore: repo.Telemetry,
+			FeedbackLinks: feedbackLinks, PiHandoffSecret: config.GetOr("ROUTER_PI_HANDOFF_SECRET", ""), FirstRoutedPromptClaimer: repo.FirstRoutedPromptClaimer},
 		Routing: &proxy.RoutingDeps{PrefixTrimFreeSwitch: &prefixTrimFreeSwitch, EffortEscalation: effortEscalation, AvailableModels: servedModels, DefaultBaselineModel: resolveDefaultBaselineModel(), ExcludedModels: excludedModels,
 			HardPinResolver: hardPinResolver, ExplicitUtilityHardPin: hardPinOverrideConfigured, SubAgentProvider: subAgentProvider, SubAgentModel: subAgentModel,
 			Deadline: routingpolicy.PolicyDeadline{Fallback: policyDeadlineFallback, DefaultModel: policyDeadlineDefaultModel}, GlobalAutomaticExclusions: repo.GlobalAutomaticExclusions,
-			Plans: inferencePlans, Continuity: &continuityConfig, HMM: &hmmConfig, BandSwap: bandSwapEnabled, ClassifierSessions: classifierSessions,
+			Plans: inferencePlans, Continuity: &continuityConfig, HMM: &hmmConfig, BandSwap: bandSwapEnabled, ClassifierSessions: classifierSessions, RecipeShadow: recipeShadowFor(pool, servingAdmission, availableProviders),
 			Strategies: append(append([]policy.StrategySpec{
 				{Strategy: router.StrategyHMM, Router: hmmRouter, Unavailable: hmm.ErrHMMUnavailable, Capabilities: hmmCapabilities},
 				{Strategy: router.StrategyHMMEmbedding, Router: hmmEmbeddingRouter, Unavailable: hmm.ErrHMMUnavailable, Capabilities: hmmCapabilities},
@@ -1044,7 +977,6 @@ func main() {
 	logger.Info("Effort escalation configured", "enabled", effortEscalation)
 	logger.Info("Cross-vendor Claude Code orchestration tools configured", "enabled", ccOrchToolsCrossVendor, "task_tools_enabled", ccTaskToolsCrossVendor)
 	logger.Info("Turn signal capture configured", "enabled", turnSignalCaptureEnabled)
-	logger.Info("Text-repetition break configured", "enabled", textRepetitionBreakEnabled)
 	logger.Info("Planner configured", "enabled", continuityConfig.PlannerEnabled, "threshold_usd", continuityConfig.Planner.ThresholdUSD, "expected_remaining_turns", continuityConfig.Planner.ExpectedRemainingTurns, "tier_upgrade_enabled", continuityConfig.Planner.TierUpgradeEnabled, "corrected_economics", continuityConfig.Planner.CorrectedEconomics, "prefix_trim_free_switch", prefixTrimFreeSwitch, "routing_targets_count", len(routingTargets))
 	logger.Info("Tool-result scoring configured", "enabled", continuityConfig.ScoreToolResultTurns)
 
@@ -1121,7 +1053,7 @@ func main() {
 	waitForKeepWarm := startSubscriptionKeepWarm(processCtx, subscriptionRuntime, logger)
 	egressProbe.prepare(processCtx, logger, providerMap, envKeyedProviders, initializedOrigins)
 	logger.Info("Router startup initialization complete")
-	serverFeatures := withContentCaptureMode(withTelemetryQueries(withCredentialPorts(withEnvServerConfig(withHMMAdminPorts(server.Features{
+	serverFeatures := withContentCaptureMode(withRepositoryQueries(withVersionDetails(withCredentialPorts(withEnvServerConfig(withHMMAdminPorts(server.Features{
 		SeatUsage:                seatUsage,
 		SubscriptionLogins:       subscriptionLogins,
 		SubscriptionRefresh:      subscriptionRuntime,
@@ -1133,12 +1065,12 @@ func main() {
 		SubscriptionPoolsEnabled: subscriptionPoolsEnabled,
 		PolicyStatus:             policyStatus,
 		FeedbackLinks:            feedbackLinks,
-	}, servingAdmission, routingDistribution), defaultStrategy)), repo.Telemetry), captureMode)
+	}, servingAdmission, routingDistribution), defaultStrategy)), pool), repo), captureMode)
 	serverFeatures.EscalationAdmin = &floor.Admin{Dashboard: escalationDashboardStore, Sessions: llmEscalationStore, Configuration: llmEscalationStore, InvalidateSelection: authSvc.InvalidateInstallation, SwitchyardJudge: escalationJudge, QwenJudge: qwenEscalationJudge, SwitchyardActive: escalationJudgeActiveEnabled, Clock: time.Now}
 	if trafficCapture != nil {
 		serverFeatures.TrafficCapture = trafficCapture
 	}
-	server.RegisterWithFeatures(engine, authSvc, serverServices(proxySvc, ingressFormats), deployedModelsSource(hmmRosterModels), deploymentMode, billingSvc, readinessChecker, hmmRosterSources, analyticsSvc, serverFeatures)
+	server.RegisterWithFeatures(engine, authSvc, serverServices(proxySvc, ingressFormats), deployedModelsSource(hmmRosterModels), deploymentMode, billingSvc, readinessChecker, hmmRosterSources, analyticsSvc, withRouteRateLimiter(processCtx, serverFeatures, pool, deploymentMode, logger))
 
 	port := config.GetOr("PORT", "8080")
 	address := ":" + port
@@ -1148,7 +1080,7 @@ func main() {
 	}
 	srv := &http.Server{
 		Addr:              address,
-		Handler:           engine,
+		Handler:           server.WithClientPathPrefixes(engine),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 20,
@@ -1410,31 +1342,6 @@ func resolveHardPinModel() (provider, model string, resolutionErr error) {
 		return "", "", errors.New("ROUTER_HARD_PIN_PROVIDER requires ROUTER_HARD_PIN_MODEL")
 	}
 	return policy.UtilityHardPinDefaultProvider, policy.UtilityHardPinDefaultModel, nil
-}
-
-func registerDeploymentKeyedProvider(
-	providerMap map[string]providers.Client,
-	envKeyedProviders map[string]struct{},
-	logger *slog.Logger,
-	name, displayName, keyEnvVar, baseURL string,
-	byokOnly bool,
-	newClient func(key, baseURL string) providers.Client,
-	extraLogAttrs ...any,
-) {
-	key := ""
-	if !byokOnly {
-		key = config.GetOr(keyEnvVar, "")
-	}
-	providerMap[name] = newClient(key, baseURL)
-	switch {
-	case byokOnly:
-		logger.Info(displayName+" provider enabled (BYOK only)", "base_url", baseURL)
-	case key != "":
-		envKeyedProviders[name] = struct{}{}
-		logger.Info(displayName+" provider enabled", append([]any{"base_url", baseURL}, extraLogAttrs...)...)
-	default:
-		logger.Info(displayName+" provider registered (BYOK only — set "+keyEnvVar+" for deployment-level use)", "base_url", baseURL)
-	}
 }
 
 func openRouterModelIDs(raw string) (map[string]string, error) {

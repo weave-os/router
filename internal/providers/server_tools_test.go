@@ -8,10 +8,11 @@ import (
 
 func TestSupportsAnthropicServerTools(t *testing.T) {
 	cases := map[string]bool{
-		providers.ProviderAnthropic:        true,
-		providers.ProviderAnthropicGateway: false,
-		providers.ProviderOpenAI:           false,
-		providers.ProviderBedrock:          false,
+		providers.ProviderAnthropic:            true,
+		providers.ProviderAnthropicGateway:     false,
+		providers.ProviderConcentrateAnthropic: false,
+		providers.ProviderOpenAI:               false,
+		providers.ProviderBedrock:              false,
 	}
 	for provider, want := range cases {
 		if got := providers.SupportsAnthropicServerTools(provider); got != want {

@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	budgetTestFable     = "claude-fable-5-1"
+	budgetTestFable     = "claude-fable-5-2"
 	budgetTestHaiku     = "claude-haiku-4-5"
 	budgetTestUserAgent = "claude-cli/2.1.257 (external, sdk-ts)"
 	budgetTestBeta      = "context-1m-2025-08-07"

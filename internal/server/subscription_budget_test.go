@@ -28,6 +28,14 @@ func (subscriptionBudgetOwners) GetCredentialSubject(context.Context, string, st
 	return &auth.CredentialSubject{ID: "subject", ProjectionComplete: true, AccessEnabled: true}, nil
 }
 
+func (subscriptionBudgetOwners) GetSubscriberForEmail(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
+func (subscriptionBudgetOwners) GetEmailForSubject(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
 type subscriptionBudgetAccounts struct {
 	auth.SubscriptionAccountRepository
 }

@@ -79,8 +79,11 @@ func toAuthInstallation(row sqlc.RouterModelRouterInstallation) *auth.Installati
 		ModelsWhenSubscriptionInactive:   modelsWhenSubscriptionInactive,
 		SubscriptionStateModelsEnabled:   row.SubscriptionStateModelsEnabled,
 		ExcludedProviders:                excludedProviders,
+		PreferredProvider:                row.PreferredProvider,
 		PreferredModels:                  preferred,
 		FastModeModels:                   fastModeModels,
+		RouteDecisionModelAliases:        routeDecisionModelAliases(row.RouteDecisionModelAliases),
+		RouteRequestsPerMinute:           routeRequestsPerMinute(row.RouteRequestsPerMinute),
 		RoutingQualityWeight:             row.RoutingQualityWeight,
 		UsageBypassEnabled:               row.UsageBypassEnabled,
 		UsageBypassThreshold:             row.UsageBypassThreshold,
@@ -97,6 +100,7 @@ func toAuthInstallation(row sqlc.RouterModelRouterInstallation) *auth.Installati
 		ByokEnabled:                      row.ByokEnabled,
 		ContentCaptureMode:               row.ContentCaptureMode,
 		HideTerminalSurfaces:             row.HideTerminalSurfaces,
+		ServingReleaseHeadersEnabled:     row.ServingReleaseHeadersEnabled,
 		ShowModelSelectionReasoning:      row.ShowModelSelectionReasoning,
 		TrialCaptureEnabled:              row.TrialCaptureEnabled,
 		TrialEnrollmentID:                derefString(uuidStringPtr(row.TrialEnrollmentID)),
@@ -150,6 +154,13 @@ func timestampPtr(t pgtype.Timestamp) *time.Time {
 	}
 	out := t.Time
 	return &out
+}
+
+func optionalTimestamp(t *time.Time) pgtype.Timestamp {
+	if t == nil {
+		return pgtype.Timestamp{}
+	}
+	return pgtype.Timestamp{Time: t.UTC(), Valid: true}
 }
 
 func timestamptzPtr(t pgtype.Timestamptz) *time.Time {

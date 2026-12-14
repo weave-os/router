@@ -10,7 +10,6 @@
  * for subagents" maps cleanly onto process identity (`WEAVE_PI_SUBAGENT`).
  */
 
-import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -121,25 +120,13 @@ export interface Identity {
 	name?: string;
 }
 
-function gitConfig(key: string): string | undefined {
-	try {
-		const out = execFileSync("git", ["config", "--get", key], {
-			encoding: "utf-8",
-			stdio: ["ignore", "pipe", "ignore"],
-		}).trim();
-		return out || undefined;
-	} catch {
-		return undefined;
-	}
-}
-
 let cachedIdentity: Identity | undefined;
 
-/** Resolve user identity the same way the installer does: env overrides, then git config. */
+/** Resolve identity from explicit environment variables. */
 export function resolveIdentity(): Identity {
 	if (cachedIdentity) return cachedIdentity;
-	const email = process.env.WEAVE_USER_EMAIL?.trim() || gitConfig("user.email");
-	const name = process.env.WEAVE_USER_NAME?.trim() || gitConfig("user.name");
+	const email = process.env.WEAVE_USER_EMAIL?.trim();
+	const name = process.env.WEAVE_USER_NAME?.trim();
 	cachedIdentity = { email: email || undefined, name: name || undefined };
 	return cachedIdentity;
 }
@@ -225,7 +212,7 @@ export function providerHeaders(role: Role, key: string): Record<string, string>
  * request from the organization's enabled set, so concrete entries here only
  * advertised choices that were never honored, and went stale. /fm pins a model.
  * Deliberately not `weave-auto`: the router reads that as a routing-strategy
- * selector, which turns /beta off.
+ * selector.
  */
 export const WEAVE_AUTO_MODEL_ID = "auto";
 

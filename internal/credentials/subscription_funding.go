@@ -105,6 +105,27 @@ func (b *Brokerage) LinkedSeatCanCover(ctx context.Context, provider, model stri
 	})
 }
 
+func (b *Brokerage) ReconnectNudgeCoverage(ctx context.Context, provider, model string) (primaryCovers, anyCovers bool) {
+	now := b.Clock.Now()
+	pool, compatible := ManagedSubscriptionProviderFromUpstream(provider, model)
+	throttled := compatible && SeatsThrottled(ctx, pool, now)
+	if b.LinkedSeatCanCover(ctx, provider, model) || throttled {
+		return true, true
+	}
+	if b.ManagedSubscriptions == nil || ManagedSubscriptionEnrollmentUnavailable(ctx) {
+		return false, false
+	}
+	quotaExhausted := func(candidate ManagedSubscriptionCandidate) bool {
+		return b.ManagedAccountQuotaExhausted(ctx, candidate, now)
+	}
+	for _, candidatePool := range []subscriptions.Provider{subscriptions.ProviderClaude, subscriptions.ProviderCodex} {
+		if ManagedSubscriptionEnrolled(ctx, candidatePool) && (ManagedSeatCanCover(ctx, candidatePool, now, quotaExhausted) || SeatsThrottled(ctx, candidatePool, now)) {
+			return false, true
+		}
+	}
+	return false, false
+}
+
 func ManagedSeatCanCover(ctx context.Context, pool subscriptions.Provider, now time.Time, quotaExhausted func(ManagedSubscriptionCandidate) bool) bool {
 	if SubscriptionProviderUnavailable(ctx, pool, now) {
 		return false
@@ -142,6 +163,9 @@ func IncludedQuotaObservedSpent(observer *usage.Observer, candidate ManagedSubsc
 		return false
 	}
 	snapshot, observed := observer.Snapshot(observer.Key([]byte("subscription-account:" + candidate.AccountID)))
+	if observed && codexQuotaReactivatedAfterObservation(candidate, snapshot) {
+		return false
+	}
 	return observed && IncludedQuotaSpent(snapshot, now)
 }
 
@@ -160,4 +184,9 @@ func RecordedQuotaExhausted(ctx context.Context, candidate ManagedSubscriptionCa
 func ManagedSubscriptionEnrollmentUnavailable(ctx context.Context) bool {
 	unavailable, _ := ctx.Value(ManagedSubscriptionEnrollmentUnavailableContextKey{}).(bool)
 	return unavailable
+}
+
+func codexQuotaReactivatedAfterObservation(candidate ManagedSubscriptionCandidate, snapshot usage.Snapshot) bool {
+	return candidate.Provider == auth.SubscriptionProviderCodex && candidate.State.Routable() &&
+		snapshot.ObservedAt.Before(candidate.QuotaReactivatedAt)
 }

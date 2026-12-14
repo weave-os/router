@@ -37,11 +37,24 @@ func SessionIDFromHeaders(headers http.Header) string {
 			return id
 		}
 	}
+	xApp, _ := splitEvalClientApp(headers.Get("X-App"))
+	if NormalizeClientApp(xApp, headers.Get("User-Agent")) == ClientAppFreeHand {
+		return NormalizeClientIdentifier(headers.Get("session_id"))
+	}
+	return ""
+}
+
+func openCodeOwnSessionID(headers http.Header) string {
+	for _, name := range [...]string{OpenCodeSessionHeader, OpenCodeV1SessionHeader} {
+		if id := NormalizeClientIdentifier(headers.Get(name)); id != "" {
+			return id
+		}
+	}
 	return ""
 }
 
 func OpenCodeSessionIDFromHeaders(headers http.Header) string {
-	session := NormalizeClientIdentifier(headers.Get(OpenCodeSessionHeader))
+	session := openCodeOwnSessionID(headers)
 	if session == "" {
 		return ""
 	}
@@ -52,7 +65,7 @@ func OpenCodeSessionIDFromHeaders(headers http.Header) string {
 }
 
 func IsOpenCodeSubagent(headers http.Header) bool {
-	return NormalizeClientIdentifier(headers.Get(OpenCodeSessionHeader)) != "" &&
+	return openCodeOwnSessionID(headers) != "" &&
 		NormalizeClientIdentifier(headers.Get(OpenCodeParentSessionHeader)) != ""
 }
 
@@ -76,6 +89,13 @@ func AnthropicHeaderSessionID(headers http.Header, metadata ClaudeCodeMetadata) 
 		return NormalizeClientIdentifier(metadata.SessionID)
 	}
 	return SessionIDFromHeaders(headers)
+}
+
+func AnthropicClientSessionID(headers http.Header, metadata ClaudeCodeMetadata) string {
+	if id := AnthropicHeaderSessionID(headers, metadata); id != "" {
+		return id
+	}
+	return ClientIdentityFromHeaders(headers).SessionID
 }
 
 var clientSessionEmbeddedUUID = regexp.MustCompile(`(?i)session[_\-]?(?:id[=:])?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)

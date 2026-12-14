@@ -180,6 +180,19 @@ func TestArmOrderOpenCodeHarness(t *testing.T) {
 	assert.Equal(t, selection.Pick{Group: "low", Arm: "vendor-b/cheap", HarnessOrder: true}, pick)
 }
 
+// Antigravity keys the roster on its own client_app while the classifier
+// keeps seeing the Gemini API harness it was trained on.
+func TestArmOrderAntigravityHarness(t *testing.T) {
+	require.Equal(t, policy.HarnessAntigravity, string(rosterdata.HarnessAntigravity))
+
+	roster := testRoster()
+	low := roster.Clusters["low"]
+	low.ArmsByHarness[rosterdata.HarnessAntigravity] = []string{"vendor-b/cheap", "vendor-a/cheap"}
+	pick, ok := selectRanked(roster, []string{"low"}, policy.SelectionHarnessForClientApp("antigravity"), candidateSet("vendor-a/cheap", "vendor-b/cheap"))
+	require.True(t, ok)
+	assert.Equal(t, selection.Pick{Group: "low", Arm: "vendor-b/cheap", HarnessOrder: true}, pick)
+}
+
 func TestSelect(t *testing.T) {
 	roster := testRoster()
 

@@ -16,7 +16,7 @@ func (b *Brokerage) AuthorizeFunding(ctx, admissionCtx context.Context, attemptC
 	pool, compatible := SubscriptionPoolForModel(target)
 	provider, model := target.Provider, target.CatalogID
 	if billing.WeaveCreditsDeniedFromContext(ctx) && !CustomerFunded(attemptCreds) {
-		return ErrWeaveCreditsDisabled
+		return WeaveCreditsRefusal(ctx)
 	}
 	if ClaudeEnterpriseTarget(ctx, target) || ClaudeEnterpriseTurn(ctx) {
 		return ClaudeEnterpriseFunding(ctx, target, b.SubscriptionTransport(target.Provider))
@@ -24,7 +24,7 @@ func (b *Brokerage) AuthorizeFunding(ctx, admissionCtx context.Context, attemptC
 	if QuotaProofExempt(ctx, attemptCreds) {
 		return nil
 	}
-	if ByokFirst(ctx, target.Provider) {
+	if ByokFirst(ctx, target.Provider) || PreferredKeyFunds(ctx, attemptCreds, target.Provider) {
 		return nil
 	}
 	if b.claudePlanUnverified(ctx, pool, compatible) {

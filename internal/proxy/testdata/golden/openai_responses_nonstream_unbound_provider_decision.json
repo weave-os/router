@@ -16,7 +16,7 @@
           "provider": "fireworks",
           "wire_model": "claude-haiku-4-5",
           "outbound_body": {
-            "max_tokens": 8192,
+            "max_tokens": 64000,
             "messages": [
               {
                 "content": "Say hi",
@@ -39,7 +39,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "BindingIndex": -1,
@@ -76,7 +76,7 @@
               "content": [
                 {
                   "annotations": [],
-                  "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · best pick for this turn\n\nserved",
+                  "text": "served",
                   "type": "output_text"
                 }
               ],

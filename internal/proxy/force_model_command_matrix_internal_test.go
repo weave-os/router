@@ -35,11 +35,11 @@ func TestForceModelCommand_TypedForms(t *testing.T) {
 		{"/model opus-4.8", "claude-opus-4-8", ""},
 		{"$fm sol", "gpt-6.2-sol", ""},
 		{"/fm sol:high", "gpt-6.2-sol", "high"},
-		{"/fm astra high", "gpt-6.2-astra", "high"},
+		{"/fm astra high", "gpt-6.3-astra", "high"},
 		{"/fm GPT 6 ASTRA Extra High", "gpt-6-astra", "xhigh"},
 		{"/fm gpt-6-astra extra-high", "gpt-6-astra", "xhigh"},
-		{"/fm astra x-high", "gpt-6.2-astra", "xhigh"},
-		{"/fm astra extra_high", "gpt-6.2-astra", "xhigh"},
+		{"/fm astra x-high", "gpt-6.3-astra", "xhigh"},
+		{"/fm astra extra_high", "gpt-6.3-astra", "xhigh"},
 		{"/fm claude-opus-5-5[1m]", "claude-opus-5-5", ""},
 		{"/fm qwen 3.8", "qwen/qwen3.8-max", ""},
 		{"<command-name>/fm</command-name>\n/fm claude-opus-5.5", "claude-opus-5-5", ""},
@@ -55,7 +55,7 @@ func TestForceModelCommand_TypedForms(t *testing.T) {
 			require.True(t, found, "command parsed")
 
 			rec := httptest.NewRecorder()
-			require.NoError(t, (forceModelCommands{svc}).handle(context.Background(), rec, env, cmd, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
+			require.NoError(t, (forceModelCommands{s: svc}).handle(context.Background(), rec, env, cmd, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
 				DeriveSessionKey(env, "key-1"), 10))
 
 			require.Len(t, store.upserts, 1, "pin written")
@@ -80,7 +80,7 @@ func TestForceModelCommand_TypedUnknownKeepsRouting(t *testing.T) {
 			require.True(t, found, "command parsed")
 
 			rec := httptest.NewRecorder()
-			require.NoError(t, (forceModelCommands{svc}).handle(context.Background(), rec, env, cmd, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
+			require.NoError(t, (forceModelCommands{s: svc}).handle(context.Background(), rec, env, cmd, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
 				DeriveSessionKey(env, "key-1"), 10))
 
 			assert.Empty(t, store.upserts, "no pin")
@@ -99,7 +99,7 @@ func TestForceModelCommand_TypoSuggestsWithoutPinning(t *testing.T) {
 	require.True(t, found, "command parsed")
 
 	rec := httptest.NewRecorder()
-	require.NoError(t, (forceModelCommands{svc}).handle(context.Background(), rec, env, cmd, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
+	require.NoError(t, (forceModelCommands{s: svc}).handle(context.Background(), rec, env, cmd, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
 		DeriveSessionKey(env, "key-1"), 10))
 
 	assert.Empty(t, store.upserts, "a suggestion never pins")

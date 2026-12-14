@@ -8,6 +8,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/subscriptions"
+	"weave-os/router/internal/subscriptions/entitlement"
 )
 
 func SubscriptionServableProviders(ctx context.Context, headers http.Header) map[string]struct{} {
@@ -18,6 +19,9 @@ func SubscriptionServableProviders(ctx context.Context, headers http.Header) map
 	}
 	if anthropic != "" || ManagedSubscriptionEnrolled(ctx, subscriptions.ProviderClaude) {
 		out[providers.ProviderAnthropic] = struct{}{}
+	}
+	if requestcontext.CloudCodeSubscriptionCreds(headers) != nil {
+		out[providers.ProviderGoogle] = struct{}{}
 	}
 	return out
 }
@@ -57,6 +61,13 @@ func WeaveCreditsCannotFund(ctx context.Context, provider string) bool {
 	return !ok
 }
 
+func WeaveCreditsRefusal(ctx context.Context) error {
+	if window, spent := entitlement.SpentWindowFromContext(ctx); spent {
+		return &IncludedAllowanceSpentError{Window: window, OrgGate: ErrWeaveCreditsDisabled}
+	}
+	return ErrWeaveCreditsDisabled
+}
+
 func ApplyWeaveCreditsPolicy(ctx context.Context, enabled map[string]struct{}) (map[string]struct{}, error) {
 	funded, ok := WeaveCreditsFundedProviders(ctx)
 	if !ok {
@@ -69,7 +80,7 @@ func ApplyWeaveCreditsPolicy(ctx context.Context, enabled map[string]struct{}) (
 		}
 	}
 	if len(out) == 0 {
-		return nil, ErrWeaveCreditsDisabled
+		return nil, WeaveCreditsRefusal(ctx)
 	}
 	return out, nil
 }

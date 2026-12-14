@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -337,7 +338,8 @@ func TestCodexRescue_FailedRetryRendersIntoTheLiveStream(t *testing.T) {
 
 	body := `{"model":"auto","stream":true,"messages":[{"role":"user","content":"read main.go"}]}`
 	rec := httptest.NewRecorder()
-	err := svc.ProxyOpenAIChatCompletion(context.Background(), []byte(body), rec, codexSubHTTPRequest(t.Context(), "/v1/chat/completions", body))
+	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppCodex})
+	err := svc.ProxyOpenAIChatCompletion(ctx, []byte(body), rec, codexSubHTTPRequest(t.Context(), "/v1/chat/completions", body))
 	require.Error(t, err)
 
 	require.GreaterOrEqual(t, len(client.oauthPerCall), 2, "the spent plan must be rescued on the Weave key")
@@ -390,4 +392,51 @@ func TestCodexSubscriptionExhausted_NoFallbackKey(t *testing.T) {
 
 	assert.True(t, svc.codexSubscriptionExhausted(ctx, http.Header{}),
 		"known exhaustion suppresses direct OAuth regardless of API availability")
+}
+
+func TestCodexLoginResetFallsBackToTheObservedReset(t *testing.T) {
+	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	observer := usage.NewObserver([]byte("test-salt"), time.Hour, func() time.Time { return now })
+	ctx := codexSubscriptionTestCtx()
+	token, _ := credentials.PresentSubscriptionTokens(ctx, http.Header{})
+	reset := now.Add(time.Hour)
+	observer.Record(observer.Key([]byte(token)), usage.Snapshot{Primary: usage.Window{UsedPercent: 1, WindowMinutes: 300, ResetAt: reset}, ObservedAt: now})
+
+	assert.Equal(t, reset, codexLoginReset(ctx, http.Header{}, observer, errors.New("subscription pool unavailable"), now),
+		"a pool error without resets_at keeps the reset the observer already saw for the caller's login")
+}
+
+func TestCodexLoginResetFallsBackToTheObservedResetForAQuotaErrorWithoutOne(t *testing.T) {
+	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	observer := usage.NewObserver([]byte("test-salt"), time.Hour, func() time.Time { return now })
+	ctx := codexSubscriptionTestCtx()
+	token, _ := credentials.PresentSubscriptionTokens(ctx, http.Header{})
+	reset := now.Add(time.Hour)
+	observer.Record(observer.Key([]byte(token)), usage.Snapshot{Primary: usage.Window{UsedPercent: 1, WindowMinutes: 300, ResetAt: reset}, ObservedAt: now})
+	spent := &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests, Body: []byte(`{"error":{"type":"insufficient_quota"}}`)}
+
+	assert.Equal(t, reset, codexLoginReset(ctx, http.Header{}, observer, spent, now))
+}
+
+func TestCodexLoginResetIgnoresAnOverflowingResetsInSeconds(t *testing.T) {
+	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	spent := &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests, Body: []byte(`{"error":{"type":"usage_limit_reached","resets_in_seconds":9223372036854775807}}`)}
+
+	assert.True(t, codexLoginReset(codexSubscriptionTestCtx(), http.Header{}, nil, spent, now).IsZero())
+}
+
+func TestCodexLoginResetReadsResetsInSeconds(t *testing.T) {
+	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	spent := &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests, Body: []byte(`{"error":{"type":"usage_limit_reached","resets_in_seconds":3600}}`)}
+
+	assert.Equal(t, now.Add(time.Hour), codexLoginReset(codexSubscriptionTestCtx(), http.Header{}, nil, spent, now))
+}
+
+func TestCodexQuotaErrorWithAMalformedResetHintStillSpendsThePlan(t *testing.T) {
+	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	spent := &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests, Body: []byte(`{"error":{"type":"usage_limit_reached","resets_in_seconds":"soon"}}`)}
+
+	reset, quotaSpent := credentials.CodexQuotaResetAsOf(spent, now)
+	assert.True(t, quotaSpent)
+	assert.True(t, reset.IsZero())
 }

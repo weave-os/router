@@ -128,17 +128,6 @@ type policyOutcomeResponse struct {
 	Truncated bool
 }
 
-func suppressMarkerIfRequested(ctx context.Context, h http.Header, marker string) string {
-	if hideTerminalSurfacesForRequest(ctx) {
-		return ""
-	}
-	switch strings.ToLower(strings.TrimSpace(h.Get(routingMarkerHeader))) {
-	case "off", "false", "0", "none":
-		return ""
-	}
-	return marker
-}
-
 func machineReadTurn(res routingpolicy.TurnRoute) bool {
 	return res.SuggestionMode || res.CallerModelPassthrough || isUnpinnedScoredTurn(res.TurnType) ||
 		res.TurnType == turntype.Probe || res.TurnType == turntype.Compaction
@@ -433,11 +422,7 @@ func (s *Service) routableUniverse() map[string]struct{} {
 }
 
 func hideTerminalSurfacesForRequest(ctx context.Context) bool {
-	if _, active := auth.BlindExperimentFrom(ctx); active {
-		return true
-	}
-	hide, _ := ctx.Value(requestcontext.InstallationHideTerminalSurfacesContextKey{}).(bool)
-	return hide
+	return ingress.TerminalSurfacesHidden(ctx)
 }
 
 func routingKnobsForRequest(ctx context.Context) *router.Overrides {
@@ -704,36 +689,6 @@ type HardPinRequest = overrides.HardPinRequest
 
 type HardPinResolver = overrides.HardPinResolver
 
-func clientRequestedModel(ctx context.Context, requested string) string {
-	if !router.IsRoutingModel(requested) {
-		return requested
-	}
-	if baseline := clientBaselineModel(ctx); baseline != "" {
-		return baseline
-	}
-	return requested
-}
-
-func clientBaselineModel(ctx context.Context) string {
-	switch requestcontext.ClientIdentityFrom(ctx).ClientApp {
-	case requestcontext.ClientAppClaudeCode:
-		return "claude-opus-5-5"
-	case requestcontext.ClientAppCodex:
-		return "gpt-6.1-sol"
-	}
-	return ""
-}
-
-func (s *Service) baselineFor(ctx context.Context, requested string) string {
-	requested = clientRequestedModel(ctx, requested)
-	if requested != "" {
-		if _, ok := catalog.PrimaryPriceFor(requested); ok {
-			return requested
-		}
-	}
-	return s.routing.DefaultBaselineModel()
-}
-
 func (s *Service) InferenceExecutor() *dispatch.Executor {
 	return s.engine.Executor()
 }
@@ -913,7 +868,7 @@ func (s *Service) anthropicNativeAttempt(
 	return func(actx context.Context, d router.Decision, p dispatch.Upstream) error {
 		requestCacheTTL1h := func() bool { return translate.AnthropicRequestCacheTTL1h(prep.Body) }
 		setStreamCost(d, false, requestCacheTTL1h)
-		attemptSink, noticeErr := preludeState.prepare(actx, sink, preludeBuf, translate.FormatAnthropic, env.Stream(), reconnectNoticeForAttempt(actx, r.Header, notice))
+		attemptSink, noticeErr := preludeState.prepare(actx, sink, preludeBuf, translate.FormatAnthropic, env.Stream(), attemptNotice(actx, r.Header, notice))
 		if noticeErr != nil {
 			return fmt.Errorf("emit Anthropic router notice: %w", noticeErr)
 		}
@@ -986,7 +941,7 @@ func stickyStateRole(res routingpolicy.TurnRoute) string {
 }
 
 func isHMMTurn(ports continuity.StrategyPorts, res routingpolicy.TurnRoute) bool {
-	return isHMMDecision(ports, res.Decision) || isHMMDecision(ports, res.Fresh)
+	return isHMMDecision(ports, res.Decision) || isHMMDecision(ports, res.Fresh) || (res.PolicyFallback && ports.Ownership.Owns(res.Strategy))
 }
 
 func (s *Service) enabledProvidersForRequest(ctx context.Context, surfaceProvider string, headers http.Header) map[string]struct{} {
@@ -1155,7 +1110,7 @@ func (s *Service) emitBilling(ctx context.Context, requestID, externalID, reques
 		Pricing:            actPricing,
 		UsageModifiers:     usageMods,
 		HasOverride:        hasOverride,
-		SubscriptionServed: routeRes.UsageBypass || credentials.ServedOnSubscription(ctx),
+		SubscriptionServed: credentials.ServedOnSubscription(ctx),
 		ByokServed:         credentials.ServedOnBYOK(ctx),
 		APIKeyID:           apiKeyID,
 		RouterUserID:       auth.UserIDFrom(ctx),

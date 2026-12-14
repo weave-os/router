@@ -18,6 +18,7 @@ func TestHarnessForClientApp(t *testing.T) {
 		"pi_subagent":  HarnessPi,
 		"cursor":       HarnessCursor,
 		"gemini-cli":   HarnessAPI,
+		"antigravity":  HarnessAPI,
 		"opencode":     HarnessOpenCode,
 		"open-code":    HarnessOpenCode,
 		"OpenCode":     HarnessOpenCode,
@@ -37,4 +38,5 @@ func TestSelectionHarnessForClientApp(t *testing.T) {
 	assert.Equal(t, HarnessOpenCode, SelectionHarnessForClientApp("opencode"))
 	assert.Equal(t, HarnessOpenCode, SelectionHarnessForClientApp("open-code"))
 	assert.Equal(t, "pi-subagent", SelectionHarnessForClientApp("pi-subagent"))
+	assert.Equal(t, HarnessAntigravity, SelectionHarnessForClientApp("antigravity"))
 }

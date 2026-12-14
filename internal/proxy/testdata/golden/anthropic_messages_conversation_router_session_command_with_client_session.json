@@ -13,7 +13,7 @@
         "body": {
           "content": [
             {
-              "text": "✦ **Weave Router** → session id: `golden-session` · quote it in support requests; `/router-feedback` attaches feedback to this session\n\n",
+              "text": "✦ **Weave Router** → session id: `golden-session` · open it at https://app.weaveos.com/home/router/sessions/golden-session · quote it in support requests; `/router-feedback` attaches feedback to this session\n\n",
               "type": "text"
             }
           ],
@@ -34,7 +34,7 @@
           "type": "message",
           "usage": {
             "input_tokens": 23,
-            "output_tokens": 35
+            "output_tokens": 53
           }
         }
       }

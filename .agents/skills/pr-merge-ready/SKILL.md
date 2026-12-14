@@ -1,6 +1,7 @@
 ---
 name: pr-merge-ready
 description: Addresses all review comments on a PR automatically. Escalates genuine human decisions. Use when asked to /pr-merge-ready, create and babysit a PR, batch-fix PR comments, or address review feedback quickly.
+context: fork
 ---
 
 # PR Merge Ready (one pass, then validate once)
@@ -14,6 +15,13 @@ It follows the same merge-ready loop (threads resolved, reviewers done, CI green
 5. **Comments first, CI second.** Never sit in a CI wait while unresolved actionable threads exist.
 
 Do **not** auto-fix decisions that belong to a human. Product/architecture/scope/intent trade-offs are **Escalate** — pause, ask with options grounded in existing patterns, wait. Never guess.
+
+## Run in a fresh-context subagent
+
+Do not run the merge-ready loop at the tail of a long implementation session — replaying hundreds of thousands of tokens of prior conversation on every CI check or review round multiplies cost.
+
+- **Claude Code:** `context: fork` in this skill's frontmatter runs the loop in an isolated subagent automatically. When invoking `/pr-merge-ready` from an implementation session, pass a 2–3 line summary of the PR's intent, constraints, and any prior user decisions as skill arguments so the fresh subagent respects session limits. When a thread requires a human decision (**Escalate**), return the structured escalation options (with thread IDs/links) to the parent session so it can ask the user; once the user answers, the parent re-invokes `/pr-merge-ready` with the user's decision(s) so a fresh-context subagent applies the chosen option(s), resolves the thread(s), and finishes the loop.
+- **Codex (and harnesses that ignore `context: fork`):** If the current session already has prior implementation turns, **immediately spawn one dedicated subagent (`spawn_agent` with `fork_turns: "none"` or the harness's no-history flag)** to own the full merge-ready loop (including commits, pushes, and thread resolution). The parent must wait for this subagent to finish and must not edit, checkout, commit, or push the PR branch while it is running. Instruct the subagent to read and follow `.agents/skills/pr-merge-ready/SKILL.md`, and pass only: PR number (or branch to open a PR from), `owner/repo`, base branch, a 2–3 line summary of the PR's intent and constraints, and any user decisions for previously escalated threads. Have the subagent return the Step 7 ready-to-merge summary (or any blocked/stopped outcome, such as the 5-iteration limit), every Decline rationale that must be surfaced in chat, and any Escalations that need a human decision; the parent relays decline rationales/blockers to the user, and if Escalations are returned, asks the user and resumes the subagent (or spawns a fresh one) with the user's decision(s) to apply, resolve, and finish the loop.
 
 **This repo is public.** Commit messages, code comments, and fixtures written while fixing feedback follow the root `CLAUDE.md` rule: no customer/org names, org IDs, emails, or private ticket/Slack links — describe triggers generically.
 
@@ -51,7 +59,7 @@ gh api "repos/weave-os/checks/contents/starter-checks/<slug>.md?ref=$REF" -H 'Ac
 - `jq` 1.6+ installed
 - Stacked PRs: `gh stack` extension
 - On the PR branch locally, or provide PR number
-- Use the bundled analyzer at `./.claude/skills/pr-merge-ready/scripts/pr-fix-plan.sh`; do not assume `pr-fix-plan.sh` is installed on `PATH`
+- Use the bundled analyzer at `./.claude/skills/pr-merge-ready/scripts/pr-fix-plan.sh` and blocking watcher at `./.claude/skills/pr-merge-ready/scripts/pr-wait-sentinel.sh`; do not assume either is installed on `PATH`
 - Go toolchain; `golangci-lint` is optional locally (reported as blocked by `scripts/agent_checks.py` when missing — CI still runs it)
 
 ## Commit workflow
@@ -101,7 +109,7 @@ Exit only when every condition is true on the same poll, _after CI has dispatche
 
 When the PR is part of a GitHub Stack (`gh stack view --short`, or `gh api repos/<owner>/<repo>/stacks`), run **one** loop for the whole stack, not one loop per PR. CI and the bot reviewers run on a PR when its own head moves (`opened`/`synchronize`), not when its parent branch moves. A lower fix reaches the branches above only when you rebase them, and each rebase force-pushes those branches and re-runs everything on them. So fix every PR's own findings in the same cycle, but rebase each upper branch onto its parent once, after the parent is green, not after every lower fix. Bots review each PR's diff alone, so many findings belong to a different layer than the one they are filed on.
 
-- **One writer.** A single agent owns every branch checkout, commit, rebase and push for the stack. Helpers (subagents) may only triage or draft edits for one PR and hand them back; they never push.
+- **One writer.** One agent for the stack (either the dedicated `pr-merge-ready` subagent or the main session) owns every branch checkout, commit, rebase and push for the stack. Additional helper subagents may only triage or draft edits for one PR and hand them back; they never push.
 - **One cycle covers every PR:**
   1. Fetch Step 1 state for every PR in the stack (in parallel), bottom to top.
   2. Triage all threads and failing checks across the stack together. Attribute each to the PR that **introduced** the code (`git log -L`/`git blame` on the top branch), and fix it there, even when it was filed or fails on a higher PR. A "no caller" / "unused" finding on a lower PR is a Decline when a higher PR uses it (`git grep` on the top branch). A CI failure on a higher PR caused by a lower PR's code is fixed in the lower PR; the higher PR stays red until its cascade, so don't patch it there.
@@ -241,9 +249,9 @@ Never change code or resolve on your own.
 
 1. Investigate first (referenced file/line, surrounding code, how similar cases are handled).
 2. Frame each thread: reviewer ask + link; why it needs a human; 2–4 options grounded in existing patterns with trade-offs; your recommendation.
-3. Present **all** escalations in one `AskQuestion` batch.
-4. If the user has not responded and the only remaining work is escalations, **stop the loop** — do not spin or sit in CI wait. Resume from Step 1 when they answer.
-5. Once they choose, treat the chosen option as a Fix (fold into the current pass if you haven't validated yet; otherwise a new iteration). Resolve silently. If they defer, leave unresolved — the PR is blocked on it.
+3. Present **all** escalations in one `AskQuestion` batch. If running inside a forked/delegated subagent without direct user interaction, finish any independent Fix/Decline edits, validation, push, and thread resolution for this iteration first, then return the structured escalation batch (with thread IDs and links) to the parent session so it can ask the user.
+4. If the user has not responded and the only remaining work is escalations, **stop the loop** — do not spin or sit in CI wait. Resume from Step 1 when they answer (or, from a forked/delegated run, have the parent re-invoke `/pr-merge-ready` / resume the subagent with the user's decision(s)).
+5. Once they choose (or when re-invoked/resumed with their decision(s)), treat the chosen option as a Fix (fold into the current pass if you haven't validated yet; otherwise a new iteration), resolve silently, and continue the loop until DONE. If they defer, leave unresolved — the PR is blocked on it.
 
 Do not auto-resolve an escalated thread. Do not let it slip through as a Fix because asking felt slower.
 
@@ -401,56 +409,30 @@ gh api graphql -f query='
 
 `thread_total` is the arrival detector (monotonic — resolved threads never leave). `unresolved` is the state detector. Compare **both** to the entry baseline. `unresolved` alone misses a swap (new thread filed in the same interval an old one closed). A **reply on an existing unresolved thread** changes neither count — detect it via `latest_thread_timestamp`. The separate `latest_review_timestamp` and `latest_conversation_comment_timestamp` detect new top-level review bodies and conversation comments even when no thread is unresolved.
 
-#### Watcher loop
+#### Blocking watcher script (do not poll from the LLM)
 
-```
-captured_unresolved_count, captured_thread_total = one sentinel read at entry
-last_seen_sha = HEAD_SHA
-last_seen_thread_timestamp, last_seen_review_timestamp, last_seen_conversation_comment_timestamp = that same read
+Run the bundled self-contained sentinel script so the `sleep` + GraphQL sentinel + dispatch check + periodic CI check all run inside **one blocking shell process** and minimize LLM wakeups:
 
-loop:
-  sleep 15–30s
-  run sentinel
-
-  if sentinel.sha != last_seen_sha:
-    # Someone else pushed. Watcher is stale.
-    break → Step 1
-
-  if sentinel.thread_total > captured_thread_total:
-    break → Step 1   # new thread (catches the swap case)
-
-  if sentinel.unresolved > captured_unresolved_count:
-    break → Step 1
-
-  if sentinel.latest_thread_timestamp > last_seen_thread_timestamp:
-    break → Step 1   # reply on an existing unresolved thread
-
-  if sentinel.latest_review_timestamp > last_seen_review_timestamp:
-    break → Step 1
-
-  if sentinel.latest_conversation_comment_timestamp > last_seen_conversation_comment_timestamp:
-    break → Step 1
-
-  # Dispatch check ONCE after the first sentinel cycle, not every tick
-  if not yet validated dispatch:
-    check_run_count = gh api "repos/$OWNER/$REPO/commits/$HEAD_SHA/check-runs" --jq '.total_count'
-    if check_run_count == 0: continue  # no runs dispatched yet; don't false-DONE
-
-  # Full CI check every ~5 sentinel cycles (~2 min), not every tick
-  if cycles_since_last_ci_check >= 5:
-    ./.claude/skills/pr-merge-ready/scripts/pr-fix-plan.sh "$PR_NUMBER" --owner "$OWNER" --repo "$REPO" --max-comments 0 --json
-    also run the bounded bot-thread fallback against the skip ledger (force-resolve if ≥2 polls AND ≥5 min)
-    if checks_summary.failed > 0:
-      # Do not wait for the rest of the matrix. Pull logs, fix, push.
-      break → Step 1 with failing checks as extra Fix items
-    if checks all concluded and pending == 0:
-      fetch reviewer state; if DONE (skip-ledger threads only after bot close or post-window force-resolve) → Step 7
-    if actionable comments → Step 1
-
-  if elapsed_watch_minutes > 45: surface to user, stop
+```bash
+./.claude/skills/pr-merge-ready/scripts/pr-wait-sentinel.sh "$PR_NUMBER" \
+  --owner "$OWNER" --repo "$REPO" --head-sha "$HEAD_SHA" \
+  --expected-unresolved "$EXPECTED_UNRESOLVED"
 ```
 
-Use Bash `Monitor` or a `while`/`sleep` loop — foreground, not scheduled wake-ups. If you genuinely must yield (`/loop` pacing, user asked to unpin, wait outlives 45 min), follow "If you must yield" — never schedule a wake-up whose prompt re-invokes `/pr-merge-ready`.
+Pass `--expected-unresolved` as the count of threads intentionally left open after Step 5 (Skip + auto-resolving-bot ledger) so any comment posted between `git push` and watcher startup triggers `review_activity` immediately instead of waiting for CI.
+
+**Do not hand-roll per-tick `sleep` / `gh` tool calls from the LLM, do not let Claude Code auto-background the watcher, and do not busy-poll a running watcher via short `write_stdin` (`yield_time_ms` 1–10s).** In Claude Code, pass `timeout: 600000` (600 s) on the `Bash` tool call when running `pr-wait-sentinel.sh` so the 540 s wait completes in the foreground instead of being auto-backgrounded at the 120 s default. In Codex, pass the maximum `yield_time_ms` supported by `exec_command` (e.g. `30000` in Codex, where `exec_command` caps effective wait at 30 s) when invoking `pr-wait-sentinel.sh`. When `exec_command` yields early and returns a PTY session ID, call `write_stdin` with its maximum supported `yield_time_ms` (e.g. `60000` or the tool's cap — **never** `1000`–`10000`) — every short empty `write_stdin` poll triggers a full-context LLM turn.
+
+Exit codes and JSON `event` field:
+
+- Exit `0` with `head_changed` or `review_activity` → return to Step 1 immediately.
+- Exit `0` with `check_failed` → read failing logs, then Step 1 with them as extra Fix items.
+- Exit `0` with `checks_settled` → run Step 1 fetch once more (bots post at the end of CI), accumulate `fix_plan_polls` and `elapsed_secs` reported by each watcher run (plus Step 1 fetches since the push) to apply the bounded bot-thread fallback against the skip ledger (force-resolve if ≥2 polls AND ≥5 min), and evaluate DONE. If DONE is still blocked by a human action or unresolved escalation (nothing left that will clear on its own), stop and surface the blocker rather than re-running the watcher.
+- Exit `0` with `merged` or `closed` → stop the loop and report.
+- Exit `2` with `timeout` (default 540 s) → run Step 1 once before re-entering the watcher, then re-run `pr-wait-sentinel.sh` only if no state transition needs handling (stopping and surfacing to the user if total watch time exceeds 45 min).
+- Exit `1` (bad arguments, or the sentinel GraphQL query failed 3 times in a row) → surface the stderr error to the user and stop the watcher; do not re-run it blindly.
+
+If you genuinely must yield (`/loop` pacing, user asked to unpin, wait outlives 45 min), follow "If you must yield" — never schedule a wake-up whose prompt re-invokes `/pr-merge-ready`.
 
 #### If you must yield: state-carrying resume prompt (never `/pr-merge-ready`)
 
@@ -534,6 +516,8 @@ If after **5 full iterations** (5 push cycles) the loop hasn't terminated, stop 
 | Applying the bot exception to a collapsed entry that mixes a bot with a human | `authors` and `thread_ids` aren't paired — you'd strand the human thread                                                       | Only skip when `authors` is entirely auto-resolving bots                    |
 | Declaring merge-ready while a skipped bot thread is still open                | Bot never re-scanned                                                                                                           | Wait the 2-poll / 5 min window; only then force-resolve and count DONE      |
 | Sentinel `comments(first: 1)`                                                 | Replies on an open thread never bump counts; oldest timestamp stays put                                                        | `comments(last: 1)` + compare `latest_thread_timestamp`                     |
+| Hand-rolled per-tick `sleep`/`gh` polls or short `write_stdin` (`yield_time_ms` 1–10s) | Wakes the LLM dozens of times per CI wait, replaying full context on every tick                                                | Run `pr-wait-sentinel.sh` with each tool's max `yield_time_ms` (`30000` on Codex `exec_command`; max supported, e.g. `60000`+, on `write_stdin`) |
+| Running the merge-ready loop at the tail of a long implementation session     | Replays hundreds of thousands of tokens of implementation history on every review/CI turn                                      | `context: fork` (Claude Code) or `spawn_agent` fresh subagent (Codex)       |
 
 ## Error handling
 

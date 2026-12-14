@@ -16,7 +16,7 @@
           "provider": "fireworks",
           "wire_model": "deepseek/deepseek-v4-pro",
           "outbound_body": {
-            "max_tokens": 8192,
+            "max_tokens": 131072,
             "messages": [
               {
                 "content": "Say hi",
@@ -42,7 +42,7 @@
             "PolicyID": "main-openai-chat-completions",
             "PolicyRevision": "3",
             "Purpose": "openai_chat_completions",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "deepseek/deepseek-v4-pro",
@@ -65,23 +65,6 @@
           "X-Router-Provider": "fireworks"
         },
         "events": [
-          {
-            "data": {
-              "choices": [
-                {
-                  "delta": {
-                    "content": "✦ **Weave Router** → deepseek/deepseek-v4-pro · best pick for this turn\n\n",
-                    "role": "assistant"
-                  },
-                  "finish_reason": null,
-                  "index": 0
-                }
-              ],
-              "id": "chatcmpl-\u003cid\u003e",
-              "model": "deepseek/deepseek-v4-pro",
-              "object": "chat.completion.chunk"
-            }
-          },
           {
             "data": {
               "choices": [

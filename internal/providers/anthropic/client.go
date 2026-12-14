@@ -38,6 +38,8 @@ func Configure(cfg Config) {
 
 const WaferMessagesBaseURL = "https://pass.wafer.ai"
 
+const ConcentrateMessagesBaseURL = "https://api.concentrate.ai"
+
 type AuthScheme int
 
 const (
@@ -115,7 +117,7 @@ func (c *Client) SupportsSubscriptions() bool { return c.authScheme == AuthAPIKe
 func NewClient(apiKey, baseURL string, opts ...Option) *Client {
 	c := &Client{
 		apiKey:          apiKey,
-		baseURL:         baseURL,
+		baseURL:         strings.TrimRight(baseURL, "/"),
 		http:            httputil.NewClient(httputil.NewTransport(10*time.Second, 10*time.Second)),
 		largePromptHTTP: httputil.NewClient(httputil.NewTransportWithResponseHeaderTimeout(10*time.Second, 10*time.Second, largePromptResponseHeaderTimeout)),
 		modelHTTP:       httputil.NewDefaultModelDiscoveryClient(),
