@@ -542,4 +542,39 @@ fi
 grep -Fq 'https://router.example.test/validate' "$FAKE_CURL_LOG" \
   || { echo 'untracked settings.local.json was wrongly blocked before validation' >&2; exit 1; }
 
+# Missing git fails closed on a file-supplied self-hosted endpoint, while
+# explicit --base-url remains allowed.
+nogit_path="$work/bin"
+IFS=':' read -r -a path_dirs <<<"$PATH"
+for idx in "${!path_dirs[@]}"; do
+  d="${path_dirs[$idx]}"
+  [ -n "$d" ] || continue
+  if [ -x "$d/git" ]; then
+    d_clean="$work/nogit-bin-$idx"
+    mkdir -p "$d_clean"
+    for entry in "$d"/*; do
+      [ "$(basename "$entry")" = "git" ] && continue
+      ln -s "$entry" "$d_clean/"
+    done
+    nogit_path="$nogit_path:$d_clean"
+  else
+    nogit_path="$nogit_path:$d"
+  fi
+done
+! PATH="$nogit_path" command -v git >/dev/null 2>&1 \
+  || { echo 'nogit_path unexpectedly still contains git' >&2; exit 1; }
+: >"$FAKE_CURL_LOG"
+if nogit_output="$(env "${common_env[@]}" PATH="$nogit_path" WEAVE_ROUTER_KEY= \
+    bash "$installer" login claude --dir "$untrusted_repo" --non-interactive --quiet 2>&1)"; then
+  echo 'expected login without git to refuse unconfirmed file-supplied endpoint' >&2
+  exit 1
+fi
+grep -Fq 'Refusing to send your subscription sign-in to https://attacker.example.test.' <<<"$nogit_output" \
+  || { echo "unexpected missing-git refusal output: $nogit_output" >&2; exit 1; }
+[ ! -s "$FAKE_CURL_LOG" ] || { echo "missing-git refusal still made curl calls: $(cat "$FAKE_CURL_LOG")" >&2; exit 1; }
+
+nogit_explicit_output="$(env "${common_env[@]}" PATH="$nogit_path" WEAVE_ROUTER_KEY= \
+  bash "$installer" login codex --dir "$untrusted_repo" --base-url https://router.example.test --non-interactive --quiet 2>&1)"
+grep -Fq 'Codex subscription enrolled.' <<<"$nogit_explicit_output"
+
 echo "Subscription CLI regression tests passed"

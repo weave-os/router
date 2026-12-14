@@ -3868,7 +3868,6 @@ models_endpoint_is_trusted() {
 # against the repo's router.
 login_endpoint_is_trusted() {
   local url="$1" base_src="$2"
-  command -v git >/dev/null 2>&1 || return 0
   models_endpoint_is_trusted "$url" "$base_src" ""
 }
 
