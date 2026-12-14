@@ -746,6 +746,25 @@ func TestPassthrough_RejectsTraversalAndInjectedPaths(t *testing.T) {
 	}
 }
 
+func TestPassthrough_PreservesEncodedBaseURLPrefix(t *testing.T) {
+	var gotEscapedPath string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotEscapedPath = r.URL.EscapedPath()
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"id":"claude-sonnet-4-6"}`))
+	}))
+	defer upstream.Close()
+
+	c := anthropic.NewClient("test-key", upstream.URL+"/tenant%2F1")
+	clientReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/models/claude-sonnet-4-6", nil)
+	prep := providers.PreparedRequest{Headers: make(http.Header)}
+
+	err := c.Passthrough(context.Background(), prep, httptest.NewRecorder(), clientReq)
+
+	require.NoError(t, err)
+	assert.Equal(t, "/tenant%2F1/v1/models/claude-sonnet-4-6", gotEscapedPath)
+}
+
 func TestProxy_BYOKModelAliasOverridesCatalogModelIDMap(t *testing.T) {
 	var gotBody map[string]any
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

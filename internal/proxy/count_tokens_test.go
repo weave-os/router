@@ -66,14 +66,14 @@ func TestCountTokens_UpstreamGatewayModeNeverReachesUpstream(t *testing.T) {
 }
 
 func TestCountTokens_BYOKGatewayKeyNeverReachesUpstream(t *testing.T) {
-	for _, gwProvider := range []string{providers.ProviderAnthropicGateway, providers.ProviderOpenAIGateway} {
-		t.Run(gwProvider, func(t *testing.T) {
+	for _, gatewayProvider := range []string{providers.ProviderAnthropicGateway, providers.ProviderOpenAIGateway} {
+		t.Run(gatewayProvider, func(t *testing.T) {
 			provider := &fakeProvider{passthroughResponse: func(context.Context, http.ResponseWriter) error {
 				t.Fatal("BYOK gateway count_tokens reached upstream Anthropic")
 				return nil
 			}}
 			ctx := context.WithValue(t.Context(), credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
-				{ID: "gw-key", Provider: gwProvider, Plaintext: []byte("gw-token"), BaseURL: "https://gateway.example.com"},
+				{ID: "gw-key", Provider: gatewayProvider, Plaintext: []byte("gw-token"), BaseURL: "https://gateway.example.com"},
 			})
 			rec := httptest.NewRecorder()
 			require.NoError(t, countTokensService(provider).PassthroughToProvider(ctx, []byte(countTokensBody), rec, countTokensRequest(ctx)))

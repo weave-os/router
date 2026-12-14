@@ -482,7 +482,9 @@ func buildPassthroughURL(baseURL string, reqURL *url.URL) (string, error) {
 		return "", errors.New("passthrough base URL must include scheme and host")
 	}
 	base.Path = strings.TrimRight(base.Path, "/") + reqURL.Path
-	base.RawPath = ""
+	if base.RawPath != "" {
+		base.RawPath = strings.TrimRight(base.RawPath, "/") + (&url.URL{Path: reqURL.Path}).EscapedPath()
+	}
 	base.RawQuery = reqURL.RawQuery
 	base.Fragment = ""
 	return base.String(), nil
@@ -510,11 +512,6 @@ func validatePassthroughPath(path, rawPath string) error {
 		for _, forbidden := range []string{"%2f", "%5c", "%3f", "%23"} {
 			if strings.Contains(lowerRaw, forbidden) {
 				return errors.New("passthrough raw path contains encoded delimiter")
-			}
-		}
-		for _, seg := range strings.Split(rawPath, "/") {
-			if seg == "." || seg == ".." {
-				return errors.New("passthrough raw path contains dot segment")
 			}
 		}
 	}
