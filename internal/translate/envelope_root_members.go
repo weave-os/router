@@ -2,7 +2,83 @@ package translate
 
 import (
 	"encoding/json"
+	"fmt"
+
+	"github.com/tidwall/gjson"
 )
+
+const MaxJSONNestingDepth = 256
+
+func ValidateJSONObject(body []byte) error {
+	return validateJSONObject(body)
+}
+
+func validateJSONObject(body []byte) error {
+	if jsonNestingDepthExceeded(body, MaxJSONNestingDepth) {
+		return fmt.Errorf("%w: nesting depth exceeds %d", ErrNotJSONObject, MaxJSONNestingDepth)
+	}
+	if !gjson.ValidBytes(body) {
+		return fmt.Errorf("%w: invalid JSON", ErrNotJSONObject)
+	}
+	members, ok := scanRootMembers(body)
+	if !ok {
+		return fmt.Errorf("%w: body is not a JSON object", ErrNotJSONObject)
+	}
+	if dup, hasDup := findDuplicateRootKey(members); hasDup {
+		return fmt.Errorf("%w: duplicate top-level key %q", ErrNotJSONObject, dup)
+	}
+	return nil
+}
+
+func jsonNestingDepthExceeded(body []byte, maxDepth int) bool {
+	depth := 0
+	inString := false
+	escaped := false
+	for _, b := range body {
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if b == '\\' {
+				escaped = true
+				continue
+			}
+			if b == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch b {
+		case '"':
+			inString = true
+		case '{', '[':
+			depth++
+			if depth > maxDepth {
+				return true
+			}
+		case '}', ']':
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	return false
+}
+
+func findDuplicateRootKey(members []rootMember) (string, bool) {
+	if len(members) <= 1 {
+		return "", false
+	}
+	seen := make(map[string]struct{}, len(members))
+	for _, m := range members {
+		if _, exists := seen[m.key]; exists {
+			return m.key, true
+		}
+		seen[m.key] = struct{}{}
+	}
+	return "", false
+}
 
 type rootMember struct {
 	key        string

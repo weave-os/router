@@ -78,12 +78,17 @@ func anthropicMediaRequirements(body []byte) (audio, files bool) {
 	return audio, files
 }
 
+const maxOpenAIMediaDepth = 8
+
 func openAIMediaRequirements(body []byte) (audio, files bool) {
-	visitOpenAIMedia(gjson.ParseBytes(body), &audio, &files)
+	visitOpenAIMedia(gjson.ParseBytes(body), 0, &audio, &files)
 	return audio, files
 }
 
-func visitOpenAIMedia(value gjson.Result, audio, files *bool) {
+func visitOpenAIMedia(value gjson.Result, depth int, audio, files *bool) {
+	if depth >= maxOpenAIMediaDepth {
+		return
+	}
 	if value.IsObject() {
 		typ := value.Get("type").String()
 		switch typ {
@@ -93,14 +98,14 @@ func visitOpenAIMedia(value gjson.Result, audio, files *bool) {
 			*files = true
 		}
 		value.ForEach(func(_, nested gjson.Result) bool {
-			visitOpenAIMedia(nested, audio, files)
+			visitOpenAIMedia(nested, depth+1, audio, files)
 			return !*audio || !*files
 		})
 		return
 	}
 	if value.IsArray() {
 		value.ForEach(func(_, nested gjson.Result) bool {
-			visitOpenAIMedia(nested, audio, files)
+			visitOpenAIMedia(nested, depth+1, audio, files)
 			return !*audio || !*files
 		})
 	}

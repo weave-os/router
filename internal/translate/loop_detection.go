@@ -3,9 +3,15 @@ package translate
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 
 	"github.com/tidwall/gjson"
+)
+
+const (
+	maxCanonicalJSONBytes = 64 << 10
+	maxCanonicalJSONDepth = 64
 )
 
 type ToolCallSig struct {
@@ -172,6 +178,9 @@ func isMeaningfulInputRaw(raw string) bool {
 	case "", "{}", "null":
 		return false
 	}
+	if len(raw) > maxCanonicalJSONBytes || jsonNestingDepthExceeded([]byte(raw), maxCanonicalJSONDepth) {
+		return true
+	}
 	parsed := gjson.Parse(raw)
 	if !parsed.IsObject() {
 		return raw != ""
@@ -189,6 +198,10 @@ func hashCanonicalJSON(raw string) string {
 		h := sha256.Sum256(nil)
 		return hex.EncodeToString(h[:])
 	}
+	if len(raw) > maxCanonicalJSONBytes || jsonNestingDepthExceeded([]byte(raw), maxCanonicalJSONDepth) {
+		h := sha256.Sum256([]byte(raw))
+		return hex.EncodeToString(h[:])
+	}
 	parsed := gjson.Parse(raw)
 	if !parsed.Exists() {
 		h := sha256.Sum256([]byte(raw))
@@ -201,11 +214,15 @@ func hashCanonicalJSON(raw string) string {
 
 func canonicalize(r gjson.Result) string {
 	var b strings.Builder
-	canonicalizeInto(&b, r)
+	canonicalizeInto(&b, r, 0)
 	return b.String()
 }
 
-func canonicalizeInto(b *strings.Builder, r gjson.Result) {
+func canonicalizeInto(b *strings.Builder, r gjson.Result, depth int) {
+	if depth >= maxCanonicalJSONDepth {
+		b.WriteString(r.Raw)
+		return
+	}
 	switch {
 	case r.IsObject():
 		keys := make([]string, 0, 8)
@@ -216,7 +233,7 @@ func canonicalizeInto(b *strings.Builder, r gjson.Result) {
 			fields[ks] = v
 			return true
 		})
-		sortStrings(keys)
+		slices.Sort(keys)
 		b.WriteByte('{')
 		for i, k := range keys {
 			if i > 0 {
@@ -224,7 +241,7 @@ func canonicalizeInto(b *strings.Builder, r gjson.Result) {
 			}
 			b.WriteString(jsonQuote(k))
 			b.WriteByte(':')
-			canonicalizeInto(b, fields[k])
+			canonicalizeInto(b, fields[k], depth+1)
 		}
 		b.WriteByte('}')
 	case r.IsArray():
@@ -235,20 +252,12 @@ func canonicalizeInto(b *strings.Builder, r gjson.Result) {
 				b.WriteByte(',')
 			}
 			first = false
-			canonicalizeInto(b, v)
+			canonicalizeInto(b, v, depth+1)
 			return true
 		})
 		b.WriteByte(']')
 	default:
 		b.WriteString(r.Raw)
-	}
-}
-
-func sortStrings(s []string) {
-	for i := 1; i < len(s); i++ {
-		for j := i; j > 0 && s[j-1] > s[j]; j-- {
-			s[j-1], s[j] = s[j], s[j-1]
-		}
 	}
 }
 

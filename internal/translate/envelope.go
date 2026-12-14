@@ -94,23 +94,6 @@ func ParseGemini(body []byte) (*RequestEnvelope, error) {
 	return &RequestEnvelope{body: body, format: FormatGemini}, nil
 }
 
-func validateJSONObject(body []byte) error {
-	if !gjson.ValidBytes(body) {
-		return fmt.Errorf("%w: invalid JSON", ErrNotJSONObject)
-	}
-	for _, b := range body {
-		switch b {
-		case ' ', '\t', '\r', '\n':
-			continue
-		case '{':
-			return nil
-		default:
-			return fmt.Errorf("%w: body is not a JSON object", ErrNotJSONObject)
-		}
-	}
-	return fmt.Errorf("%w: body is not a JSON object", ErrNotJSONObject)
-}
-
 func (e *RequestEnvelope) SourceFormat() Format { return e.format }
 
 func (e *RequestEnvelope) Stream() bool {

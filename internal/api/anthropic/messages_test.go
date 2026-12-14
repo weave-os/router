@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	anthropicapi "weave-os/router/internal/api/anthropic"
@@ -207,6 +208,34 @@ func TestMessagesHandler_MalformedBodyReturns400(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	errObj := errorEnvelope(t, rec.Body.Bytes())
 	assert.Equal(t, "invalid_request_error", errObj["type"])
+}
+
+func TestMessagesHandler_DeepNestingAndDuplicateKeysReturn400(t *testing.T) {
+	upstreamCalled := false
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamCalled = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	svc := newTestService(&fakeRouter{}, upstream.URL, nil)
+	engine := messagesEngine(svc)
+
+	deepBody := []byte(`{"model":"claude-haiku-4-5","a":` + strings.Repeat("[", 300) + `1` + strings.Repeat("]", 300) + `}`)
+	cases := map[string][]byte{
+		"deep nesting":            deepBody,
+		"plain duplicate model":   []byte(`{"model":"claude-haiku-4-5","model":"claude-opus-4-6","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`),
+		"escaped duplicate model": []byte(`{"model":"claude-haiku-4-5","\u006dodel":"claude-opus-4-6","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`),
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			rec := postMessages(t.Context(), engine, body)
+			require.Equal(t, http.StatusBadRequest, rec.Code)
+			errObj := errorEnvelope(t, rec.Body.Bytes())
+			assert.Equal(t, "invalid_request_error", errObj["type"])
+			assert.False(t, upstreamCalled, "upstream must not be called on rejected body")
+		})
+	}
 }
 
 func TestMessagesHandler_NoEligibleProviderReturns400(t *testing.T) {
