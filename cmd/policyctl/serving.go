@@ -75,7 +75,7 @@ func runServing(ctx context.Context, args []string) (runErr error) {
 					return "", err
 				}
 				return token.AccessToken, nil
-			}, getenv("ROUTER_INTERNAL_SERVICE_TOKEN"))
+			}, getenv("ROUTER_INTERNAL_ADMIN_TOKEN"))
 			if err != nil {
 				return nil, err
 			}

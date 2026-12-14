@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 
+	"weave-os/router/internal/internalauth"
 	"weave-os/router/internal/observability"
 )
 
@@ -41,6 +42,9 @@ func (s *Service) resolveUpstreamSecrets(ctx context.Context, keys []*ExternalAP
 }
 
 func (s *Service) ExternalAPIKeyWithCredential(ctx context.Context, installationID, id string) (*ExternalAPIKey, error) {
+	if err := internalauth.AuthorizeInstallation(ctx, installationID); err != nil {
+		return nil, err
+	}
 	keys, err := s.externalKeys.GetForInstallation(ctx, installationID)
 	if err != nil {
 		return nil, err

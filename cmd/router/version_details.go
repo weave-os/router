@@ -22,7 +22,7 @@ func uiEnabledFromEnv() bool {
 	if value := strings.ToLower(strings.TrimSpace(config.GetOr("ROUTER_UI_ENABLED", ""))); value != "" {
 		return uiEnabledSpellings[value]
 	}
-	linkedToWeave := server.DeploymentMode(config.GetOr("ROUTER_DEPLOYMENT_MODE", string(server.DeploymentModeSelfHosted))) == server.DeploymentModeSelfHosted && internalServiceTokenFromEnv() != ""
+	linkedToWeave := server.DeploymentMode(config.GetOr("ROUTER_DEPLOYMENT_MODE", string(server.DeploymentModeSelfHosted))) == server.DeploymentModeSelfHosted && internalAuthConfiguredFromEnv()
 	return !linkedToWeave
 }
 

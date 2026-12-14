@@ -96,10 +96,12 @@ Weave app creates.
 1. Deploy or upgrade the Weave app with the router link enabled first.
 2. In this app's `.env`:
    - Set `COMPOSE_PROFILES=` (empty), so the bundled Postgres and emulator don't start.
-   - Leave `ROUTER_UI_ENABLED` unset. A self-hosted router with
-     `ROUTER_INTERNAL_SERVICE_TOKEN` set turns `/ui` and `/admin/v1` off, so
-     Weave is the only UI; `/v1/*`, `/internal/v1/*`, health and `/v1/version`
-     stay mounted. Set it to `true` or `false` to override.
+   - Leave `ROUTER_UI_ENABLED` unset. A self-hosted router with any internal
+     caller credential set (`ROUTER_INTERNAL_SERVICE_TOKEN`,
+     `ROUTER_INTERNAL_CALLERS` or `ROUTER_INTERNAL_ADMIN_TOKEN`) turns `/ui`
+     and `/admin/v1` off, so Weave is the only UI; `/v1/*`, `/internal/v1/*`,
+     health and `/v1/version` stay mounted. Set `ROUTER_UI_ENABLED` to `true`
+     or `false` to override that default.
    - Set `DATABASE_URL=postgres://router-user:<ROUTER_POSTGRES_PASSWORD>@postgres:5432/<weave database>?sslmode=disable`.
    - Set `PUBSUB_EMULATOR_HOST` to the Weave emulator, for example
      `pubsub-emulator:8085`, and `PUBSUB_PROJECT_ID` to the Weave app's emulator

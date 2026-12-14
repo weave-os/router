@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"weave-os/router/internal/internalauth"
 )
 
 var ErrUsageRepositoryMissing = errors.New("usage repository not configured")
@@ -21,6 +23,9 @@ func NewUsageService(repo UsageRepository, now func() time.Time) *UsageService {
 }
 
 func (s *UsageService) Usage(ctx context.Context, q UsageQuery) (UsagePage, error) {
+	if err := internalauth.AuthorizeOrganization(ctx, q.OrganizationID); err != nil {
+		return UsagePage{}, err
+	}
 	if s.repo == nil {
 		return UsagePage{}, ErrUsageRepositoryMissing
 	}
