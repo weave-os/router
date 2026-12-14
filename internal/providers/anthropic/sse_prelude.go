@@ -30,8 +30,7 @@ func inspectSSEPrelude(
 	defer stop()
 
 	var buffered bytes.Buffer
-	var framing sse.Scanner
-	scanned, keepalives := 0, 0
+	var scan preludeScan
 	readBuf := make([]byte, httputil.FlushChunk)
 	for buffered.Len() < providers.MaxBufferedErrorBytes {
 		n, readErr := body.Read(readBuf)
@@ -40,23 +39,11 @@ func inspectSSEPrelude(
 			t.StampUpstreamFirstByte()
 			_, _ = buffered.Write(readBuf[:n])
 
-			for {
-				event, consumed := framing.Next(buffered.Bytes()[scanned:])
-				if consumed == 0 {
-					break
-				}
-				scanned += consumed
-				eventType, data := sse.ParseJSONEvent(event)
-				if bytes.Equal(eventType, []byte("error")) {
-					return nil, &providers.UpstreamErrorResponse{
-						Status: anthropicSSEErrorStatus(data),
-						Body:   bytes.Clone(data),
-					}
-				}
-				if isPreludeKeepalive(eventType, data) && keepalives < maxPreludeKeepalives {
-					keepalives++
-					continue
-				}
+			healthy, err := scan.inspect(buffered.Bytes())
+			if err != nil {
+				return nil, err
+			}
+			if healthy {
 				return io.MultiReader(bytes.NewReader(bytes.Clone(buffered.Bytes())), body), nil
 			}
 		}
@@ -74,6 +61,33 @@ func inspectSSEPrelude(
 	}
 
 	return io.MultiReader(bytes.NewReader(bytes.Clone(buffered.Bytes())), body), nil
+}
+
+type preludeScan struct {
+	framing    sse.Scanner
+	scanned    int
+	keepalives int
+}
+
+func (p *preludeScan) inspect(buffered []byte) (healthy bool, err error) {
+	for {
+		event, consumed := p.framing.Next(buffered[p.scanned:])
+		if consumed == 0 {
+			return false, nil
+		}
+		p.scanned += consumed
+		eventType, data := sse.ParseJSONEvent(event)
+		if bytes.Equal(eventType, []byte("error")) {
+			return false, &providers.UpstreamErrorResponse{
+				Status: anthropicSSEErrorStatus(data),
+				Body:   bytes.Clone(data),
+			}
+		}
+		if !isPreludeKeepalive(eventType, data) || p.keepalives >= maxPreludeKeepalives {
+			return true, nil
+		}
+		p.keepalives++
+	}
 }
 
 func isPreludeKeepalive(eventType, data []byte) bool {
