@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/eligibility"
 	"weave-os/router/internal/router/hmm/selection"
 	"weave-os/router/internal/router/rosterdata"
@@ -168,17 +169,70 @@ func TestRoutingDistributionAutomaticExclusionSoftFallback(t *testing.T) {
 		},
 	}
 
+	// When any hard-eligible model remains across the roster, globally excluded models get 0% share.
 	points, err := selection.RoutingDistributionWithOptions(roster, 2, selection.DistributionOptions{
 		AutomaticExcludedModels: map[string]struct{}{"z-ai/glm-5.3-flash": {}},
 	})
+	require.NoError(t, err)
+	require.Len(t, points[0].Models, 1)
+	assert.Equal(t, "deepseek/deepseek-v4.1-flash", points[0].Models[0].Model)
+	assert.InDelta(t, 1.0, points[0].Models[0].Share, 1e-9)
+
+	// When every eligible model across the roster is automatically excluded, soft fallback admits it.
+	fallbackPoints, err := selection.RoutingDistributionWithOptions(roster, 2, selection.DistributionOptions{
+		ExcludedModels:          map[string]struct{}{"deepseek/deepseek-v4.1-flash": {}},
+		AutomaticExcludedModels: map[string]struct{}{"z-ai/glm-5.3-flash": {}},
+	})
+	require.NoError(t, err)
+	require.Len(t, fallbackPoints[0].Models, 1)
+	assert.Equal(t, "z-ai/glm-5.3-flash", fallbackPoints[0].Models[0].Model)
+	assert.InDelta(t, 1.0, fallbackPoints[0].Models[0].Share, 1e-9)
+}
+
+func TestRoutingDistributionEmptyAllowlistOpenRouterDenialAndMixedCustomClusters(t *testing.T) {
+	roster := &rosterdata.Roster{
+		SchemaVersion: rosterdata.SchemaVersionV7,
+		Clusters: map[string]rosterdata.Cluster{
+			"low":    {Arms: []string{"anthropic/claude-haiku-5.5"}},
+			"medium": {Arms: []string{"anthropic/claude-sonnet-5.5"}},
+			"high":   {Arms: []string{"anthropic/claude-opus-5.5"}},
+			"custom": {Arms: []string{"openai/gpt-6-luna"}},
+		},
+	}
+
+	// Non-nil empty allowlist denies every model.
+	_, err := selection.RoutingDistributionWithOptions(roster, 2, selection.DistributionOptions{
+		AllowedModels: map[string]struct{}{},
+	})
+	require.Error(t, err)
+
+	// Excluding every non-OpenRouter provider for a model must not fall back to OpenRouter.
+	openRouterOnlyRoster := &rosterdata.Roster{
+		SchemaVersion: rosterdata.SchemaVersionV7,
+		Clusters: map[string]rosterdata.Cluster{
+			"low": {Arms: []string{"deepseek/deepseek-v4.1-flash"}},
+		},
+	}
+	deepseekModel, ok := catalog.ByID("deepseek/deepseek-v4.1-flash")
+	require.True(t, ok)
+	excluded := map[string]struct{}{}
+	for _, binding := range deepseekModel.Providers {
+		if binding.Provider != "openrouter" {
+			excluded[binding.Provider] = struct{}{}
+		}
+	}
+	_, err = selection.RoutingDistributionWithOptions(openRouterOnlyRoster, 2, selection.DistributionOptions{
+		ExcludedProviders: excluded,
+	})
+	require.Error(t, err)
+
+	// Mixed standard + custom cluster scales custom cluster weight to the average covered cluster weight.
+	points, err := selection.RoutingDistribution(roster, 2, nil, nil)
 	require.NoError(t, err)
 	shares := map[string]float64{}
 	for _, share := range points[0].Models {
 		shares[share.Model] = share.Share
 	}
-	// Low cluster skips globally excluded glm-5.3-flash for deepseek-v4.1-flash.
-	// High cluster has no other candidate, so soft automatic exclusion falls back to glm-5.3-flash.
-	assert.Positive(t, shares["deepseek/deepseek-v4.1-flash"])
-	assert.Positive(t, shares["z-ai/glm-5.3-flash"])
-	assert.Greater(t, shares["z-ai/glm-5.3-flash"], shares["deepseek/deepseek-v4.1-flash"])
+	assert.Less(t, shares["gpt-6-luna"], 0.30, "custom cluster must not dominate snapshot clusters")
+	assert.Greater(t, shares["gpt-6-luna"], 0.20)
 }
