@@ -103,7 +103,7 @@ func recordedCacheTTL(m catalog.Model, state sessionpin.ModelCacheState) time.Du
 	if state.WriteTTLSeconds > 0 {
 		return time.Duration(state.WriteTTLSeconds) * time.Second
 	}
-	return providers.CacheTTLFor(m.PrimaryProvider())
+	return catalog.PromptCacheTTLFor(m.ID, m.PrimaryProvider())
 }
 
 func prefixCacheRewriteProbability(gap time.Duration, appended int) float64 {
@@ -138,7 +138,7 @@ func expectedTurnUSD(model string, outlook CacheOutlook, tokens, outputTokens in
 	price = price.ForInputTokens(tokens)
 	in := price.InputUSDPer1M / 1e6
 	if writeTTL <= 0 {
-		writeTTL = providers.CacheTTLFor(m.PrimaryProvider())
+		writeTTL = catalog.PromptCacheTTLFor(m.ID, m.PrimaryProvider())
 	}
 	writeMultiplier := rewriteInputMultiplier(m, price, writeTTL)
 	return outlook.ReadTokens*in*price.EffectiveCacheReadMultiplier() +

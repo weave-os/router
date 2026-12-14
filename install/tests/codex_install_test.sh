@@ -82,6 +82,8 @@ grep -qx 'model_provider = "weave"' "$config" \
 grep -qx 'model = "weave-auto"' "$config" \
   || fail "fresh Codex installs do not start in automatic routing mode"
 assert_top_level_setting model weave-auto
+grep -Fq '"X-Weave-Model-Passthrough" = "1"' "$config" \
+  || fail "Codex client-selected model passthrough was not enabled"
 grep -Fq '"X-Weave-Codex-Native-Model-Pin" = "1"' "$config" \
   || fail "Codex native model selection was not enabled"
 grep -qx 'requires_openai_auth = true' "$config" \
@@ -223,13 +225,49 @@ assert_top_level_setting model gpt-6-astra
 [ ! -e "$home/.codex/.weave-previous-model" ] \
   || fail "uninstall left .weave-previous-model behind"
 
-# Earlier installs kept the default model inside the managed block. If Codex
-# changed that line, reinstall must promote effort to top-level, switch model
-# to weave-auto, and restore the prior model on uninstall.
+# After initial weave-auto rollout, if the user picks a named model in Codex,
+# subsequent reinstalls/updates must preserve that model instead of resetting
+# it back to weave-auto.
+printf 'model = "gpt-6-astra"\n' >"$config"
+run_hosted_install
+assert_top_level_setting model weave-auto
+awk '/^model =/ { print "model = \"gpt-6.3-astra\""; next } { print }' "$config" >"$work/user-picked-model.toml"
+mv "$work/user-picked-model.toml" "$config"
+run_hosted_install
+assert_top_level_setting model gpt-6.3-astra
+grep -qx 'model = "gpt-6-astra"' "$home/.codex/.weave-previous-model" \
+  || fail "re-install overwrote the saved previous model when preserving user pick"
+run_uninstall
+assert_top_level_setting model gpt-6.3-astra
+[ ! -e "$home/.codex/.weave-previous-model" ] \
+  || fail "uninstall left .weave-previous-model behind after preserving user pick"
+
+# Quoted TOML table keys (e.g. [model_providers."weave".http_headers]) must
+# also be recognized as an existing passthrough install so updates keep the
+# user's selected model.
+cat >"$config" <<'EOF'
+model = "gpt-6.3-astra"
+model_provider = "weave"
+
+# >>> weave-router managed (do not edit between markers) >>>
+[model_providers."weave".http_headers]
+"X-Weave-Model-Passthrough" = "1"
+# <<< weave-router managed <<<
+EOF
+run_hosted_install
+assert_top_level_setting model gpt-6.3-astra
+run_uninstall
+assert_top_level_setting model gpt-6.3-astra
+
+# Earlier installs kept the default model inside the managed block (and did not
+# set X-Weave-Model-Passthrough). If Codex changed that line, reinstall must
+# promote effort to top-level, switch model to weave-auto, and restore the prior
+# model on uninstall.
 rm -f "$config"
 run_hosted_install
 awk '
   /^model = "weave-auto"$/ { next }
+  { gsub(/"X-Weave-Model-Passthrough" = "1", /, "") }
   /^# >>> weave-router managed/ {
     print
     print "model = \"gpt-6-sol\""
@@ -254,6 +292,7 @@ rm -f "$config"
 run_hosted_install
 awk '
   /^model = "weave-auto"$/ { next }
+  { gsub(/"X-Weave-Model-Passthrough" = "1", /, "") }
   /^# >>> weave-router managed/ { print; print "model = \"weave-auto\""; next }
   /^# <<< weave-router managed/ {
     print
@@ -319,6 +358,44 @@ for hooks_shape in scalar table; do
   run_uninstall
   [ ! -e "$status_helper" ] || fail "uninstall left the status helper after hooks conflict test"
 done
+
+# A user [features] table receives our hooks flag inside it. TOML also allows
+# a trailing comment on the header, whitespace inside the brackets and CRLF
+# line endings; missing any of them made the installer add a dotted
+# `features.hooks` key beside the table, which TOML rejects as a second
+# definition and Codex then refuses to start.
+for features_shape in plain commented spaced crlf; do
+  case "$features_shape" in
+    plain) printf 'model = "gpt-5"\n\n[features]\nweb_search_request = true\n' >"$config" ;;
+    commented) printf 'model = "gpt-5"\n\n[features] # experimental\nweb_search_request = true\n' >"$config" ;;
+    spaced) printf 'model = "gpt-5"\n\n[ features ]\nweb_search_request = true\n' >"$config" ;;
+    crlf) printf 'model = "gpt-5"\r\n\r\n[features]\r\nweb_search_request = true\r\n' >"$config" ;;
+  esac
+  run_hosted_install
+  python3 - "$config" <<'PY' || fail "install broke a user [features] table ($features_shape)"
+import sys, tomllib
+with open(sys.argv[1], "rb") as fh:
+    features = tomllib.load(fh)["features"]
+assert features == {"web_search_request": True, "hooks": True}, features
+PY
+  grep -q 'features\.hooks' "$config" \
+    && fail "install added a dotted features.hooks beside the user table ($features_shape)"
+  run_uninstall
+  python3 - "$config" <<'PY' || fail "uninstall did not restore the user [features] table ($features_shape)"
+import sys, tomllib
+with open(sys.argv[1], "rb") as fh:
+    features = tomllib.load(fh)["features"]
+assert features == {"web_search_request": True}, features
+PY
+done
+
+# The hooks-table conflict check must see the same header shapes.
+printf '[hooks] # mine\r\nenabled = true\r\n' >"$config"
+run_hosted_install
+if grep -Fq '[[hooks.SessionStart]]' "$config" || grep -Fq '[[hooks.Stop]]' "$config"; then
+  fail "installer added inline hooks beside a commented CRLF [hooks] table"
+fi
+run_uninstall
 
 # A user-owned status helper must not be overwritten or made executable by the
 # managed hooks. The installer refuses the install rather than wiring around it.

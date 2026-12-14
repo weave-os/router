@@ -274,7 +274,7 @@ func (o *ChatRescue) CyberRetry(ctx context.Context) {
 
 func (o *ChatRescue) Finish(ctx context.Context) {
 	o.ProxyErr = o.Overflow.AsCompactionUnservable(o.RouteRes.TurnType, o.Decision, o.ProxyErr)
-	if (o.SiblingRescueOwed || o.OverflowRescueOnly) && o.ProxyErr != nil && !o.PreludeBuf.Committed() {
+	if (o.SiblingRescueOwed || o.OverflowRescueOnly || o.siblingRescueSkipped()) && o.ProxyErr != nil && !o.PreludeBuf.Committed() {
 		o.FlushDeferredErr()
 	}
 
