@@ -5,6 +5,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
 
 # A newer commit supersedes an older PR run; stop the older run to free its
 # runner and avoid reporting stale results. Every main commit gets its own
@@ -74,8 +75,8 @@ jobs:
       - name: Classify Go relevance
         id: go-relevance
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
         run: scripts/go_ci_relevance.sh changed "$BASE_SHA" "$HEAD_SHA" >>"$GITHUB_OUTPUT"
 
       # A squash merge whose tree and parent tree match the merged pull
@@ -98,7 +99,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: go.sum
 
       - name: Check policy registry and inference boundary
@@ -134,7 +135,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: go.sum
 
       - name: Test the Go CI relevance classifier
@@ -216,10 +217,16 @@ jobs:
           version: v2.15.0
 
       - name: Architecture ratchet
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
-          BASE_REF: ${{ github.base_ref }}
-        run: go run ./scripts/arch_ratchet -base "origin/$BASE_REF"
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          BASE_REF: ${{ github.base_ref || github.event.merge_group.base_ref }}
+        run: |
+          if [ -n "$BASE_SHA" ]; then
+            go run ./scripts/arch_ratchet -base "$BASE_SHA"
+          else
+            go run ./scripts/arch_ratchet -base "origin/${BASE_REF#refs/heads/}"
+          fi
 
       - name: Run tests with vetting
         run: go test -vet=all -count=1 ./...
@@ -309,7 +316,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: go.sum
 
       - name: Install golang-migrate
@@ -384,7 +391,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: go.sum
 
       - name: Run core packages under the race detector
@@ -520,7 +527,7 @@ jobs:
       - name: Set up Go for the serving contract
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: go.sum
 
       - name: Verify Go to bundled Python contract
@@ -647,7 +654,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: head/go.sum
 
       - name: Install benchstat

@@ -57,7 +57,7 @@ func (e *RequestEnvelope) StripRouterFeedbackArtifacts() int {
 		if all[i].Get("role").String() != "user" {
 			continue
 		}
-		if isSkillAttachment(all, i) {
+		if isTrailingSkillMetadata(all, i) {
 			continue
 		}
 		lastUserIdx = i

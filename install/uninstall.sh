@@ -54,8 +54,8 @@ router-off||local-toggle|yes|yes|no|no|manual|command,skill
 router-on||local-toggle|yes|yes|no|no|manual|command,skill
 router-status||local-toggle|yes|yes|no|no|manual|command,skill
 router-session||prompt|yes|yes|no|no|manual|command,skill
+router-help||prompt|yes|yes|no|no|manual|command,skill
 list-models||prompt|yes|yes|no|no|manual|command,skill
-router-models|models|local-toggle|yes|yes|no|no|manual|command,skill
 disable-routing||local-toggle|no|yes|no|no|manual|skill
 WEAVE_REGISTRY_EOF
 )
@@ -262,26 +262,99 @@ weave_command_router_owned() {
   return 1
 }
 
-# remove_retired_commands deletes the router-owned /beta wrapper an earlier
-# installer wrote and leaves a same-named user command alone. Ownership is
-# proven by the shipped body, the legacy in-file marker or the ownership sidecar.
+# retired_models_shipped_body mirrors install.sh so uninstall recognizes
+# unmodified pre-sidecar /router-models and /models wrappers without deleting
+# customized or user-authored files.
+retired_models_shipped_body() {
+  local desc
+  if [ "$1" = "models" ]; then
+    desc="Alias for /router-models — list the models the Weave Router may route to, and turn them on or off."
+  else
+    desc="List the models the Weave Router may route to, and turn them on or off."
+  fi
+  cat <<EOF
+---
+description: $desc
+argument-hint: [model or provider to enable/disable]
+allowed-tools: Bash(npx:*)
+---
+
+Show me which models this installation lets the Weave Router pick from, and
+change that selection when I ask. This is the same list — and the same stored
+setting — as the checkboxes on the router dashboard's settings page.
+
+Start by running:
+
+\`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models --claude)\`
+
+That prints every deployed model grouped by provider, with \`[x]\` for models the
+router may pick and \`[ ]\` for models it may not. Present it back to me as a
+compact checklist in that same \`[x]\` / \`[ ]\` form, keeping the provider
+grouping and the exact model ids — I select models by id.
+
+Then:
+
+- If I named models or providers in \`\$ARGUMENTS\`, work out whether I want them
+  on or off from how I phrased it, and apply it with
+  \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models enable <id>... --claude)\` or
+  \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models disable <id>... --claude)\` (add
+  \`providers\` before \`enable\`/\`disable\` to switch a whole provider). Several
+  ids can go in one call. Then re-run the list and show me the result.
+- If I named nothing, stop after the list and ask which ones I want to change.
+  Don't change anything I didn't ask for.
+
+Other things I might ask for:
+
+- Rank models by preference:
+  \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models prefer <id> <id>... --claude)\` (order
+  matters), or \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models prefer clear --claude)\` to
+  drop the ranking.
+- Providers only: \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models providers --claude)\`.
+
+If the command reports that this router doesn't expose model selection, that's
+a Weave-hosted router: model selection belongs to the whole organization there,
+so tell me to change it at https://app.weaveos.com/organization/settings/weave-router/models —
+don't try to work around it. Its listing carries no on/off state, so present it
+as a plain list; don't infer which models are enabled.
+
+Disabling a model takes effect on the router's next routing decision; no
+restart is needed.
+EOF
+}
+
+# remove_retired_commands deletes router-owned wrappers an earlier installer
+# wrote (/beta, /router-models, /models) and leaves same-named user commands alone.
 remove_retired_commands() {
-  local commands_dir="$1" client="$2" command_file shipped_body
+  local commands_dir="$1" client="$2" retired command_file ownership_file shipped_body installed is_ours
   [ -d "$commands_dir" ] || return 0
   refuse_if_symlink "$commands_dir"
-  command_file="$commands_dir/beta.md"
-  [ -f "$command_file" ] || return 0
-  refuse_if_symlink "$command_file"
-  refuse_if_symlink "$command_file.weave-router"
-  # shellcheck disable=SC2016 # the shipped body holds a literal $ARGUMENTS
-  shipped_body="$(printf '%s\n' '---' 'description: Toggle beta HMM routing for this session.' '---' '' '/beta $ARGUMENTS')"
-  if [ "$(sed '/^<!-- weave-router managed command: .* -->$/d' "$command_file")" = "$shipped_body" ] \
-     || weave_command_router_owned "$command_file" beta; then
-    rm -f "$command_file" "$command_file.weave-router"
-    ok "Removed retired $client command $command_file"
-  else
-    warn "Leaving user-owned $client command at $command_file untouched."
-  fi
+  for retired in beta router-models models; do
+    command_file="$commands_dir/$retired.md"
+    ownership_file="$command_file.weave-router"
+    [ -f "$command_file" ] || continue
+    refuse_if_symlink "$command_file"
+    refuse_if_symlink "$ownership_file"
+    is_ours=0
+    if [ -f "$ownership_file" ]; then
+      weave_command_router_owned "$command_file" "$retired" && is_ours=1
+    elif weave_command_router_owned "$command_file" "$retired"; then
+      is_ours=1
+    elif [ "$retired" = "beta" ]; then
+      # shellcheck disable=SC2016 # the shipped body holds a literal $ARGUMENTS
+      shipped_body="$(printf '%s\n' '---' 'description: Toggle beta HMM routing for this session.' '---' '' '/beta $ARGUMENTS')"
+      [ "$(sed '/^<!-- weave-router managed command: .* -->$/d' "$command_file")" = "$shipped_body" ] && is_ours=1
+    else
+      shipped_body="$(retired_models_shipped_body "$retired")"
+      installed="$(sed -E 's/--claude( --scope project| --dir [^)]+)\)/--claude)/g' "$command_file")"
+      [ "$installed" = "$shipped_body" ] && is_ours=1
+    fi
+    if [ "$is_ours" -eq 1 ]; then
+      rm -f "$command_file" "$ownership_file"
+      ok "Removed retired $client command $command_file"
+    else
+      warn "Leaving user-owned $client command at $command_file untouched."
+    fi
+  done
 }
 
 # Git Bash rewrites $HOME's /c/... form to C:/... in arguments to native
@@ -1073,11 +1146,16 @@ if [ "$target" = "antigravity" ]; then
     antigravity_user_install=true
   fi
   antigravity_key_file="$antigravity_base/.weave/antigravity/router_key"
+  antigravity_settings_file="$antigravity_base/.weave/antigravity/settings.json"
   antigravity_launcher="$antigravity_base/.weave/bin/agy"
+  antigravity_cmd_launcher="$antigravity_base/.weave/bin/agy.cmd"
   [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && [ ! -e "$antigravity_key_file" ] \
-    && ! grep -Fq "# Weave Router Antigravity launcher." "$antigravity_launcher" 2>/dev/null && exit 3
+    && [ ! -e "$antigravity_settings_file" ] \
+    && ! grep -Fq "# Weave Router Antigravity launcher." "$antigravity_launcher" 2>/dev/null \
+    && ! grep -Fq "# Weave Router Antigravity launcher." "$antigravity_cmd_launcher" 2>/dev/null && exit 3
   for antigravity_path in "$antigravity_base/.weave" "$(dirname "$antigravity_key_file")" \
-      "$(dirname "$antigravity_launcher")" "$antigravity_launcher" "$antigravity_key_file"; do
+      "$(dirname "$antigravity_launcher")" "$antigravity_launcher" "$antigravity_cmd_launcher" \
+      "$antigravity_key_file" "$antigravity_settings_file"; do
     refuse_if_symlink "$antigravity_path"
   done
   if [ -f "$antigravity_launcher" ] && grep -Fq "# Weave Router Antigravity launcher." "$antigravity_launcher"; then
@@ -1085,6 +1163,12 @@ if [ "$target" = "antigravity" ]; then
     ok "Removed $antigravity_launcher"
   elif [ -e "$antigravity_launcher" ]; then
     warn "Leaving user-owned $antigravity_launcher untouched."
+  fi
+  if [ -f "$antigravity_cmd_launcher" ] && grep -Fq "# Weave Router Antigravity launcher." "$antigravity_cmd_launcher"; then
+    rm -f "$antigravity_cmd_launcher"
+    ok "Removed $antigravity_cmd_launcher"
+  elif [ -e "$antigravity_cmd_launcher" ]; then
+    warn "Leaving user-owned $antigravity_cmd_launcher untouched."
   fi
   antigravity_app_launcher="$antigravity_base/.weave/bin/antigravity-app"
   antigravity_app_entry="${XDG_DATA_HOME:-$antigravity_base/.local/share}/applications/weave-antigravity.desktop"
@@ -1121,11 +1205,25 @@ if [ "$target" = "antigravity" ]; then
       launchctl unsetenv CLOUD_CODE_URL >/dev/null 2>&1 || true
     fi
   fi
+  if [ -f "$antigravity_settings_file" ]; then
+    if [ "$(tr -d ' \t\r\n' <"$antigravity_settings_file" 2>/dev/null)" = '{"modelProvider":"gemini"}' ]; then
+      rm -f "$antigravity_settings_file"
+      ok "Removed $antigravity_settings_file"
+    else
+      warn "Leaving user-owned $antigravity_settings_file untouched."
+    fi
+  fi
   if [ -f "$antigravity_key_file" ]; then
     rm -f "$antigravity_key_file"
-    rmdir "$(dirname "$antigravity_key_file")" 2>/dev/null || true
     ok "Removed $antigravity_key_file"
   fi
+  rmdir "$(dirname "$antigravity_key_file")" 2>/dev/null || true
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+      rmdir "$(dirname "$antigravity_launcher")" 2>/dev/null || true
+      rmdir "$antigravity_base/.weave" 2>/dev/null || true
+      ;;
+  esac
   antigravity_path_marker='# Weave Router: run agy through the router (npx @weave-os/router --uninstall --antigravity removes it)'
   if [ -z "$install_dir" ]; then
     for antigravity_rc in "${ZDOTDIR:-$HOME}/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
@@ -1147,6 +1245,11 @@ fi
 # ---------- copilot uninstall path ----------
 
 if [ "$target" = "copilot" ]; then
+  if [ "$scope" = "project" ]; then
+    [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && exit 3
+    err "--copilot installs in user scope only. Drop --scope project, or use --dir for a throwaway COPILOT_HOME."
+    exit 2
+  fi
   # Mirrors install.sh: user scope only; --dir is a throwaway COPILOT_HOME.
   if [ -n "$install_dir" ]; then
     install_dir="$(cd "$install_dir" 2>/dev/null && pwd || echo "$install_dir")"
@@ -1438,6 +1541,8 @@ if [ "$target" = "codex" ]; then
   if [ -d "$codex_prompts_dir" ]; then
     refuse_if_symlink "$codex_prompts_dir"
     while IFS= read -r cmd; do
+      # router-help was only ever shipped as a Codex skill, never a legacy prompt.
+      [ "$cmd" = "router-help" ] && continue
       cmd_file="$codex_prompts_dir/$cmd.md"
       if [ -f "$cmd_file" ]; then
         refuse_if_symlink "$cmd_file"
@@ -1488,6 +1593,7 @@ EOF
       fi
     done <<EOF
 $(weave_registry_skill_assets codex)
+router-models
 EOF
     # Drop skills/ when nothing is left in it, matching how the prompts and
     # Claude command paths clean up their now-empty directories. rmdir refuses

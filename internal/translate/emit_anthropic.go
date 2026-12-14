@@ -502,7 +502,7 @@ func buildAnthropicAssistantMessage(msg gjson.Result) string {
 		jw.Key("name")
 		jw.Str(name)
 		jw.Key("input")
-		if gjson.Valid(argsStr) {
+		if gjson.Valid(argsStr) && gjson.Parse(argsStr).IsObject() {
 			jw.Raw(argsStr)
 		} else {
 			jw.Raw("{}")
