@@ -1780,6 +1780,9 @@ if [ -f "$beta_launcher" ]; then
   if grep -Fq "# Weave Router beta launcher." "$beta_launcher"; then
     rm -f "$beta_launcher"
     ok "Removed $beta_launcher"
+    # Drop .weave/bin once empty so the .weave/ cleanup below can succeed;
+    # other launchers kept there leave it in place.
+    rmdir "$(dirname "$beta_launcher")" 2>/dev/null || true
   else
     warn "Leaving user-owned $beta_launcher untouched."
   fi
