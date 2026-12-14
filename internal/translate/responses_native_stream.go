@@ -100,6 +100,12 @@ func (t *ResponsesWriter) ResetUncommitted() {
 	t.nativeOutputIndexShift = 0
 	t.nativeSyntheticBadgeEmitted = false
 	t.nativeBadgeTargetSelected = false
+	t.nativeBadgeDeltaPrepended = false
+	t.nativeBadgeItemID = ""
+	t.nativeBadgeOutputIndex = 0
+	t.nativeBadgeHasOutputIndex = false
+	t.nativeBadgeContentIndex = 0
+	t.nativeBadgeHasContentIndex = false
 	t.nativeNoticeItems = nil
 	t.lifecycle = NewStreamLifecycle()
 	t.toolLedger = NewToolCallLedger()
