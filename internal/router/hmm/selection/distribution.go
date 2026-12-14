@@ -6,11 +6,11 @@ import (
 	"slices"
 	"sort"
 
-	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/eligibility"
 	"weave-os/router/internal/router/hmm"
+	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/rosterdata"
 )
 
@@ -198,8 +198,9 @@ func clusterDistributionCandidates(
 }
 
 func eligibleServingPrice(model catalog.Model, excludedProviders map[string]struct{}) (float64, bool) {
+	providerPolicy := policy.ManagedProviderPolicy()
 	for _, binding := range catalog.RoutableBindings(model) {
-		if binding.Provider == providers.ProviderOpenRouter {
+		if !providerPolicy.Allows(binding.Provider) {
 			continue
 		}
 		if _, excluded := excludedProviders[binding.Provider]; excluded {
