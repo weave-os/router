@@ -20,6 +20,8 @@ func remotePeerIP(c *gin.Context) string {
 	return addr
 }
 
+const maxAdminLoginBodyBytes = 4 << 10
+
 type loginRequest struct {
 	Password string `json:"password"`
 }
@@ -43,8 +45,18 @@ func LoginHandler(authSvc *auth.Service, cfg Config) gin.HandlerFunc {
 			})
 			return
 		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAdminLoginBodyBytes)
 		var req loginRequest
-		if err := c.ShouldBindJSON(&req); err != nil || req.Password == "" {
+		if err := c.ShouldBindJSON(&req); err != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(err, &maxBytesErr) {
+				c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request_too_large"})
+				return
+			}
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "missing_password"})
+			return
+		}
+		if req.Password == "" {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "missing_password"})
 			return
 		}

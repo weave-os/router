@@ -1,6 +1,8 @@
 package admin_test
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -69,4 +71,33 @@ func TestLoginHandlerCookieInsecureDropsSecureFlag(t *testing.T) {
 	require.Len(t, cookies, 1)
 	assert.False(t, cookies[0].Secure)
 	assert.True(t, cookies[0].HttpOnly)
+}
+
+type countingReader struct {
+	r io.Reader
+	n int
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += n
+	return n, err
+}
+
+func TestLoginHandlerRejectsOversizedBody(t *testing.T) {
+	engine := adminLoginEngine()
+	payload := `{"password":"` + strings.Repeat("a", 1<<20) + `"}`
+	counter := &countingReader{r: strings.NewReader(payload)}
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/auth/login", counter)
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = "203.0.113.7:4321"
+	rr := httptest.NewRecorder()
+	engine.ServeHTTP(rr, req)
+
+	assert.Equal(t, http.StatusRequestEntityTooLarge, rr.Code)
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
+	assert.Equal(t, "request_too_large", body["error"])
+	assert.LessOrEqual(t, counter.n, (4<<10)+1, "body read must stop at maxAdminLoginBodyBytes")
 }
