@@ -2399,8 +2399,12 @@ fi
 # payloads with jq regardless of which client's config supplied the endpoint,
 # so require it there too rather than dying mid-render on `jq: command not
 # found`. Installing Codex itself still needs no jq.
+#
+# Hermes builds its provider block as JSON with jq before handing it to
+# `hermes config set`; its off/on toggles only read and set scalars.
 if [ "$target" = "claude" ] || [ "$target" = "opencode" ] || [ "$target" = "pi" ] || [ "$target" = "copilot" ] || [ "$target" = "claude-desktop" ] \
-   || { [ "$mode" = "models" ] && [ "$target" = "codex" ]; }; then
+   || { [ "$mode" = "models" ] && [ "$target" = "codex" ]; } \
+   || { [ "$target" = "hermes" ] && { [ "$mode" = "install" ] || [ "$mode" = "update" ]; }; }; then
   ensure_jq
 fi
 # curl is used by the install/update paths' health/validate probes and by every
@@ -2727,7 +2731,6 @@ write_hermes_config() {
   hermes_cli config set model.provider custom:weave >/dev/null
   hermes_cli config set model.default auto >/dev/null
 }
-
 
 # Resolve the base directory. User scope always uses $HOME. Project scope uses
 # --dir if given, otherwise the CWD's git root. --dir alone (no --scope) is a
@@ -8762,7 +8765,7 @@ fi
 # ---------- hermes install path (dispatch + exit before the Claude-only writes) ----------
 
 if [ "$target" = "hermes" ]; then
-  write_hermes_config || { err "hermes config set failed; $hermes_config_file was not changed by the router."; exit 1; }
+  write_hermes_config || { err "hermes config set failed. Check $hermes_config_file, or re-run with --uninstall --hermes${hermes_profile:+ --profile $hermes_profile} to put the previous model back."; exit 1; }
   ok "Hermes${hermes_profile:+ profile $hermes_profile} routes through the router: model custom:weave (auto)"
   if [ -n "$api_key" ]; then
     write_hermes_key "$api_key"
