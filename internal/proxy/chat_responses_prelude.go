@@ -95,6 +95,9 @@ func (p *chatResponsesPrelude) selectProtocol(ctx context.Context, d chatRespons
 	if initialNativeResponses {
 		responsesPreludeWillEmit = d.stream && requestcontext.SupportsResponsesTerminalSurfaces(d.facts.Client.ClientApp) && d.marker != ""
 	}
+	if subscriptionStateModelsEnabled(ctx) && !requestcontext.SupportsResponsesTerminalSurfaces(d.facts.Client.ClientApp) {
+		responsesPreludeWillEmit = false
+	}
 	return initialNativeResponses, responsesPreludeWillEmit
 }
 

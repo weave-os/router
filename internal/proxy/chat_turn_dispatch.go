@@ -151,10 +151,7 @@ func (t *chatTurnDispatch) prepareSinks(ctx, credentialCtx context.Context) (con
 	clientSink, *t.escalationCapture = t.s.captureEscalationResponse(clientSink, t.routeRes)
 	t.contentSink, t.contentCap = t.s.maybeCaptureResponse(ctx, clientSink)
 
-	announcementTurn := announcementTurnFor(t.routeRes, t.replayedModel)
-	if announcedModel, ok := ctx.Value(responsesLastAnnouncedModelContextKey{}).(string); ok {
-		announcementTurn.PriorServedModel = announcedModel
-	}
+	announcementTurn := responsesAnnouncementTurn(ctx, t.routeRes, t.replayedModel)
 	t.marker = suppressMarkerIfRequested(ctx, t.r.Header, modelSelectionMarkerForRequest(t.s.strategyPorts, ctx, announcementTurn, routingMarkerFor(announcementTurn), t.decision.Model, ""))
 	muteSlowStartFor(ctx, t.routeRes)
 	fundingCtx := ctx
@@ -231,7 +228,7 @@ func (t *chatTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context) (co
 	}
 	t.rescue = &dispatch.ChatRescue{
 		RescueChain: &dispatch.RescueChain{
-			RescuePorts: rescuePortsFor(t.s), Markers: rescueMarkers{t.s.strategyPorts, t.r.Header, t.routeRes, t.s.credentials.UsageObserver, sessionLeftPlanOf(t.s)},
+			RescuePorts: rescuePortsFor(t.s), Markers: rescueMarkers{t.s.strategyPorts, t.r.Header, responsesAnnouncementTurn(ctx, t.routeRes, t.replayedModel), t.s.credentials.UsageObserver, sessionLeftPlanOf(t.s)},
 			HTTPRequest:      t.r,
 			Log:              t.log,
 			Env:              t.env,
@@ -304,4 +301,12 @@ func (t *chatTurnDispatch) finish(ctx context.Context) (context.Context, error) 
 		respSummary: t.respSummary, nativeRespSummary: t.nativeRespSummary, cyberRefusalSeen: t.cyberRefusalSeen, rescue: t.rescue, winnerIdx: t.winnerIdx,
 		finalProvider: t.finalProvider, proxyMs: proxyMs,
 	})
+}
+
+func responsesAnnouncementTurn(ctx context.Context, res routingpolicy.TurnRoute, replayedModel string) routingpolicy.TurnRoute {
+	turn := announcementTurnFor(res, replayedModel)
+	if announcedModel, ok := ctx.Value(responsesLastAnnouncedModelContextKey{}).(string); ok {
+		turn.PriorServedModel = announcedModel
+	}
+	return turn
 }

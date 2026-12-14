@@ -24,7 +24,11 @@ type requestNoticeStream struct {
 
 func (s *requestNoticeStream) prepare(ctx context.Context, sink http.ResponseWriter, prelude *preludeBuffer, format translate.Format, streaming bool, notice translate.RouterNotice) (http.ResponseWriter, error) {
 	if s.delivery == nil {
-		capabilities := translate.NoticeCapabilities{Format: format, Streaming: streaming, Presentation: translate.NoticeText, Eager: streaming && (format == translate.FormatOpenAI || format == translate.FormatOpenAIResponses)}
+		eager := streaming && (format == translate.FormatOpenAI || format == translate.FormatOpenAIResponses)
+		if format == translate.FormatOpenAIResponses && subscriptionStateModelsEnabled(ctx) && !requestcontext.SupportsResponsesTerminalSurfaces(requestcontext.ClientIdentityFrom(ctx).ClientApp) {
+			eager = false
+		}
+		capabilities := translate.NoticeCapabilities{Format: format, Streaming: streaming, Presentation: translate.NoticeText, Eager: eager}
 		s.delivery = translate.NewNoticeDelivery(ctx, translate.NewProtocolNoticeSink(sink, capabilities), capabilities)
 	}
 	if trace := attemptTraceFromContext(ctx); trace != nil && streaming {

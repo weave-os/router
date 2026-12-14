@@ -53,7 +53,16 @@ type chatAttemptDeps struct {
 }
 
 func prepareResponsesTargetNotice(ctx context.Context, deps chatAttemptDeps, target router.Decision, targetMarker string, targetNotice translate.RouterNotice, fundingCtx context.Context) error {
-	if !deps.isResponses || (targetMarker == "" && !deps.firstRouted) || deps.responseSwitch.passthrough() && !deps.firstRouted && !requestcontext.SupportsResponsesTerminalSurfaces(deps.facts.Client.ClientApp) {
+	if !deps.isResponses || deps.responseSwitch.passthrough() && !deps.firstRouted && !requestcontext.SupportsResponsesTerminalSurfaces(deps.facts.Client.ClientApp) {
+		return nil
+	}
+	if targetMarker == "" && !deps.firstRouted {
+		if deps.responsesPreludeBuf == nil || deps.responsesPreludeBuf.PreludeSent() {
+			return nil
+		}
+		if _, err := deps.responsesNotices.prepare(ctx, deps.responsesPreludeBuf, deps.responsesPreludeBuf, translate.FormatOpenAIResponses, deps.env.Stream(), translate.RouterNotice{}); err != nil {
+			return fmt.Errorf("reset Responses router notice: %w", err)
+		}
 		return nil
 	}
 	if fundingPending(fundingCtx, seatAdmissionOf(deps.svc), target.Provider, target.Model) {
