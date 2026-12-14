@@ -90,6 +90,11 @@ export function registerCompaction(pi: ExtensionAPI, schedule: Schedule = (callb
 	let lastTurnTokens = 0;
 	let repairedContinuation = false;
 	let compactionScheduled = false;
+	// Why the run's last assistant message stopped. Pi emits agent_end when the
+	// loop has nothing left to do: the answer is finished, the user aborted, or
+	// the request failed. Only output cut off by the token limit is unfinished
+	// work, so only that run is resumed after compaction.
+	let lastStopReason: string | undefined;
 	// Smallest served context window observed on a response this run. The router
 	// can reroute any request regardless of the requested model, so the served
 	// window is authoritative for the compaction budget. Tracking the minimum
@@ -104,6 +109,7 @@ export function registerCompaction(pi: ExtensionAPI, schedule: Schedule = (callb
 		lastTurnTokens = 0;
 		repairedContinuation = false;
 		servedContextWindow = undefined;
+		lastStopReason = undefined;
 	};
 
 	const finishCompaction = (ctx: ExtensionContext) => {
@@ -133,6 +139,7 @@ export function registerCompaction(pi: ExtensionAPI, schedule: Schedule = (callb
 		if (event.message.role !== "assistant") return;
 		lastTurnTokens = contextTokens(event.message as AssistantMessage);
 		highWaterTokens = Math.max(highWaterTokens, lastTurnTokens);
+		lastStopReason = (event.message as AssistantMessage).stopReason;
 	});
 
 	pi.on("agent_end", (_event: AgentEndEvent, ctx: ExtensionContext) => {
@@ -153,6 +160,7 @@ export function registerCompaction(pi: ExtensionAPI, schedule: Schedule = (callb
 
 		compactionScheduled = true;
 		const previousCompactionId = latestCompactionId(ctx);
+		const resumeAfterCompaction = lastStopReason === "length";
 
 		// Pi is still settling agent_end while extension handlers run. Schedule
 		// manual compaction for the next event-loop turn to avoid abort/wait
@@ -168,11 +176,14 @@ export function registerCompaction(pi: ExtensionAPI, schedule: Schedule = (callb
 			ctx.compact({
 				onComplete: () => {
 					finishCompaction(ctx);
-					// Pi only auto-retries an overflow compaction. This compaction is
-					// extension-owned and follows a routed tool loop, so queue the next
-					// turn after its summary is committed rather than leaving the agent idle.
-					// A user may have started another turn while the compaction ran; in
-					// that case Pi requires an explicit follow-up delivery mode.
+					// A finished, aborted or failed run stays stopped: resuming it would
+					// start a turn the user did not ask for, or undo their abort.
+					if (!resumeAfterCompaction) return;
+					// Pi only auto-retries an overflow compaction. This run was cut off by
+					// the token limit, so queue the next turn after the summary is committed
+					// rather than leaving the work unfinished. A user may have started
+					// another turn while the compaction ran; in that case Pi requires an
+					// explicit follow-up delivery mode.
 					pi.sendUserMessage(
 						ROUTED_COMPACTION_CONTINUATION,
 						ctx.isIdle() ? undefined : { deliverAs: "followUp" },

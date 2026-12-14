@@ -47,8 +47,10 @@ Plain `pi` then connects to the installed endpoint, normally
 - **Long tool-loop compaction.** Pi can cross its context threshold inside an
   uninterrupted tool loop before its normal post-run compaction check. The
   extension preserves a usable output budget for the real continuation,
-  compacts once the loop settles, and resumes that extension-owned tool loop.
-  Ordinary Pi threshold compaction remains under Pi's control.
+  compacts once the loop settles, and resumes the run only when its output was
+  cut off by the token limit. A finished answer, a user abort or a failed
+  request stays stopped. Ordinary Pi threshold compaction remains under Pi's
+  control.
 - **Sticky sessions.** `metadata.user_id = "pi:<sessionId>"` pins the main loop
   to one model for the session; subagents get their own pins.
 - **`dispatch` tool — parallel, context-isolated subagents.** pi has none
