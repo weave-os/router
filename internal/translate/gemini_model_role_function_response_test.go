@@ -52,16 +52,17 @@ func TestGeminiToOpenAIChatBodyKeepsModelRoleSnakeCaseFunctionResponse(t *testin
 
 func TestGeminiToOpenAIChatBodyKeepsModelRoleFunctionResponseWithMixedContent(t *testing.T) {
 	body, err := geminiToOpenAIChatBody([]byte(`{"contents":[
- {"role":"model","parts":[{"text":"checking"},{"functionResponse":{"id":"call-1","name":"read_file","response":{"output":"ok"}}}]}]}`))
+ {"role":"model","parts":[{"text":"checking"},{"functionCall":{"id":"call-1","name":"read_file","args":{}}},{"functionResponse":{"id":"call-1","name":"read_file","response":{"output":"ok"}}}]}]}`))
 	require.NoError(t, err)
 	got := gjson.ParseBytes(body)
 
 	require.Len(t, got.Get("messages").Array(), 2)
-	assert.Equal(t, "tool", got.Get("messages.0.role").String())
-	assert.Equal(t, "call-1", got.Get("messages.0.tool_call_id").String())
-	assert.JSONEq(t, `{"output":"ok"}`, got.Get("messages.0.content").String())
-	assert.Equal(t, "assistant", got.Get("messages.1.role").String())
-	assert.Equal(t, "checking", got.Get("messages.1.content").String())
+	assert.Equal(t, "assistant", got.Get("messages.0.role").String())
+	assert.Equal(t, "checking", got.Get("messages.0.content").String())
+	assert.Equal(t, "call-1", got.Get("messages.0.tool_calls.0.id").String())
+	assert.Equal(t, "tool", got.Get("messages.1.role").String())
+	assert.Equal(t, "call-1", got.Get("messages.1.tool_call_id").String())
+	assert.JSONEq(t, `{"output":"ok"}`, got.Get("messages.1.content").String())
 }
 
 func TestGeminiToOpenAIChatBodyKeepsToolResultAdjacentToItsCall(t *testing.T) {
