@@ -17,6 +17,8 @@ import (
 
 const anthropicOverloadedStatus = 529
 
+const maxPreludeKeepalives = 8
+
 func inspectSSEPrelude(
 	ctx context.Context,
 	cancel context.CancelCauseFunc,
@@ -29,6 +31,7 @@ func inspectSSEPrelude(
 
 	var buffered bytes.Buffer
 	var framing sse.Scanner
+	scanned, keepalives := 0, 0
 	readBuf := make([]byte, httputil.FlushChunk)
 	for buffered.Len() < providers.MaxBufferedErrorBytes {
 		n, readErr := body.Read(readBuf)
@@ -37,14 +40,22 @@ func inspectSSEPrelude(
 			t.StampUpstreamFirstByte()
 			_, _ = buffered.Write(readBuf[:n])
 
-			event, consumed := framing.Next(buffered.Bytes())
-			if consumed != 0 {
+			for {
+				event, consumed := framing.Next(buffered.Bytes()[scanned:])
+				if consumed == 0 {
+					break
+				}
+				scanned += consumed
 				eventType, data := sse.ParseJSONEvent(event)
 				if bytes.Equal(eventType, []byte("error")) {
 					return nil, &providers.UpstreamErrorResponse{
 						Status: anthropicSSEErrorStatus(data),
 						Body:   bytes.Clone(data),
 					}
+				}
+				if isPreludeKeepalive(eventType, data) && keepalives < maxPreludeKeepalives {
+					keepalives++
+					continue
 				}
 				return io.MultiReader(bytes.NewReader(bytes.Clone(buffered.Bytes())), body), nil
 			}
@@ -63,6 +74,10 @@ func inspectSSEPrelude(
 	}
 
 	return io.MultiReader(bytes.NewReader(bytes.Clone(buffered.Bytes())), body), nil
+}
+
+func isPreludeKeepalive(eventType, data []byte) bool {
+	return (len(eventType) == 0 && data == nil) || bytes.Equal(eventType, []byte("ping"))
 }
 
 func anthropicSSEErrorStatus(data []byte) int {

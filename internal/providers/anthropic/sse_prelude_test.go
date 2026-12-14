@@ -208,3 +208,46 @@ func TestInspectSSEPrelude_EOFBeforeFirstFrameReplaysPartialBytes(t *testing.T) 
 	require.NoError(t, err)
 	assert.Equal(t, partial, readAll(t, reader))
 }
+
+const preludeOverload = "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n"
+
+// A gateway comment or an Anthropic ping ahead of the error carries no content,
+// so the stream still opens with an overload and must be classified as one.
+func TestInspectSSEPrelude_ErrorAfterLeadingKeepalive(t *testing.T) {
+	for name, chunks := range map[string][][]byte{
+		"comment":          {[]byte(": keepalive\n\n" + preludeOverload)},
+		"ping":             {[]byte("event: ping\ndata: {\"type\":\"ping\"}\n\n" + preludeOverload)},
+		"separate reads":   {[]byte(": OPENROUTER PROCESSING\n\n"), []byte(": OPENROUTER PROCESSING\n\n"), []byte(preludeOverload)},
+		"error split late": {[]byte(": keepalive\n\nevent: er"), []byte(preludeOverload[len("event: er"):])},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reader, err := inspectChunks(t, chunks)
+
+			assert.Nil(t, reader)
+			var upstreamErr *providers.UpstreamErrorResponse
+			require.ErrorAs(t, err, &upstreamErr)
+			assert.Equal(t, anthropicOverloadedStatus, upstreamErr.Status)
+			assert.True(t, providers.IsRetryable(err))
+		})
+	}
+}
+
+func TestInspectSSEPrelude_KeepaliveThenContentReplaysEverything(t *testing.T) {
+	stream := ": keepalive\n\nevent: ping\ndata: {\"type\":\"ping\"}\n\nevent: message_start\ndata: {\"type\":\"message_start\"}\n\n"
+
+	reader, err := inspectChunks(t, [][]byte{[]byte(stream[:20]), []byte(stream[20:])})
+
+	require.NoError(t, err)
+	assert.Equal(t, stream, readAll(t, reader))
+}
+
+// The client hears nothing while the inspector waits, so it stops looking past
+// keepalives after maxPreludeKeepalives and hands the stream on.
+func TestInspectSSEPrelude_StopsLookingPastKeepalivesAtTheCap(t *testing.T) {
+	stream := strings.Repeat(": keepalive\n\n", maxPreludeKeepalives+1) + preludeOverload
+
+	reader, err := inspectChunks(t, [][]byte{[]byte(stream)})
+
+	require.NoError(t, err)
+	assert.Equal(t, stream, readAll(t, reader))
+}
