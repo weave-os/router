@@ -139,8 +139,15 @@ func TestResolve_InboundAnthropicCredentialsNeverReachThirdPartyMessagesHosts(t 
 }
 
 func TestResolve_InboundOpenAICredentialsNeverReachThirdPartyOpenAIHosts(t *testing.T) {
-	for _, provider := range []string{providers.ProviderConcentrate, providers.ProviderWafer} {
+	for _, provider := range []string{providers.ProviderConcentrate, providers.ProviderWafer, providers.ProviderOrcaRouter} {
 		res := credentials.Resolve(requestcontext.RequestFacts{Headers: bearer("sk-proj-client")}, provider, credentials.Suppression{})
 		assert.Equal(t, credentials.Resolution{Clear: true}, res, provider)
 	}
+}
+
+func TestResolve_OrcaRouterStoredBYOKKeyStillServes(t *testing.T) {
+	key := &auth.ExternalAPIKey{ID: "key-orcarouter", Provider: providers.ProviderOrcaRouter, Plaintext: []byte("orcarouter-byok"), FundingPriority: auth.FundingPriorityKeyFirst}
+	res := credentials.Resolve(requestcontext.RequestFacts{ExternalKeys: []*auth.ExternalAPIKey{key}, Headers: bearer("sk-proj-client")}, providers.ProviderOrcaRouter, credentials.Suppression{})
+	assert.Equal(t, "orcarouter-byok", apiKeyOf(t, res))
+	assert.Equal(t, requestcontext.SourceBYOK, res.Credentials.Source)
 }

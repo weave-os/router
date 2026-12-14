@@ -35,6 +35,32 @@ func registerDeploymentKeyedProvider(
 	}
 }
 
+func registerProviderExtensions(
+	providerMap map[string]providers.Client,
+	envKeyedProviders map[string]struct{},
+	logger *slog.Logger,
+	byokOnly bool,
+	discoveryHTTPClient *http.Client,
+) {
+	registerConcentrateProviders(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
+	registerOrcaRouterProvider(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
+}
+
+func registerOrcaRouterProvider(
+	providerMap map[string]providers.Client,
+	envKeyedProviders map[string]struct{},
+	logger *slog.Logger,
+	byokOnly bool,
+	discoveryHTTPClient *http.Client,
+) {
+	orcaRouterBaseURL := config.GetOr("ORCAROUTER_BASE_URL", openaiCompatProvider.OrcaRouterBaseURL)
+	registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
+		providers.ProviderOrcaRouter, "OrcaRouter", providers.APIKeyEnvVar(providers.ProviderOrcaRouter), orcaRouterBaseURL, byokOnly,
+		func(key, baseURL string) providers.Client {
+			return openaiCompatProvider.NewClientWithModelIDMap(key, baseURL, upstreamIDsForProvider(providers.ProviderOrcaRouter), openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
+		})
+}
+
 func registerConcentrateProviders(
 	providerMap map[string]providers.Client,
 	envKeyedProviders map[string]struct{},
