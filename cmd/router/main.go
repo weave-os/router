@@ -320,32 +320,7 @@ func main() {
 			})
 	}
 
-	{
-		xaiBaseURL := config.GetOr("XAI_BASE_URL", openaiCompatProvider.XAIBaseURL)
-		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
-			providers.ProviderXAI, "XAI", "XAI_API_KEY", xaiBaseURL, byokOnly,
-			func(key, baseURL string) providers.Client {
-				return openaiCompatProvider.NewClient(key, baseURL, openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
-			})
-	}
-
-	{
-		metaBaseURL := config.GetOr("META_BASE_URL", openaiCompatProvider.MetaBaseURL)
-		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
-			providers.ProviderMeta, "Meta", "META_API_KEY", metaBaseURL, byokOnly,
-			func(key, baseURL string) providers.Client {
-				return openaiCompatProvider.NewClient(key, baseURL, openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
-			})
-	}
-
-	{
-		aimlapiBaseURL := config.GetOr("AIMLAPI_BASE_URL", openaiCompatProvider.AIMLAPIBaseURL)
-		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
-			providers.ProviderAIMLAPI, "AI/ML API", "AIMLAPI_API_KEY", aimlapiBaseURL, byokOnly,
-			func(key, baseURL string) providers.Client {
-				return openaiCompatProvider.NewClientWithModelIDMap(key, baseURL, upstreamIDsForProvider(providers.ProviderAIMLAPI), openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
-			})
-	}
+	registerDirectVendorProviders(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
 
 	{
 		waferBaseURL := config.GetOr("WAFER_BASE_URL", openaiCompatProvider.WaferBaseURL)

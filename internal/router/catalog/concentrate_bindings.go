@@ -282,5 +282,5 @@ var concentrateBindings = map[string][]ProviderBinding{
 }
 
 func withConcentrateBindings(models []Model) []Model {
-	return withOverlayBindings(models, concentrateBindings)
+	return withOverlayBindingsBeforeOverflow(models, concentrateBindings)
 }

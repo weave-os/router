@@ -70,6 +70,48 @@ func registerConcentrateProviders(
 	}
 }
 
+func registerDirectVendorProviders(
+	providerMap map[string]providers.Client,
+	envKeyedProviders map[string]struct{},
+	logger *slog.Logger,
+	byokOnly bool,
+	discoveryHTTPClient *http.Client,
+) {
+	{
+		xaiBaseURL := config.GetOr("XAI_BASE_URL", openaiCompatProvider.XAIBaseURL)
+		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
+			providers.ProviderXAI, "XAI", "XAI_API_KEY", xaiBaseURL, byokOnly,
+			func(key, baseURL string) providers.Client {
+				return openaiCompatProvider.NewClient(key, baseURL, openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
+			})
+	}
+
+	{
+		metaBaseURL := config.GetOr("META_BASE_URL", openaiCompatProvider.MetaBaseURL)
+		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
+			providers.ProviderMeta, "Meta", "META_API_KEY", metaBaseURL, byokOnly,
+			func(key, baseURL string) providers.Client {
+				return openaiCompatProvider.NewClient(key, baseURL, openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
+			})
+	}
+
+	registerAIMLAPIProvider(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
+}
+
+func registerAIMLAPIProvider(
+	providerMap map[string]providers.Client,
+	envKeyedProviders map[string]struct{},
+	logger *slog.Logger,
+	byokOnly bool,
+	discoveryHTTPClient *http.Client,
+) {
+	registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
+		providers.ProviderAIMLAPI, "AI/ML API", "AIMLAPI_API_KEY", config.GetOr("AIMLAPI_BASE_URL", openaiCompatProvider.AIMLAPIBaseURL), byokOnly,
+		func(key, baseURL string) providers.Client {
+			return openaiCompatProvider.NewClientWithModelIDMap(key, baseURL, upstreamIDsForProvider(providers.ProviderAIMLAPI), openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
+		})
+}
+
 func registerWaferAnthropicProvider(
 	providerMap map[string]providers.Client,
 	envKeyedProviders map[string]struct{},

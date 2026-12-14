@@ -18,10 +18,7 @@ type ProviderBinding struct {
 	PromptCacheMinTTL                   time.Duration
 }
 
-// withOverlayBindings inserts each model's overlay bindings after the model's
-// own bindings but ahead of subscription-only overflow bindings, so an overlay
-// provider never displaces a provider an installation already resolves to.
-func withOverlayBindings(models []Model, overlays map[string][]ProviderBinding) []Model {
+func withOverlayBindingsBeforeOverflow(models []Model, overlays map[string][]ProviderBinding) []Model {
 	for i := range models {
 		extra := overlays[models[i].ID]
 		if len(extra) == 0 {

@@ -2,11 +2,6 @@ package catalog
 
 import "weave-os/router/internal/providers"
 
-// aimlapiBindings are composed after the Concentrate bindings (and before
-// any subscription-only overflow bindings) so an enabled AI/ML API provider
-// never displaces a provider an installation already resolves to. The
-// DeepSeek bindings carry AI/ML API's documented 1,000,000-token limit
-// instead of the catalog's wider window for those models.
 var aimlapiBindings = map[string][]ProviderBinding{
 	"deepseek/deepseek-v4-flash": {
 		{Provider: providers.ProviderAIMLAPI, ContextWindow: 1_000_000, Price: Pricing{InputUSDPer1M: 0.150, OutputUSDPer1M: 0.600, CacheReadMultiplier: 0.003 / 0.150}},
@@ -26,5 +21,5 @@ var aimlapiBindings = map[string][]ProviderBinding{
 }
 
 func withAIMLAPIBindings(models []Model) []Model {
-	return withOverlayBindings(models, aimlapiBindings)
+	return withOverlayBindingsBeforeOverflow(models, aimlapiBindings)
 }
