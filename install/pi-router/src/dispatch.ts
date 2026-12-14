@@ -139,9 +139,8 @@ export function sanitizeSubagentTools(requestedTools: readonly string[]): string
 		for (const rawToken of entry.split(",")) {
 			const token = rawToken.trim();
 			if (!token) continue;
-			const lower = token.toLowerCase();
-			if (DANGEROUS_SUBAGENT_TOOLS.has(lower) || seen.has(lower)) continue;
-			seen.add(lower);
+			if (DANGEROUS_SUBAGENT_TOOLS.has(token.toLowerCase()) || seen.has(token)) continue;
+			seen.add(token);
 			sanitized.push(token);
 		}
 	}
@@ -181,7 +180,7 @@ function runChild(
 	// All five lsp operations are read-only, so granting it does not widen the
 	// capability gate above. Only offered when the parent actually has a broker
 	// listening; otherwise the child's tool list is exactly what it is today.
-	if (tools && lspEnv && !tools.some((t) => t.toLowerCase() === "lsp")) tools = [...tools, "lsp"];
+	if (tools && lspEnv && !tools.includes("lsp")) tools = [...tools, "lsp"];
 	if (tools) args.push("--tools", tools.join(","));
 	args.push(task.prompt);
 

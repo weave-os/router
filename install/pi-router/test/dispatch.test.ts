@@ -108,9 +108,10 @@ test("sanitizeSubagentTools falls back to DEFAULT_READONLY_TOOLS when all tokens
 	assert.deepEqual(sanitizeSubagentTools([]), DEFAULT_READONLY_TOOLS);
 });
 
-test("sanitizeSubagentTools trims whitespace, drops empty tokens, and deduplicates case-insensitively", () => {
+test("sanitizeSubagentTools trims whitespace, drops empty tokens, and deduplicates exact tool names", () => {
 	assert.deepEqual(sanitizeSubagentTools([" read , , grep "]), ["read", "grep"]);
-	assert.deepEqual(sanitizeSubagentTools(["read", "grep,READ", "Grep", "find"]), ["read", "grep", "find"]);
+	assert.deepEqual(sanitizeSubagentTools(["read", "grep,read", "find"]), ["read", "grep", "find"]);
+	assert.deepEqual(sanitizeSubagentTools(["READ", "read"]), ["READ", "read"]);
 });
 
 test("sanitizeSubagentTools strips mixed-case variants of all dangerous subagent tools", () => {
@@ -145,7 +146,7 @@ test("dispatch strips comma-delimited dangerous tools from child --tools argv by
 	]);
 });
 
-test("dispatch attaches lsp once case-insensitively when broker env is present", async (t) => {
+test("dispatch attaches lsp once using exact tool-name matching when broker env is present", async (t) => {
 	const { dir } = withFakePi(t);
 	const broker: SubagentEnvProvider = {
 		async ensure() {
@@ -157,13 +158,14 @@ test("dispatch attaches lsp once case-insensitively when broker env is present",
 		{
 			tasks: [
 				{ prompt: "append-lsp", tools: ["read"] },
-				{ prompt: "comma-lsp", tools: ["read,LSP"] },
-				{ prompt: "existing-lsp", tools: ["LSP", "grep"] },
+				{ prompt: "comma-lsp", tools: ["read,lsp"] },
+				{ prompt: "uppercase-lsp", tools: ["read,LSP"] },
+				{ prompt: "existing-lsp", tools: ["lsp", "grep"] },
 			],
 		},
 		dir,
 	);
-	assert.deepEqual(brokerArgvs.map(toolsFlagValue), ["read,lsp", "read,LSP", "LSP,grep"]);
+	assert.deepEqual(brokerArgvs.map(toolsFlagValue), ["read,lsp", "read,lsp", "read,LSP,lsp", "lsp,grep"]);
 
 	const withoutBroker = dispatchHarness();
 	const [noBrokerArgv] = await withoutBroker.run({ tasks: [{ prompt: "no-broker", tools: ["read"] }] }, dir);
