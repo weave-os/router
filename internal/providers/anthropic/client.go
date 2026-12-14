@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -414,12 +415,12 @@ func (c *Client) Passthrough(ctx context.Context, prep providers.PreparedRequest
 		return errInboundSubscriptionRelay
 	}
 	passthroughBase := requestcontext.EffectiveBaseURL(ctx, c.baseURL)
-	url := passthroughBase + r.URL.Path
-	if r.URL.RawQuery != "" {
-		url += "?" + r.URL.RawQuery
+	upstreamURL, err := buildPassthroughURL(passthroughBase, r.URL)
+	if err != nil {
+		return fmt.Errorf("build upstream passthrough request: %w", err)
 	}
 
-	upstream, err := http.NewRequestWithContext(ctx, r.Method, url, bytes.NewReader(prep.Body))
+	upstream, err := http.NewRequestWithContext(ctx, r.Method, upstreamURL, bytes.NewReader(prep.Body))
 	if err != nil {
 		return fmt.Errorf("build upstream passthrough request: %w", err)
 	}
@@ -464,4 +465,58 @@ func upstreamErrorLogMessage(viaGateway bool, direct string) string {
 		return "Upstream gateway returned error status"
 	}
 	return direct
+}
+
+func buildPassthroughURL(baseURL string, reqURL *url.URL) (string, error) {
+	if reqURL == nil {
+		return "", errors.New("passthrough request URL is nil")
+	}
+	if err := validatePassthroughPath(reqURL.Path, reqURL.RawPath); err != nil {
+		return "", err
+	}
+	base, err := url.Parse(baseURL)
+	if err != nil {
+		return "", fmt.Errorf("parse passthrough base URL: %w", err)
+	}
+	if base.Scheme == "" || base.Host == "" {
+		return "", errors.New("passthrough base URL must include scheme and host")
+	}
+	base.Path = strings.TrimRight(base.Path, "/") + reqURL.Path
+	base.RawPath = ""
+	base.RawQuery = reqURL.RawQuery
+	base.Fragment = ""
+	return base.String(), nil
+}
+
+func validatePassthroughPath(path, rawPath string) error {
+	if !strings.HasPrefix(path, "/") {
+		return errors.New("passthrough path must start with /")
+	}
+	if strings.ContainsAny(path, "\\?#") {
+		return errors.New("passthrough path contains disallowed characters")
+	}
+	for i := 0; i < len(path); i++ {
+		if path[i] < 0x20 || path[i] == 0x7f {
+			return errors.New("passthrough path contains control characters")
+		}
+	}
+	for _, seg := range strings.Split(path, "/") {
+		if seg == "." || seg == ".." {
+			return errors.New("passthrough path contains dot segment")
+		}
+	}
+	if rawPath != "" {
+		lowerRaw := strings.ToLower(rawPath)
+		for _, forbidden := range []string{"%2f", "%5c", "%3f", "%23"} {
+			if strings.Contains(lowerRaw, forbidden) {
+				return errors.New("passthrough raw path contains encoded delimiter")
+			}
+		}
+		for _, seg := range strings.Split(rawPath, "/") {
+			if seg == "." || seg == ".." {
+				return errors.New("passthrough raw path contains dot segment")
+			}
+		}
+	}
+	return nil
 }

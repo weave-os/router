@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/requestcontext"
@@ -61,6 +63,94 @@ func TestCountTokens_UpstreamGatewayModeNeverReachesUpstream(t *testing.T) {
 	rec := httptest.NewRecorder()
 	require.NoError(t, countTokensService(provider).PassthroughToProvider(ctx, []byte(body), rec, countTokensRequest(ctx)))
 	assertLocalEstimate(t, rec)
+}
+
+func TestCountTokens_BYOKGatewayKeyNeverReachesUpstream(t *testing.T) {
+	for _, gwProvider := range []string{providers.ProviderAnthropicGateway, providers.ProviderOpenAIGateway} {
+		t.Run(gwProvider, func(t *testing.T) {
+			provider := &fakeProvider{passthroughResponse: func(context.Context, http.ResponseWriter) error {
+				t.Fatal("BYOK gateway count_tokens reached upstream Anthropic")
+				return nil
+			}}
+			ctx := context.WithValue(t.Context(), credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
+				{ID: "gw-key", Provider: gwProvider, Plaintext: []byte("gw-token"), BaseURL: "https://gateway.example.com"},
+			})
+			rec := httptest.NewRecorder()
+			require.NoError(t, countTokensService(provider).PassthroughToProvider(ctx, []byte(countTokensBody), rec, countTokensRequest(ctx)))
+			assertLocalEstimate(t, rec)
+		})
+	}
+}
+
+func TestCountTokens_ExcludedAnthropicNeverReachesUpstream(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(ctx context.Context, svc *proxy.Service, req *http.Request) (context.Context, *proxy.Service)
+	}{
+		{
+			name: "installation exclusion",
+			setup: func(ctx context.Context, svc *proxy.Service, _ *http.Request) (context.Context, *proxy.Service) {
+				ctx = context.WithValue(ctx, requestcontext.InstallationExcludedProvidersContextKey{}, []string{providers.ProviderAnthropic})
+				return ctx, svc
+			},
+		},
+		{
+			name: "installation exclusion with BYOK Anthropic key",
+			setup: func(ctx context.Context, svc *proxy.Service, _ *http.Request) (context.Context, *proxy.Service) {
+				ctx = context.WithValue(ctx, requestcontext.InstallationExcludedProvidersContextKey{}, []string{providers.ProviderAnthropic})
+				ctx = context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
+					{ID: "byok-ant", Provider: providers.ProviderAnthropic, Plaintext: []byte("sk-ant-byok")},
+				})
+				return ctx, svc
+			},
+		},
+		{
+			name: "deployment-wide exclusion",
+			setup: func(ctx context.Context, svc *proxy.Service, _ *http.Request) (context.Context, *proxy.Service) {
+				return ctx, svc.WithExcludedProvidersOverride([]string{providers.ProviderAnthropic})
+			},
+		},
+		{
+			name: "deployment-wide exclusion with caller x-api-key",
+			setup: func(ctx context.Context, svc *proxy.Service, req *http.Request) (context.Context, *proxy.Service) {
+				req.Header.Set("x-api-key", "sk-ant-caller")
+				return ctx, svc.WithExcludedProvidersOverride([]string{providers.ProviderAnthropic})
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			provider := &fakeProvider{passthroughResponse: func(context.Context, http.ResponseWriter) error {
+				t.Fatal("excluded-anthropic count_tokens reached upstream Anthropic")
+				return nil
+			}}
+			req := countTokensRequest(t.Context())
+			ctx, svc := tt.setup(t.Context(), countTokensService(provider), req)
+			rec := httptest.NewRecorder()
+			require.NoError(t, svc.PassthroughToProvider(ctx, []byte(countTokensBody), rec, req.WithContext(ctx)))
+			assertLocalEstimate(t, rec)
+		})
+	}
+}
+
+func TestCountTokens_OtherProviderKeyAndExclusionStillReachUpstream(t *testing.T) {
+	provider := &fakeProvider{passthroughResponse: func(_ context.Context, w http.ResponseWriter) error {
+		w.Header().Set("content-type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"input_tokens":77}`))
+		return nil
+	}}
+	ctx := context.WithValue(t.Context(), credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
+		{ID: "byok-openai", Provider: providers.ProviderOpenAI, Plaintext: []byte("sk-openai-byok")},
+	})
+	ctx = context.WithValue(ctx, requestcontext.InstallationExcludedProvidersContextKey{}, []string{providers.ProviderOpenAI})
+	rec := httptest.NewRecorder()
+
+	require.NoError(t, countTokensService(provider).PassthroughToProvider(ctx, []byte(countTokensBody), rec, countTokensRequest(ctx)))
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, `{"input_tokens":77}`, rec.Body.String())
 }
 
 func TestCountTokens_UpstreamAnswerIsForwardedVerbatim(t *testing.T) {

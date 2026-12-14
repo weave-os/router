@@ -707,6 +707,45 @@ func TestPassthrough_ErrorStatusLogsThroughContextLogger(t *testing.T) {
 	assert.Contains(t, logs.String(), `"status":400`)
 }
 
+func TestPassthrough_RejectsTraversalAndInjectedPaths(t *testing.T) {
+	var upstreamCalls int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamCalls++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	c := anthropic.NewClient("test-key", upstream.URL)
+	prep := providers.PreparedRequest{Headers: make(http.Header)}
+
+	cases := []struct {
+		name    string
+		path    string
+		rawPath string
+	}{
+		{name: "dot-dot traversal", path: "/v1/models/../../v1/messages/batches"},
+		{name: "trailing dot-dot", path: "/v1/models/.."},
+		{name: "encoded slash in raw path", path: "/v1/models/a/b", rawPath: "/v1/models/a%2Fb"},
+		{name: "query injection in path", path: "/v1/models/?limit=1000"},
+		{name: "fragment injection in path", path: "/v1/models/claude#frag"},
+		{name: "backslash in path", path: `/v1/models/claude\sonnet`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clientReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/models", nil)
+			clientReq.URL.Path = tc.path
+			clientReq.URL.RawPath = tc.rawPath
+
+			rec := httptest.NewRecorder()
+			err := c.Passthrough(context.Background(), prep, rec, clientReq)
+
+			require.Error(t, err)
+			assert.Equal(t, 0, upstreamCalls, "rejected path must not issue an upstream HTTP request")
+		})
+	}
+}
+
 func TestProxy_BYOKModelAliasOverridesCatalogModelIDMap(t *testing.T) {
 	var gotBody map[string]any
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
