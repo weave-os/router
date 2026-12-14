@@ -6,7 +6,6 @@ import (
 
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/router"
-	"weave-os/router/internal/translate"
 )
 
 func classifyPolicyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
@@ -46,14 +45,6 @@ func classifyPolicyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 			RetryAfter: true,
 			LogLevel:   "error",
 			LogMessage: "Routing unavailable",
-		}, true
-	case errors.Is(err, translate.ErrSchemaInlineBudgetExceeded):
-		return ingress.DispatchErrorClass{
-			Kind:       ingress.DispatchErrorToolSchemaTooLarge,
-			Status:     http.StatusBadRequest,
-			Message:    "Tool schema is too large after $ref expansion.",
-			LogLevel:   "warn",
-			LogMessage: "Rejected request: tool schema $ref expansion exceeded budget",
 		}, true
 	default:
 		return ingress.DispatchErrorClass{}, false

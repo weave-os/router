@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"errors"
 	"testing"
 
 	"weave-os/router/internal/billing"
@@ -34,6 +35,7 @@ func TestRefusalContract_GeminiStatus(t *testing.T) {
 		{err: billing.ErrSpendLimitCheckUnavailable, want: "UNAVAILABLE"},
 		{err: router.ErrPolicyPinUnavailable, want: "UNAVAILABLE"},
 		{err: translate.ErrSchemaInlineBudgetExceeded, want: "INVALID_ARGUMENT"},
+		{err: errors.Join(translate.ErrGeminiSchemaIncompatible, translate.ErrSchemaInlineBudgetExceeded), want: "INVALID_ARGUMENT"},
 	} {
 		class, ok := proxy.ClassifyDispatchError(scenario.err)
 		require.True(t, ok)
