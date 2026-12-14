@@ -610,34 +610,41 @@ endpoint in the tracked project settings is one you approved. If the endpoint
 was changed in the checkout, repeat it with `--base-url <url>` (or reinstall
 against that endpoint) before the update can send a local router key there.
 
-**Claude Code also refreshes itself.** `cc-statusline.sh` checks
-`raw.githubusercontent.com` for a newer copy of itself at most once every
-`$WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS` (default 7) in a detached background
-fork, and on the same schedule refreshes the `.claude/commands/*.md` slash-command
-wrappers. Both swap only on a real content change, and a wrapper is replaced
-only when its bytes still match the last canonical copy — a wrapper you edited
-is never overwritten, and one you deleted is never resurrected. All state
-(stamps, baselines) lives under `${XDG_CACHE_HOME:-~/.cache}/weave-router/`, so
-nothing lands in a repo working tree.
+**Helper updates are explicit by default.** Run `npx @weave-os/router update`
+to refresh installed status helpers and `.claude/commands/*.md` slash-command
+wrappers. Background self-refresh is off by default so installed helpers never
+silently download or modify code after install.
 
-| Environment variable                       | Default | Effect                                                        |
-| ------------------------------------------ | ------- | ------------------------------------------------------------- |
-| `WEAVE_STATUSLINE_UPDATE=0`                 | on      | Disable every background network path in the statusline.       |
-| `WEAVE_COMMANDS_UPDATE=0`                   | on      | Disable only the slash-command refresh.                        |
-| `WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS`     | `7`     | How often either check may run.                                |
-| `WEAVE_STATUSLINE_URL`                      | GitHub raw | Source for the statusline (self-hosters who fork).          |
-| `WEAVE_COMMANDS_URL_BASE`                   | GitHub raw | Source directory for the slash-command wrappers.            |
-| `WEAVE_CODEX_STATUS_UPDATE=0`               | on      | Disable the Codex status helper's self-refresh.                |
-| `WEAVE_CODEX_STATUS_UPDATE_INTERVAL_DAYS`   | `7`     | How often the Codex helper may check for a new copy.           |
-| `WEAVE_CODEX_STATUS_URL`                    | GitHub raw | Source for the Codex status helper (self-hosters who fork). |
+If you want `cc-statusline.sh` to check `raw.githubusercontent.com` in a
+detached background fork at most once every
+`$WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS` (default 7), opt in with
+`WEAVE_STATUSLINE_UPDATE=1` (and `WEAVE_COMMANDS_UPDATE=1` for the
+`.claude/commands/*.md` wrappers). Both swap only on a real content change and
+validate downloaded shell scripts with `bash -n`; a wrapper is replaced only
+when its bytes still match the last canonical copy — a wrapper you edited is
+never overwritten, and one you deleted is never resurrected. All state (stamps,
+baselines) lives under `${XDG_CACHE_HOME:-~/.cache}/weave-router/`, so nothing
+lands in a repo working tree.
 
-**Codex refreshes itself too.** The status helper checks for a newer copy of
-itself on the same schedule and swaps it in atomically, so an install picks up
-router fixes without waiting for someone to remember to re-run the installer.
-The check runs only on a real lifecycle hook — never on the `off`/`on`/`status`
-toggles — in a detached fork, so no Codex turn blocks on it, and it skips the
-replacement when the bytes are unchanged. The `WEAVE_STATUSLINE_*` variables
-above are accepted as fallbacks for users who configure both clients together.
+| Environment variable                       | Default | Effect                                                                    |
+| ------------------------------------------ | ------- | ------------------------------------------------------------------------- |
+| `WEAVE_STATUSLINE_UPDATE=1`                 | off     | Opt into background self-refresh for `cc-statusline.sh`.                  |
+| `WEAVE_COMMANDS_UPDATE=1`                   | off     | Opt into background slash-command refresh (requires `WEAVE_STATUSLINE_UPDATE=1`). |
+| `WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS`     | `7`     | How often either check may run when opted in.                             |
+| `WEAVE_STATUSLINE_URL`                      | GitHub raw | Source for the statusline (self-hosters who fork).                     |
+| `WEAVE_COMMANDS_URL_BASE`                   | GitHub raw | Source directory for the slash-command wrappers.                       |
+| `WEAVE_CODEX_STATUS_UPDATE=1`               | off     | Opt into background self-refresh for the Codex status helper.             |
+| `WEAVE_CODEX_STATUS_UPDATE_INTERVAL_DAYS`   | `7`     | How often the Codex helper may check for a new copy when opted in.        |
+| `WEAVE_CODEX_STATUS_URL`                    | GitHub raw | Source for the Codex status helper (self-hosters who fork).            |
+
+**Codex status helper self-refresh is opt-in too.** When enabled with
+`WEAVE_CODEX_STATUS_UPDATE=1` (or `WEAVE_STATUSLINE_UPDATE=1`), the status
+helper checks for a newer copy of itself on the same schedule and swaps it in
+atomically after `bash -n` validation. The check runs only on a real lifecycle
+hook — never on the `off`/`on`/`status` toggles — in a detached fork, so no
+Codex turn blocks on it, and it skips the replacement when the bytes are
+unchanged. The `WEAVE_STATUSLINE_*` variables above are accepted as fallbacks
+for users who configure both clients together.
 
 **Codex skill invocations are answered by the router.** `$fm`/`$force-model`, `$force-parent`,
 `$ufm`/`$unforce-model`, `$rf`/`$router-feedback`, `$router-session` and
