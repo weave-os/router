@@ -1248,16 +1248,18 @@ because the subset is not part of the cache key.
 pin applies to parent and child agent threads that share the same client-session
 identity, regardless of their first prompt or active routing strategy. Clients
 that send no session identity can only be pinned at the current thread scope.
-Codex handles its own `/model` locally and never sends the command itself; on
-an opted-in install (`X-Weave-Codex-Native-Model-Pin: 1`) the router instead
-keys off the `<model_switch>` developer fragment Codex records when the user
-switches models mid-session, and pins the request's model from then on. An
-install that also loads the router catalog (`X-Weave-Codex-Model-Catalog: 1`)
-gets the same pin from the `<model_instructions>` fragment Codex records
-instead; other installs ignore that fragment, since Codex also emits it when
-base instructions change without a switch. The
-model a session launched with is a baseline and routes automatically. The
-installed `$force-model` / `$fm` skill remains the persistent-pin path.
+Codex handles its own `/model` locally and never sends the command itself;
+installs that carry `X-Weave-Model-Passthrough: 1` or the router catalog
+header (`X-Weave-Codex-Model-Catalog: 1`) pass through any named model that is
+not a routing model and not prefixed by `codex-auto-` or `gpt-daybreak-`,
+including the model a session launched with. Catalog-header installs that also
+send `X-Weave-Codex-Native-Model-Pin: 1` still record explicit selection from
+`<model_switch>` and `<model_instructions>` developer fragments as well (other
+installs ignore `<model_instructions>`, since Codex also emits it when base
+instructions change without a switch). Older installs without the passthrough or
+catalog headers that opt into `X-Weave-Codex-Native-Model-Pin: 1` keep routing
+their launch model and only pin on `<model_switch>`. The installed
+`$force-model` / `$fm` skill remains the persistent-pin path.
 An explicit force-model choice also takes precedence over an installation's
 passthrough policy, including users without an assignment in assigned mode.
 Those policies disable automatic model selection, not the caller's explicit
