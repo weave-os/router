@@ -15,6 +15,7 @@ import (
 )
 
 func (s *Service) ProxyOpenAIResponses(ctx context.Context, body []byte, w http.ResponseWriter, r *http.Request) error {
+	ctx = ingress.ApplyCodexModelPassthrough(ctx, r.Header, gjson.GetBytes(body, "model").String())
 	w, finishBlindExperimentWriter := ingress.WithBlindExperimentWriter(ctx, w, body)
 	defer finishBlindExperimentWriter()
 	ctx = withAttemptTrace(ctx, body, r.Header)

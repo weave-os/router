@@ -22,6 +22,7 @@ func applyServedTurnTelemetry(ctx context.Context, ports continuity.StrategyPort
 	}
 	applySubscriberTelemetry(ctx, tel)
 	applyAgreementShadowTelemetry(ports, ctx, tel, routeRes)
+	applyOrdinalTailShadowTelemetry(ctx, tel, routeRes)
 }
 
 func applyTelemetrySettlement(tel *turnrecord.InsertTelemetryParams, billable bool, settlement subscriberSettlementState) {
