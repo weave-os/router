@@ -15,17 +15,19 @@ import (
 	"weave-os/router/internal/routingpolicy"
 )
 
-func linkRouteResponseSession(ctx context.Context, store sessionpin.Store, routeDecision sessionpin.RouteDecision, responseID string) {
+func linkRouteResponseSession(ctx context.Context, store sessionpin.Store, routeDecision sessionpin.RouteDecision, responseID string) error {
 	links, ok := store.(sessionpin.ResponseSessionStore)
 	if !ok || responseID == "" || len(routeDecision.ResponseScope) == 0 {
-		return
+		return nil
 	}
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), routeDecisionWriteBudget)
 	defer cancel()
 	digest := sessionpin.ResponseDigest(routeDecision.ResponseScope, responseID)
 	if err := links.LinkResponseSession(writeCtx, routeDecision.InstallationID, digest, routeDecision.SessionKey, routingpolicy.PinSessionTTL); err != nil {
 		observability.FromContext(ctx).Warn("Failed to link Responses response to its session", "event", "route_response_session_write_failed", "err", err)
+		return err
 	}
+	return nil
 }
 
 func withResponsesContinuation(ctx context.Context, store sessionpin.Store, apiKeyID, previousResponseID string) context.Context {

@@ -24,6 +24,14 @@ func splitFrom(buf []byte, start int) (event []byte, n int) {
 }
 
 func ParseEvent(event []byte) (eventType, data []byte) {
+	return parseEvent(event, false)
+}
+
+func ParseEventWithMultilineData(event []byte) (eventType, data []byte) {
+	return parseEvent(event, true)
+}
+
+func parseEvent(event []byte, multilineData bool) (eventType, data []byte) {
 	remaining := event
 	for len(remaining) > 0 {
 		var line []byte
@@ -38,8 +46,19 @@ func ParseEvent(event []byte) (eventType, data []byte) {
 
 		if bytes.HasPrefix(line, []byte("event:")) {
 			eventType = bytes.TrimSpace(line[6:])
-		} else if data == nil && bytes.HasPrefix(line, []byte("data:")) {
-			data = bytes.TrimSpace(line[5:])
+		} else if value, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+			if !multilineData {
+				if data == nil {
+					data = bytes.TrimSpace(value)
+				}
+				continue
+			}
+			value, _ = bytes.CutPrefix(value, []byte(" "))
+			if data == nil {
+				data = value[:len(value):len(value)]
+			} else {
+				data = append(append(data, '\n'), value...)
+			}
 		}
 	}
 	return eventType, data

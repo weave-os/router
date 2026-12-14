@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
 )
@@ -120,7 +121,11 @@ func MetadataSessionID(raw string) string {
 	}
 	const legacyRawLimit = 64
 	if len(raw) > legacyRawLimit {
-		return raw[:legacyRawLimit]
+		limit := legacyRawLimit
+		for limit > 0 && !utf8.RuneStart(raw[limit]) {
+			limit--
+		}
+		return raw[:limit]
 	}
 	return raw
 }

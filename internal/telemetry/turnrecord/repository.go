@@ -239,6 +239,7 @@ type InsertTelemetryParams struct {
 	ErrorClass              TurnErrorClass
 	FailureOwner            FailureOwner
 	LatestToolCallCounts    []byte
+	OrdinalTailShadow       []byte
 }
 
 type TelemetrySummary struct {

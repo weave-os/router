@@ -1,6 +1,7 @@
 package toolcheck
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/tidwall/gjson"
@@ -28,6 +29,13 @@ func TestRepairJSON(t *testing.T) {
 		{"dangling key", `{"a":1,"b":`, `{"a":1}`},
 		{"trailing comma", `{"a":1,`, `{"a":1}`},
 		{"nested truncation", `{"a":{"b":[1,2`, `{"a":{"b":[1,2]}}`},
+		{"cut after nested object open", `{"a":1,"b":{`, `{"a":1}`},
+		{"cut after nested array open", `{"a":1,"b":[`, `{"a":1}`},
+		{"cut inside first key of nested object", `{"a":1,"b":{"c`, `{"a":1}`},
+		{"cut after first key of nested object", `{"a":1,"b":{"c":`, `{"a":1}`},
+		{"cut after opening next array element", `{"todos":[{"content":"x","status":"done"},{"content":`, `{"todos":[{"content":"x","status":"done"}]}`},
+		{"cut in sibling after closed container", `{"a":1,"b":{"c":2},"d":{"e":`, `{"a":1,"b":{"c":2}}`},
+		{"cut two levels into fresh containers", `{"a":[1,2,{"b":[`, `{"a":[1,2]}`},
 		{"markdown fence", "```json\n{\"a\":1}\n```", `{"a":1}`},
 		{"bare fence", "```\n{\"a\":1}\n```", `{"a":1}`},
 		{"trailing garbage", `{"a":1} and then some prose`, `{"a":1}`},
@@ -49,5 +57,27 @@ func TestRepairJSON(t *testing.T) {
 			assert.JSONEq(t, tc.want, got)
 			assert.NotEmpty(t, actions)
 		})
+	}
+}
+
+func TestRepairJSON_EveryTruncationOfANestedDocumentKeepsCompleteMembers(t *testing.T) {
+	doc := `{"file_path":"/a/b.go","edits":[{"old_string":"x := 1","new_string":"x := 2","lines":[10,11]},{"old_string":"y","new_string":"z","lines":[]}],"meta":{"tags":["a","b"],"owner":{"name":"n","ids":[1,22,333]}},"note":"done"}`
+	firstValueEnd := strings.Index(doc, `"/a/b.go"`) + len(`"/a/b.go"`)
+	firstEditEnd := strings.Index(doc, "}") + 1
+	for cut := 1; cut < len(doc); cut++ {
+		got, _ := repairJSON(doc[:cut])
+		if cut < firstValueEnd {
+			if got != "" {
+				assert.Truef(t, gjson.Valid(got), "cut at %d: %s -> %s", cut, doc[:cut], got)
+			}
+			continue
+		}
+		if !assert.Truef(t, gjson.Valid(got), "cut at %d: %s -> %q", cut, doc[:cut], got) {
+			continue
+		}
+		assert.Equalf(t, "/a/b.go", gjson.Get(got, "file_path").String(), "cut at %d: %s", cut, got)
+		if cut >= firstEditEnd {
+			assert.Equalf(t, "x := 1", gjson.Get(got, "edits.0.old_string").String(), "cut at %d: %s", cut, got)
+		}
 	}
 }
