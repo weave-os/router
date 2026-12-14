@@ -232,6 +232,17 @@ func TestInspectSSEPrelude_ErrorAfterLeadingKeepalive(t *testing.T) {
 	}
 }
 
+func TestInspectSSEPrelude_ErrorAfterExactlyTheKeepaliveCapIsStillCaught(t *testing.T) {
+	stream := strings.Repeat(": keepalive\n\n", maxPreludeKeepalives) + preludeOverload
+
+	reader, err := inspectChunks(t, [][]byte{[]byte(stream)})
+
+	assert.Nil(t, reader)
+	var upstreamErr *providers.UpstreamErrorResponse
+	require.ErrorAs(t, err, &upstreamErr)
+	assert.Equal(t, anthropicOverloadedStatus, upstreamErr.Status)
+}
+
 func TestInspectSSEPrelude_KeepaliveThenContentReplaysEverything(t *testing.T) {
 	stream := ": keepalive\n\nevent: ping\ndata: {\"type\":\"ping\"}\n\nevent: message_start\ndata: {\"type\":\"message_start\"}\n\n"
 
