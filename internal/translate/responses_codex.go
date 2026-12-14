@@ -304,10 +304,7 @@ func (c *portableCodexResponsesConverter) collectToolArray(tools gjson.Result, n
 }
 
 func (c *portableCodexResponsesConverter) collectFunctionTool(tool gjson.Result, namespace, path string) {
-	name := tool.Get("name").Str
-	if name == "" {
-		name = tool.Get("function.name").Str
-	}
+	name := firstNonEmpty(tool.Get("name").Str, tool.Get("function.name").Str)
 	if name == "" {
 		c.markNativeOnly("responses_function_tool_native_only", path)
 		return
@@ -324,8 +321,14 @@ func (c *portableCodexResponsesConverter) collectFunctionTool(tool gjson.Result,
 		function["description"] = description
 	}
 	if parameters := firstExisting(tool.Get("parameters"), tool.Get("function.parameters")); parameters.Exists() {
-		schema, hadDefinitions, ok := c.portableSchema(parameters)
-		if !ok {
+		var schema any
+		if !parameters.IsObject() || json.Unmarshal([]byte(parameters.Raw), &schema) != nil {
+			c.markNativeOnly("responses_function_schema_native_only", path+".parameters")
+			return
+		}
+		hadDefinitions := schemaContainsDefinitionsOrRefs(schema)
+		schema, err := inlineSchemaDefsWithBudget(schema, c.schemaBudget.forTool())
+		if err != nil || schemaContainsDefinitionsOrRefs(schema) {
 			c.markNativeOnly("responses_function_schema_native_only", path+".parameters")
 			return
 		}

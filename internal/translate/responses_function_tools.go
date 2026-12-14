@@ -64,7 +64,7 @@ func responsesFunctionToolsFragment(tools []responsesFunctionTool) ([]byte, erro
 		if tool.schema.Exists() {
 			_ = json.Unmarshal([]byte(tool.schema.Raw), &params)
 			var err error
-			params, err = inlineSchemaDefsWithBudget(params, budget.tool())
+			params, err = inlineSchemaDefsWithBudget(params, budget.forTool())
 			if err != nil {
 				return nil, err
 			}
@@ -105,16 +105,4 @@ func responsesFunctionToolsFragment(tools []responsesFunctionTool) ([]byte, erro
 	}
 	jw.EndArr()
 	return jw.Bytes(), nil
-}
-
-func (c *portableCodexResponsesConverter) portableSchema(parameters gjson.Result) (any, bool, bool) {
-	var schema any
-	if !parameters.IsObject() || json.Unmarshal([]byte(parameters.Raw), &schema) != nil {
-		return nil, false, false
-	}
-	if !schemaContainsDefinitionsOrRefs(schema) {
-		return schema, false, true
-	}
-	schema, err := inlineSchemaDefsWithBudget(schema, c.schemaBudget.tool())
-	return schema, true, err == nil && !schemaContainsDefinitionsOrRefs(schema)
 }

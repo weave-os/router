@@ -405,11 +405,11 @@ func TestGeminiBuildersRejectOverBudgetInsteadOfDroppingParameters(t *testing.T)
 	schema := `{"type":"object","description":"` + strings.Repeat("<", 1500000) + `"}`
 	tools := `[{"name":"first","input_schema":` + schema + `},{"name":"later","input_schema":{"type":"object"}}]`
 	fragment, err := buildGeminiToolsFragmentFromAnthropic(gjson.Parse(tools))
-	if fragment != nil || !errors.Is(err, ErrSchemaInlineBudgetExceeded) {
+	if fragment != nil || !IsIntrinsicallyIncompatible(err) || !errors.Is(err, ErrSchemaInlineBudgetExceeded) {
 		t.Fatalf("unexpected Anthropic result: %d bytes, %v", len(fragment), err)
 	}
 	fragment, err = buildGeminiToolsFragment([]byte(`[{"function":{"name":"first","parameters":` + schema + `}},{"function":{"name":"later","parameters":{"type":"object"}}}]`))
-	if fragment != nil || !errors.Is(err, ErrSchemaInlineBudgetExceeded) {
+	if fragment != nil || !IsIntrinsicallyIncompatible(err) || !errors.Is(err, ErrSchemaInlineBudgetExceeded) {
 		t.Fatalf("unexpected OpenAI result: %d bytes, %v", len(fragment), err)
 	}
 }

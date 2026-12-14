@@ -35,7 +35,7 @@ func buildOpenAIToolsFromAnthropic(tools gjson.Result) ([]byte, error) {
 		if schema := tool.Get("input_schema"); schema.Exists() {
 			_ = json.Unmarshal([]byte(schema.Raw), &params)
 			var err error
-			params, err = inlineSchemaDefsWithBudget(params, budget.tool())
+			params, err = inlineSchemaDefsWithBudget(params, budget.forTool())
 			if err != nil {
 				buildErr = err
 				return false

@@ -155,9 +155,9 @@ func buildGeminiToolsFragmentFromAnthropic(tools gjson.Result) ([]byte, error) {
 }
 
 func (b *schemaInlineBudget) geminiParameters(params any, name string) (any, error) {
-	clean, err := sanitizeSchemaForGeminiWithBudget(params, b.tool())
+	clean, err := sanitizeSchemaForGeminiWithBudget(params, b.forTool())
 	if errors.Is(err, ErrSchemaInlineBudgetExceeded) {
-		return nil, ErrSchemaInlineBudgetExceeded
+		return nil, err
 	}
 	if err != nil {
 		return nil, fmt.Errorf("function %q parameters: %w", name, err)

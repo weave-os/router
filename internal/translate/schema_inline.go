@@ -35,7 +35,7 @@ func newRequestSchemaInlineBudget() *schemaInlineBudget {
 	}
 }
 
-func (b *schemaInlineBudget) tool() *schemaInlineBudget {
+func (b *schemaInlineBudget) forTool() *schemaInlineBudget {
 	tool := newSchemaInlineBudget()
 	tool.request = b
 	return tool
