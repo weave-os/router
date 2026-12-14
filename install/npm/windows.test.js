@@ -261,6 +261,7 @@ test("the Windows wrapper bypasses WSL and forwards uninstall to the native inst
     "node:child_process": { spawnSync: (executable, args) => { spawnCalls.push({ executable, args }); return { status: 0, stdout: executable.endsWith("bash.exe") ? "Linux\n" : "" }; } },
     "node:fs": { readFileSync: () => '{"name":"@weave-os/router"}', existsSync: (filePath) => filePath.startsWith("C:\\package") || filePath === "C:\\Windows\\System32\\bash.exe" },
     "node:path": path.win32,
+    "./version.js": { versionLine: () => "@weave-os/router 0.0.0" },
   };
   assert.throws(() => vm.runInNewContext(fs.readFileSync(path.join(packageDirectory, "bin.js"), "utf8"), { require: (module) => modules[module], __dirname: "C:\\package", process: processStub, console }), (error) => error === exitSignal);
   const nativeCall = spawnCalls.find((call) => call.executable === processStub.execPath);
@@ -281,6 +282,7 @@ test("the Windows wrapper probes Git Bash without profile or BASH_ENV banners", 
     } },
     "node:fs": { readFileSync: () => '{"name":"@weave-os/router"}', existsSync: (filePath) => filePath.startsWith("C:\\package") || filePath === gitBash },
     "node:path": path.win32,
+    "./version.js": { versionLine: () => "@weave-os/router 0.0.0" },
   };
   assert.throws(() => vm.runInNewContext(fs.readFileSync(path.join(packageDirectory, "bin.js"), "utf8"), { require: (module) => modules[module], __dirname: "C:\\package", process: processStub, console }), (error) => error === exitSignal);
   const installerCall = spawnCalls.find((call) => call.args.includes("C:\\package\\uninstall.sh"));

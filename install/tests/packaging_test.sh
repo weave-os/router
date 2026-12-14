@@ -30,6 +30,17 @@ ok() { printf '  ok   %s\n' "$1"; pass=$((pass + 1)); }
 no() { printf '  FAIL %s\n         expected: %s\n         actual:   %s\n' "$1" "$2" "$3"; fail=$((fail + 1)); }
 check() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1" "$2" "$3"; fi; }
 
+# The prepack hook (copy-installer.js) and version.js scrub GIT_DIR,
+# GIT_WORK_TREE, GIT_CEILING_DIRECTORIES and friends so an inherited value (a git
+# hook, a linked worktree) cannot point git at an unrelated checkout. Derive the
+# expected stamp the same way, or this test disagrees with what the tarball
+# actually stamps.
+source_git() {
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY \
+    -u GIT_COMMON_DIR -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_CEILING_DIRECTORIES \
+    git "$@" 2>/dev/null
+}
+
 printf 'packaging\n'
 
 node --test "$npm_dir/version.test.js" "$npm_dir/windows.test.js" "$npm_dir/vscode.test.js" "$npm_dir/copilot-app.test.js"
@@ -62,9 +73,9 @@ expected="@weave-os/router $packed_version"
 # The prepack hook only stamps when git tracks the installer at its canonical
 # path, so mirror that ownership guard: an enclosing host repo that does not own
 # install/npm/package.json must not be read as the packed revision.
-if [ "$(git -C "$npm_dir" ls-files --error-unmatch --full-name -- package.json 2>/dev/null)" = "install/npm/package.json" ]; then
-  pack_commit="$(git -C "$npm_dir" rev-parse --short HEAD 2>/dev/null || true)"
-  pack_date="$(git -C "$npm_dir" show -s --format=%cs HEAD 2>/dev/null || true)"
+if [ "$(source_git -C "$npm_dir" ls-files --error-unmatch --full-name -- package.json)" = "install/npm/package.json" ]; then
+  pack_commit="$(source_git -C "$npm_dir" rev-parse --short HEAD || true)"
+  pack_date="$(source_git -C "$npm_dir" show -s --format=%cs HEAD || true)"
   [ -n "$pack_commit" ] && [ -n "$pack_date" ] && expected="$expected ($pack_commit $pack_date)"
 fi
 check "the packed entrypoint reports the source revision when known" \
