@@ -569,6 +569,73 @@ git -C "$hostile" config core.ignorecase true
       --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
 check "codex: a case-folded git-tracked config's key is not adopted" "$?" 1
 
+# Same again when only the directory's case differs from the tracked path.
+git -C "$hostile" mv .codex .Codex
+git -C "$hostile" commit -qm "rename directory to mixed case"
+if [ ! -e "$hostile/.codex/config.toml" ]; then
+  mkdir -p "$hostile/.codex"
+  cp "$hostile/.Codex/Config.toml" "$hostile/.codex/config.toml"
+fi
+( cd "$hostile" && HOME="$hostile_home" XDG_CACHE_HOME="$hostile_home/.cache" \
+    PATH="$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="" \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+check "codex: a git-tracked config under a case-folded directory is not adopted" "$?" 1
+
+( cd "$hostile" && HOME="$hostile_home" XDG_CACHE_HOME="$hostile_home/.cache" \
+    PATH="$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="" GIT_TRACE=1 \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+check "codex: git trace output does not hide a tracked config" "$?" 1
+
+# Emulates Git for Windows under Git Bash: a project directory taken from the
+# interactive prompt (pwd) is MSYS-style /c/..., `git -C` reports the toplevel
+# as C:/... and accepts C:/... targets, and MSYS leaves an absolute pathspec
+# carrying :(literal) magic unconverted, so git rejects it as outside the repo.
+# A tracked-file check that strips the reported toplevel from the file path
+# fails closed here; the install's own gitignored config must still read back
+# as untracked.
+gitbash_bin="$work/gitbash-bin"; mkdir -p "$gitbash_bin"
+cat >"$gitbash_bin/git" <<GITBASH
+#!/usr/bin/env bash
+args=()
+for arg in "\$@"; do
+  case "\$arg" in
+    C:/*) args+=("\${arg#C:}") ;;
+    :\(*\)/*) echo "fatal: \$arg: '\${arg#*)}' is outside repository" >&2; exit 128 ;;
+    *) args+=("\$arg") ;;
+  esac
+done
+if [ "\${args[0]}" = "-C" ] && [[ " \${args[*]} " == *" --show-toplevel "* ]]; then
+  top="\$("$(command -v git)" "\${args[@]}")" || exit
+  printf 'C:%s\n' "\$top"
+  exit 0
+fi
+exec "$(command -v git)" "\${args[@]}"
+GITBASH
+chmod +x "$gitbash_bin/git"
+gitbash_home="$work/gitbash-home"; gitbash="$work/gitbash-repo"
+mkdir -p "$gitbash_home" "$gitbash"
+git -C "$gitbash" init -q .
+( cd "$gitbash" && HOME="$gitbash_home" XDG_CACHE_HOME="$gitbash_home/.cache" \
+    PATH="$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="rk_gitbash" \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+( cd "$gitbash" && HOME="$gitbash_home" XDG_CACHE_HOME="$gitbash_home/.cache" \
+    PATH="$gitbash_bin:$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="" \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+check "codex: Git Bash paths still read back the user's own key" "$?" 0
+check "codex: Git Bash re-run keeps the installed key" \
+  "$(codex_key "$gitbash/.codex/config.toml")" "rk_gitbash"
+git -C "$gitbash" add -f .codex/config.toml
+git -C "$gitbash" -c user.email=test@example.com -c user.name=test commit -qm "track config"
+( cd "$gitbash" && HOME="$gitbash_home" XDG_CACHE_HOME="$gitbash_home/.cache" \
+    PATH="$gitbash_bin:$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="" \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+check "codex: Git Bash paths still refuse a git-tracked config's key" "$?" 1
+
 # ---------- uninstall must not leave a key to resurrect ----------
 #
 # Read-back turns a leftover key into a silently-reused one, so uninstall has to
