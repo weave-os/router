@@ -33,7 +33,7 @@ function extensionHarness(schedule?: (callback: () => void) => unknown) {
 	};
 }
 
-function assistant(totalTokens: number) {
+function assistant(totalTokens: number, stopReason = "stop") {
 	return {
 		role: "assistant",
 		content: [],
@@ -44,7 +44,7 @@ function assistant(totalTokens: number) {
 			cacheWrite: 0,
 			totalTokens,
 		},
-		stopReason: "stop",
+		stopReason,
 	};
 }
 
@@ -108,7 +108,7 @@ test("compacts once after a routed tool loop crosses the virtual context window"
 		tools: [{ name: "bash" }],
 	};
 	extension.emit("before_provider_request", { type: "before_provider_request", payload: continuation }, ctx);
-	extension.emit("turn_end", { type: "turn_end", message: assistant(135_652), toolResults: [] }, ctx);
+	extension.emit("turn_end", { type: "turn_end", message: assistant(135_652, "length"), toolResults: [] }, ctx);
 	extension.emit("agent_end", { type: "agent_end", messages: [] }, ctx);
 
 	assert.equal(continuation.max_tokens, 16_384);
@@ -129,7 +129,7 @@ test("queues a manual-compaction continuation as a follow-up when Pi is active",
 		tools: [{ name: "bash" }],
 	};
 	extension.emit("before_provider_request", { type: "before_provider_request", payload: continuation }, ctx);
-	extension.emit("turn_end", { type: "turn_end", message: assistant(135_652), toolResults: [] }, ctx);
+	extension.emit("turn_end", { type: "turn_end", message: assistant(135_652, "length"), toolResults: [] }, ctx);
 	extension.emit("agent_end", { type: "agent_end", messages: [] }, ctx);
 
 	assert.equal(compactCalls(), 1);
@@ -137,6 +137,23 @@ test("queues a manual-compaction continuation as a follow-up when Pi is active",
 		{ content: ROUTED_COMPACTION_CONTINUATION, options: { deliverAs: "followUp" } },
 	]);
 });
+
+// Pi emits agent_end when the loop has nothing left to do: the model finished
+// its answer, the user aborted, or the request failed. Only an output cut off by
+// the token limit is unfinished work the compaction should resume.
+for (const stopReason of ["stop", "aborted", "error"]) {
+	test(`compacts without resuming a run that ended with stopReason ${stopReason}`, () => {
+		const extension = extensionHarness((callback) => callback());
+		const { ctx, compactCalls } = contextHarness();
+		extension.emit("agent_start", { type: "agent_start" }, ctx);
+		extension.emit("turn_end", { type: "turn_end", message: assistant(210_910), toolResults: [] }, ctx);
+		extension.emit("turn_end", { type: "turn_end", message: assistant(135_652, stopReason), toolResults: [] }, ctx);
+		extension.emit("agent_end", { type: "agent_end", messages: [] }, ctx);
+
+		assert.equal(compactCalls(), 1);
+		assert.deepEqual(extension.sentMessages(), []);
+	});
+}
 
 test("does not compact a run that stays below Pi's normal reserve threshold", () => {
 	const extension = extensionHarness((callback) => callback());
