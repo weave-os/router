@@ -171,9 +171,11 @@ func (k *KeySet) fetch(ctx context.Context, issuerURL string) (map[string]crypto
 		return nil, err
 	}
 	keys := make(map[string]crypto.PublicKey, len(document.Keys))
-	for _, member := range document.Keys {
+	for i, member := range document.Keys {
 		var key jose.JSONWebKey
 		if err := json.Unmarshal(member, &key); err != nil {
+			observability.FromContext(ctx).Info("OIDC issuer JWKS member skipped",
+				"issuer", issuerURL, "index", i, "err", err)
 			continue
 		}
 		if key.KeyID == "" || key.Use == "enc" || !key.IsPublic() || !key.Valid() {

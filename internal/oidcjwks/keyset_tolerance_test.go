@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,9 +25,8 @@ import (
 // EC key, an RSA key missing n). RFC 7517 §5 says a set member a consumer does
 // not understand must be ignored, not treated as a broken set.
 type rawIssuerServer struct {
-	server   *httptest.Server
-	jwks     atomic.Pointer[string]
-	jwksHits atomic.Int32
+	server *httptest.Server
+	jwks   atomic.Pointer[string]
 }
 
 func newRawIssuerServer(t *testing.T) *rawIssuerServer {
@@ -37,7 +37,6 @@ func newRawIssuerServer(t *testing.T) *rawIssuerServer {
 		_ = json.NewEncoder(w).Encode(map[string]string{"issuer": s.server.URL, "jwks_uri": s.server.URL + "/jwks"})
 	})
 	mux.HandleFunc("/jwks", func(w http.ResponseWriter, _ *http.Request) {
-		s.jwksHits.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(*s.jwks.Load()))
 	})
@@ -48,19 +47,8 @@ func newRawIssuerServer(t *testing.T) *rawIssuerServer {
 
 func (s *rawIssuerServer) publish(t *testing.T, members ...string) {
 	t.Helper()
-	body := `{"keys":[` + joinMembers(members) + `]}`
+	body := `{"keys":[` + strings.Join(members, ",") + `]}`
 	s.jwks.Store(&body)
-}
-
-func joinMembers(members []string) string {
-	out := ""
-	for i, m := range members {
-		if i > 0 {
-			out += ","
-		}
-		out += m
-	}
-	return out
 }
 
 func rsaSigningJWK(t *testing.T, kid string) (string, *rsa.PrivateKey) {
@@ -72,21 +60,25 @@ func rsaSigningJWK(t *testing.T, kid string) (string, *rsa.PrivateKey) {
 	return string(raw), key
 }
 
-var unsupportedMembers = []string{
+var unsupportedMembers = map[string]string{
 	// X25519: an encryption key published next to the signing keys.
-	`{"kty":"OKP","crv":"X25519","use":"enc","kid":"enc-1","x":"hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo"}`,
+	"enc-1": `{"kty":"OKP","crv":"X25519","use":"enc","kid":"enc-1","x":"hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo"}`,
 	// ML-DSA / AKP: a newer kty the pinned go-jose does not know.
-	`{"kty":"AKP","alg":"ML-DSA-44","kid":"pq-1","pub":"AAECAwQFBgcICQoLDA0ODw"}`,
+	"pq-1": `{"kty":"AKP","alg":"ML-DSA-44","kid":"pq-1","pub":"AAECAwQFBgcICQoLDA0ODw"}`,
 	// secp256k1 EC: a curve go-jose does not support.
-	`{"kty":"EC","crv":"secp256k1","kid":"k1","x":"AAAA","y":"AAAA"}`,
+	"k1": `{"kty":"EC","crv":"secp256k1","kid":"k1","x":"AAAA","y":"AAAA"}`,
 	// RSA without n: malformed member.
-	`{"kty":"RSA","kid":"broken-1","e":"AQAB"}`,
+	"broken-1": `{"kty":"RSA","kid":"broken-1","e":"AQAB"}`,
 }
 
 func TestKeySetIgnoresMembersItCannotParse(t *testing.T) {
 	issuer := newRawIssuerServer(t)
 	signingJWK, signing := rsaSigningJWK(t, "sig-1")
-	issuer.publish(t, append([]string{signingJWK}, unsupportedMembers...)...)
+	members := []string{signingJWK}
+	for _, member := range unsupportedMembers {
+		members = append(members, member)
+	}
+	issuer.publish(t, members...)
 
 	now := time.Date(2026, 5, 5, 0, 0, 0, 0, time.UTC)
 	keys := oidcjwks.New(issuer.server.Client(), func() time.Time { return now })
@@ -94,13 +86,19 @@ func TestKeySetIgnoresMembersItCannotParse(t *testing.T) {
 	got, err := keys.VerificationKey(context.Background(), issuer.server.URL, "sig-1")
 	require.NoError(t, err, "an unsupported member must not fail the whole set")
 	assert.True(t, signing.PublicKey.Equal(got))
+
+	// A member that could not be parsed must never serve as a verification key.
+	for kid := range unsupportedMembers {
+		_, err := keys.VerificationKey(context.Background(), issuer.server.URL, kid)
+		require.ErrorIs(t, err, auth.ErrInvalidToken, "kid %q must not resolve to a key", kid)
+	}
 }
 
 // Each unsupported member on its own must not break the sibling signing key,
 // so the tolerance does not depend on which one appears first.
 func TestKeySetIgnoresEachUnsupportedMemberAlone(t *testing.T) {
-	for i, member := range unsupportedMembers {
-		t.Run(string(rune('a'+i)), func(t *testing.T) {
+	for kid, member := range unsupportedMembers {
+		t.Run(kid, func(t *testing.T) {
 			issuer := newRawIssuerServer(t)
 			signingJWK, signing := rsaSigningJWK(t, "sig-1")
 			issuer.publish(t, signingJWK, member)
@@ -109,7 +107,7 @@ func TestKeySetIgnoresEachUnsupportedMemberAlone(t *testing.T) {
 			keys := oidcjwks.New(issuer.server.Client(), func() time.Time { return now })
 
 			got, err := keys.VerificationKey(context.Background(), issuer.server.URL, "sig-1")
-			require.NoError(t, err, "member %d", i)
+			require.NoError(t, err, "member %q", kid)
 			assert.True(t, signing.PublicKey.Equal(got))
 		})
 	}
@@ -118,12 +116,15 @@ func TestKeySetIgnoresEachUnsupportedMemberAlone(t *testing.T) {
 // A set with no usable key must still fail closed for that kid.
 func TestKeySetWithOnlyUnsupportedMembersFailsClosed(t *testing.T) {
 	issuer := newRawIssuerServer(t)
-	issuer.publish(t, unsupportedMembers...)
+	members := make([]string, 0, len(unsupportedMembers))
+	for _, member := range unsupportedMembers {
+		members = append(members, member)
+	}
+	issuer.publish(t, members...)
 
 	now := time.Date(2026, 5, 5, 0, 0, 0, 0, time.UTC)
 	keys := oidcjwks.New(issuer.server.Client(), func() time.Time { return now })
 
 	_, err := keys.VerificationKey(context.Background(), issuer.server.URL, "sig-1")
-	require.Error(t, err)
-	assert.ErrorIs(t, err, auth.ErrInvalidToken)
+	require.ErrorIs(t, err, auth.ErrInvalidToken)
 }
