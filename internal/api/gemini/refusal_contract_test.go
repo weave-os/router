@@ -8,6 +8,7 @@ import (
 	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/eligibility"
+	"weave-os/router/internal/translate"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -32,6 +33,7 @@ func TestRefusalContract_GeminiStatus(t *testing.T) {
 		{err: billing.ErrUserMonthlySpendLimitReached, want: "FAILED_PRECONDITION"},
 		{err: billing.ErrSpendLimitCheckUnavailable, want: "UNAVAILABLE"},
 		{err: router.ErrPolicyPinUnavailable, want: "UNAVAILABLE"},
+		{err: translate.ErrSchemaInlineBudgetExceeded, want: "INVALID_ARGUMENT"},
 	} {
 		class, ok := proxy.ClassifyDispatchError(scenario.err)
 		require.True(t, ok)

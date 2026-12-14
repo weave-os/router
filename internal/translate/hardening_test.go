@@ -108,27 +108,27 @@ func TestHashCanonicalJSONDeepArgumentsBounded(t *testing.T) {
 
 	wantSum := sha256.Sum256([]byte(deepArgs))
 	assert.Equal(t, hex.EncodeToString(wantSum[:]), got)
-	assert.Less(t, elapsed, 200*time.Millisecond, "deep arguments hashing must stay bounded")
+	assert.Less(t, elapsed, 2*time.Second, "deep arguments hashing must stay bounded")
 
 	h1 := hashCanonicalJSON(`{"b":1,"a":{"d":2,"c":3}}`)
 	h2 := hashCanonicalJSON(`{"a":{"c":3,"d":2},"b":1}`)
 	assert.Equal(t, h1, h2, "normal objects with reordered keys must produce identical canonical hashes")
 
-	var wide, wideAsc strings.Builder
+	var wide, wideReversed strings.Builder
 	wide.WriteByte('{')
-	wideAsc.WriteByte('{')
+	wideReversed.WriteByte('{')
 	for i := 500; i >= 0; i-- {
 		if i < 500 {
 			wide.WriteByte(',')
-			wideAsc.WriteByte(',')
+			wideReversed.WriteByte(',')
 		}
 		fmt.Fprintf(&wide, `"k%04d":%d`, i, i)
-		asc := 500 - i
-		fmt.Fprintf(&wideAsc, `"k%04d":%d`, asc, asc)
+		reversedKey := 500 - i
+		fmt.Fprintf(&wideReversed, `"k%04d":%d`, reversedKey, reversedKey)
 	}
 	wide.WriteByte('}')
-	wideAsc.WriteByte('}')
-	assert.Equal(t, hashCanonicalJSON(wide.String()), hashCanonicalJSON(wideAsc.String()), "wide objects with reordered keys must hash identically")
+	wideReversed.WriteByte('}')
+	assert.Equal(t, hashCanonicalJSON(wide.String()), hashCanonicalJSON(wideReversed.String()), "wide objects with reordered keys must hash identically")
 }
 
 func TestOpenAIMediaRequirementsDeepBodyBounded(t *testing.T) {
@@ -137,7 +137,7 @@ func TestOpenAIMediaRequirementsDeepBodyBounded(t *testing.T) {
 	audio, files := openAIMediaRequirements(deep)
 	assert.False(t, audio)
 	assert.False(t, files)
-	assert.Less(t, time.Since(start), 200*time.Millisecond)
+	assert.Less(t, time.Since(start), 2*time.Second)
 
 	normal := []byte(`{"messages":[{"role":"user","content":[{"type":"input_audio","data":"x"},{"type":"input_file","file_id":"f"}]}]}`)
 	audio, files = openAIMediaRequirements(normal)

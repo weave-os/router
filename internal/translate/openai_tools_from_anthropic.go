@@ -26,6 +26,7 @@ func buildOpenAIToolsFromAnthropic(tools gjson.Result) ([]byte, error) {
 	jw.Arr()
 	count := 0
 	var buildErr error
+	budget := newRequestSchemaInlineBudget()
 	tools.ForEach(func(_, tool gjson.Result) bool {
 		if count >= openAIMaxTools {
 			return false
@@ -35,7 +36,7 @@ func buildOpenAIToolsFromAnthropic(tools gjson.Result) ([]byte, error) {
 		if schema := tool.Get("input_schema"); schema.Exists() {
 			_ = json.Unmarshal([]byte(schema.Raw), &params)
 			var err error
-			params, err = inlineSchemaDefs(params)
+			params, err = inlineSchemaDefsWithBudget(params, budget)
 			if err != nil {
 				buildErr = fmt.Errorf("tool %q schema: %w", tool.Get("name").String(), err)
 				return false

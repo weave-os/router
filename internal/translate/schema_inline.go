@@ -7,8 +7,10 @@ import (
 )
 
 const (
-	maxInlinedSchemaNodes = 10_000
-	maxInlinedSchemaBytes = 4 << 20
+	maxInlinedSchemaNodes        = 10_000
+	maxInlinedSchemaBytes        = 4 << 20
+	maxInlinedRequestSchemaNodes = 100_000
+	maxInlinedRequestSchemaBytes = 8 << 20
 )
 
 var ErrSchemaInlineBudgetExceeded = errors.New("tool schema too large after $ref expansion")
@@ -22,6 +24,13 @@ func newSchemaInlineBudget() *schemaInlineBudget {
 	return &schemaInlineBudget{
 		remainingNodes: maxInlinedSchemaNodes,
 		remainingBytes: maxInlinedSchemaBytes,
+	}
+}
+
+func newRequestSchemaInlineBudget() *schemaInlineBudget {
+	return &schemaInlineBudget{
+		remainingNodes: maxInlinedRequestSchemaNodes,
+		remainingBytes: maxInlinedRequestSchemaBytes,
 	}
 }
 
@@ -46,6 +55,10 @@ func (b *schemaInlineBudget) chargeBytes(n int) bool {
 }
 
 func inlineSchemaDefs(node any) (any, error) {
+	return inlineSchemaDefsWithBudget(node, newSchemaInlineBudget())
+}
+
+func inlineSchemaDefsWithBudget(node any, budget *schemaInlineBudget) (any, error) {
 	root, ok := node.(map[string]any)
 	if !ok {
 		return node, nil
@@ -54,11 +67,12 @@ func inlineSchemaDefs(node any) (any, error) {
 	if len(defs) == 0 {
 		return node, nil
 	}
-	budget := newSchemaInlineBudget()
 	if _, hasRootRef := root["$ref"].(string); hasRootRef {
 		return inlineRootSchemaRef(root, defs, budget)
 	}
-	budget.chargeNode(root)
+	if !budget.chargeNode(root) {
+		return node, ErrSchemaInlineBudgetExceeded
+	}
 	out := make(map[string]any, len(root))
 	for k, child := range root {
 		if k == "$defs" || k == "definitions" {

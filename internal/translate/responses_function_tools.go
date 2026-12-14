@@ -54,6 +54,7 @@ func responsesFunctionToolsFragment(tools []responsesFunctionTool) ([]byte, erro
 	}
 	jw := newJSONWriter()
 	jw.Arr()
+	budget := newRequestSchemaInlineBudget()
 	for i, tool := range tools {
 		if i >= openAIMaxTools {
 			break
@@ -63,7 +64,7 @@ func responsesFunctionToolsFragment(tools []responsesFunctionTool) ([]byte, erro
 		if tool.schema.Exists() {
 			_ = json.Unmarshal([]byte(tool.schema.Raw), &params)
 			var err error
-			params, err = inlineSchemaDefs(params)
+			params, err = inlineSchemaDefsWithBudget(params, budget)
 			if err != nil {
 				return nil, fmt.Errorf("tool %q schema: %w", tool.name, err)
 			}

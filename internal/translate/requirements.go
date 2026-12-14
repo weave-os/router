@@ -86,7 +86,7 @@ func openAIMediaRequirements(body []byte) (audio, files bool) {
 }
 
 func visitOpenAIMedia(value gjson.Result, depth int, audio, files *bool) {
-	if depth >= maxOpenAIMediaDepth {
+	if depth > maxOpenAIMediaDepth {
 		return
 	}
 	if value.IsObject() {
