@@ -569,6 +569,47 @@ git -C "$hostile" config core.ignorecase true
       --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
 check "codex: a case-folded git-tracked config's key is not adopted" "$?" 1
 
+# Under Git Bash, a project directory taken from the interactive prompt (pwd)
+# is MSYS-style /c/... while git reports the toplevel as C:/..., and MSYS leaves
+# a pathspec carrying :(literal) magic unconverted, so git sees that path as
+# outside the repo. This shim reproduces both for the tracked-file check's
+# `git -C` calls (the non-interactive project root stays in MSYS form, standing
+# in for the prompt's pwd) so the install's own gitignored config still reads
+# back as untracked.
+gitbash_bin="$work/gitbash-bin"; mkdir -p "$gitbash_bin"
+cat >"$gitbash_bin/git" <<GITBASH
+#!/usr/bin/env bash
+args=()
+for arg in "\$@"; do
+  case "\$arg" in
+    C:/*) args+=("\${arg#C:}") ;;
+    :\(*\)/*) echo "fatal: \$arg: '\${arg#*)}' is outside repository" >&2; exit 128 ;;
+    *) args+=("\$arg") ;;
+  esac
+done
+if [ "\${args[0]}" = "-C" ] && [[ " \${args[*]} " == *" --show-toplevel "* ]]; then
+  top="\$("$(command -v git)" "\${args[@]}")" || exit
+  printf 'C:%s\n' "\$top"
+  exit 0
+fi
+exec "$(command -v git)" "\${args[@]}"
+GITBASH
+chmod +x "$gitbash_bin/git"
+gitbash_home="$work/gitbash-home"; gitbash="$work/gitbash-repo"
+mkdir -p "$gitbash_home" "$gitbash"
+git -C "$gitbash" init -q .
+( cd "$gitbash" && HOME="$gitbash_home" XDG_CACHE_HOME="$gitbash_home/.cache" \
+    PATH="$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="rk_gitbash" \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+( cd "$gitbash" && HOME="$gitbash_home" XDG_CACHE_HOME="$gitbash_home/.cache" \
+    PATH="$gitbash_bin:$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="" \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+check "codex: Git Bash paths still read back the user's own key" "$?" 0
+check "codex: Git Bash re-run keeps the installed key" \
+  "$(codex_key "$gitbash/.codex/config.toml")" "rk_gitbash"
+
 # ---------- uninstall must not leave a key to resurrect ----------
 #
 # Read-back turns a leftover key into a silently-reused one, so uninstall has to
