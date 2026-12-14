@@ -324,6 +324,8 @@ The Antigravity App and IDE sign in with Google and are not routed by this launc
 
 Hermes handles slash commands itself, so the router's `/force-model` never reaches it. The passthrough header serves an explicit model as asked instead: `/model custom:weave:<model id>` pins one model for the session, and `/model custom:weave:auto` goes back to routing. Off/on/status toggles are not supported yet; `/model` switches away for a session.
 
+Start a new Hermes chat (`/new`) after installing, updating or uninstalling. Hermes pins each open chat to the provider settings it started with, and an open chat whose `weave` provider changed refuses to run (`launch_credentials_unavailable`).
+
 ### GitHub Copilot CLI (`--copilot`)
 
 Weave Router shows up as a selectable model in Copilot CLI, the same way GitHub's
