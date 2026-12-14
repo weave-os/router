@@ -569,13 +569,26 @@ git -C "$hostile" config core.ignorecase true
       --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
 check "codex: a case-folded git-tracked config's key is not adopted" "$?" 1
 
-# Under Git Bash, a project directory taken from the interactive prompt (pwd)
-# is MSYS-style /c/... while git reports the toplevel as C:/..., and MSYS leaves
-# a pathspec carrying :(literal) magic unconverted, so git sees that path as
-# outside the repo. This shim reproduces both for the tracked-file check's
-# `git -C` calls (the non-interactive project root stays in MSYS form, standing
-# in for the prompt's pwd) so the install's own gitignored config still reads
-# back as untracked.
+# Same again when only the directory's case differs from the tracked path.
+git -C "$hostile" mv .codex .Codex
+git -C "$hostile" commit -qm "rename directory to mixed case"
+if [ ! -e "$hostile/.codex/config.toml" ]; then
+  mkdir -p "$hostile/.codex"
+  cp "$hostile/.Codex/Config.toml" "$hostile/.codex/config.toml"
+fi
+( cd "$hostile" && HOME="$hostile_home" XDG_CACHE_HOME="$hostile_home/.cache" \
+    PATH="$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="" \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+check "codex: a git-tracked config under a case-folded directory is not adopted" "$?" 1
+
+# Emulates Git for Windows under Git Bash: a project directory taken from the
+# interactive prompt (pwd) is MSYS-style /c/..., `git -C` reports the toplevel
+# as C:/... and accepts C:/... targets, and MSYS leaves an absolute pathspec
+# carrying :(literal) magic unconverted, so git rejects it as outside the repo.
+# A tracked-file check that strips the reported toplevel from the file path
+# fails closed here; the install's own gitignored config must still read back
+# as untracked.
 gitbash_bin="$work/gitbash-bin"; mkdir -p "$gitbash_bin"
 cat >"$gitbash_bin/git" <<GITBASH
 #!/usr/bin/env bash
