@@ -2,7 +2,6 @@ package translate
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -782,68 +781,6 @@ func anthropicAssistantPartsGJSON(content gjson.Result) []string {
 		return parts
 	default:
 	}
-	return nil
-}
-
-func writeGeminiToolsFromAnthropic(jw *jsonWriter, body []byte) error {
-	tools := gjson.GetBytes(body, "tools")
-	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
-		return nil
-	}
-
-	declarations := make([]any, 0, int(tools.Get("#").Int()))
-	var emitErr error
-	tools.ForEach(func(_, t gjson.Result) bool {
-		name := t.Get("name").String()
-		if name == "" {
-			return true
-		}
-		declaration := map[string]any{"name": name}
-		if desc := t.Get("description"); desc.Exists() {
-			declaration["description"] = desc.String()
-		}
-		if params := t.Get("input_schema"); params.Exists() {
-			var schema any
-			if err := json.Unmarshal([]byte(params.Raw), &schema); err != nil {
-				emitErr = fmt.Errorf("function %q input_schema: invalid JSON: %w", name, err)
-				return false
-			}
-			clean, err := sanitizeSchemaForGemini(schema)
-			if err != nil {
-				observability.Get().Warn("Gemini tool schema is unrepresentable — emitting declaration without parameters", "tool_name", name, "err", err)
-			} else {
-				declaration["parameters"] = clean
-			}
-		}
-		declarations = append(declarations, declaration)
-		return true
-	})
-	if emitErr != nil {
-		return emitErr
-	}
-	var err error
-	declarations, err = dedupeGeminiDeclarations(declarations)
-	if err != nil {
-		return err
-	}
-	if len(declarations) == 0 {
-		return nil
-	}
-	jw.Key("tools")
-	jw.Arr()
-	jw.Obj()
-	jw.Key("functionDeclarations")
-	jw.Arr()
-	for _, declaration := range declarations {
-		encoded, err := json.Marshal(declaration)
-		if err != nil {
-			return fmt.Errorf("marshal function declaration: %w", err)
-		}
-		jw.RawBytes(encoded)
-	}
-	jw.EndArr()
-	jw.EndObj()
-	jw.EndArr()
 	return nil
 }
 
