@@ -267,6 +267,7 @@ var registry = map[string]ModelSpec{
 	"qwen/qwen3-coder-next":            openAICompatBase,
 	"qwen/qwen3-next-80b-a3b-instruct": openAICompatBase,
 	"qwen/qwen3.8-max":                 openAICompatBase,
+	"qwen/qwen3.8-flash":               openAICompatBase,
 
 	"minimax/minimax-m3.1-flash": minimaxM31Flash,
 }
