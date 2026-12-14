@@ -2,7 +2,9 @@ package translate_test
 
 import (
 	"errors"
+	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"weave-os/router/internal/providers"
@@ -147,4 +149,30 @@ func TestEmptyCompletionErrorUnwrapsRetrySentinel(t *testing.T) {
 	wrapped := &providers.UpstreamErrorResponse{Status: 502, Cause: errors.Join(providers.ErrUpstreamEmptyCompletion, err)}
 	require.ErrorIs(t, wrapped, providers.ErrUpstreamEmptyCompletion)
 	assert.True(t, providers.IsRetryable(wrapped))
+}
+
+func TestResponsesWriter_BufferedEmptyValidationMatchesFinalize(t *testing.T) {
+	for _, status := range []int{0, http.StatusOK, http.StatusCreated, http.StatusFound, http.StatusTooManyRequests} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			w := translate.NewResponsesWriter(rec, "synthetic-model")
+			w.Header().Set("Content-Type", "application/json")
+			if status != 0 {
+				w.WriteHeader(status)
+			}
+			_, err := w.Write([]byte(`{"choices":[{"message":{"content":null},"finish_reason":"stop"}]}`))
+			require.NoError(t, err)
+			precheck := w.ValidateBufferedTranslatedCompletion()
+			final := w.Finalize()
+			if status >= http.StatusBadRequest {
+				require.NoError(t, precheck)
+				require.NoError(t, final)
+				assert.Equal(t, status, rec.Code)
+				return
+			}
+			require.ErrorIs(t, final, providers.ErrUpstreamEmptyCompletion)
+			require.ErrorIs(t, precheck, providers.ErrUpstreamEmptyCompletion)
+			assert.Empty(t, rec.Body.String())
+		})
+	}
 }
