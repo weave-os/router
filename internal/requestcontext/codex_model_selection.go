@@ -12,7 +12,7 @@ import (
 type codexSelectedModelContextKey struct{}
 
 func WithCodexSelectedModel(ctx context.Context, model string, nativeBody []byte) context.Context {
-	if isCodexAutomaticModel(model) {
+	if IsCodexAutomaticModel(model) {
 		return ctx
 	}
 	selected := model
@@ -28,6 +28,6 @@ func CodexSelectedModel(ctx context.Context) string {
 	return selected
 }
 
-func isCodexAutomaticModel(model string) bool {
+func IsCodexAutomaticModel(model string) bool {
 	return router.IsRoutingModel(model) || strings.HasPrefix(model, "codex-auto-") || strings.HasPrefix(model, "gpt-daybreak-")
 }

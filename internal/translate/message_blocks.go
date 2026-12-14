@@ -169,7 +169,9 @@ func sanitizeAnthropicToolSchemasRaw(tools gjson.Result) (string, bool, error) {
 	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
 		return "", false, nil
 	}
-	raw, err := json.Marshal(sanitizeAnthropicTools(tools.Value()))
+	raw, err := cachedToolsFragment("anthropic-anthropic", tools.Raw, func(tools gjson.Result) ([]byte, error) {
+		return json.Marshal(sanitizeAnthropicTools(tools.Value()))
+	})
 	if err != nil {
 		return "", false, err
 	}

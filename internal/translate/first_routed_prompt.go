@@ -27,8 +27,11 @@ var firstRoutedPromptPattern = regexp.MustCompile(
 )
 
 func stripReplayedFooterText(text string) string {
-	text = feedbackFooterPattern.ReplaceAllString(text, "")
-	return firstRoutedPromptPattern.ReplaceAllString(text, "")
+	text = stripFeedbackFooter(text)
+	if strings.Contains(text, routerNoticeSentinel) {
+		return firstRoutedPromptPattern.ReplaceAllString(text, "")
+	}
+	return text
 }
 
 func responsesOutputHasToolCall(output gjson.Result) bool {
