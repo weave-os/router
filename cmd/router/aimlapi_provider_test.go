@@ -50,9 +50,10 @@ func TestAIMLAPIClientDoesNotLeakKeyOnRedirect(t *testing.T) {
 		upstreamIDsForProvider(providers.ProviderAIMLAPI), openaiCompatProvider.WithModelListHTTPClient(discovery))
 	_, err = c.ListModels(context.Background())
 
-	// The refusal must be the redirect policy itself (ErrRefusedRedirect),
-	// not the discovery client's private-address filtering of the target.
-	require.ErrorIs(t, err, httputil.ErrRefusedRedirect)
+	// The refusal must be the discovery client's transport failure, the same
+	// signal every OpenAI-compatible roster fetch raises on a redirect, and the
+	// foreign origin must never be contacted.
+	require.ErrorIs(t, err, providers.ErrModelDiscoveryTransport)
 	assert.Equal(t, "Bearer test-aimlapi-key", originAuth)
 	assert.False(t, foreignHit, "AI/ML API client followed a cross-host redirect")
 	assert.Empty(t, foreignAuth, "AI/ML API key forwarded to a redirect target")
