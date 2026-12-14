@@ -82,6 +82,8 @@ fi
 # repo as the installer revision, so the stamp is dropped, not guessed.
 # `cat` gets SIGPIPE once the installer exits on --version (exactly as `curl`
 # would), so tolerate the non-zero pipeline status rather than failing on it.
+# The cat is load-bearing: piping into `bash -s` is the install path under test.
+# shellcheck disable=SC2002
 piped_out="$(cat "$installer" | env -u WEAVE_ROUTER_NPM_VERSION -u WEAVE_ROUTER_NPM_COMMIT -u WEAVE_ROUTER_NPM_BUILT \
   HOME="$work/pipe" NO_COLOR=1 bash -s -- --version 2>/dev/null || true)"
 check "a piped curl|sh copy prints no git stamp" \
