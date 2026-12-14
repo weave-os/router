@@ -37,6 +37,7 @@ type responsesToolIdentity struct {
 }
 
 type portableCodexResponsesConverter struct {
+	schemaBudget            *schemaInlineBudget
 	lossy                   bool
 	result                  ResponsesConversion
 	toolAliases             map[responsesToolIdentity]string
@@ -177,7 +178,8 @@ func convertPortableCodexResponses(original []byte, lossy bool) (ResponsesConver
 		return ResponsesConversion{}, err
 	}
 	converter := portableCodexResponsesConverter{
-		lossy: lossy,
+		schemaBudget: newRequestSchemaInlineBudget(),
+		lossy:        lossy,
 		result: ResponsesConversion{
 			OriginalBody: original,
 			Requirements: router.TranslationRequirements{
@@ -322,14 +324,8 @@ func (c *portableCodexResponsesConverter) collectFunctionTool(tool gjson.Result,
 		function["description"] = description
 	}
 	if parameters := firstExisting(tool.Get("parameters"), tool.Get("function.parameters")); parameters.Exists() {
-		var schema any
-		if !parameters.IsObject() || json.Unmarshal([]byte(parameters.Raw), &schema) != nil {
-			c.markNativeOnly("responses_function_schema_native_only", path+".parameters")
-			return
-		}
-		hadDefinitions := schemaContainsDefinitionsOrRefs(schema)
-		schema, _ = inlineSchemaDefs(schema)
-		if schemaContainsDefinitionsOrRefs(schema) {
+		schema, hadDefinitions, ok := c.portableSchema(parameters)
+		if !ok {
 			c.markNativeOnly("responses_function_schema_native_only", path+".parameters")
 			return
 		}

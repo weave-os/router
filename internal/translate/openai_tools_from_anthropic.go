@@ -2,7 +2,6 @@ package translate
 
 import (
 	"encoding/json"
-	"fmt"
 
 	"github.com/tidwall/gjson"
 )
@@ -36,9 +35,9 @@ func buildOpenAIToolsFromAnthropic(tools gjson.Result) ([]byte, error) {
 		if schema := tool.Get("input_schema"); schema.Exists() {
 			_ = json.Unmarshal([]byte(schema.Raw), &params)
 			var err error
-			params, err = inlineSchemaDefsWithBudget(params, budget)
+			params, err = inlineSchemaDefsWithBudget(params, budget.tool())
 			if err != nil {
-				buildErr = fmt.Errorf("tool %q schema: %w", tool.Get("name").String(), err)
+				buildErr = err
 				return false
 			}
 			sanitizeOpenAIToolSchema(params)

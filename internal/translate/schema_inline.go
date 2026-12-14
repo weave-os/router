@@ -13,9 +13,10 @@ const (
 	maxInlinedRequestSchemaBytes = 8 << 20
 )
 
-var ErrSchemaInlineBudgetExceeded = errors.New("tool schema too large after $ref expansion")
+var ErrSchemaInlineBudgetExceeded = errors.New("tool schemas exceed $ref expansion budget")
 
 type schemaInlineBudget struct {
+	request        *schemaInlineBudget
 	remainingNodes int
 	remainingBytes int
 }
@@ -34,13 +35,50 @@ func newRequestSchemaInlineBudget() *schemaInlineBudget {
 	}
 }
 
+func (b *schemaInlineBudget) tool() *schemaInlineBudget {
+	tool := newSchemaInlineBudget()
+	tool.request = b
+	return tool
+}
+
+func (b *schemaInlineBudget) chargeString(s string) bool {
+	n := len(s) + 3
+	if n > b.remainingBytes {
+		return false
+	}
+	for _, r := range s {
+		switch r {
+		case '"', '\\', '\b', '\f', '\n', '\r', '\t':
+			n++
+		case '\u2028', '\u2029':
+			n += 3
+		case '<', '>', '&':
+			n += 5
+		default:
+			if r < 0x20 {
+				n += 5
+			}
+		}
+	}
+	return b.chargeBytes(n)
+}
+
 func (b *schemaInlineBudget) chargeNode(node any) bool {
 	if b.remainingNodes <= 0 {
 		return false
 	}
+	if b.request != nil {
+		if b.request.remainingNodes <= 0 {
+			return false
+		}
+		b.request.remainingNodes--
+	}
 	b.remainingNodes--
 	if s, ok := node.(string); ok {
-		return b.chargeBytes(len(s) + 2)
+		return b.chargeString(s)
+	}
+	if _, ok := node.(float64); ok {
+		return b.chargeBytes(32)
 	}
 	return b.chargeBytes(8)
 }
@@ -50,12 +88,11 @@ func (b *schemaInlineBudget) chargeBytes(n int) bool {
 		b.remainingBytes = 0
 		return false
 	}
+	if b.request != nil && !b.request.chargeBytes(n) {
+		return false
+	}
 	b.remainingBytes -= n
 	return true
-}
-
-func inlineSchemaDefs(node any) (any, error) {
-	return inlineSchemaDefsWithBudget(node, newSchemaInlineBudget())
 }
 
 func inlineSchemaDefsWithBudget(node any, budget *schemaInlineBudget) (any, error) {
@@ -78,7 +115,7 @@ func inlineSchemaDefsWithBudget(node any, budget *schemaInlineBudget) (any, erro
 		if k == "$defs" || k == "definitions" {
 			continue
 		}
-		if !budget.chargeBytes(len(k) + 3) {
+		if !budget.chargeString(k) {
 			return node, ErrSchemaInlineBudgetExceeded
 		}
 		resolved, err := resolveSchemaRefs(child, defs, map[string]struct{}{}, budget)
@@ -128,7 +165,7 @@ func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{
 		}
 		out := make(map[string]any, len(v))
 		for k, child := range v {
-			if !budget.chargeBytes(len(k) + 3) {
+			if !budget.chargeString(k) {
 				return nil, ErrSchemaInlineBudgetExceeded
 			}
 			resolved, err := resolveSchemaRefs(child, defs, visited, budget)
@@ -176,7 +213,7 @@ func copyJSONWithBudget(node any, budget *schemaInlineBudget) (any, error) {
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for k, c := range v {
-			if !budget.chargeBytes(len(k) + 3) {
+			if !budget.chargeString(k) {
 				return nil, ErrSchemaInlineBudgetExceeded
 			}
 			copied, err := copyJSONWithBudget(c, budget)
@@ -231,7 +268,7 @@ func inlineGeminiSchemaRefs(v any, budget *schemaInlineBudget) (any, error) {
 
 func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]struct{}, path string, budget *schemaInlineBudget) (any, error) {
 	if !budget.chargeNode(v) {
-		return nil, fmt.Errorf("%w at %s: $ref expansion exceeds budget (%d nodes, %d bytes)", ErrGeminiSchemaIncompatible, path, maxInlinedSchemaNodes, maxInlinedSchemaBytes)
+		return nil, fmt.Errorf("%w: %w", ErrGeminiSchemaIncompatible, ErrSchemaInlineBudgetExceeded)
 	}
 	switch node := v.(type) {
 	case map[string]any:
@@ -275,8 +312,8 @@ func resolveGeminiSchemaObject(node map[string]any, defs map[string]any, visitin
 		if key == "$defs" || key == "definitions" {
 			continue
 		}
-		if !budget.chargeBytes(len(key) + 3) {
-			return nil, fmt.Errorf("%w at %s.%s: $ref expansion exceeds budget (%d nodes, %d bytes)", ErrGeminiSchemaIncompatible, path, key, maxInlinedSchemaNodes, maxInlinedSchemaBytes)
+		if !budget.chargeString(key) {
+			return nil, fmt.Errorf("%w: %w", ErrGeminiSchemaIncompatible, ErrSchemaInlineBudgetExceeded)
 		}
 		resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, path+"."+key, budget)
 		if err != nil {

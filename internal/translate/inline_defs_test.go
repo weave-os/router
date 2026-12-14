@@ -400,3 +400,36 @@ func TestInlineSchemaDefs_largeStringRefExpansionStopsAtByteBudget(t *testing.T)
 		t.Fatalf("expected ErrGeminiSchemaIncompatible for large string expansion, got %v", geminiErr)
 	}
 }
+
+func TestGeminiBuildersRejectOverBudgetInsteadOfDroppingParameters(t *testing.T) {
+	schema := `{"type":"object","description":"` + strings.Repeat("<", 1500000) + `"}`
+	tools := `[{"name":"first","input_schema":` + schema + `},{"name":"later","input_schema":{"type":"object"}}]`
+	fragment, err := buildGeminiToolsFragmentFromAnthropic(gjson.Parse(tools))
+	if fragment != nil || !errors.Is(err, ErrSchemaInlineBudgetExceeded) {
+		t.Fatalf("unexpected Anthropic result: %d bytes, %v", len(fragment), err)
+	}
+	fragment, err = buildGeminiToolsFragment([]byte(`[{"function":{"name":"first","parameters":` + schema + `}},{"function":{"name":"later","parameters":{"type":"object"}}}]`))
+	if fragment != nil || !errors.Is(err, ErrSchemaInlineBudgetExceeded) {
+		t.Fatalf("unexpected OpenAI result: %d bytes, %v", len(fragment), err)
+	}
+}
+
+func inlineSchemaDefs(node any) (any, error) {
+	return inlineSchemaDefsWithBudget(node, newSchemaInlineBudget())
+}
+
+func sanitizeSchemaForGemini(v any) (any, error) {
+	return sanitizeSchemaForGeminiWithBudget(v, newSchemaInlineBudget())
+}
+
+func TestGeminiBudgetExhaustionRejectsLaterPlainSchema(t *testing.T) {
+	budget := newRequestSchemaInlineBudget()
+	budget.remainingNodes = 2
+	schema := map[string]any{"type": "object"}
+	if _, err := budget.geminiParameters(schema, "first"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := budget.geminiParameters(schema, "later"); !errors.Is(err, ErrSchemaInlineBudgetExceeded) {
+		t.Fatalf("expected request budget failure, got %v", err)
+	}
+}

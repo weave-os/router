@@ -53,7 +53,7 @@ func classifyPolicyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 			Status:     http.StatusBadRequest,
 			Message:    "Tool schema is too large after $ref expansion.",
 			LogLevel:   "warn",
-			LogMessage: "Rejected request: tool schema $ref expansion exceeded node budget",
+			LogMessage: "Rejected request: tool schema $ref expansion exceeded budget",
 		}, true
 	default:
 		return ingress.DispatchErrorClass{}, false

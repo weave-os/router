@@ -2,6 +2,7 @@ package translate
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"weave-os/router/internal/observability"
@@ -43,7 +44,11 @@ func buildGeminiToolsFragment(toolsRaw []byte) ([]byte, error) {
 				emitErr = fmt.Errorf("function %q parameters: invalid JSON: %w", name, err)
 				return false
 			}
-			clean, err := sanitizeSchemaForGeminiWithBudget(schema, budget)
+			clean, err := budget.geminiParameters(schema, name)
+			if errors.Is(err, ErrSchemaInlineBudgetExceeded) {
+				emitErr = err
+				return false
+			}
 			if err != nil {
 				observability.Get().Warn("Gemini tool schema is unrepresentable — emitting declaration without parameters", "tool_name", name, "err", err)
 			} else {
@@ -106,7 +111,11 @@ func buildGeminiToolsFragmentFromAnthropic(tools gjson.Result) ([]byte, error) {
 				emitErr = fmt.Errorf("function %q input_schema: invalid JSON: %w", name, err)
 				return false
 			}
-			clean, err := sanitizeSchemaForGeminiWithBudget(schema, budget)
+			clean, err := budget.geminiParameters(schema, name)
+			if errors.Is(err, ErrSchemaInlineBudgetExceeded) {
+				emitErr = err
+				return false
+			}
 			if err != nil {
 				observability.Get().Warn("Gemini tool schema is unrepresentable — emitting declaration without parameters", "tool_name", name, "err", err)
 			} else {
@@ -143,4 +152,15 @@ func buildGeminiToolsFragmentFromAnthropic(tools gjson.Result) ([]byte, error) {
 	jw.EndObj()
 	jw.EndArr()
 	return jw.Bytes(), nil
+}
+
+func (b *schemaInlineBudget) geminiParameters(params any, name string) (any, error) {
+	clean, err := sanitizeSchemaForGeminiWithBudget(params, b.tool())
+	if errors.Is(err, ErrSchemaInlineBudgetExceeded) {
+		return nil, ErrSchemaInlineBudgetExceeded
+	}
+	if err != nil {
+		return nil, fmt.Errorf("function %q parameters: %w", name, err)
+	}
+	return clean, nil
 }

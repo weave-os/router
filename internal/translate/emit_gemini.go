@@ -154,11 +154,11 @@ func sanitizeGeminiToolsRaw(v any) (any, error) {
 			}
 			if params, ok := fdMap["parameters"]; ok && params != nil {
 				fdMap = copyMap(fdMap)
-				var err error
-				fdMap["parameters"], err = sanitizeSchemaForGeminiWithBudget(params, budget)
+				clean, err := budget.geminiParameters(params, name)
 				if err != nil {
-					return nil, fmt.Errorf("function %q parameters: %w", name, err)
+					return nil, err
 				}
+				fdMap["parameters"] = clean
 			}
 			if previous, exists := seen[name]; exists {
 				if !semanticJSONEqual(previous, fdMap) {
@@ -1005,10 +1005,6 @@ var geminiSupportedFormats = map[string]struct{}{
 	"double":    {},
 	"int32":     {},
 	"int64":     {},
-}
-
-func sanitizeSchemaForGemini(v any) (any, error) {
-	return sanitizeSchemaForGeminiWithBudget(v, newSchemaInlineBudget())
 }
 
 func sanitizeSchemaForGeminiWithBudget(v any, budget *schemaInlineBudget) (any, error) {
