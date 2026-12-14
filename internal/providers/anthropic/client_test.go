@@ -747,22 +747,26 @@ func TestPassthrough_RejectsTraversalAndInjectedPaths(t *testing.T) {
 }
 
 func TestPassthrough_PreservesEncodedBaseURLPrefix(t *testing.T) {
-	var gotEscapedPath string
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotEscapedPath = r.URL.EscapedPath()
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"id":"claude-sonnet-4-6"}`))
-	}))
-	defer upstream.Close()
+	for _, prefix := range []string{"/tenant%2F1", "/tenant%2F"} {
+		t.Run(prefix, func(t *testing.T) {
+			var gotEscapedPath string
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotEscapedPath = r.URL.EscapedPath()
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"id":"claude-sonnet-4-6"}`))
+			}))
+			defer upstream.Close()
 
-	c := anthropic.NewClient("test-key", upstream.URL+"/tenant%2F1")
-	clientReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/models/claude-sonnet-4-6", nil)
-	prep := providers.PreparedRequest{Headers: make(http.Header)}
+			c := anthropic.NewClient("test-key", upstream.URL+prefix)
+			clientReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/models/claude-sonnet-4-6", nil)
+			prep := providers.PreparedRequest{Headers: make(http.Header)}
 
-	err := c.Passthrough(context.Background(), prep, httptest.NewRecorder(), clientReq)
+			err := c.Passthrough(context.Background(), prep, httptest.NewRecorder(), clientReq)
 
-	require.NoError(t, err)
-	assert.Equal(t, "/tenant%2F1/v1/models/claude-sonnet-4-6", gotEscapedPath)
+			require.NoError(t, err)
+			assert.Equal(t, prefix+"/v1/models/claude-sonnet-4-6", gotEscapedPath)
+		})
+	}
 }
 
 func TestProxy_BYOKModelAliasOverridesCatalogModelIDMap(t *testing.T) {

@@ -481,9 +481,13 @@ func buildPassthroughURL(baseURL string, reqURL *url.URL) (string, error) {
 	if base.Scheme == "" || base.Host == "" {
 		return "", errors.New("passthrough base URL must include scheme and host")
 	}
-	base.Path = strings.TrimRight(base.Path, "/") + reqURL.Path
 	if base.RawPath != "" {
-		base.RawPath = strings.TrimRight(base.RawPath, "/") + (&url.URL{Path: reqURL.Path}).EscapedPath()
+		trimmedRaw := strings.TrimRight(base.RawPath, "/")
+		strippedSlashes := len(base.RawPath) - len(trimmedRaw)
+		base.Path = base.Path[:len(base.Path)-strippedSlashes] + reqURL.Path
+		base.RawPath = trimmedRaw + (&url.URL{Path: reqURL.Path}).EscapedPath()
+	} else {
+		base.Path = strings.TrimRight(base.Path, "/") + reqURL.Path
 	}
 	base.RawQuery = reqURL.RawQuery
 	base.Fragment = ""
