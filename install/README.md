@@ -646,9 +646,9 @@ lands in a repo working tree.
 itself on the same schedule and swaps it in atomically after `bash -n`
 validation. The check runs only on a real lifecycle hook — never on the
 `off`/`on`/`status` toggles — in a detached fork, so no Codex turn blocks on
-it, and it skips the replacement when the bytes are unchanged. The
-`WEAVE_STATUSLINE_*` variables above are accepted as fallbacks when the
-corresponding `WEAVE_CODEX_STATUS_*` variable is unset.
+it, and it skips the replacement when the bytes are unchanged. Only
+`WEAVE_STATUSLINE_UPDATE` and `WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS` serve
+as fallbacks. To override the Codex download URL, set `WEAVE_CODEX_STATUS_URL`.
 
 **Codex skill invocations are answered by the router.** `$fm`/`$force-model`, `$force-parent`,
 `$ufm`/`$unforce-model`, `$rf`/`$router-feedback`, `$router-session` and
