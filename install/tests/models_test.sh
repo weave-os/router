@@ -545,6 +545,11 @@ contains "the case-folded refusal names the endpoint" "$out" "Refusing to send t
 check "the case-folded refusal sends no request" "$(wc -l <"$REQUEST_LOG" | tr -d ' ')" "0"
 
 : >"$REQUEST_LOG"; : >"$KEY_LOG"
+GIT_LITERAL_PATHSPECS=1 run_models_project "$casefold/repo"
+check "models refuses a case-folded tracked endpoint even with GIT_LITERAL_PATHSPECS=1" "$rc" "1"
+check "GIT_LITERAL_PATHSPECS=1 refusal sends no request" "$(wc -l <"$REQUEST_LOG" | tr -d ' ')" "0"
+
+: >"$REQUEST_LOG"; : >"$KEY_LOG"
 run_status_project "$casefold/repo"
 check "status refuses an endpoint tracked under a different case" "$rc" "1"
 check "status sends no key to an endpoint tracked under a different case" "$(wc -c <"$KEY_LOG" | tr -d ' ')" "0"
@@ -585,6 +590,65 @@ export REQUEST_LOG="$work/untracked-icase.log" KEY_LOG="$work/untracked-icase.ke
 run_models_project "$untracked_icase/repo"
 check "an untracked self-hosted endpoint is trusted under core.ignorecase" "$rc" "0"
 check "the untracked self-hosted endpoint is called under core.ignorecase" "$(grep -c '^GET /admin/v1/models ' "$REQUEST_LOG")" "1"
+
+# Git errors other than "not a git repository" must fail closed (refuse to send
+# the key), while a directory outside any git repo stays trusted.
+gitfail="$work/gitfail"
+mkdir -p "$gitfail/home" "$gitfail/nonrepo/.claude" "$gitfail/bin"
+printf '{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:8080"}}\n' >"$gitfail/nonrepo/.claude/settings.json"
+printf '%s\n' '{"env":{"ANTHROPIC_CUSTOM_HEADERS":"X-Weave-Router-Key: rk_teammate"}}' \
+  >"$gitfail/nonrepo/.claude/settings.local.json"
+real_git="$(command -v git)"
+cat >"$gitfail/bin/git" <<FAKE_GIT
+#!/usr/bin/env bash
+case "\${FAKE_GIT_MODE:-}" in
+  rev-parse-err)
+    for arg in "\$@"; do
+      if [ "\$arg" = "rev-parse" ]; then
+        echo "fatal: detected dubious ownership in repository" >&2
+        exit 128
+      fi
+    done
+    ;;
+  ls-files-err)
+    for arg in "\$@"; do
+      if [ "\$arg" = "ls-files" ]; then
+        echo "fatal: index file corrupt" >&2
+        exit 128
+      fi
+    done
+    ;;
+esac
+exec "$real_git" "\$@"
+FAKE_GIT
+chmod +x "$gitfail/bin/git"
+export REQUEST_LOG="$work/gitfail.log" KEY_LOG="$work/gitfail.key"
+
+: >"$REQUEST_LOG"; : >"$KEY_LOG"
+( cd "$gitfail/nonrepo" && HOME="$gitfail/home" XDG_CACHE_HOME="$gitfail/home/.cache" \
+    PATH="$gitfail/bin:$test_path" NO_COLOR=1 ROUTER_MODE=full \
+    REQUEST_LOG="$REQUEST_LOG" KEY_LOG="$KEY_LOG" \
+    bash "$installer" models --claude --dir "$gitfail/nonrepo" --scope project </dev/null >"$work/out" 2>&1 )
+check "an install outside any git repo is still trusted" "$?" "0"
+check "the non-repo install calls its endpoint" "$(grep -c '^GET /admin/v1/models ' "$REQUEST_LOG")" "1"
+
+: >"$REQUEST_LOG"; : >"$KEY_LOG"
+( cd "$gitfail/nonrepo" && HOME="$gitfail/home" XDG_CACHE_HOME="$gitfail/home/.cache" \
+    PATH="$gitfail/bin:$test_path" NO_COLOR=1 ROUTER_MODE=full FAKE_GIT_MODE=rev-parse-err \
+    REQUEST_LOG="$REQUEST_LOG" KEY_LOG="$KEY_LOG" \
+    bash "$installer" models --claude --dir "$gitfail/nonrepo" --scope project </dev/null >"$work/out" 2>&1 )
+check "a non-not-a-repo rev-parse error fails closed" "$?" "1"
+check "a rev-parse error sends no request" "$(wc -l <"$REQUEST_LOG" | tr -d ' ')" "0"
+check "a rev-parse error sends no key" "$(wc -c <"$KEY_LOG" | tr -d ' ')" "0"
+
+: >"$REQUEST_LOG"; : >"$KEY_LOG"
+( cd "$untracked_icase/repo" && HOME="$untracked_icase/home" XDG_CACHE_HOME="$untracked_icase/home/.cache" \
+    PATH="$gitfail/bin:$test_path" NO_COLOR=1 ROUTER_MODE=full FAKE_GIT_MODE=ls-files-err \
+    REQUEST_LOG="$REQUEST_LOG" KEY_LOG="$KEY_LOG" \
+    bash "$installer" models --claude --scope project </dev/null >"$work/out" 2>&1 )
+check "an ls-files error fails closed" "$?" "1"
+check "an ls-files error sends no request" "$(wc -l <"$REQUEST_LOG" | tr -d ' ')" "0"
+check "an ls-files error sends no key" "$(wc -c <"$KEY_LOG" | tr -d ' ')" "0"
 unset KEY_LOG
 
 # An explicit --base-url is the user vouching out-of-band, so it overrides the
