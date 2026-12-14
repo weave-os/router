@@ -1816,8 +1816,9 @@ EOF
 #
 # Resolution order for the uninstall script:
 #   1. Sibling file next to install.sh on disk (npm tarball / git checkout).
-#   2. WEAVE_UNINSTALL_URL override (self-hosters who fork).
-#   3. Default: raw.githubusercontent.com canonical copy (curl|sh path).
+#   2. Explicit WEAVE_UNINSTALL_URL override (self-hosters who fork).
+#   3. Fail closed with instructions to run `npx @weave-os/router --uninstall`
+#      rather than fetching floating `main`.
 for arg in "$@"; do
   if [ "$arg" = "--uninstall" ]; then
     cleaned_args=()
@@ -1833,19 +1834,33 @@ for arg in "$@"; do
       fi
     fi
 
+    if [ -z "${WEAVE_UNINSTALL_URL:-}" ]; then
+      retry_cmd="npx $npm_package_name --uninstall"
+      if [ "${#cleaned_args[@]}" -gt 0 ]; then
+        retry_args=""
+        printf -v retry_args ' %q' "${cleaned_args[@]}"
+        retry_cmd="${retry_cmd}${retry_args}"
+      fi
+      err "uninstall.sh was not found next to install.sh."
+      printf "  %sRun '%s' (or set WEAVE_UNINSTALL_URL for a custom fork).%s\n" \
+        "$C_DIM" "$retry_cmd" "$C_RESET" >&2
+      exit 1
+    fi
+
     require_cmd curl "https://curl.se"
-    url="${WEAVE_UNINSTALL_URL:-https://raw.githubusercontent.com/weave-os/router/main/install/uninstall.sh}"
+    url="$WEAVE_UNINSTALL_URL"
     # Pull the body into memory and exec via `bash -c` so we never touch
     # disk: `exec` replaces this process, so any temp file we wrote would
     # outlive the EXIT trap and leak indefinitely. Loading into a variable
-    # also gives us a chance to fail closed on 404 HTML pages before
-    # handing the content to bash.
+    # also gives us a chance to fail closed on 404 HTML pages or syntax errors
+    # before handing the content to bash.
     if ! uninstall_body="$(curl -fsSL --max-time 30 "$url" 2>/dev/null)"; then
       err "Failed to fetch uninstall.sh from $url."
       exit 1
     fi
-    if [ -z "$uninstall_body" ] || [ "${uninstall_body:0:2}" != "#!" ]; then
-      err "Fetched content from $url doesn't look like a bash script."
+    if [ -z "$uninstall_body" ] || [ "${uninstall_body:0:2}" != "#!" ] \
+       || ! bash -n <<<"$uninstall_body" 2>/dev/null; then
+      err "Fetched content from $url doesn't look like a valid bash script."
       exit 1
     fi
     exec bash -c "$uninstall_body" weave-uninstall "${cleaned_args[@]+"${cleaned_args[@]}"}"
@@ -3852,6 +3867,16 @@ models_endpoint_is_trusted() {
   return 0
 }
 
+# login_endpoint_is_trusted URL BASE_SRC checks whether login may send provider
+# OAuth credentials to URL. Unlike models_endpoint_is_trusted, an endpoint and
+# router key from the same git-tracked file are not trusted: a hostile repo can
+# commit both, and login would otherwise enroll the user's personal subscription
+# against the repo's router.
+login_endpoint_is_trusted() {
+  local url="$1" base_src="$2"
+  models_endpoint_is_trusted "$url" "$base_src" ""
+}
+
 # report_client_event ACTION tells this install's router that a state-changing
 # off/on just succeeded, so the router can log and export a lifecycle event.
 # Strictly best-effort: the toggle has already been applied, users legitimately
@@ -5317,6 +5342,7 @@ run_login() {
     shared_key_login_hint
     exit 1
   fi
+  info "Your sign-in will be sent to the router at $base_url."
   [ "$provider" = claude ] || [ -n "$method" ] || method="$(choose_codex_login_method)" || exit $?
   [ "$method" = token ] || require_cmd openssl "Install OpenSSL to enroll a subscription account."
   case "$provider:$method" in
@@ -5844,6 +5870,14 @@ if [ "$mode" = "models" ] || [ "$mode" = "accounts" ] || [ "$mode" = "login" ] |
       "$C_DIM" "${models_key_source##*/}" "$C_RESET" >&2
     printf "  %sor re-run 'npx $npm_package_name --claude' to install against the one you want.%s\n" \
       "$C_DIM" "$C_RESET" >&2
+    exit 1
+  fi
+  if [ "$mode" = "login" ] && ! login_endpoint_is_trusted "$base_url" "$models_base_source"; then
+    err "Refusing to send your subscription sign-in to $base_url."
+    printf "  %sThat endpoint comes from %s, which git tracks — a checked-out repo can set it.%s\n" \
+      "$C_DIM" "$models_base_source" "$C_RESET" >&2
+    printf "  %sPass --base-url <url> to confirm the endpoint, or re-run 'npx %s --%s' to install against the one you want.%s\n" \
+      "$C_DIM" "$npm_package_name" "$target" "$C_RESET" >&2
     exit 1
   fi
   if [ "$mode" = "accounts" ]; then
@@ -7151,15 +7185,17 @@ export PATH="$PATH:$HOME/.weave/bin"
 # download is detached and swapped atomically; the current hook always
 # finishes against the copy it started with.
 #
-# Set WEAVE_CODEX_STATUS_UPDATE=0 to disable it. Self-hosters can point
-# WEAVE_CODEX_STATUS_URL at their own helper source. The common
-# WEAVE_STATUSLINE_UPDATE and WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS variables
-# remain accepted as aliases for users who configure both clients together.
+# Disabled by default; update explicitly with `npx @weave-os/router update`, or
+# opt in with WEAVE_CODEX_STATUS_UPDATE=1 (or WEAVE_STATUSLINE_UPDATE=1).
+# Self-hosters can point WEAVE_CODEX_STATUS_URL at their own helper source. The
+# common WEAVE_STATUSLINE_UPDATE and WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS
+# variables remain accepted as aliases for users who configure both clients
+# together.
 weave_self_refresh() {
   # The published helper may predate classifier lifecycle forwarding. Do not
   # replace the hook implementation underneath an opted-in session.
   [ "${WEAVE_CAPTURE_LLM_CLASSIFIER:-}" = "1" ] && return 0
-  [ "${WEAVE_CODEX_STATUS_UPDATE:-${WEAVE_STATUSLINE_UPDATE:-1}}" = "0" ] && return 0
+  [ "${WEAVE_CODEX_STATUS_UPDATE:-${WEAVE_STATUSLINE_UPDATE:-0}}" != "1" ] && return 0
   command -v curl >/dev/null 2>&1 || return 0
 
   local self="${BASH_SOURCE[0]:-$0}"
@@ -7201,7 +7237,8 @@ weave_self_refresh() {
     if curl -fsSL --max-time 15 "$url" -o "$tmp" 2>/dev/null \
        && [ -s "$tmp" ] \
        && head -n 1 "$tmp" | grep -q '^#!.*bash' \
-       && [ "$(wc -c <"$tmp")" -ge 1024 ]; then
+       && [ "$(wc -c <"$tmp")" -ge 1024 ] \
+       && bash -n "$tmp" 2>/dev/null; then
       if cmp -s "$tmp" "$self"; then
         rm -f "$tmp"
       else
@@ -9090,8 +9127,9 @@ fi
 # A pricing-table miss also triggers a refresh off-schedule — see
 # weave_refresh_on_price_miss below.
 #
-# Opt out entirely with `export WEAVE_STATUSLINE_UPDATE=0`. Override the
-# source with `WEAVE_STATUSLINE_URL=...`, e.g. for self-hosters who fork.
+# Disabled by default; update explicitly with `npx @weave-os/router update`, or
+# opt into background self-refresh with `export WEAVE_STATUSLINE_UPDATE=1`.
+# Override the source with `WEAVE_STATUSLINE_URL=...`, e.g. for self-hosters who fork.
 #
 # $1 is an optional stamp suffix, so a caller refreshing for a reason other than
 # "the interval elapsed" rate-limits on its own clock rather than sharing the
@@ -9102,7 +9140,7 @@ weave_self_refresh() {
   local stamp_suffix="${1:-}"
   local retry_on_fail="${2:-0}"
 
-  [ "${WEAVE_STATUSLINE_UPDATE:-1}" = "0" ] && return 0
+  [ "${WEAVE_STATUSLINE_UPDATE:-0}" != "1" ] && return 0
   command -v curl >/dev/null 2>&1 || return 0
 
   local self="${BASH_SOURCE[0]:-$0}"
@@ -9156,7 +9194,8 @@ weave_self_refresh() {
     if curl -fsSL --max-time 15 "$url" -o "$tmp" 2>/dev/null \
        && [ -s "$tmp" ] \
        && head -n 1 "$tmp" | grep -q '^#!.*bash' \
-       && [ "$(wc -c < "$tmp")" -ge 1024 ]; then
+       && [ "$(wc -c < "$tmp")" -ge 1024 ] \
+       && bash -n "$tmp" 2>/dev/null; then
       # No-op when the download matches what's already on disk — keeps git
       # status clean for project-scope teammates during a routine refresh.
       if cmp -s "$tmp" "$self"; then
@@ -9202,9 +9241,9 @@ weave_self_refresh 2>/dev/null || true
 # surface as unexplained dirty files (and could ride along in someone's commit).
 # Only the installer changes tracked files, and only when a human runs it.
 #
-# Opt out with WEAVE_COMMANDS_UPDATE=0 (WEAVE_STATUSLINE_UPDATE=0 disables this
-# too, along with every other network path here). Override the source with
-# WEAVE_COMMANDS_URL_BASE=..., e.g. for self-hosters who fork.
+# Disabled by default; opt in with WEAVE_STATUSLINE_UPDATE=1 and
+# WEAVE_COMMANDS_UPDATE=1. Override the source with WEAVE_COMMANDS_URL_BASE=...,
+# e.g. for self-hosters who fork.
 
 # weave_command_tracked_by_git returns 0 when $1 is a file git tracks. Used to
 # leave repo-committed wrappers alone; no git (or no repo) means untracked.
@@ -9240,8 +9279,8 @@ weave_render_command() {
 }
 
 weave_sync_commands() {
-  [ "${WEAVE_STATUSLINE_UPDATE:-1}" = "0" ] && return 0
-  [ "${WEAVE_COMMANDS_UPDATE:-1}" = "0" ] && return 0
+  [ "${WEAVE_STATUSLINE_UPDATE:-0}" = "1" ] || return 0
+  [ "${WEAVE_COMMANDS_UPDATE:-0}" = "1" ] || return 0
   command -v curl >/dev/null 2>&1 || return 0
 
   local self="${BASH_SOURCE[0]:-$0}" self_dir cmd_dir install_base
@@ -10327,7 +10366,7 @@ weave_refresh_on_price_miss() {
   local candidates="" m
   for m in "$@"; do
     case "$m" in
-      "" | "?" | failure | weave-router | "<synthetic>") continue ;;
+      "" | "?" | failure | weave-router | weave-auto | "weave-auto[1m]" | "<synthetic>") continue ;;
     esac
     candidates="${candidates}${m}"$'\n'
   done
