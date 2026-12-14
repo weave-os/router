@@ -1,8 +1,8 @@
-/internal/router/policy/inference_*.go @steventohme
-/internal/architecture/ @steventohme
-/scripts/arch_ratchet/ @steventohme
-/scripts/structural_pr_guard/ @steventohme
-/.github/workflows/ @steventohme
-/cmd/geninferencepolicy/ @steventohme
-/docs/POLICY_INFERENCE.* @steventohme
-/.github/CODEOWNERS @steventohme
+/internal/router/policy/inference_*.go @weave-os/engineers
+/internal/architecture/ @weave-os/engineers
+/scripts/arch_ratchet/ @weave-os/engineers
+/scripts/structural_pr_guard/ @weave-os/engineers
+/.github/workflows/ @weave-os/engineers
+/cmd/geninferencepolicy/ @weave-os/engineers
+/docs/POLICY_INFERENCE.* @weave-os/engineers
+/.github/CODEOWNERS @weave-os/engineers
