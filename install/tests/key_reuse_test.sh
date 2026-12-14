@@ -628,6 +628,13 @@ git -C "$gitbash" init -q .
 check "codex: Git Bash paths still read back the user's own key" "$?" 0
 check "codex: Git Bash re-run keeps the installed key" \
   "$(codex_key "$gitbash/.codex/config.toml")" "rk_gitbash"
+git -C "$gitbash" add -f .codex/config.toml
+git -C "$gitbash" -c user.email=test@example.com -c user.name=test commit -qm "track config"
+( cd "$gitbash" && HOME="$gitbash_home" XDG_CACHE_HOME="$gitbash_home/.cache" \
+    PATH="$gitbash_bin:$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="" \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+check "codex: Git Bash paths still refuse a git-tracked config's key" "$?" 1
 
 # ---------- uninstall must not leave a key to resurrect ----------
 #
