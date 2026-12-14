@@ -122,6 +122,7 @@ func (e *RequestEnvelope) geminiConversationMessages() []ConversationMessage {
 		out = append(out, ConversationMessage{Role: "system", Text: text})
 	}
 	gjson.GetBytes(e.body, "contents").ForEach(func(_, msg gjson.Result) bool {
+		parts := msg.Get("parts")
 		role := msg.Get("role").String()
 		switch role {
 		case "model":
@@ -129,10 +130,14 @@ func (e *RequestEnvelope) geminiConversationMessages() []ConversationMessage {
 		case "":
 			role = "user"
 		}
-		parts := msg.Get("parts")
+		text := geminiPartsText(parts)
+		if role == "assistant" && geminiToolResultTurn(parts) {
+			role = "user"
+			text = geminiPartsTextWithoutThoughts(parts)
+		}
 		out = append(out, ConversationMessage{
 			Role:        role,
-			Text:        strings.TrimSpace(geminiPartsText(parts)),
+			Text:        strings.TrimSpace(text),
 			ToolCalls:   geminiToolCalls(parts),
 			ToolResults: geminiToolResults(parts),
 		})

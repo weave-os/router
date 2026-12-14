@@ -800,6 +800,7 @@ type RouterModelRouterRequestTelemetry struct {
 	ClassifierReleaseID             *string
 	ClassifierEnabledVariants       *string
 	FlagOverridesSha256             *string
+	OrdinalTailShadow               []byte
 }
 
 type RouterModelRouterSubscriptionAccount struct {
