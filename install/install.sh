@@ -898,6 +898,46 @@ codex_existing_option() {
   ' "$config_file"
 }
 
+# codex_passthrough_installed reports whether config.toml already carries
+# X-Weave-Model-Passthrough under [model_providers.weave], i.e. this install
+# has already been through the Weave Auto rollout. Uses Python's stdlib tomllib
+# when available so all valid TOML table/key quoting forms work, falling back
+# to AWK on hosts without Python 3.11+.
+codex_passthrough_installed() {
+  local config_file="$1"
+  [ -f "$config_file" ] || return 1
+  local py_bin
+  py_bin="$(command -v python3 2>/dev/null || true)"
+  if [ -n "$py_bin" ] && { [ "$(uname -s)" != "Darwin" ] || [ "$py_bin" != "/usr/bin/python3" ] || xcode-select -p >/dev/null 2>&1; }; then
+    local py_status=0
+    "$py_bin" -I - "$config_file" <<'PY' 2>/dev/null || py_status=$?
+import sys
+try:
+    import tomllib
+except ImportError:
+    sys.exit(2)
+try:
+    with open(sys.argv[1], "rb") as f:
+        config = tomllib.load(f)
+except Exception:
+    sys.exit(2)
+headers = ((config.get("model_providers") or {}).get("weave") or {}).get("http_headers") or {}
+sys.exit(0 if headers.get("X-Weave-Model-Passthrough") == "1" else 1)
+PY
+    if [ "$py_status" -eq 0 ] || [ "$py_status" -eq 1 ]; then
+      return "$py_status"
+    fi
+  fi
+  awk '
+    /^[[:space:]]*\[/ {
+      in_weave = ($0 ~ /^[[:space:]]*\[[[:space:]]*["'\'']?model_providers["'\'']?[[:space:]]*\.[[:space:]]*["'\'']?weave["'\'']?([[:space:]]*\.[[:space:]]*["'\'']?http_headers["'\'']?)?[[:space:]]*\][[:space:]]*(#.*)?\r?$/)
+      next
+    }
+    in_weave && /["'\'']?X-Weave-Model-Passthrough["'\'']?[[:space:]]*=[[:space:]]*["'\'']1["'\'']/ { found = 1; exit }
+    END { exit(found ? 0 : 1) }
+  ' "$config_file"
+}
+
 # write_codex_config writes a managed [model_providers.weave] block to the
 # Codex CLI's config.toml. Sets `model_provider = "weave"` at the top level so
 # Codex picks the routed provider by default. The provider requires OpenAI
@@ -999,13 +1039,20 @@ write_codex_config() {
       fi
     fi
   elif [ -n "$existing_model_line" ] && ! printf '%s\n' "$existing_model_line" | grep -Eq '^[[:space:]]*model[[:space:]]*=[[:space:]]*["'"'"']weave-auto["'"'"'][[:space:]]*(#.*)?$'; then
-    prev_model_file="$(dirname "$config_file")/.weave-previous-model"
-    refuse_if_symlink "$prev_model_file"
-    if [ ! -f "$prev_model_file" ]; then
-      prev_tmp="$(mktemp "$prev_model_file.XXXXXX")"
-      printf '%s\n' "$existing_model_line" >"$prev_tmp"
-      chmod 600 "$prev_tmp"
-      mv "$prev_tmp" "$prev_model_file"
+    if codex_passthrough_installed "$config_file"; then
+      case "${saved_option:0:1}" in
+        T) codex_model_line=""; strip_top_model=0 ;;
+        S|B) codex_model_line="$existing_model_line" ;;
+      esac
+    else
+      prev_model_file="$(dirname "$config_file")/.weave-previous-model"
+      refuse_if_symlink "$prev_model_file"
+      if [ ! -f "$prev_model_file" ]; then
+        prev_tmp="$(mktemp "$prev_model_file.XXXXXX")"
+        printf '%s\n' "$existing_model_line" >"$prev_tmp"
+        chmod 600 "$prev_tmp"
+        mv "$prev_tmp" "$prev_model_file"
+      fi
     fi
   fi
   saved_option="$(codex_existing_option "$config_file" model_reasoning_effort)"
@@ -10416,7 +10463,7 @@ write_claude_settings() {
         commit: "Co-Authored-By: Weave Router <router@weaveos.com>",
         pr: "🤖 Generated with [Weave Router](https://router.weaveos.com)"
       }} else {} end) + (if $statusline_install == "true" then {statusLine: { type: "command", command: $sl },
-        hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: ("[ ! -x \"" + $sl + "\" ] || \"" + $sl + "\" --prompt-hook" + $prompt_hook_scope)}]}]}} else {} end)' >"$tmp_patch"
+        hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: ("[ ! -x \"" + $sl + "\" ] || \"" + $sl + "\" --prompt-hook" + $prompt_hook_scope), timeout: 60}]}]}} else {} end)' >"$tmp_patch"
   else
     jq -n --arg attribution "$attribution" --arg url "$base_url" --arg header "$custom_headers" --arg sl "$statusline_path_for_settings" --arg prompt_hook_scope "$prompt_hook_scope" --arg statusline_install "$statusline_install" '{
       env: { ANTHROPIC_BASE_URL: $url, ANTHROPIC_CUSTOM_HEADERS: $header, ENABLE_TOOL_SEARCH: "true" }
@@ -10424,7 +10471,7 @@ write_claude_settings() {
         commit: "Co-Authored-By: Weave Router <router@weaveos.com>",
         pr: "🤖 Generated with [Weave Router](https://router.weaveos.com)"
       }} else {} end) + (if $statusline_install == "true" then {statusLine: { type: "command", command: $sl },
-        hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: ("[ ! -x \"" + $sl + "\" ] || \"" + $sl + "\" --prompt-hook" + $prompt_hook_scope)}]}]}} else {} end)' >"$tmp_patch"
+        hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: ("[ ! -x \"" + $sl + "\" ] || \"" + $sl + "\" --prompt-hook" + $prompt_hook_scope), timeout: 60}]}]}} else {} end)' >"$tmp_patch"
   fi
 
   # Merge with existing settings. Deep-merge env and replace statusLine only

@@ -325,15 +325,16 @@ function installClaude(paths, baseUrl, key, email, attribution) {
 function installCodex(paths, baseUrl, key, email, hideWeaveAuto = false) {
   const settings = readToml(paths.config);
   const state = readJson(paths.state);
+  const needsWeaveAutoRollout = settings.model_providers?.weave?.http_headers?.["X-Weave-Model-Passthrough"] !== "1";
   state.modelProvider ||= { exists: Object.hasOwn(settings, "model_provider") && settings.model_provider !== "weave", value: settings.model_provider !== "weave" ? settings.model_provider : undefined };
-  if (!hideWeaveAuto) {
+  if (!hideWeaveAuto && needsWeaveAutoRollout) {
     state.model ||= { exists: Object.hasOwn(settings, "model") && settings.model !== "weave-auto", value: settings.model !== "weave-auto" ? settings.model : undefined };
   }
   writeJson(paths.state, state);
   settings.model_provider = "weave";
   if (hideWeaveAuto) {
     if (settings.model === "weave-auto") delete settings.model;
-  } else {
+  } else if (needsWeaveAutoRollout || !settings.model) {
     settings.model = "weave-auto";
   }
   settings.model_providers ||= {};
