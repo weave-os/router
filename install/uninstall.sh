@@ -548,19 +548,19 @@ uninstall_file_is_own() {
 # matches case-insensitively when core.ignorecase=true and fails closed on git
 # errors or missing git.
 uninstall_file_is_tracked() {
-  local file="$1" top rel magic="literal" out
+  local file="$1" dir prefix magic="literal" out
   command -v git >/dev/null 2>&1 || return 0
   [ -n "$file" ] || return 0
-  if ! top="$(LC_ALL=C git -C "$(dirname "$file")" rev-parse --show-toplevel 2>&1)"; then
-    case "$top" in
+  dir="$(dirname "$file")"
+  if ! prefix="$(git -C "$dir" rev-parse --show-prefix 2>/dev/null)"; then
+    case "$(LC_ALL=C git -C "$dir" rev-parse --show-prefix 2>&1)" in
       *"not a git repository"*) return 1 ;;
       *) return 0 ;;
     esac
   fi
-  rel="${file#"$top"/}"
-  [ "$(git -C "$top" config --bool core.ignorecase 2>/dev/null)" = true ] && magic="literal,icase"
+  [ "$(git -C "$dir" config --bool core.ignorecase 2>/dev/null)" = true ] && magic="literal,icase"
   out="$(GIT_LITERAL_PATHSPECS=0 GIT_NOGLOB_PATHSPECS=0 GIT_GLOB_PATHSPECS=0 GIT_ICASE_PATHSPECS=0 \
-    git -C "$top" ls-files -- ":($magic)$rel" 2>/dev/null)" || return 0
+    git -C "$dir" ls-files -- ":(top,$magic)$prefix$(basename "$file")" 2>/dev/null)" || return 0
   [ -n "$out" ]
 }
 
