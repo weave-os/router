@@ -582,6 +582,12 @@ fi
       --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
 check "codex: a git-tracked config under a case-folded directory is not adopted" "$?" 1
 
+( cd "$hostile" && HOME="$hostile_home" XDG_CACHE_HOME="$hostile_home/.cache" \
+    PATH="$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="" GIT_TRACE=1 \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+check "codex: git trace output does not hide a tracked config" "$?" 1
+
 # Emulates Git for Windows under Git Bash: a project directory taken from the
 # interactive prompt (pwd) is MSYS-style /c/..., `git -C` reports the toplevel
 # as C:/... and accepts C:/... targets, and MSYS leaves an absolute pathspec
