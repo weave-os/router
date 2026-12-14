@@ -72,7 +72,6 @@ import (
 	_ "time/tzdata"
 
 	gcppubsub "cloud.google.com/go/pubsub/v2"
-	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -1000,7 +999,7 @@ func main() {
 		}()
 	}
 
-	engine := gin.New()
+	engine := newServerEngine()
 	engine.UnescapePathValues = true
 	engine.UseRawPath = true
 	engine.Use(

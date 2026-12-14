@@ -16,3 +16,20 @@ func TestCloudCodeUpstreamUsesTheRouterEgressTransport(t *testing.T) {
 	require.True(t, ok, "Cloud Code must not fall back to http.DefaultTransport")
 	assert.Nil(t, transport.Proxy, "ambient HTTPS_PROXY must not apply unless the router egress config sets a proxy")
 }
+
+func TestCloudCodeTrailerFieldPolicy(t *testing.T) {
+	fields := http.Header{
+		"authorization":     {"fixture"},
+		"Content-Length":    {"7"},
+		"Content-Type":      {"text/plain"},
+		"Set-Cookie":        {"fixture=value"},
+		"Transfer-Encoding": {"chunked"},
+		"Upgrade":           {"fixture"},
+		"Bad Name":          {"fixture"},
+		"X-Fixture-Metric":  {"keep"},
+	}
+	filterCloudCodeTrailers(fields)
+	if len(fields) != 1 || fields.Get("X-Fixture-Metric") != "keep" {
+		t.Fatalf("unexpected trailer field selection: %v", fields)
+	}
+}

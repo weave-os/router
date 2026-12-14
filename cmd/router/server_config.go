@@ -10,6 +10,8 @@ import (
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/server"
 	"weave-os/router/internal/server/middleware"
+
+	"github.com/gin-gonic/gin"
 )
 
 func init() {
@@ -22,6 +24,13 @@ func withEnvServerConfig(features server.Features, defaultStrategy router.Strate
 	features.Admin = adminConfigFromEnv()
 	features.UIDisabled = !uiEnabledFromEnv()
 	return features
+}
+
+func newServerEngine() *gin.Engine {
+	if os.Getenv(gin.EnvGinMode) == "" {
+		gin.SetMode(gin.ReleaseMode)
+	}
+	return gin.New()
 }
 
 func defaultStrategyFromEnv() (router.Strategy, error) {

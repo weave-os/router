@@ -201,3 +201,34 @@ func TestWithTrafficCaptureMarksFailedResponseWriteIncomplete(t *testing.T) {
 		t.Fatalf("capture error = %q, want %q", exchange.Error, writeErr)
 	}
 }
+
+func TestWithTrafficCaptureRecordsAbortedResponse(t *testing.T) {
+	recorder := &exchangeRecorder{}
+	engine := gin.New()
+	engine.Use(middleware.WithTrafficCapture(recorder), middleware.Recovery())
+	engine.POST("/v1/messages", func(c *gin.Context) {
+		_, _ = c.Writer.WriteString("first chunk")
+		panic(http.ErrAbortHandler)
+	})
+
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
+	var stopped any
+	func() {
+		defer func() { stopped = recover() }()
+		engine.ServeHTTP(httptest.NewRecorder(), request)
+	}()
+	if stopped != http.ErrAbortHandler {
+		t.Fatalf("panic = %v, want http.ErrAbortHandler", stopped)
+	}
+	if len(recorder.exchanges) != 1 {
+		t.Fatalf("captured exchanges = %d, want 1", len(recorder.exchanges))
+	}
+	exchange := recorder.exchanges[0]
+	if exchange.Complete || exchange.Response == nil || exchange.Response.BodyComplete ||
+		exchange.Response.StatusCode != http.StatusOK || string(exchange.Response.Body) != "first chunk" {
+		t.Fatalf("aborted exchange = %#v, response = %#v", exchange, exchange.Response)
+	}
+	if !strings.Contains(exchange.Error, "inbound response aborted") {
+		t.Fatalf("capture error = %q, want abort note", exchange.Error)
+	}
+}
