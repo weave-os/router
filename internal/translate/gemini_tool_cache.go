@@ -22,6 +22,7 @@ func buildGeminiToolsFragment(toolsRaw []byte) ([]byte, error) {
 	}
 
 	declarations := make([]any, 0, int(tools.Get("#").Int()))
+	budget := newRequestSchemaInlineBudget()
 	var emitErr error
 	tools.ForEach(func(_, t gjson.Result) bool {
 		fn := t.Get("function")
@@ -42,7 +43,7 @@ func buildGeminiToolsFragment(toolsRaw []byte) ([]byte, error) {
 				emitErr = fmt.Errorf("function %q parameters: invalid JSON: %w", name, err)
 				return false
 			}
-			clean, err := sanitizeSchemaForGemini(schema)
+			clean, err := sanitizeSchemaForGeminiWithBudget(schema, budget)
 			if err != nil {
 				observability.Get().Warn("Gemini tool schema is unrepresentable — emitting declaration without parameters", "tool_name", name, "err", err)
 			} else {
@@ -88,6 +89,7 @@ func writeGeminiToolsFromAnthropic(jw *jsonWriter, body []byte) error {
 
 func buildGeminiToolsFragmentFromAnthropic(tools gjson.Result) ([]byte, error) {
 	declarations := make([]any, 0, int(tools.Get("#").Int()))
+	budget := newRequestSchemaInlineBudget()
 	var emitErr error
 	tools.ForEach(func(_, t gjson.Result) bool {
 		name := t.Get("name").String()
@@ -104,7 +106,7 @@ func buildGeminiToolsFragmentFromAnthropic(tools gjson.Result) ([]byte, error) {
 				emitErr = fmt.Errorf("function %q input_schema: invalid JSON: %w", name, err)
 				return false
 			}
-			clean, err := sanitizeSchemaForGemini(schema)
+			clean, err := sanitizeSchemaForGeminiWithBudget(schema, budget)
 			if err != nil {
 				observability.Get().Warn("Gemini tool schema is unrepresentable — emitting declaration without parameters", "tool_name", name, "err", err)
 			} else {

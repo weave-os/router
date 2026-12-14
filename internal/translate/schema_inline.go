@@ -220,13 +220,13 @@ func deepCopyJSON(node any) any {
 	}
 }
 
-func inlineGeminiSchemaRefs(v any) (any, error) {
+func inlineGeminiSchemaRefs(v any, budget *schemaInlineBudget) (any, error) {
 	root, ok := v.(map[string]any)
 	if !ok {
 		return v, nil
 	}
 	defs := collectSchemaDefs(root)
-	return resolveGeminiSchemaRefs(v, defs, map[string]struct{}{}, "$", newSchemaInlineBudget())
+	return resolveGeminiSchemaRefs(v, defs, map[string]struct{}{}, "$", budget)
 }
 
 func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]struct{}, path string, budget *schemaInlineBudget) (any, error) {

@@ -129,6 +129,7 @@ func sanitizeGeminiToolsRaw(v any) (any, error) {
 	}
 	out := make([]any, 0, len(tools))
 	seen := make(map[string]any)
+	budget := newRequestSchemaInlineBudget()
 	for _, t := range tools {
 		tool, _ := t.(map[string]any)
 		if tool == nil {
@@ -154,7 +155,7 @@ func sanitizeGeminiToolsRaw(v any) (any, error) {
 			if params, ok := fdMap["parameters"]; ok && params != nil {
 				fdMap = copyMap(fdMap)
 				var err error
-				fdMap["parameters"], err = sanitizeSchemaForGemini(params)
+				fdMap["parameters"], err = sanitizeSchemaForGeminiWithBudget(params, budget)
 				if err != nil {
 					return nil, fmt.Errorf("function %q parameters: %w", name, err)
 				}
@@ -1007,7 +1008,11 @@ var geminiSupportedFormats = map[string]struct{}{
 }
 
 func sanitizeSchemaForGemini(v any) (any, error) {
-	inlined, err := inlineGeminiSchemaRefs(v)
+	return sanitizeSchemaForGeminiWithBudget(v, newSchemaInlineBudget())
+}
+
+func sanitizeSchemaForGeminiWithBudget(v any, budget *schemaInlineBudget) (any, error) {
+	inlined, err := inlineGeminiSchemaRefs(v, budget)
 	if err != nil {
 		return nil, err
 	}
