@@ -66,6 +66,7 @@ var ForceModelAliases = unversionedAliasesFollowLatestFamilyRelease(map[string]s
 	"gpt-6-1-sol":              "gpt-6.1-sol",
 	"gpt-6-2-sol":              "gpt-6.2-sol",
 	"gpt-6-2-astra":            "gpt-6.2-astra",
+	"gpt-6-3-astra":            "gpt-6.3-astra",
 	"gpt6sol":                  "gpt-6-sol",
 	"gpt-6sol":                 "gpt-6-sol",
 	"luna":                     "gpt-6-luna",
@@ -158,6 +159,8 @@ var ForceModelAliases = unversionedAliasesFollowLatestFamilyRelease(map[string]s
 	"minimax-m3":               "minimax/minimax-m3",
 	"minimax-m2.7":             "minimax/minimax-m2.7",
 	"mistral":                  "mistralai/mistral-small-2603",
+	"hy4":                      "tencent/hy4-flash",
+	"hy4-flash":                "tencent/hy4-flash",
 })
 
 func unversionedAliasesFollowLatestFamilyRelease(aliases map[string]string) map[string]string {

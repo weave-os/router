@@ -973,6 +973,48 @@ if [ -z "$out" ]; then ok "other prompts pass through the hook untouched"; else 
 out="$(jq -cn '{session_id:"../x",prompt:"/router-status"}' | env -u ANTHROPIC_BASE_URL XDG_CACHE_HOME="$h/cache" bash "$h/cc.sh" --prompt-hook 2>&1)"
 check_contains "an unsafe session id falls back to no session line" "$(jq -r '.stopReason' <<<"$out")" "No routed turn yet in this session."
 
+# /router-help is answered locally with zero LLM inference.
+out="$(hook_out '/router-help')"
+check_contains "/router-help stops the prompt before a model turn" "$(jq -r '.continue' <<<"$out")" "false"
+reason="$(jq -r '.stopReason' <<<"$out")"
+check_contains "/router-help lists active commands" "$reason" "/force-model"
+check_contains "/router-help links subscriptions settings" "$reason" "https://app.weaveos.com/home/router/settings/subscriptions"
+check_not_contains "/router-help does not mention retired router-models" "$reason" "router-models"
+out="$(hook_out '/router-help please')"
+if [ -z "$out" ]; then ok "/router-help with trailing text passes through"; else no "/router-help with trailing text passes through" "no output" "$out"; fi
+
+# /router-session is answered locally when session_id is present (and passes through to proxy otherwise).
+out="$(hook_out '/router-session')"
+check_contains "/router-session stops the prompt before a model turn" "$(jq -r '.continue' <<<"$out")" "false"
+check_contains "/router-session includes session id and dashboard link" "$(jq -r '.stopReason' <<<"$out")" "https://app.weaveos.com/home/router/sessions/sess-1"
+out="$(printf '{"prompt":"/router-session"}' | XDG_CACHE_HOME="$h/cache" WEAVE_STATUSLINE_UPDATE=0 bash "$h/cc.sh" --prompt-hook 2>&1)"
+if [ -z "$out" ]; then ok "/router-session without session_id passes through to proxy"; else no "/router-session without session_id passes through to proxy" "no output" "$out"; fi
+
+# /router-on and /router-off run locally via npx with zero LLM inference.
+mkdir -p "$h/toggle-bin"
+cat >"$h/toggle-bin/npx" <<'NPX'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >"$WEAVE_TEST_NPX_LOG"
+printf '\033[32mWeave Router toggled ok\033[0m\n'
+exit "${WEAVE_TEST_NPX_RC:-0}"
+NPX
+chmod +x "$h/toggle-bin/npx"
+out="$(jq -cn '{session_id:"sess-1",prompt:"/router-off"}' \
+  | HOME="$h" PATH="$h/toggle-bin:$PATH" WEAVE_TEST_NPX_LOG="$h/npx.log" XDG_CACHE_HOME="$h/cache" WEAVE_STATUSLINE_UPDATE=0 bash "$h/cc.sh" --prompt-hook --scope project 2>&1)"
+check_contains "/router-off stops the prompt before a model turn" "$(jq -r '.continue' <<<"$out")" "false"
+reason="$(jq -r '.stopReason' <<<"$out")"
+check_contains "/router-off surfaces toggle output with ANSI stripped" "$reason" "Weave Router toggled ok"
+check_contains "/router-off reminds the user to restart Claude Code" "$reason" "next Claude Code launch"
+check_contains "/router-off preserves --scope project in npx call" "$(cat "$h/npx.log")" "off --claude --scope project"
+out="$(jq -cn '{session_id:"sess-1",prompt:"/router-on"}' \
+  | HOME="$h" PATH="$h/toggle-bin:$PATH" WEAVE_TEST_NPX_LOG="$h/npx.log" XDG_CACHE_HOME="$h/cache" WEAVE_STATUSLINE_UPDATE=0 bash "$h/cc.sh" --prompt-hook 2>&1)"
+check_contains "/router-on stops the prompt before a model turn" "$(jq -r '.continue' <<<"$out")" "false"
+check_contains "/router-on runs on --claude" "$(cat "$h/npx.log")" "on --claude"
+out="$(jq -cn '{session_id:"sess-1",prompt:"/router-off"}' \
+  | HOME="$h" PATH="$h/toggle-bin:$PATH" WEAVE_TEST_NPX_LOG="$h/npx.log" WEAVE_TEST_NPX_RC=1 XDG_CACHE_HOME="$h/cache" WEAVE_STATUSLINE_UPDATE=0 bash "$h/cc.sh" --prompt-hook 2>&1)"
+check_contains "/router-off failure still stops the turn" "$(jq -r '.continue' <<<"$out")" "false"
+check_not_contains "/router-off failure omits restart note" "$(jq -r '.stopReason' <<<"$out")" "next Claude Code launch"
+
 # install.sh ships the statusline as a heredoc; genprices keeps only the price
 # block in sync, so a code edit to one copy silently diverges from the other.
 installer="$script_dir/../install.sh"

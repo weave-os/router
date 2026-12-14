@@ -856,6 +856,18 @@ strip_weave_codex_hooks() {
   rm -f "$tmp" 2>/dev/null || true
 }
 
+# codex_has_features_table reports whether config.toml declares a [features]
+# table. TOML allows whitespace inside the brackets and a trailing comment,
+# and an editor on Windows saves CRLF; an exact `[features]` match misses all
+# three, and the installer then adds `features.hooks` as a dotted key beside
+# the user's table, which TOML rejects as a second definition of `features`.
+codex_has_features_table() {
+  awk '
+    /^[[:space:]]*\[[[:space:]]*features[[:space:]]*\][[:space:]]*(#.*)?\r?$/ { found=1; exit }
+    END { exit(found ? 0 : 1) }
+  ' "$1"
+}
+
 # codex_existing_option finds a Codex setting before the managed block is
 # replaced. Codex can save a selection inside our old block or immediately
 # after it, where TOML incorrectly scopes it to the preceding table.
@@ -886,6 +898,46 @@ codex_existing_option() {
   ' "$config_file"
 }
 
+# codex_passthrough_installed reports whether config.toml already carries
+# X-Weave-Model-Passthrough under [model_providers.weave], i.e. this install
+# has already been through the Weave Auto rollout. Uses Python's stdlib tomllib
+# when available so all valid TOML table/key quoting forms work, falling back
+# to AWK on hosts without Python 3.11+.
+codex_passthrough_installed() {
+  local config_file="$1"
+  [ -f "$config_file" ] || return 1
+  local py_bin
+  py_bin="$(command -v python3 2>/dev/null || true)"
+  if [ -n "$py_bin" ] && { [ "$(uname -s)" != "Darwin" ] || [ "$py_bin" != "/usr/bin/python3" ] || xcode-select -p >/dev/null 2>&1; }; then
+    local py_status=0
+    "$py_bin" -I - "$config_file" <<'PY' 2>/dev/null || py_status=$?
+import sys
+try:
+    import tomllib
+except ImportError:
+    sys.exit(2)
+try:
+    with open(sys.argv[1], "rb") as f:
+        config = tomllib.load(f)
+except Exception:
+    sys.exit(2)
+headers = ((config.get("model_providers") or {}).get("weave") or {}).get("http_headers") or {}
+sys.exit(0 if headers.get("X-Weave-Model-Passthrough") == "1" else 1)
+PY
+    if [ "$py_status" -eq 0 ] || [ "$py_status" -eq 1 ]; then
+      return "$py_status"
+    fi
+  fi
+  awk '
+    /^[[:space:]]*\[/ {
+      in_weave = ($0 ~ /^[[:space:]]*\[[[:space:]]*["'\'']?model_providers["'\'']?[[:space:]]*\.[[:space:]]*["'\'']?weave["'\'']?([[:space:]]*\.[[:space:]]*["'\'']?http_headers["'\'']?)?[[:space:]]*\][[:space:]]*(#.*)?\r?$/)
+      next
+    }
+    in_weave && /["'\'']?X-Weave-Model-Passthrough["'\'']?[[:space:]]*=[[:space:]]*["'\'']1["'\'']/ { found = 1; exit }
+    END { exit(found ? 0 : 1) }
+  ' "$config_file"
+}
+
 # write_codex_config writes a managed [model_providers.weave] block to the
 # Codex CLI's config.toml. Sets `model_provider = "weave"` at the top level so
 # Codex picks the routed provider by default. The provider requires OpenAI
@@ -899,13 +951,14 @@ codex_existing_option() {
 # that). Inline `model_provider` keys inside `[profiles.*]` sections stay
 # untouched.
 #
-# Usage: write_codex_config <config_file_path> <base_url> <api_key> [user_email] [user_name]
+# Usage: write_codex_config <config_file_path> <base_url> <api_key> [user_email] [user_name] [hide_weave_auto]
 write_codex_config() {
   local config_file="$1"
   local block_url="$2"
   local block_key="$3"
   local block_email="${4:-}"
   local block_name="${5:-}"
+  local hide_weave_auto="${6:-false}"
 
   if [ "${WEAVE_CAPTURE_LLM_CLASSIFIER:-}" = "1" ]; then
     local capture_url="${WEAVE_CAPTURE_PROXY_URL:-http://127.0.0.1:41984}"
@@ -958,17 +1011,50 @@ write_codex_config() {
   # Tag the client so telemetry can attribute traffic to Codex vs other CLIs
   # that share the same router key. The router otherwise has to guess from
   # User-Agent.
-  headers_parts="${headers_parts}, \"X-App\" = \"codex\", \"X-Weave-Codex-Native-Model-Pin\" = \"1\", \"X-Weave-Codex-Model-Catalog\" = \"1\""
+  headers_parts="${headers_parts}, \"X-App\" = \"codex\", \"X-Weave-Model-Passthrough\" = \"1\", \"X-Weave-Codex-Native-Model-Pin\" = \"1\", \"X-Weave-Codex-Model-Catalog\" = \"1\""
   # No strategy header: pinning one here freezes installed clients on whatever
   # policy was current at install time, so a deployment-default change never
   # reaches them. Every endpoint, hosted or self-hosted, uses its own default.
   local headers_line="http_headers = { ${headers_parts} }"
   local codex_model_line='model = "weave-auto"' codex_effort_line="" saved_option
+  local strip_top_model=1 existing_model_line="" prev_model_file prev_tmp
   saved_option="$(codex_existing_option "$config_file" model)"
-  case "${saved_option:0:1}" in
-    T) codex_model_line="" ;;
-    S|B) codex_model_line="${saved_option:1}" ;;
-  esac
+  existing_model_line="${saved_option:1}"
+  if [ "$hide_weave_auto" = "true" ]; then
+    if [ -n "$existing_model_line" ] && ! printf '%s\n' "$existing_model_line" | grep -Eq '^[[:space:]]*model[[:space:]]*=[[:space:]]*["'"'"']weave-auto["'"'"'][[:space:]]*(#.*)?$'; then
+      case "${saved_option:0:1}" in
+        T) codex_model_line=""; strip_top_model=0 ;;
+        S|B) codex_model_line="$existing_model_line" ;;
+      esac
+    else
+      codex_model_line=""
+      local hidden_marker_file hidden_marker_tmp
+      hidden_marker_file="$(dirname "$config_file")/.weave-auto-hidden"
+      mkdir -p "$(dirname "$config_file")"
+      refuse_if_symlink "$hidden_marker_file"
+      if [ ! -f "$hidden_marker_file" ]; then
+        hidden_marker_tmp="$(mktemp "$hidden_marker_file.XXXXXX")"
+        chmod 600 "$hidden_marker_tmp"
+        mv "$hidden_marker_tmp" "$hidden_marker_file"
+      fi
+    fi
+  elif [ -n "$existing_model_line" ] && ! printf '%s\n' "$existing_model_line" | grep -Eq '^[[:space:]]*model[[:space:]]*=[[:space:]]*["'"'"']weave-auto["'"'"'][[:space:]]*(#.*)?$'; then
+    if codex_passthrough_installed "$config_file"; then
+      case "${saved_option:0:1}" in
+        T) codex_model_line=""; strip_top_model=0 ;;
+        S|B) codex_model_line="$existing_model_line" ;;
+      esac
+    else
+      prev_model_file="$(dirname "$config_file")/.weave-previous-model"
+      refuse_if_symlink "$prev_model_file"
+      if [ ! -f "$prev_model_file" ]; then
+        prev_tmp="$(mktemp "$prev_model_file.XXXXXX")"
+        printf '%s\n' "$existing_model_line" >"$prev_tmp"
+        chmod 600 "$prev_tmp"
+        mv "$prev_tmp" "$prev_model_file"
+      fi
+    fi
+  fi
   saved_option="$(codex_existing_option "$config_file" model_reasoning_effort)"
   case "${saved_option:0:1}" in
     S|B) codex_effort_line="${saved_option:1}" ;;
@@ -980,7 +1066,7 @@ write_codex_config() {
   if [ -f "$config_file" ]; then
     if awk '
       !in_section && /^[[:space:]]*hooks[[:space:]]*=/ { conflict=1 }
-      $0 == "[hooks]" { conflict=1 }
+      /^[[:space:]]*\[[[:space:]]*hooks[[:space:]]*\][[:space:]]*(#.*)?\r?$/ { conflict=1 }
       /^[[:space:]]*\[/ { in_section=1 }
       END { exit(conflict ? 0 : 1) }
     ' "$config_file"; then
@@ -988,7 +1074,7 @@ write_codex_config() {
       hook_feature_line=""
     fi
   fi
-  if [ -f "$config_file" ] && grep -q '^\[features\]$' "$config_file"; then
+  if [ -f "$config_file" ] && codex_has_features_table "$config_file"; then
     hook_feature_line=""
   fi
   if [ "${WEAVE_CAPTURE_LLM_CLASSIFIER:-}" = "1" ] && [ "$codex_hooks_enabled" != "true" ]; then
@@ -1118,7 +1204,7 @@ TOML
     # appended a second one -- TOML rejects a table declared twice, so Codex
     # refused to start with "duplicate key" while the installer reported
     # success.
-    awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" '
+    awk -v begin="$WEAVE_CODEX_BEGIN_MARKER" -v end="$WEAVE_CODEX_END_MARKER" -v strip_top_model="$strip_top_model" '
       $0 == begin { skip = 1; after_managed = 0; next }
       $0 == end   { skip = 0; after_managed = 1; next }
       skip        { next }
@@ -1137,6 +1223,7 @@ TOML
       !in_section && /^[[:space:]]*#[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave".*weave-router: off/ { next }
       !in_section && /^[[:space:]]*#[[:space:]]*model[[:space:]]*=[[:space:]]*"weave-auto".*weave-router: off/ { next }
       !in_section && /^[[:space:]]*model_provider[[:space:]]*=/ { next }
+      strip_top_model == 1 && !in_section && /^[[:space:]]*model[[:space:]]*=/ { next }
       { print }
     ' "$config_file" >"$tmp"
 
@@ -1212,15 +1299,15 @@ EOF
   # If the user already has a [features] table, place our managed hook
   # setting in that table instead of using a duplicate dotted key. Preserve an
   # explicit user setting and mark only the line this installer owns.
-  if grep -q '^\[features\]$' "$config_file"; then
+  if codex_has_features_table "$config_file"; then
     if ! awk '
-      /^\[features\]$/ { in_features=1; next }
-      /^\[/ { in_features=0 }
+      /^[[:space:]]*\[[[:space:]]*features[[:space:]]*\][[:space:]]*(#.*)?\r?$/ { in_features=1; next }
+      /^[[:space:]]*\[/ { in_features=0 }
       in_features && /^[[:space:]]*hooks[[:space:]]*=/ { found=1 }
       END { exit(found ? 0 : 1) }
     ' "$config_file"; then
       tmp="$(mktemp -t weave-codex-features.XXXXXX)"
-      awk '/^\[features\]$/ && !inserted { print; print "hooks = true # weave-router managed codex hooks"; inserted=1; next } { print }' "$config_file" >"$tmp"
+      awk '/^[[:space:]]*\[[[:space:]]*features[[:space:]]*\][[:space:]]*(#.*)?\r?$/ && !inserted { print; print "hooks = true # weave-router managed codex hooks"; inserted=1; next } { print }' "$config_file" >"$tmp"
       mv "$tmp" "$config_file"
     fi
   fi
@@ -1657,7 +1744,7 @@ set_copilot_default_model() {
 # are reused with the sigil and client names rewritten. Codex-only toggles and
 # skills that depend on Codex session state are excluded.
 copilot_skill_names() {
-  weave_registry_skill_assets codex | grep -vxE 'disable-routing|router-session|list-models|router-models|models' || true
+  weave_registry_skill_assets codex | grep -vxE 'disable-routing|router-session|router-help|list-models' || true
 }
 
 # install_copilot_skills installs each router directive as a Copilot skill.
@@ -2292,10 +2379,18 @@ if [ "$mode" = "install" ] || [ "$mode" = "update" ] || [ "$mode" = "models" ]; 
 fi
 
 # Every warning below says the client's config will be written anyway, which is
-# true for install/update/toggles and false for `models` — it only reads that
-# config to find the router. Whether the client itself is installed has no
-# bearing on a model-selection call, so skip the check there entirely.
-if [ "$mode" != "models" ]; then
+# true for install/update/toggles and false for the modes that only read that
+# config: `models`, `accounts`, and `login` read it to find the router,
+# `status` reads it to report on the install, and `beta status` only reports
+# which channel is active (`beta on|off` rewrite the base URL, so they keep
+# the warning). Whether the client itself is installed has no bearing on the
+# read-only modes, so skip the check there entirely.
+config_read_only="false"
+case "$mode" in
+  models|status|accounts|login) config_read_only="true" ;;
+  beta) [ "$beta_action" = "status" ] && config_read_only="true" ;;
+esac
+if [ "$config_read_only" != "true" ]; then
 case "$target" in
   claude)
     if ! command -v claude >/dev/null 2>&1; then
@@ -2362,8 +2457,8 @@ router-off||local-toggle|yes|yes|no|no|manual|command,skill
 router-on||local-toggle|yes|yes|no|no|manual|command,skill
 router-status||local-toggle|yes|yes|no|no|manual|command,skill
 router-session||prompt|yes|yes|no|no|manual|command,skill
+router-help||prompt|yes|yes|no|no|manual|command,skill
 list-models||prompt|yes|yes|no|no|manual|command,skill
-router-models|models|local-toggle|yes|yes|no|no|manual|command,skill
 disable-routing||local-toggle|no|yes|no|no|manual|skill
 WEAVE_REGISTRY_EOF
 )
@@ -2626,14 +2721,18 @@ elif [ "$target" = "antigravity" ]; then
   # --settings, leaving ~/.gemini/antigravity-cli/settings.json untouched.
   antigravity_dir="$settings_base/.weave/antigravity"
   antigravity_key_file="$antigravity_dir/router_key"
+  antigravity_settings_file="$antigravity_dir/settings.json"
   antigravity_launcher="$settings_base/.weave/bin/agy"
+  antigravity_cmd_launcher="$settings_base/.weave/bin/agy.cmd"
   antigravity_app_launcher="$settings_base/.weave/bin/antigravity-app"
   refuse_if_symlink "$antigravity_app_launcher"
   refuse_if_symlink "$settings_base/.weave"
   refuse_if_symlink "$antigravity_dir"
   refuse_if_symlink "$antigravity_key_file"
+  refuse_if_symlink "$antigravity_settings_file"
   refuse_if_symlink "$(dirname "$antigravity_launcher")"
   refuse_if_symlink "$antigravity_launcher"
+  refuse_if_symlink "$antigravity_cmd_launcher"
   mkdir -p "$antigravity_dir" "$(dirname "$antigravity_launcher")"
 elif [ "$target" = "copilot" ]; then
   # Copilot CLI reads $COPILOT_HOME (default ~/.copilot). --dir is a throwaway
@@ -2891,6 +2990,94 @@ LAUNCHER_EOF
   ok "Antigravity launcher installed at $launcher"
 }
 
+is_windows_bash() {
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+is_managed_antigravity_settings() {
+  local content
+  [ -f "$1" ] || return 1
+  content="$(tr -d ' \t\r\n' <"$1" 2>/dev/null)" || return 1
+  [ "$content" = '{"modelProvider":"gemini"}' ]
+}
+
+# write_antigravity_cmd_launcher writes agy.cmd and a session settings file so
+# PowerShell and CMD users can run agy through the router on Windows.
+write_antigravity_cmd_launcher() {
+  local launcher="$1" settings_file="$2" endpoint="$3" tmp settings_tmp
+  if [ -e "$launcher" ] && ! grep -Fq "$WEAVE_ANTIGRAVITY_LAUNCHER_MARKER" "$launcher" 2>/dev/null; then
+    err "Refusing to overwrite user-owned $launcher."
+    exit 1
+  fi
+  if [ -e "$settings_file" ] && ! is_managed_antigravity_settings "$settings_file"; then
+    err "Refusing to overwrite user-owned $settings_file."
+    exit 1
+  fi
+  settings_tmp="$(mktemp "$(dirname "$settings_file")/.settings.json.XXXXXX")"
+  printf '{"modelProvider":"gemini"}\n' >"$settings_tmp"
+  chmod 600 "$settings_tmp"
+  mv -f "$settings_tmp" "$settings_file"
+  tmp="$(mktemp "$(dirname "$launcher")/.agy.cmd.XXXXXX")"
+  # shellcheck disable=SC2016 # Batch backticks are literal in the generated .cmd file.
+  printf '%s\r\n' \
+    '@echo off' \
+    "rem $WEAVE_ANTIGRAVITY_LAUNCHER_MARKER" \
+    'rem Runs the Antigravity CLI through the Weave Router.' \
+    'rem npx @weave-os/router --uninstall --antigravity removes it.' \
+    'setlocal EnableExtensions DisableDelayedExpansion' \
+    '' \
+    'set "SELF_PATH=%~f0"' \
+    'set "SELF_DIR=%~dp0"' \
+    'for %%I in ("%~dp0..\antigravity") do set "ANTIGRAVITY_DIR=%%~fI"' \
+    'set "KEY_FILE=%ANTIGRAVITY_DIR%\router_key"' \
+    'set "SETTINGS_FILE=%ANTIGRAVITY_DIR%\settings.json"' \
+    "set \"ENDPOINT=$endpoint\"" \
+    'set "REAL_AGY="' \
+    'set "REAL_EXT="' \
+    '' \
+    'set "WHERE_EXE=%SystemRoot%\System32\where.exe"' \
+    'if not exist "%WHERE_EXE%" set "WHERE_EXE=where"' \
+    'set "FINDSTR_EXE=%SystemRoot%\System32\findstr.exe"' \
+    'if not exist "%FINDSTR_EXE%" set "FINDSTR_EXE=findstr"' \
+    'for /f "usebackq delims=" %%I in (`"%WHERE_EXE%" $PATH:agy 2^>nul`) do call :check_candidate "%%~fI" "%%~dpI" "%%~xI"' \
+    'if not defined REAL_AGY (' \
+    '  echo agy: the Antigravity CLI is not on PATH 1>&2' \
+    '  endlocal & exit /b 127' \
+    ')' \
+    '' \
+    'set "GEMINI_API_KEY="' \
+    'if exist "%KEY_FILE%" set /p "GEMINI_API_KEY="<"%KEY_FILE%"' \
+    'set "GOOGLE_GEMINI_BASE_URL=%ENDPOINT%"' \
+    'if /i "%REAL_EXT%"==".cmd" goto :run_batch' \
+    'if /i "%REAL_EXT%"==".bat" goto :run_batch' \
+    '"%REAL_AGY%" --settings "%SETTINGS_FILE%" %*' \
+    'set "EXIT_CODE=%ERRORLEVEL%"' \
+    'endlocal & exit /b %EXIT_CODE%' \
+    '' \
+    ':run_batch' \
+    'call "%REAL_AGY%" --settings "%SETTINGS_FILE%" %*' \
+    'set "EXIT_CODE=%ERRORLEVEL%"' \
+    'endlocal & exit /b %EXIT_CODE%' \
+    '' \
+    ':check_candidate' \
+    'if defined REAL_AGY goto :eof' \
+    'if /i "%~1"=="%SELF_PATH%" goto :eof' \
+    'if /i "%~2"=="%SELF_DIR%" goto :eof' \
+    'if /i not "%~3"==".exe" (' \
+    "  \"%FINDSTR_EXE%\" /c:\"$WEAVE_ANTIGRAVITY_LAUNCHER_MARKER\" \"%~1\" >nul 2>&1" \
+    '  if not errorlevel 1 goto :eof' \
+    ')' \
+    'set "REAL_AGY=%~1"' \
+    'set "REAL_EXT=%~3"' \
+    'goto :eof' >"$tmp"
+  chmod 755 "$tmp"
+  mv -f "$tmp" "$launcher"
+  ok "Windows Antigravity launcher installed at $launcher"
+}
+
 refuse_unowned_antigravity_app_file() {
   if [ -e "$1" ] && ! grep -Fq "$WEAVE_ANTIGRAVITY_APP_MARKER" "$1" 2>/dev/null; then
     err "Refusing to overwrite user-owned $1."
@@ -2984,6 +3171,7 @@ put_antigravity_launcher_first_on_path() {
 antigravity_app_entry_path() {
   case "$(uname -s)" in
     Darwin) printf '%s\n' "$HOME/Library/LaunchAgents/$antigravity_app_launchd_label.plist" ;;
+    MINGW*|MSYS*|CYGWIN*) ;;
     *) printf '%s\n' "${XDG_DATA_HOME:-$HOME/.local/share}/applications/weave-antigravity.desktop" ;;
   esac
 }
@@ -2991,6 +3179,7 @@ antigravity_app_entry_path() {
 install_antigravity_app_entry() {
   local launcher="$1" entry uid attempt=1
   entry="$(antigravity_app_entry_path)"
+  [ -n "$entry" ] || return 0
   case "$(uname -s)" in
     Darwin)
       refuse_if_symlink "$entry"
@@ -3452,6 +3641,12 @@ read_installed_header() {
       key_source_is_own "$copilot_providers_file" || return 0
       value="$(jq -r --arg h "$header" '[(.providers // [])[] | select(.name == "weave") | .headers[$h] // empty][0] // empty' \
         "$copilot_providers_file" 2>/dev/null || true)"
+      ;;
+    claude-desktop)
+      case "$header" in
+        X-Weave-User-Email) value="$(json_get "$desktop_shim_config" '.user_email')" ;;
+        X-Weave-User-Name)  value="$(json_get "$desktop_shim_config" '.user_name')" ;;
+      esac
       ;;
   esac
   printf '%s' "$value"
@@ -5462,7 +5657,9 @@ run_router_status() {
     :
   elif models_api GET "/v1/subscriptions/accounts"; then
     printf '\n'
-    if [ "$(printf '%s' "$models_http_body" | jq 'length')" -eq 0 ]; then
+    if ! command -v jq >/dev/null 2>&1; then
+      printf '  Subscriptions  details unavailable (jq not installed)\n'
+    elif [ "$(printf '%s' "$models_http_body" | jq 'length')" -eq 0 ]; then
       printf '  Subscriptions  none enrolled %s(%s login claude | login codex)%s\n' "$C_DIM" "$npx" "$C_RESET"
     else
       printf '  Subscriptions\n'
@@ -6142,17 +6339,15 @@ install_slash_commands() {
   mkdir -p "$dst_dir"
 
   # force-model/unforce-model are router-intercepted prompt expansions for the
-  # command-capable clients. The router-off/on/status wrappers shell out to
-  # this installer to flip the *local* config, so they're Claude Code-only and
-  # need the install scope baked into the command (the .md can't discover it
-  # at invocation time). {{SCOPE}} is substituted accordingly. router-models
-  # (alias models) is in the same boat: it shells out to read this install's
-  # endpoint and key.
+  # command-capable clients. The router-off/on/status wrappers flip the *local*
+  # config, so they're Claude Code-only and need the install scope baked into
+  # the command (the .md can't discover it at invocation time). {{SCOPE}} is
+  # substituted accordingly.
   cmds=""
   while IFS= read -r cmd; do
     [ -f "$commands_src_dir/$cmd.md" ] || continue
     case ",$cmd," in
-      *,router-off,*|*,router-on,*|*,router-status,*|*,router-session,*|*,list-models,*|*,router-models,*|*,models,*)
+      *,router-off,*|*,router-on,*|*,router-status,*|*,router-session,*|*,router-help,*|*,list-models,*)
         [ "$target" = "claude" ] || continue ;;
     esac
     [ -n "$cmds" ] && cmds="$cmds "
@@ -6213,36 +6408,134 @@ EOF
   ok "Slash commands written to $dst_dir ($installed)"
 }
 
-# remove_retired_commands deletes the router-owned /beta wrapper an earlier
-# installer wrote, so an update drops the retired directive from the slash menu.
-# The wrapper is ours when its body, minus the legacy marker, is the shipped
-# body or its ownership sidecar still matches it; anything else is a user
-# command and stays. install/uninstall.sh carries the same shipped body.
+# retired_models_shipped_body prints the canonical unmarked body of the retired
+# /router-models or /models command (with {{SCOPE}} stripped to the user-scope
+# form) so retirement cleanup recognizes unmodified pre-sidecar installs without
+# touching customized or user-authored files.
+retired_models_shipped_body() {
+  local desc
+  if [ "$1" = "models" ]; then
+    desc="Alias for /router-models — list the models the Weave Router may route to, and turn them on or off."
+  else
+    desc="List the models the Weave Router may route to, and turn them on or off."
+  fi
+  cat <<EOF
+---
+description: $desc
+argument-hint: [model or provider to enable/disable]
+allowed-tools: Bash(npx:*)
+---
+
+Show me which models this installation lets the Weave Router pick from, and
+change that selection when I ask. This is the same list — and the same stored
+setting — as the checkboxes on the router dashboard's settings page.
+
+Start by running:
+
+\`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models --claude)\`
+
+That prints every deployed model grouped by provider, with \`[x]\` for models the
+router may pick and \`[ ]\` for models it may not. Present it back to me as a
+compact checklist in that same \`[x]\` / \`[ ]\` form, keeping the provider
+grouping and the exact model ids — I select models by id.
+
+Then:
+
+- If I named models or providers in \`\$ARGUMENTS\`, work out whether I want them
+  on or off from how I phrased it, and apply it with
+  \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models enable <id>... --claude)\` or
+  \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models disable <id>... --claude)\` (add
+  \`providers\` before \`enable\`/\`disable\` to switch a whole provider). Several
+  ids can go in one call. Then re-run the list and show me the result.
+- If I named nothing, stop after the list and ask which ones I want to change.
+  Don't change anything I didn't ask for.
+
+Other things I might ask for:
+
+- Rank models by preference:
+  \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models prefer <id> <id>... --claude)\` (order
+  matters), or \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models prefer clear --claude)\` to
+  drop the ranking.
+- Providers only: \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models providers --claude)\`.
+
+If the command reports that this router doesn't expose model selection, that's
+a Weave-hosted router: model selection belongs to the whole organization there,
+so tell me to change it at https://app.weaveos.com/organization/settings/weave-router/models —
+don't try to work around it. Its listing carries no on/off state, so present it
+as a plain list; don't infer which models are enabled.
+
+Disabling a model takes effect on the router's next routing decision; no
+restart is needed.
+EOF
+}
+
+# remove_retired_commands deletes router-owned wrappers that earlier installers
+# wrote (/beta, /router-models, /models), so an update drops retired directives
+# from the slash menu while leaving any same-named user command untouched.
 remove_retired_commands() {
-  local commands_dir="$1" command_file ownership_file shipped_body installed
+  local commands_dir="$1" retired command_file ownership_file shipped_body installed is_ours
   [ -d "$commands_dir" ] || return 0
   if [ "$scope" = "project" ] || [ -n "$install_dir" ]; then
     refuse_if_symlink "$commands_dir"
   fi
-  command_file="$commands_dir/beta.md"
-  ownership_file="$command_file.weave-router"
-  [ -f "$command_file" ] || return 0
-  # Symlinked commands or ownership files are not safe for retirement cleanup.
-  if [ -L "$command_file" ] || [ -L "$ownership_file" ]; then
-    warn "Leaving symlinked $target command or ownership file at $command_file untouched."
+  for retired in beta router-models models; do
+    command_file="$commands_dir/$retired.md"
+    ownership_file="$command_file.weave-router"
+    [ -f "$command_file" ] || continue
+    # Symlinked commands or ownership files are not safe for retirement cleanup.
+    if [ -L "$command_file" ] || [ -L "$ownership_file" ]; then
+      warn "Leaving symlinked $target command or ownership file at $command_file untouched."
+      continue
+    fi
+    is_ours=0
+    if [ -f "$ownership_file" ]; then
+      if [ "$(sed -n '1p' "$ownership_file")" = "weave-router managed command: $retired" ] \
+         && [ "$(sed '1d' "$ownership_file")" = "$(cat "$command_file")" ]; then
+        is_ours=1
+      fi
+    elif grep -Fq "<!-- weave-router managed command: $retired -->" "$command_file"; then
+      is_ours=1
+    elif [ "$retired" = "beta" ]; then
+      # shellcheck disable=SC2016 # the shipped body holds a literal $ARGUMENTS
+      shipped_body="$(printf '%s\n' '---' 'description: Toggle beta HMM routing for this session.' '---' '' '/beta $ARGUMENTS')"
+      installed="$(sed '/^<!-- weave-router managed command: .* -->$/d' "$command_file")"
+      [ "$installed" = "$shipped_body" ] && is_ours=1
+    else
+      shipped_body="$(retired_models_shipped_body "$retired")"
+      installed="$(sed -E 's/--claude( --scope project| --dir [^)]+)\)/--claude)/g' "$command_file")"
+      [ "$installed" = "$shipped_body" ] && is_ours=1
+    fi
+    if [ "$is_ours" -eq 1 ]; then
+      rm -f "$command_file" "$ownership_file"
+      ok "Removed retired /$retired command from $commands_dir"
+    else
+      warn "A user-owned $target command exists at $command_file; leaving it untouched."
+    fi
+  done
+}
+
+# remove_retired_codex_skills deletes router-owned Codex skill directories that
+# earlier installers wrote (router-models), leaving user-owned skills untouched.
+remove_retired_codex_skills() {
+  local skills_dir="$1" retired="router-models" skill_dir skill_file
+  [ -d "$skills_dir" ] || return 0
+  if [ -L "$skills_dir" ]; then
+    warn "$skills_dir is a symlink; leaving retired Codex skills untouched."
     return 0
   fi
-  # shellcheck disable=SC2016 # the shipped body holds a literal $ARGUMENTS
-  shipped_body="$(printf '%s\n' '---' 'description: Toggle beta HMM routing for this session.' '---' '' '/beta $ARGUMENTS')"
-  installed="$(sed '/^<!-- weave-router managed command: .* -->$/d' "$command_file")"
-  if [ "$installed" = "$shipped_body" ] \
-     || { [ -f "$ownership_file" ] \
-          && [ "$(sed -n '1p' "$ownership_file")" = "weave-router managed command: beta" ] \
-          && [ "$(sed '1d' "$ownership_file")" = "$(cat "$command_file")" ]; }; then
-    rm -f "$command_file" "$ownership_file"
-    ok "Removed retired /beta command from $commands_dir"
-  else
-    warn "A user-owned $target command exists at $command_file; leaving it untouched."
+  skill_dir="$skills_dir/$retired"
+  skill_file="$skill_dir/SKILL.md"
+  [ -e "$skill_dir" ] || return 0
+  if [ -L "$skill_dir" ] || [ -L "$skill_file" ]; then
+    warn "Leaving symlinked Codex skill at $skill_dir untouched."
+    return 0
+  fi
+  if [ -f "$skill_file" ] && grep -Fq "<!-- weave-router managed $retired skill -->" "$skill_file"; then
+    rm -f "$skill_file"
+    rmdir "$skill_dir" 2>/dev/null || true
+    ok "Removed retired Codex \$$retired skill from $skills_dir"
+  elif [ -f "$skill_file" ]; then
+    warn "Leaving user-owned Codex skill at $skill_file untouched."
   fi
 }
 
@@ -6550,7 +6843,7 @@ rewrite_installed_key() {
   local key="$1"
   case "$target" in
     claude)   write_claude_settings "$key" ;;
-    codex)    write_codex_config "$codex_config_file" "$base_url" "$key" "$user_email" "$user_name" ;;
+    codex)    write_codex_config "$codex_config_file" "$base_url" "$key" "$user_email" "$user_name" "${codex_hide_weave_auto:-false}" ;;
     opencode) write_opencode_config "$opencode_config_file" "$base_url" "$key" "$user_email" "$user_name" ;;
     pi)
       write_pi_models_config "$pi_models_file" "$base_url" "$key" "$user_email" "$user_name"
@@ -6560,7 +6853,7 @@ rewrite_installed_key() {
     copilot) write_copilot_providers "$copilot_providers_file" "$base_url" "$key" "$user_email" "$user_name" ;;
     antigravity) write_antigravity_key "$key" ;;
     claude-desktop)
-      write_desktop_shim_config "$key"
+      write_desktop_shim_config "$key" "$user_email" "$user_name"
       start_desktop_shim_service
       ;;
   esac
@@ -6706,6 +6999,26 @@ print_next_steps() {
   esac
 }
 
+# print_installed_skills_onboarding summarizes the slash commands (Claude Code)
+# or skills (Codex) installed during onboarding so first-time users know what
+# they can run inside their client and how to view the full list.
+print_installed_skills_onboarding() {
+  local prefix="/" label="commands" client="Claude Code"
+  if [ "$target" = "codex" ]; then
+    prefix='$'
+    label="skills"
+    client="Codex"
+  fi
+  printf "\n"
+  printf "%sInstalled %s%s (run inside %s):\n" "$C_BOLD" "$label" "$C_RESET" "$client"
+  printf "  %-28s %s\n" "${prefix}router-help" "Show all router $label and dashboard link"
+  printf "  %-28s %s\n" "${prefix}router-status" "Check if routing is on/off and view session status"
+  printf "  %-28s %s\n" "${prefix}router-on / ${prefix}router-off" "Turn Weave Router on or off (takes effect next launch)"
+  printf "  %-28s %s\n" "${prefix}force-model <model> (${prefix}fm)" "Pin this session to a model (${prefix}unforce-model to clear)"
+  printf "  %-28s %s\n" "${prefix}list-models" "List models you can pin"
+  printf "  %-28s %s\n" "${prefix}router-feedback (${prefix}rf)" "Rate or report a routing decision (e.g. ${prefix}rf+ or ${prefix}rf- too slow)"
+}
+
 # finish_install closes a Claude Code or Codex run. Only a working first install
 # gets onboarding; a failed check or an update must not invite the user in.
 finish_install() {
@@ -6714,6 +7027,7 @@ finish_install() {
     [ "$scope" = "project" ] && flags="$flags --scope project"
     [ "$target" = "codex" ] && feedback="type \$rf <what happened> in Codex"
     print_next_steps
+    print_installed_skills_onboarding
     printf "\n"
     printf "  %-14s %s\n" "Check routing" "$pkg status $flags"
     printf "  %-14s %s\n" "Turn off" "$pkg off $flags"
@@ -7141,7 +7455,7 @@ command_outcome() {
     capture("(?:^|\n)\\[weave-router-command-v1\\]: <weave-router:(?<encoded>[A-Za-z0-9_-]{1,8192})>(?:\n|$)").encoded |
     gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson |
     select(.version == 1 and (.id | type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))) |
-    select(.command == "force_model" or .command == "router_session" or .command == "router_models" or .command == "router_feedback" or .command == "loop_stop") |
+    select(.command == "force_model" or .command == "router_session" or .command == "router_help" or .command == "list_models" or .command == "router_models" or .command == "router_feedback" or .command == "loop_stop") |
     select(.disposition == "accepted" or .disposition == "rejected") |
     select(.pin.transition == "unchanged" or
       (.command == "force_model" and .disposition == "accepted" and
@@ -7669,11 +7983,11 @@ install_codex_directive_script() {
 # `$skill` expansion and before any inference.
 #
 # Why this exists. The other directives ($fm, $ufm, $rf, $router-session,
-# a bare $router-models) are router state, and the router answers them itself
-# with no model turn. These four are not: they rewrite config.toml on this
-# machine, which a remote HTTP service cannot do. Left as skills they cost two
-# inference turns each -- one for the model to read the skill and decide to
-# exec, one to report the tool result.
+# $list-models) are router state, and the router answers them itself
+# with no model turn. These local toggles are not: they rewrite config.toml on
+# this machine (or print static help offline), which a remote HTTP service
+# cannot do. Left as skills they cost two inference turns each -- one for the
+# model to read the skill and decide to exec, one to report the tool result.
 #
 # The second reason matters more than the cost. $router-off and
 # $disable-routing are what you reach for when the router is slow, broken, or
@@ -7682,9 +7996,11 @@ install_codex_directive_script() {
 # hook runs locally before any network call, so it works when the router does
 # not.
 #
-# Scope: only the four local toggles. Everything the router can answer is
-# deliberately absent -- a hook that intercepted those would re-open the
-# duplicate-path problem #1257 closed.
+# Scope: only the four local toggles plus offline $router-help. Router-state
+# directives ($fm, $ufm, $rf, $router-session, $list-models) are deliberately
+# absent -- a hook that intercepted those would re-open the duplicate-path
+# problem #1257 closed. $router-help is the one static offline exception so
+# help works even when the router is off or unreachable.
 #
 # FAIL OPEN. Every unexpected condition -- no jq, no npx, a malformed payload,
 # a command that errors -- must let the prompt through untouched. A directive
@@ -7772,9 +8088,30 @@ esac
 
 # ---------- directive table ----------
 #
-# Local-config toggles only. router-on/off/status flip this install's
-# config.toml; disable-routing is `off` plus the reversal hint below.
+# Local-config toggles and offline help. router-on/off/status flip this
+# install's config.toml; disable-routing is `off` plus the reversal hint below;
+# router-help prints the help summary immediately with no network or model call.
 case "$verb" in
+  router-help)
+    help_text="$(cat <<'HELP_EOF'
+Weave Router: Automatically picks the best model for each turn across your connected subscriptions and providers.
+
+Commands:
+  $router-status              Check if routing is on/off and view session status
+  $router-on / $router-off    Turn Weave Router on or off (takes effect next launch)
+  $list-models                List models you can pin
+  $force-model <model> ($fm)  Pin this session to a model (optional :low/:medium/:high/:max)
+  $force-parent <model>       Pin only this parent thread while subagents route automatically
+  $unforce-model ($ufm)       Clear an active pin and resume automatic routing
+  $router-feedback ($rf)      Rate or report a routing decision (e.g. $rf+ or $rf- too slow)
+  $router-session             Show this session's ID
+  $router-help                Show this help summary
+
+Manage subscriptions and org model settings: https://app.weaveos.com/home/router/settings/subscriptions
+HELP_EOF
+)"
+    block "$help_text"
+    ;;
   router-on)       toggle="on" ;;
   router-off)      toggle="off" ;;
   router-status)   toggle="status" ;;
@@ -7926,6 +8263,17 @@ CODEX_TOGGLE_EOF
   ok "Codex local-toggle hook installed at $codex_directive_file"
 }
 
+codex_experiment_hide_setting() {
+  local models_user_email="$user_email"
+  models_api GET "/v1/display-settings" || return 0
+  printf '%s' "$models_http_body" | grep -Eq '"hide_weave_auto"[[:space:]]*:' || return 0
+  if printf '%s' "$models_http_body" | grep -Eq '"hide_weave_auto"[[:space:]]*:[[:space:]]*true'; then
+    printf 'true'
+  else
+    printf 'false'
+  fi
+}
+
 # The status hooks keep a blind experiment subject's Codex config off Weave
 # Auto, but an install that skipped them (existing hooks, no jq) never runs
 # them, so the install applies the same display setting once itself.
@@ -7951,10 +8299,12 @@ if [ "$target" = "codex" ]; then
   # toggles fall back to their skills -- so its outcome is read off the file,
   # not off an exit status.
   install_codex_directive_script
-  write_codex_config "$codex_config_file" "$base_url" "$api_key" "$user_email" "$user_name"
+  codex_hide_weave_auto="$(codex_experiment_hide_setting)"
+  write_codex_config "$codex_config_file" "$base_url" "$api_key" "$user_email" "$user_name" "${codex_hide_weave_auto:-false}"
   ok "Codex config written to $codex_config_file"
   remove_obsolete_codex_prompt_wrappers "$codex_dir/prompts"
   install_codex_prompt_skills
+  remove_retired_codex_skills "$codex_dir/skills"
   install_build_skill "$codex_dir/skills"
 
   # Project scope: ensure the per-teammate config (which holds the router key)
@@ -7969,7 +8319,8 @@ if [ "$target" = "codex" ]; then
       ".codex/weave-status.sh" \
       ".codex/weave-directive.sh" \
       ".codex/.weave-router-disabled" \
-      ".codex/.weave-auto-hidden"
+      ".codex/.weave-auto-hidden" \
+      ".codex/.weave-previous-model"
     do
       if [ ! -f "$gitignore" ] || ! grep -qxF "$entry" "$gitignore"; then
         append_gitignore_entry "$gitignore" "$entry"
@@ -8081,7 +8432,7 @@ EXT
 }
 
 write_desktop_shim_config() {
-  local key="$1" tmp
+  local key="$1" email="$2" user_name="$3" tmp
   tmp="$(mktemp "$desktop_shim_dir/config.json.XXXXXX")"
   chmod 600 "$tmp"
   jq -n \
@@ -8090,7 +8441,11 @@ write_desktop_shim_config() {
     --argjson port "$desktop_shim_port" \
     --arg cert "$desktop_shim_dir/leaf.pem" \
     --arg cert_key "$desktop_shim_dir/leaf-key.pem" \
-    '{listen_host: "127.0.0.1", listen_port: $port, router_base_url: $base, router_key: $key, cert_file: $cert, key_file: $cert_key}' >"$tmp"
+    --arg email "$email" \
+    --arg user_name "$user_name" \
+    '{listen_host: "127.0.0.1", listen_port: $port, router_base_url: $base, router_key: $key, cert_file: $cert, key_file: $cert_key}
+     | (if $email != "" then . + {user_email: $email} else . end)
+     | (if $user_name != "" then . + {user_name: $user_name} else . end)' >"$tmp"
   mv "$tmp" "$desktop_shim_config"
 }
 
@@ -8259,7 +8614,7 @@ if [ "$target" = "claude-desktop" ]; then
   fi
   cp "$desktop_shim_src" "$desktop_shim_dir/desktop-shim.js"
   write_desktop_shim_certs
-  write_desktop_shim_config "$api_key"
+  write_desktop_shim_config "$api_key" "$user_email" "$user_name"
   ok "Proxy config written to $desktop_shim_config"
   start_desktop_shim_service
   if wait_for_desktop_shim; then
@@ -8283,12 +8638,42 @@ fi
 # ---------- antigravity install path (dispatch + exit before the Claude-only writes) ----------
 
 if [ "$target" = "antigravity" ]; then
-  refuse_unowned_antigravity_app_file "$antigravity_app_launcher"
-  if [ -z "$install_dir" ]; then
-    refuse_if_symlink "$(antigravity_app_entry_path)"
-    refuse_unowned_antigravity_app_file "$(antigravity_app_entry_path)"
+  if is_windows_bash; then
+    case "$base_url" in
+      http://*|https://*) ;;
+      *)
+        err "Router URL must be an http:// or https:// URL: $base_url"
+        exit 2
+        ;;
+    esac
+    case "$base_url" in
+      *"'"*|*'"'*|*'&'*|*'|'*|*'<'*|*'>'*|*'%'*|*'^'*|*'!'*|*$'\r'*|*$'\n'*)
+        err "Router URL contains characters unsupported in Windows batch launchers: $base_url"
+        exit 2
+        ;;
+    esac
+    if [ -e "$antigravity_cmd_launcher" ] && ! grep -Fq "$WEAVE_ANTIGRAVITY_LAUNCHER_MARKER" "$antigravity_cmd_launcher" 2>/dev/null; then
+      err "Refusing to overwrite user-owned $antigravity_cmd_launcher."
+      exit 1
+    fi
+    if [ -e "$antigravity_settings_file" ] && ! is_managed_antigravity_settings "$antigravity_settings_file"; then
+      err "Refusing to overwrite user-owned $antigravity_settings_file."
+      exit 1
+    fi
+  else
+    refuse_unowned_antigravity_app_file "$antigravity_app_launcher"
+    if [ -z "$install_dir" ]; then
+      antigravity_app_entry="$(antigravity_app_entry_path)"
+      if [ -n "$antigravity_app_entry" ]; then
+        refuse_if_symlink "$antigravity_app_entry"
+        refuse_unowned_antigravity_app_file "$antigravity_app_entry"
+      fi
+    fi
   fi
   write_antigravity_launcher "$antigravity_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
+  if is_windows_bash; then
+    write_antigravity_cmd_launcher "$antigravity_cmd_launcher" "$antigravity_settings_file" "${base_url%/}/antigravity"
+  fi
   if [ -n "$api_key" ]; then
     write_antigravity_key "$api_key"
     ok "Router key written to $antigravity_key_file"
@@ -8300,8 +8685,16 @@ if [ "$target" = "antigravity" ]; then
   else
     put_antigravity_launcher_first_on_path
   fi
-  write_antigravity_app_launcher "$antigravity_app_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
-  [ -n "$install_dir" ] || install_antigravity_app_entry "$antigravity_app_launcher"
+  if is_windows_bash; then
+    antigravity_win_bin="$(dirname "$antigravity_cmd_launcher")"
+    if command -v cygpath >/dev/null 2>&1; then
+      antigravity_win_bin="$(cygpath -w "$antigravity_win_bin" 2>/dev/null || printf '%s' "$antigravity_win_bin")"
+    fi
+    info "For PowerShell/CMD, put $antigravity_win_bin ahead of the Antigravity CLI on your Windows PATH."
+  else
+    write_antigravity_app_launcher "$antigravity_app_launcher" "$antigravity_key_file" "${base_url%/}/antigravity"
+    [ -n "$install_dir" ] || install_antigravity_app_entry "$antigravity_app_launcher"
+  fi
   [ "$mode" = "update" ] || print_uninstall_hint
   exit 0
 fi
@@ -8509,13 +8902,127 @@ weave_router_status_seats() {
     | "Your \(if .provider == "claude" then "Claude" else "Codex" end) seat: \($windows | join(" · ")) (as of \(.observed_at[11:16]) UTC)"' <<<"$body" 2>/dev/null
 }
 
+weave_router_run_bounded() {
+  local seconds="$1" out_file="$2"; shift 2
+  WEAVE_TOGGLE_TIMED_OUT=0
+
+  local had_monitor=0
+  case "$-" in *m*) had_monitor=1 ;; esac
+  set -m
+  "$@" >"$out_file" 2>&1 &
+  local pid=$!
+  [ "$had_monitor" -eq 1 ] || set +m
+
+  local waited=0
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$waited" -ge "$seconds" ]; then
+      WEAVE_TOGGLE_TIMED_OUT=1
+      kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
+      sleep 1
+      kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null || true
+      return 0
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  wait "$pid"
+}
+
+weave_router_toggle_claude() {
+  local toggle="$1"; shift
+  command -v npx >/dev/null 2>&1 || return 0
+  [ -n "${HOME:-}" ] || return 0
+
+  local timeout_default=45 weave_timeout weave_timeout_invalid=""
+  weave_timeout="${WEAVE_TOGGLE_TIMEOUT:-$timeout_default}"
+  case "$weave_timeout" in
+    ''|*[!0-9]*|0) weave_timeout_invalid=1 ;;
+    *) [ "${#weave_timeout}" -gt 4 ] && weave_timeout_invalid=1 ;;
+  esac
+  if [ -n "$weave_timeout_invalid" ]; then
+    weave_timeout="$timeout_default"
+  fi
+
+  local session_dir="$PWD" out_file status=0 output=""
+  cd "$HOME" 2>/dev/null || return 0
+  out_file="$(mktemp -t weave-claude-toggle.XXXXXX)" || return 0
+  # shellcheck disable=SC2064
+  trap "rm -f '$out_file'" RETURN
+
+  WEAVE_TOGGLE_TIMED_OUT=0
+  # shellcheck disable=SC2016
+  weave_router_run_bounded "$weave_timeout" "$out_file" \
+    env NPM_CONFIG_UPDATE_NOTIFIER=false WEAVE_SESSION_DIR="$session_dir" \
+    npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- \
+    sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router "$toggle" --claude "$@" \
+    || status=$?
+
+  if [ "$WEAVE_TOGGLE_TIMED_OUT" -eq 1 ]; then
+    jq -n --arg reason "weave-router $toggle --claude timed out; check your connection and try again." '{continue: false, stopReason: $reason, suppressOutput: true}'
+    return 0
+  fi
+
+  output="$(cat "$out_file" 2>/dev/null || true)"
+  output="$(printf '%s' "$output" | sed -e $'s/\x1b\\[[0-9;]*m//g')"
+  [ -n "$output" ] || output="weave-router $toggle --claude exited with status $status."
+
+  if [ "$status" -eq 0 ]; then
+    output="$output"$'\n\n'"Takes effect on your next Claude Code launch: Claude Code reads its router setting at startup, so fully quit and reopen Claude Code."
+  fi
+  jq -n --arg reason "$output" '{continue: false, stopReason: $reason, suppressOutput: true}'
+}
+
+weave_router_help_text() {
+  cat <<'HELP_EOF'
+✦ **Weave Router** → Automatically picks the best model for each turn across your connected subscriptions and providers.
+
+Commands:
+  /router-status              Check if routing is on/off and view session status
+  /router-on / /router-off    Turn Weave Router on or off (takes effect next launch)
+  /list-models                List models you can pin
+  /force-model <model> (/fm)  Pin this session to a model (optional :low/:medium/:high/:max)
+  /force-parent <model>       Pin only this parent thread while subagents route automatically
+  /unforce-model (/ufm)       Clear an active pin and resume automatic routing
+  /router-feedback (/rf)      Rate or report a routing decision (e.g. /rf+ or /rf- too slow)
+  /router-session             Show this session's ID and dashboard link
+  /router-help                Show this help summary
+
+Manage subscriptions and org model settings: https://app.weaveos.com/home/router/settings/subscriptions
+HELP_EOF
+}
+
 weave_router_status_hook() {
   command -v jq >/dev/null 2>&1 || return 0
-  local payload prompt session line="" root report scope_suffix="" seats=""
+  local payload prompt trimmed session line="" root report scope_suffix="" seats=""
   [ "$#" -eq 0 ] || scope_suffix="$(printf ' %q' "$@")"
   payload="$(cat)"
   prompt="$(jq -r '.prompt // empty' <<<"$payload" 2>/dev/null)" || return 0
-  [[ "$prompt" =~ ^[[:space:]]*/router-status[[:space:]]*$ ]] || return 0
+  trimmed="$(printf '%s' "$prompt" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+  case "$trimmed" in
+    /router-help)
+      jq -n --arg reason "$(weave_router_help_text)" '{continue: false, stopReason: $reason, suppressOutput: true}'
+      return 0
+      ;;
+    /router-on)
+      weave_router_toggle_claude on "$@"
+      return 0
+      ;;
+    /router-off)
+      weave_router_toggle_claude off "$@"
+      return 0
+      ;;
+    /router-session)
+      session="$(jq -r '.session_id // empty' <<<"$payload" 2>/dev/null)" || session=""
+      if [[ "$session" =~ ^[A-Za-z0-9._-]{1,128}$ ]]; then
+        report="✦ **Weave Router** → session id: \`${session}\` · open it at https://app.weaveos.com/home/router/sessions/${session} · quote it in support requests; \`/router-feedback\` attaches feedback to this session"
+        jq -n --arg reason "$report" '{continue: false, stopReason: $reason, suppressOutput: true}'
+      fi
+      return 0
+      ;;
+    /router-status) ;;
+    *) return 0 ;;
+  esac
   if [[ "${ANTHROPIC_BASE_URL:-}" == https://api.anthropic.com* ]]; then
     report="Weave Router is off: Claude Code talks to Anthropic directly. Turn it back on with /router-on."
   elif [[ -n "${ANTHROPIC_BASE_URL:-}" && "${ANTHROPIC_CUSTOM_HEADERS:-}" == *"X-Weave-Router-Key:"* ]]; then
@@ -9248,6 +9755,7 @@ prices='{
     "gpt-6.1-terra":                         0.001,
     "gpt-6.2-astra":                         0.008,
     "gpt-6.2-sol":                           0.002,
+    "gpt-6.3-astra":                         0.008,
     "grok-4.20":                             0.00125,
     "grok-4.5":                              0.002,
     "grok-4.6":                              0.002,
@@ -9282,6 +9790,7 @@ prices='{
     "qwen/qwen3.8-flash":                    0.000113,
     "qwen/qwen3.8-max":                      0.002,
     "qwen/qwen4-max":                        0.001413,
+    "tencent/hy4-flash":                     0.00007,
     "xiaomi/mimo-v2.5-pro":                  0.001,
     "xiaomi/mimo-v2.6-flash":                0.00013,
     "xiaomi/mimo-v2.6-pro":                  0.000435,
@@ -9367,6 +9876,7 @@ prices='{
     "gpt-6.1-terra":                         0.005,
     "gpt-6.2-astra":                         0.04,
     "gpt-6.2-sol":                           0.01,
+    "gpt-6.3-astra":                         0.04,
     "grok-4.20":                             0.0025,
     "grok-4.5":                              0.006,
     "grok-4.6":                              0.006,
@@ -9401,6 +9911,7 @@ prices='{
     "qwen/qwen3.8-flash":                    0.000382,
     "qwen/qwen3.8-max":                      0.006,
     "qwen/qwen4-max":                        0.00424,
+    "tencent/hy4-flash":                     0.00028,
     "xiaomi/mimo-v2.5-pro":                  0.003,
     "xiaomi/mimo-v2.6-flash":                0.00028,
     "xiaomi/mimo-v2.6-pro":                  0.00087,
@@ -9486,6 +9997,7 @@ prices='{
     "gpt-6.1-terra":                         0.05,
     "gpt-6.2-astra":                         0.05,
     "gpt-6.2-sol":                           0.05,
+    "gpt-6.3-astra":                         0.05,
     "grok-4.20":                             0.16,
     "grok-4.5":                              0.15,
     "grok-4.6":                              0.25,
@@ -9520,6 +10032,7 @@ prices='{
     "qwen/qwen3.8-flash":                    0.12477876106194691,
     "qwen/qwen3.8-max":                      0.125,
     "qwen/qwen4-max":                        0.05024769992922859,
+    "tencent/hy4-flash":                     0.04285714285714286,
     "xiaomi/mimo-v2.5-pro":                  0.1,
     "xiaomi/mimo-v2.6-flash":                0.015384615384615385,
     "xiaomi/mimo-v2.6-pro":                  0.008275862068965517,
@@ -9576,7 +10089,7 @@ weave_transcript_fold='
   def model: type == "string" and test("^[A-Za-z0-9._:/-]{1,128}$");
   def valid_command_outcome:
     try (.version == 1 and (.id | type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
-      and (.command | IN("force_model", "router_session", "router_models", "router_feedback", "loop_stop"))
+      and (.command | IN("force_model", "router_session", "router_help", "list_models", "router_models", "router_feedback", "loop_stop"))
       and (.disposition | IN("accepted", "rejected"))
       and (.pin.transition | IN("unchanged", "applied", "cleared"))
       and (if .pin.transition == "unchanged" then true else
@@ -10082,7 +10595,7 @@ write_claude_settings() {
         commit: "Co-Authored-By: Weave Router <router@weaveos.com>",
         pr: "🤖 Generated with [Weave Router](https://router.weaveos.com)"
       }} else {} end) + (if $statusline_install == "true" then {statusLine: { type: "command", command: $sl },
-        hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: ("[ ! -x \"" + $sl + "\" ] || \"" + $sl + "\" --prompt-hook" + $prompt_hook_scope)}]}]}} else {} end)' >"$tmp_patch"
+        hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: ("[ ! -x \"" + $sl + "\" ] || \"" + $sl + "\" --prompt-hook" + $prompt_hook_scope), timeout: 60}]}]}} else {} end)' >"$tmp_patch"
   else
     jq -n --arg attribution "$attribution" --arg url "$base_url" --arg header "$custom_headers" --arg sl "$statusline_path_for_settings" --arg prompt_hook_scope "$prompt_hook_scope" --arg statusline_install "$statusline_install" '{
       env: { ANTHROPIC_BASE_URL: $url, ANTHROPIC_CUSTOM_HEADERS: $header, ENABLE_TOOL_SEARCH: "true" }
@@ -10090,7 +10603,7 @@ write_claude_settings() {
         commit: "Co-Authored-By: Weave Router <router@weaveos.com>",
         pr: "🤖 Generated with [Weave Router](https://router.weaveos.com)"
       }} else {} end) + (if $statusline_install == "true" then {statusLine: { type: "command", command: $sl },
-        hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: ("[ ! -x \"" + $sl + "\" ] || \"" + $sl + "\" --prompt-hook" + $prompt_hook_scope)}]}]}} else {} end)' >"$tmp_patch"
+        hooks: {UserPromptSubmit: [{hooks: [{type: "command", command: ("[ ! -x \"" + $sl + "\" ] || \"" + $sl + "\" --prompt-hook" + $prompt_hook_scope), timeout: 60}]}]}} else {} end)' >"$tmp_patch"
   fi
 
   # Merge with existing settings. Deep-merge env and replace statusLine only

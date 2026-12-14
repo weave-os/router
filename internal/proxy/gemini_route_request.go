@@ -46,7 +46,7 @@ func geminiRouteRequest(ctx context.Context, s *Service, headers http.Header, in
 		SubscriptionProviders:        s.selectableSubscriptionProviders(ctx, headers),
 		Candidates:                   candidates.PrefilteredCandidates(input.prefiltered.Excluded, allowedModelsForRequest(ctx), input.prefiltered),
 		PreferredModels:              preferredModelsForRequest(ctx),
-		RoutingKnobs:                 router.RoutingKnobsFromContext(ctx),
+		RoutingKnobs:                 routingKnobsForRequest(ctx),
 		ClusterArmOverrides:          clusterArmOverridesForRequest(ctx),
 		ProductEligibility:           entitlement.ModelBoundaryFromContext(ctx),
 	}
@@ -54,7 +54,7 @@ func geminiRouteRequest(ctx context.Context, s *Service, headers http.Header, in
 
 func geminiTranslationRequirements(ctx context.Context, env *translate.RequestEnvelope) router.TranslationRequirements {
 	requirements := env.TranslationRequirements(router.EndpointGeminiGenerate)
-	requirements.CrossFormatEmit = geminiCrossFormatAllowed(ctx)
+	requirements.CrossFormatEmit = geminiCrossFormatAllowed(ctx) && !requirements.NativeOnly
 	return requirements
 }
 
