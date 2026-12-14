@@ -35,7 +35,14 @@ that shares one definition at every level doubles the copy count per `$ref`
 level, so 1.5 KB of JSON becomes roughly 6.5 MB at 16 levels, keeps quadrupling
 every two levels after that, and does it before routing on `/v1/responses`.
 `resolveSchemaRefs` and `resolveGeminiSchemaRefs` therefore resolve under one
-budget (10,000 nodes, depth 64) per tool schema, tracked by `schemaRefBudget`.
+budget per tool schema, tracked by `schemaRefBudget`.
+
+The budget measures **expansion only**: a node is charged only while the walk is
+inside a `$ref` expansion, and depth counts `$ref` hops rather than structural
+nesting. A schema that expands nothing therefore costs nothing, so a large
+inline body, a large enum or a deep object tree keeps working exactly as before;
+only copied definitions can exhaust the budget. Cycles are still caught by the
+per-path guard, not by the budget.
 
 When the budget trips the targets degrade differently, matching what each already
 does for a schema it cannot represent:

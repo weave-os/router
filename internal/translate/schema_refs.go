@@ -21,9 +21,12 @@ func newSchemaRefBudget() *schemaRefBudget {
 	return &schemaRefBudget{maxNodes: maxSchemaRefNodes, maxDepth: maxSchemaRefDepth}
 }
 
-func (b *schemaRefBudget) visit(depth int) bool {
+func (b *schemaRefBudget) visit(expanding bool, depth int) bool {
 	if b.exceeded {
 		return false
+	}
+	if !expanding {
+		return true
 	}
 	if depth > b.maxDepth {
 		b.exceeded = true
@@ -59,7 +62,7 @@ func inlineSchemaDefsWithBudget(node any, budget *schemaRefBudget) any {
 	if len(defs) == 0 {
 		return node
 	}
-	resolved := resolveSchemaRefs(node, defs, map[string]struct{}{}, budget, 0)
+	resolved := resolveSchemaRefs(node, defs, map[string]struct{}{}, budget, false, 0)
 	if budget.exceeded {
 		return node
 	}
@@ -72,21 +75,21 @@ func inlineSchemaDefsWithBudget(node any, budget *schemaRefBudget) any {
 	return out
 }
 
-func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{}, budget *schemaRefBudget, depth int) any {
-	if !budget.visit(depth) {
+func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{}, budget *schemaRefBudget, expanding bool, depth int) any {
+	if !budget.visit(expanding, depth) {
 		return node
 	}
 	switch v := node.(type) {
 	case map[string]any:
-		return resolveSchemaRefMap(v, defs, visited, budget, depth)
+		return resolveSchemaRefMap(v, defs, visited, budget, expanding, depth)
 	case []any:
-		return resolveSchemaRefSlice(v, defs, visited, budget, depth)
+		return resolveSchemaRefSlice(v, defs, visited, budget, expanding, depth)
 	default:
 		return v
 	}
 }
 
-func resolveSchemaRefMap(node map[string]any, defs map[string]any, visited map[string]struct{}, budget *schemaRefBudget, depth int) any {
+func resolveSchemaRefMap(node map[string]any, defs map[string]any, visited map[string]struct{}, budget *schemaRefBudget, expanding bool, depth int) any {
 	if ref, ok := node["$ref"].(string); ok {
 		name := strings.TrimPrefix(ref, "#/")
 		if _, cycle := visited[name]; cycle {
@@ -97,13 +100,13 @@ func resolveSchemaRefMap(node map[string]any, defs map[string]any, visited map[s
 			return node
 		}
 		visited[name] = struct{}{}
-		out := resolveSchemaRefs(deepCopyJSON(target), defs, visited, budget, depth+1)
+		out := resolveSchemaRefs(deepCopyJSON(target), defs, visited, budget, true, depth+1)
 		delete(visited, name)
 		return out
 	}
 	out := make(map[string]any, len(node))
 	for k, child := range node {
-		out[k] = resolveSchemaRefs(child, defs, visited, budget, depth+1)
+		out[k] = resolveSchemaRefs(child, defs, visited, budget, expanding, depth)
 		if budget.exceeded {
 			return out
 		}
@@ -111,10 +114,10 @@ func resolveSchemaRefMap(node map[string]any, defs map[string]any, visited map[s
 	return out
 }
 
-func resolveSchemaRefSlice(node []any, defs map[string]any, visited map[string]struct{}, budget *schemaRefBudget, depth int) any {
+func resolveSchemaRefSlice(node []any, defs map[string]any, visited map[string]struct{}, budget *schemaRefBudget, expanding bool, depth int) any {
 	out := make([]any, len(node))
 	for i, child := range node {
-		out[i] = resolveSchemaRefs(child, defs, visited, budget, depth+1)
+		out[i] = resolveSchemaRefs(child, defs, visited, budget, expanding, depth)
 		if budget.exceeded {
 			return out
 		}
@@ -135,24 +138,27 @@ func inlineGeminiSchemaRefs(v any) (any, error) {
 			}
 		}
 	}
-	return resolveGeminiSchemaRefs(v, defs, map[string]struct{}{}, newSchemaRefBudget(), "$", 0)
+	if len(defs) == 0 {
+		return v, nil
+	}
+	return resolveGeminiSchemaRefs(v, defs, map[string]struct{}{}, newSchemaRefBudget(), false, "$", 0)
 }
 
-func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]struct{}, budget *schemaRefBudget, path string, depth int) (any, error) {
-	if !budget.visit(depth) {
+func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]struct{}, budget *schemaRefBudget, expanding bool, path string, depth int) (any, error) {
+	if !budget.visit(expanding, depth) {
 		return nil, fmt.Errorf("%w at %s: $ref expansion exceeds its budget", ErrGeminiSchemaIncompatible, path)
 	}
 	switch node := v.(type) {
 	case map[string]any:
-		return resolveGeminiSchemaMap(node, defs, visiting, budget, path, depth)
+		return resolveGeminiSchemaMap(node, defs, visiting, budget, expanding, path, depth)
 	case []any:
-		return resolveGeminiSchemaSlice(node, defs, visiting, budget, path, depth)
+		return resolveGeminiSchemaSlice(node, defs, visiting, budget, expanding, path, depth)
 	default:
 		return deepCopyJSON(v), nil
 	}
 }
 
-func resolveGeminiSchemaMap(node map[string]any, defs map[string]any, visiting map[string]struct{}, budget *schemaRefBudget, path string, depth int) (any, error) {
+func resolveGeminiSchemaMap(node map[string]any, defs map[string]any, visiting map[string]struct{}, budget *schemaRefBudget, expanding bool, path string, depth int) (any, error) {
 	if ref, ok := node["$ref"].(string); ok {
 		name := strings.TrimPrefix(ref, "#/")
 		target, exists := defs[name]
@@ -163,7 +169,7 @@ func resolveGeminiSchemaMap(node map[string]any, defs map[string]any, visiting m
 			return nil, fmt.Errorf("%w at %s: cyclic reference %q", ErrGeminiSchemaIncompatible, path, ref)
 		}
 		visiting[name] = struct{}{}
-		resolved, err := resolveGeminiSchemaRefs(deepCopyJSON(target), defs, visiting, budget, path, depth+1)
+		resolved, err := resolveGeminiSchemaRefs(target, defs, visiting, budget, true, path, depth+1)
 		delete(visiting, name)
 		return resolved, err
 	}
@@ -172,7 +178,7 @@ func resolveGeminiSchemaMap(node map[string]any, defs map[string]any, visiting m
 		if key == "$defs" || key == "definitions" {
 			continue
 		}
-		resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, budget, path+"."+key, depth+1)
+		resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, budget, expanding, path+"."+key, depth)
 		if err != nil {
 			return nil, err
 		}
@@ -181,10 +187,10 @@ func resolveGeminiSchemaMap(node map[string]any, defs map[string]any, visiting m
 	return out, nil
 }
 
-func resolveGeminiSchemaSlice(node []any, defs map[string]any, visiting map[string]struct{}, budget *schemaRefBudget, path string, depth int) (any, error) {
+func resolveGeminiSchemaSlice(node []any, defs map[string]any, visiting map[string]struct{}, budget *schemaRefBudget, expanding bool, path string, depth int) (any, error) {
 	out := make([]any, len(node))
 	for i, child := range node {
-		resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, budget, fmt.Sprintf("%s[%d]", path, i), depth+1)
+		resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, budget, expanding, fmt.Sprintf("%s[%d]", path, i), depth)
 		if err != nil {
 			return nil, err
 		}
