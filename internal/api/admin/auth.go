@@ -1,7 +1,10 @@
 package admin
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"time"
@@ -45,9 +48,12 @@ func LoginHandler(authSvc *auth.Service, cfg Config) gin.HandlerFunc {
 			})
 			return
 		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAdminLoginBodyBytes)
-		var req loginRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
+		if c.Request.Body == nil {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "missing_password"})
+			return
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxAdminLoginBodyBytes))
+		if err != nil {
 			var maxBytesErr *http.MaxBytesError
 			if errors.As(err, &maxBytesErr) {
 				c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request_too_large"})
@@ -56,7 +62,9 @@ func LoginHandler(authSvc *auth.Service, cfg Config) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "missing_password"})
 			return
 		}
-		if req.Password == "" {
+		var req loginRequest
+		dec := json.NewDecoder(bytes.NewReader(body))
+		if err := dec.Decode(&req); err != nil || dec.Decode(new(any)) != io.EOF || req.Password == "" {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "missing_password"})
 			return
 		}
