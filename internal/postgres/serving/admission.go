@@ -100,7 +100,7 @@ func (r *ServingAdmissionRepo) Admit(ctx context.Context, installationID, apiKey
 		}
 		profileStart := time.Now()
 		routingModel, inherited := policyregistry.AdmissionRoutingModel(ctx, previous)
-		if err := projectServingProfile(ctx, queries, installationUUID, subject, routingModel, &projection); err != nil {
+		if err := projectAdmissionServingProfile(ctx, queries, installation, subject, routingModel, &projection); err != nil {
 			return err
 		}
 		timing.projection += time.Since(profileStart)
@@ -166,9 +166,29 @@ func enrollmentProjection(lane sqlc.GetServingInstallationLaneEnrollmentRow, sub
 	return projection
 }
 
-func projectServingProfile(ctx context.Context, queries *sqlc.Queries, installationUUID uuid.UUID, subject *auth.CredentialSubject, routingModel router.RoutingModel, projection *policyregistry.AdmissionProjection) error {
-	if subject != nil && routingModel == router.ModelAutomatic {
-		activePlan, err := queries.GetActiveServingSubscriberPlan(ctx, uuid.MustParse(subject.ID))
+func servingPlanSubscriber(installation sqlc.GetServingInstallationForAdmissionRow, subject *auth.CredentialSubject) *uuid.UUID {
+	if subject != nil {
+		subscriber := uuid.MustParse(subject.ID)
+		return &subscriber
+	}
+	if installation.PoolSubjectID.Valid {
+		pool := uuid.UUID(installation.PoolSubjectID.Bytes)
+		return &pool
+	}
+	return nil
+}
+
+func projectAdmissionServingProfile(ctx context.Context, queries *sqlc.Queries, installation sqlc.GetServingInstallationForAdmissionRow, subject *auth.CredentialSubject, routingModel router.RoutingModel, projection *policyregistry.AdmissionProjection) error {
+	if routingModel != router.ModelAutomatic {
+		return projectServingProfile(ctx, queries, installation.ID, nil, routingModel, projection)
+	}
+	planSubscriber := servingPlanSubscriber(installation, subject)
+	return projectServingProfile(ctx, queries, installation.ID, planSubscriber, routingModel, projection)
+}
+
+func projectServingProfile(ctx context.Context, queries *sqlc.Queries, installationUUID uuid.UUID, planSubscriber *uuid.UUID, routingModel router.RoutingModel, projection *policyregistry.AdmissionProjection) error {
+	if planSubscriber != nil {
+		activePlan, err := queries.GetActiveServingSubscriberPlan(ctx, *planSubscriber)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
