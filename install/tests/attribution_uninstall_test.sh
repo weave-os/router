@@ -142,7 +142,8 @@ out="$(env HOME="$work/standalone-home" XDG_CACHE_HOME="$work/standalone-home/.c
 rc=$?
 set -e
 check "standalone --uninstall with flags fails closed" test "$rc" -ne 0
-check "standalone --uninstall retry command preserves client, scope, and dir flags" has "$out" "npx @weave-os/router --uninstall --claude --scope project --dir"
+expected_dir="$(printf '%q' "$work/my repo")"
+check "standalone --uninstall retry command preserves client, scope, and dir flags" has "$out" "npx @weave-os/router --uninstall --claude --scope project --dir $expected_dir"
 
 bad_uninstall="$work/bad-uninstall.sh"
 printf '#!/usr/bin/env bash\nif then fi (\n' >"$bad_uninstall"
