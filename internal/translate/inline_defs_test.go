@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -367,5 +368,35 @@ func TestPortableCodexResponses_refBombMarksNativeOnly(t *testing.T) {
 	}
 	if elapsed > time.Second {
 		t.Fatalf("convertPortableCodexResponses took too long: %v", elapsed)
+	}
+}
+
+func TestInlineSchemaDefs_largeStringRefExpansionStopsAtByteBudget(t *testing.T) {
+	props := make(map[string]any, 16)
+	for i := range 16 {
+		props[fmt.Sprintf("p%d", i)] = map[string]any{"$ref": "#/$defs/Big"}
+	}
+	schema := map[string]any{
+		"type":       "object",
+		"properties": props,
+		"$defs": map[string]any{
+			"Big": map[string]any{
+				"type":        "string",
+				"description": strings.Repeat("a", 512<<10),
+			},
+		},
+	}
+
+	got, err := inlineSchemaDefs(schema)
+	if !errors.Is(err, ErrSchemaInlineBudgetExceeded) {
+		t.Fatalf("expected ErrSchemaInlineBudgetExceeded, got %v", err)
+	}
+	if !schemaContainsDefinitionsOrRefs(got) {
+		t.Fatalf("expected original schema with $defs/$ref on byte budget exhaustion")
+	}
+
+	_, geminiErr := sanitizeSchemaForGemini(schema)
+	if !errors.Is(geminiErr, ErrGeminiSchemaIncompatible) {
+		t.Fatalf("expected ErrGeminiSchemaIncompatible for large string expansion, got %v", geminiErr)
 	}
 }

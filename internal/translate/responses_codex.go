@@ -328,8 +328,8 @@ func (c *portableCodexResponsesConverter) collectFunctionTool(tool gjson.Result,
 			return
 		}
 		hadDefinitions := schemaContainsDefinitionsOrRefs(schema)
-		schema, inlineErr := inlineSchemaDefs(schema)
-		if inlineErr != nil || schemaContainsDefinitionsOrRefs(schema) {
+		schema, _ = inlineSchemaDefs(schema)
+		if schemaContainsDefinitionsOrRefs(schema) {
 			c.markNativeOnly("responses_function_schema_native_only", path+".parameters")
 			return
 		}

@@ -214,15 +214,11 @@ func hashCanonicalJSON(raw string) string {
 
 func canonicalize(r gjson.Result) string {
 	var b strings.Builder
-	canonicalizeInto(&b, r, 0)
+	canonicalizeInto(&b, r)
 	return b.String()
 }
 
-func canonicalizeInto(b *strings.Builder, r gjson.Result, depth int) {
-	if depth >= maxCanonicalJSONDepth {
-		b.WriteString(r.Raw)
-		return
-	}
+func canonicalizeInto(b *strings.Builder, r gjson.Result) {
 	switch {
 	case r.IsObject():
 		keys := make([]string, 0, 8)
@@ -241,7 +237,7 @@ func canonicalizeInto(b *strings.Builder, r gjson.Result, depth int) {
 			}
 			b.WriteString(jsonQuote(k))
 			b.WriteByte(':')
-			canonicalizeInto(b, fields[k], depth+1)
+			canonicalizeInto(b, fields[k])
 		}
 		b.WriteByte('}')
 	case r.IsArray():
@@ -252,7 +248,7 @@ func canonicalizeInto(b *strings.Builder, r gjson.Result, depth int) {
 				b.WriteByte(',')
 			}
 			first = false
-			canonicalizeInto(b, v, depth+1)
+			canonicalizeInto(b, v)
 			return true
 		})
 		b.WriteByte(']')

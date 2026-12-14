@@ -29,18 +29,18 @@ func nestedJSONObject(depth int) []byte {
 }
 
 func TestValidateJSONObjectRejectsDeepNesting(t *testing.T) {
-	require.NoError(t, validateJSONObject(nestedJSONObject(MaxJSONNestingDepth)),
+	require.NoError(t, ValidateJSONObject(nestedJSONObject(MaxJSONNestingDepth)),
 		"depth %d must be accepted", MaxJSONNestingDepth)
 
-	err := validateJSONObject(nestedJSONObject(MaxJSONNestingDepth + 1))
+	err := ValidateJSONObject(nestedJSONObject(MaxJSONNestingDepth + 1))
 	require.ErrorIs(t, err, ErrNotJSONObject, "depth %d must be rejected", MaxJSONNestingDepth+1)
 
 	inString := []byte(`{"model":"m","text":"` + strings.Repeat("[", MaxJSONNestingDepth+50) + `\"` + strings.Repeat("{", MaxJSONNestingDepth+50) + `\\` + `"}`)
-	require.NoError(t, validateJSONObject(inString), "brackets inside JSON strings must not count toward nesting depth")
+	require.NoError(t, ValidateJSONObject(inString), "brackets inside JSON strings must not count toward nesting depth")
 
 	huge := nestedJSONObject(100_000)
 	start := time.Now()
-	err = validateJSONObject(huge)
+	err = ValidateJSONObject(huge)
 	require.ErrorIs(t, err, ErrNotJSONObject)
 	assert.Less(t, time.Since(start), time.Second, "deeply nested body must be rejected iteratively and quickly")
 }
@@ -69,7 +69,7 @@ func TestValidateJSONObjectRejectsDuplicateTopLevelKeys(t *testing.T) {
 	}
 	for name, body := range duplicates {
 		t.Run(name, func(t *testing.T) {
-			require.ErrorIs(t, validateJSONObject(body), ErrNotJSONObject)
+			require.ErrorIs(t, ValidateJSONObject(body), ErrNotJSONObject)
 
 			_, err := ParseOpenAI(body)
 			require.ErrorIs(t, err, ErrNotJSONObject)
@@ -95,7 +95,7 @@ func TestValidateJSONObjectRejectsDuplicateTopLevelKeys(t *testing.T) {
 	}
 	for name, body := range valid {
 		t.Run(name, func(t *testing.T) {
-			require.NoError(t, validateJSONObject(body))
+			require.NoError(t, ValidateJSONObject(body))
 		})
 	}
 }
@@ -114,16 +114,21 @@ func TestHashCanonicalJSONDeepArgumentsBounded(t *testing.T) {
 	h2 := hashCanonicalJSON(`{"a":{"c":3,"d":2},"b":1}`)
 	assert.Equal(t, h1, h2, "normal objects with reordered keys must produce identical canonical hashes")
 
-	var wide strings.Builder
+	var wide, wideAsc strings.Builder
 	wide.WriteByte('{')
+	wideAsc.WriteByte('{')
 	for i := 500; i >= 0; i-- {
 		if i < 500 {
 			wide.WriteByte(',')
+			wideAsc.WriteByte(',')
 		}
 		fmt.Fprintf(&wide, `"k%04d":%d`, i, i)
+		asc := 500 - i
+		fmt.Fprintf(&wideAsc, `"k%04d":%d`, asc, asc)
 	}
 	wide.WriteByte('}')
-	assert.NotEmpty(t, hashCanonicalJSON(wide.String()))
+	wideAsc.WriteByte('}')
+	assert.Equal(t, hashCanonicalJSON(wide.String()), hashCanonicalJSON(wideAsc.String()), "wide objects with reordered keys must hash identically")
 }
 
 func TestOpenAIMediaRequirementsDeepBodyBounded(t *testing.T) {

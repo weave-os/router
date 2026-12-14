@@ -20,19 +20,16 @@ var ErrRoutingModelOnWire = errors.New("routing model must not be sent to an ups
 func ValidatePreparedTarget(prep providers.PreparedRequest, target inference.Target) error {
 	var model gjson.Result
 	modelCount := 0
-	root := gjson.ParseBytes(prep.Body)
-	if root.IsObject() {
-		root.ForEach(func(key, value gjson.Result) bool {
-			if key.String() == "model" {
-				modelCount++
-				model = value
-				if modelCount > 1 {
-					return false
-				}
+	gjson.ParseBytes(prep.Body).ForEach(func(key, value gjson.Result) bool {
+		if key.String() == "model" {
+			modelCount++
+			model = value
+			if modelCount > 1 {
+				return false
 			}
-			return true
-		})
-	}
+		}
+		return true
+	})
 	if modelCount > 1 {
 		return fmt.Errorf("%w: duplicate top-level model key for target %s/%s", ErrTargetMismatch, target.Provider, target.CatalogID)
 	}

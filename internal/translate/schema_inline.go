@@ -6,19 +6,42 @@ import (
 	"strings"
 )
 
-const maxInlinedSchemaNodes = 10_000
+const (
+	maxInlinedSchemaNodes = 10_000
+	maxInlinedSchemaBytes = 4 << 20
+)
 
 var ErrSchemaInlineBudgetExceeded = errors.New("tool schema too large after $ref expansion")
 
 type schemaInlineBudget struct {
-	remaining int
+	remainingNodes int
+	remainingBytes int
 }
 
-func (b *schemaInlineBudget) charge() bool {
-	if b.remaining <= 0 {
+func newSchemaInlineBudget() *schemaInlineBudget {
+	return &schemaInlineBudget{
+		remainingNodes: maxInlinedSchemaNodes,
+		remainingBytes: maxInlinedSchemaBytes,
+	}
+}
+
+func (b *schemaInlineBudget) chargeNode(node any) bool {
+	if b.remainingNodes <= 0 {
 		return false
 	}
-	b.remaining--
+	b.remainingNodes--
+	if s, ok := node.(string); ok {
+		return b.chargeBytes(len(s) + 2)
+	}
+	return b.chargeBytes(8)
+}
+
+func (b *schemaInlineBudget) chargeBytes(n int) bool {
+	if n > b.remainingBytes {
+		b.remainingBytes = 0
+		return false
+	}
+	b.remainingBytes -= n
 	return true
 }
 
@@ -31,17 +54,18 @@ func inlineSchemaDefs(node any) (any, error) {
 	if len(defs) == 0 {
 		return node, nil
 	}
-	budget := &schemaInlineBudget{remaining: maxInlinedSchemaNodes}
+	budget := newSchemaInlineBudget()
 	if _, hasRootRef := root["$ref"].(string); hasRootRef {
 		return inlineRootSchemaRef(root, defs, budget)
 	}
-	if !budget.charge() {
-		return node, ErrSchemaInlineBudgetExceeded
-	}
+	budget.chargeNode(root)
 	out := make(map[string]any, len(root))
 	for k, child := range root {
 		if k == "$defs" || k == "definitions" {
 			continue
+		}
+		if !budget.chargeBytes(len(k) + 3) {
+			return node, ErrSchemaInlineBudgetExceeded
 		}
 		resolved, err := resolveSchemaRefs(child, defs, map[string]struct{}{}, budget)
 		if err != nil {
@@ -80,7 +104,7 @@ func inlineRootSchemaRef(root map[string]any, defs map[string]any, budget *schem
 }
 
 func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{}, budget *schemaInlineBudget) (any, error) {
-	if !budget.charge() {
+	if !budget.chargeNode(node) {
 		return nil, ErrSchemaInlineBudgetExceeded
 	}
 	switch v := node.(type) {
@@ -90,6 +114,9 @@ func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{
 		}
 		out := make(map[string]any, len(v))
 		for k, child := range v {
+			if !budget.chargeBytes(len(k) + 3) {
+				return nil, ErrSchemaInlineBudgetExceeded
+			}
 			resolved, err := resolveSchemaRefs(child, defs, visited, budget)
 			if err != nil {
 				return nil, err
@@ -128,13 +155,16 @@ func resolveOpenAISchemaRef(v map[string]any, ref string, defs map[string]any, v
 }
 
 func copyJSONWithBudget(node any, budget *schemaInlineBudget) (any, error) {
-	if !budget.charge() {
+	if !budget.chargeNode(node) {
 		return nil, ErrSchemaInlineBudgetExceeded
 	}
 	switch v := node.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for k, c := range v {
+			if !budget.chargeBytes(len(k) + 3) {
+				return nil, ErrSchemaInlineBudgetExceeded
+			}
 			copied, err := copyJSONWithBudget(c, budget)
 			if err != nil {
 				return nil, err
@@ -182,13 +212,12 @@ func inlineGeminiSchemaRefs(v any) (any, error) {
 		return v, nil
 	}
 	defs := collectSchemaDefs(root)
-	budget := &schemaInlineBudget{remaining: maxInlinedSchemaNodes}
-	return resolveGeminiSchemaRefs(v, defs, map[string]struct{}{}, "$", budget)
+	return resolveGeminiSchemaRefs(v, defs, map[string]struct{}{}, "$", newSchemaInlineBudget())
 }
 
 func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]struct{}, path string, budget *schemaInlineBudget) (any, error) {
-	if !budget.charge() {
-		return nil, fmt.Errorf("%w at %s: $ref expansion exceeds %d nodes", ErrGeminiSchemaIncompatible, path, maxInlinedSchemaNodes)
+	if !budget.chargeNode(v) {
+		return nil, fmt.Errorf("%w at %s: $ref expansion exceeds budget (%d nodes, %d bytes)", ErrGeminiSchemaIncompatible, path, maxInlinedSchemaNodes, maxInlinedSchemaBytes)
 	}
 	switch node := v.(type) {
 	case map[string]any:
@@ -231,6 +260,9 @@ func resolveGeminiSchemaObject(node map[string]any, defs map[string]any, visitin
 	for key, child := range node {
 		if key == "$defs" || key == "definitions" {
 			continue
+		}
+		if !budget.chargeBytes(len(key) + 3) {
+			return nil, fmt.Errorf("%w at %s.%s: $ref expansion exceeds budget (%d nodes, %d bytes)", ErrGeminiSchemaIncompatible, path, key, maxInlinedSchemaNodes, maxInlinedSchemaBytes)
 		}
 		resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, path+"."+key, budget)
 		if err != nil {
