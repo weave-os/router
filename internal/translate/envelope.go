@@ -623,13 +623,7 @@ func resolveAnthropicOverrides(body []byte, opts EmitOptions) EmitOverrides {
 		StripThoughtSignature:        true,
 		SanitizeAnthropicToolSchemas: true,
 	}
-	if opts.Capabilities.Supports(router.CapSamplingParamsUnsupported) {
-		for _, key := range anthropicSamplingParams {
-			if gjson.GetBytes(body, key).Exists() {
-				ov.DeleteKeys = append(ov.DeleteKeys, key)
-			}
-		}
-	}
+	ov.DeleteKeys = append(ov.DeleteKeys, rejectedSamplingParams(body, opts.Capabilities)...)
 
 	if forced := resolveForceEffort(opts); forced != "" && opts.Capabilities.Supports(router.CapAdaptiveThinking) {
 		ov.RewriteThinkingAdaptive = true
