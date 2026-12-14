@@ -208,6 +208,8 @@ services:
       FIREWORKS_API_KEY: ${FIREWORKS_API_KEY:-}
       TOGETHER_API_KEY: ${TOGETHER_API_KEY:-}
       CONCENTRATE_API_KEY: ${CONCENTRATE_API_KEY:-}
+      INFERENCE_API_KEY: ${INFERENCE_API_KEY:-}
+      INFERENCE_BASE_URL: ${INFERENCE_BASE_URL:-https://api.inference.net/v1}
     depends_on:
       pubsub-emulator:
         condition: service_healthy

@@ -35,6 +35,33 @@ func registerDeploymentKeyedProvider(
 	}
 }
 
+func registerAggregatorProviders(
+	providerMap map[string]providers.Client,
+	envKeyedProviders map[string]struct{},
+	logger *slog.Logger,
+	byokOnly bool,
+	discoveryHTTPClient *http.Client,
+) {
+	registerWaferAnthropicProvider(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
+	registerConcentrateProviders(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
+	registerInferenceNetProvider(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
+}
+
+func registerInferenceNetProvider(
+	providerMap map[string]providers.Client,
+	envKeyedProviders map[string]struct{},
+	logger *slog.Logger,
+	byokOnly bool,
+	discoveryHTTPClient *http.Client,
+) {
+	registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
+		providers.ProviderInferenceNet, "Inference.net", providers.APIKeyEnvVar(providers.ProviderInferenceNet),
+		config.GetOr("INFERENCE_BASE_URL", openaiCompatProvider.InferenceNetBaseURL), byokOnly,
+		func(key, baseURL string) providers.Client {
+			return openaiCompatProvider.NewClientWithModelIDMap(key, baseURL, upstreamIDsForProvider(providers.ProviderInferenceNet), openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
+		})
+}
+
 func registerConcentrateProviders(
 	providerMap map[string]providers.Client,
 	envKeyedProviders map[string]struct{},
