@@ -47,3 +47,16 @@ func applyServedGroupTelemetry(ports continuity.StrategyPorts, ctx context.Conte
 	}
 	params.SelectionTrace = encoded
 }
+
+func applyOrdinalTailShadowTelemetry(ctx context.Context, params *turnrecord.InsertTelemetryParams, routed routingpolicy.TurnRoute) {
+	shadow := routed.OrdinalTailShadow()
+	if params == nil || !shadow.Computed {
+		return
+	}
+	encoded, err := shadow.JSONBytes()
+	if err != nil {
+		observability.FromContext(ctx).Error("Failed to marshal ordinal tail shadow", "err", err)
+		return
+	}
+	params.OrdinalTailShadow = encoded
+}

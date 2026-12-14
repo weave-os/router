@@ -152,6 +152,10 @@ func (s credentialSubjectLookupStub) GetSubscriberForEmail(context.Context, stri
 	return "", nil
 }
 
+func (s credentialSubjectLookupStub) GetEmailForSubject(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
 func TestGatewayReadCredentialRequiresCurrentPersonalSubject(t *testing.T) {
 	for _, test := range []struct {
 		name    string

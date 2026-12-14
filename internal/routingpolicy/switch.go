@@ -10,40 +10,43 @@ import (
 type SwitchReason string
 
 const (
-	SwitchReasonFirstTurn            SwitchReason = "first_turn"
-	SwitchReasonSameModel            SwitchReason = "same_model"
-	SwitchReasonCurrentUnavailable   SwitchReason = "current_unavailable"
-	SwitchReasonPricingMissing       SwitchReason = "pricing_missing"
-	SwitchReasonDowngrade            SwitchReason = "downgrade"
-	SwitchReasonUpgrade              SwitchReason = "upgrade"
-	SwitchReasonUpgradePending       SwitchReason = "upgrade_rewrite_exceeds_value"
-	SwitchReasonSideRequest          SwitchReason = "side_request"
-	SwitchReasonDowngradePending     SwitchReason = "downgrade_rewrite_exceeds_savings"
-	SwitchReasonUpgradeConfidenceLow SwitchReason = "upgrade_confidence_low"
+	SwitchReasonFirstTurn              SwitchReason = "first_turn"
+	SwitchReasonSameModel              SwitchReason = "same_model"
+	SwitchReasonCurrentUnavailable     SwitchReason = "current_unavailable"
+	SwitchReasonPricingMissing         SwitchReason = "pricing_missing"
+	SwitchReasonDowngrade              SwitchReason = "downgrade"
+	SwitchReasonUpgrade                SwitchReason = "upgrade"
+	SwitchReasonUpgradePending         SwitchReason = "upgrade_rewrite_exceeds_value"
+	SwitchReasonSideRequest            SwitchReason = "side_request"
+	SwitchReasonDowngradePending       SwitchReason = "downgrade_rewrite_exceeds_savings"
+	SwitchReasonUpgradeConfidenceLow   SwitchReason = "upgrade_confidence_low"
+	SwitchReasonDowngradeConfidenceLow SwitchReason = "downgrade_confidence_low"
 )
 
 const (
-	switchDowngradeHorizonTurns = 10
+	switchDowngradeHorizonTurns = 2
 	switchUpgradeHorizonTurns   = 25
 	switchDefaultOutputTokens   = 1_500
 )
 
 type SwitchInput struct {
-	Current              string
-	Fresh                string
-	PriorPicks           []string
-	EstimatedInputTokens int
-	PromptTokens         int
-	CacheCold            bool
-	PrefixBroken         bool
-	SideRequest          bool
-	Now                  time.Time
-	MessageCount         int
-	UserPrompt           bool
-	CacheWriteTTL        time.Duration
-	ModelCaches          sessionpin.ModelCaches
-	UpgradeConfidence    float64
-	UpgradeConfidenceLow bool
+	Current                string
+	Fresh                  string
+	PriorPicks             []string
+	EstimatedInputTokens   int
+	PromptTokens           int
+	CacheCold              bool
+	PrefixBroken           bool
+	SideRequest            bool
+	Now                    time.Time
+	MessageCount           int
+	UserPrompt             bool
+	CacheWriteTTL          time.Duration
+	ModelCaches            sessionpin.ModelCaches
+	UpgradeConfidence      float64
+	UpgradeConfidenceLow   bool
+	DowngradeConfidence    float64
+	DowngradeConfidenceLow bool
 }
 
 type SwitchVerdict struct {
@@ -112,6 +115,8 @@ func DecideSwitch(input SwitchInput) SwitchVerdict {
 	switch {
 	case !downgrade && input.UpgradeConfidenceLow:
 		verdict = stay(SwitchReasonUpgradeConfidenceLow)
+	case downgrade && input.DowngradeConfidenceLow:
+		verdict = stay(SwitchReasonDowngradeConfidenceLow)
 	case downgrade && pays:
 		verdict = move(SwitchReasonDowngrade)
 	case downgrade:

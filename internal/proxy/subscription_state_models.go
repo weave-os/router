@@ -272,13 +272,13 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 			break
 		}
 	}
-	if err := includedLaneVerdict(withUnservedHoldsReleased(ctx, &s.credentials.SessionHolds, request.EnabledProviders)); err != nil {
+	if err := includedLaneVerdict(withUnservedHoldsReleased(ctx, &s.credentials.SessionHolds, request.EnabledProviders, s.clock.Now())); err != nil {
 		return -1, flushIncludedLaneVerdict(in, overflowOver(includedOverflow, includedFailure, err))
 	}
 	if ctx.Err() != nil {
 		return -1, ctx.Err()
 	}
-	paidModels := installationSubscriptionModelsWhenInactiveFromContext(ctx)
+	paidModels, request := installationSubscriptionModelsWhenInactiveFromContext(ctx), withoutPlanPriority(request)
 	paidCtx, paidReq := s.subscriptionStateRequest(ctx, request, paidModels)
 	paidCtx = withIncludedLaneExhausted(paidCtx)
 	target := in.InitialDecision

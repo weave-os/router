@@ -63,8 +63,8 @@ Claude Code keep using the user's logged-in plan.
 | `WEAVE_CODEX_OAUTH_ISSUER` | `https://auth.openai.com` | Optional Codex OAuth issuer override for self-hosted testing. |
 | `WEAVE_ANTHROPIC_OAUTH_AUTHORIZE` | `https://claude.ai/oauth/authorize` | Optional Claude OAuth authorization endpoint override used by the enrollment CLI. |
 | `WEAVE_ANTHROPIC_OAUTH_TOKEN` | `https://console.anthropic.com/v1/oauth/token` | Optional Claude OAuth token endpoint override used by enrollment and server-side refresh. |
-| `GOOGLE_API_KEY`      | *(none)*                                                  | Enables Gemini via its OpenAI-compatible endpoint. |
-| `GOOGLE_BASE_URL`     | `https://generativelanguage.googleapis.com/v1beta/openai` | Override for Gemini. |
+| `GOOGLE_API_KEY`      | *(none)*                                                  | Enables Gemini via its native API. |
+| `GOOGLE_BASE_URL`     | `https://generativelanguage.googleapis.com`               | Override for the Gemini API; `/v1beta/models/<model>:<method>` is appended to it. |
 | `ANTHROPIC_GATEWAY_BASE_URL` | *(none)*                                           | Base URL of an Anthropic-compatible gateway; `/v1/messages` is appended to it. |
 | `ANTHROPIC_GATEWAY_TOKEN`    | *(none)*                                           | Token for that gateway, sent as `Authorization: Bearer`. Only used when `ANTHROPIC_GATEWAY_BASE_URL` is also set. |
 | `OPENAI_GATEWAY_BASE_URL`    | *(none)*                                           | Base URL of an OpenAI-compatible gateway; `/chat/completions` is appended to it. |
@@ -548,7 +548,9 @@ strips BYOK keys so a stored key can't spend against a deployment that bills
 prepaid credits. Once enabled, a BYOK turn debits no inference cost (the
 customer paid their own provider). A platform fee can be charged on top,
 recorded as a separate `byok_fee` ledger row: set `BYOK_FEE_RATE` to a
-fraction of upstream cost (e.g. `0.05` for 5%). The default is `0` — no
+finite fraction of upstream cost between `0` and `1` (100%), inclusive. For
+example, `0.05` charges 5%. Invalid or out-of-range values prevent managed
+startup. The default is `0` — no
 fee, and no `byok_fee` row is written. A turn the organization cannot pay
 for (credits depleted or a spend cap reached) still serves on the customer's
 own key at a zero rate. With a rate above zero the organization cannot pay
@@ -877,7 +879,7 @@ sweep backstops any lost signal.
 
 | Variable                          | Default                      | Purpose |
 | --------------------------------- | ---------------------------- | ------- |
-| `ROUTER_DEFAULT_STRATEGY`         | `hmm_embedding`              | Strategy used when an installation has no persisted strategy. Change only after the policy rollout gate passes. Beta lanes and `llm_classifier` are opt-in per installation and fail boot as a default. The router refuses to boot, and `/readyz` fails, when this strategy has no router configured (e.g. `hmm_embedding` without `ROUTER_POLICY_ENVIRONMENT`); the retired value `cluster` also fails boot. Requests whose persisted or default strategy is unregistered or unavailable get `503 routing_strategy_unavailable`. Managed serving workers (`ROUTER_DEPLOYMENT_MODE=managed` with `ROUTER_SERVING_TARGET`) additionally refuse to boot unless it is set to one of the policy strategies they register (`hmm`, `hmm_embedding`). |
+| `ROUTER_DEFAULT_STRATEGY`         | `hmm_embedding`              | Strategy used when an installation has no persisted strategy. Change only after the policy rollout gate passes. Beta lanes and `llm_classifier` are opt-in per installation and fail boot as a default. The router refuses to boot, and `/readyz` fails, when this strategy has no router configured (e.g. `hmm_embedding` without `ROUTER_POLICY_ENVIRONMENT`); the retired value `cluster` also fails boot. Requests whose persisted or default strategy is unregistered or unavailable get `503 routing_policy_unavailable` in the client's native error envelope. Managed serving workers (`ROUTER_DEPLOYMENT_MODE=managed` with `ROUTER_SERVING_TARGET`) additionally refuse to boot unless it is set to one of the policy strategies they register (`hmm`, `hmm_embedding`). |
 | `ROUTER_STICKY_DECISION_TTL_MS`   | `0` (disabled)               | Reuse a routing decision per API key for this many ms. |
 | `ROUTER_SESSION_PIN_ENABLED`      | `true`                       | Pin a session to its first-routed model so multi-turn conversations stay coherent. When on, the `session_pin_enabled` flag can turn pinning off per organization or request; when off, the pin store is not built and the flag has no effect. |
 | `ROUTER_HARD_PIN_MODEL`           | *(none)*                     | Force every request to a specific model, bypassing the routing policy. Debugging only. Without this explicit override, titles and probes with auto/empty/`weave-*` routing models are scored independently, while provider/quota probes with concrete models preserve their requested target; none anchors an automatic conversation pin. |
@@ -894,7 +896,7 @@ sweep backstops any lost signal.
 | `ROUTER_ESCALATION_JUDGE_ENABLED` | `false` | Enables the optional Weave-funded Switchyard LLM judge and requires `FIREWORKS_API_KEY`. The judge uses only the Fireworks binding for `z-ai/glm-5.3-flash`. |
 | `ROUTER_ESCALATION_SHADOW_CLASSIFIER_DEFAULT` | `none` | Shadow classifier (`llm_escalation` or `switchyard_llm_v1`) for installations with no escalation selection and no active classifier. `switchyard_llm_v1` requires `ROUTER_ESCALATION_JUDGE_ENABLED=true`; `llm_escalation` requires `ROUTER_LLM_ESCALATION_URL` and `ROUTER_LLM_ESCALATION_API_KEY`; startup fails otherwise. Shadow judging uses its own pool of 8 slots per instance. Each successful verdict is written to the judge's auxiliary telemetry row (`classifier_predicted_label`); failed judgments keep their cost row with no label. |
 | `ROUTER_ESCALATION_JUDGE_ACTIVE_ENABLED` | `false` | Allows `switchyard_llm_v1` to be selected as the active classifier. Keep false during shadow evaluation; requires `ROUTER_ESCALATION_JUDGE_ENABLED=true`. |
-| `ROUTER_PROVIDER_OVERLOADED`      | `true`                       | Per-model 529 circuit breaker. Provider-direct overloaded responses from every organization feed one shared circuit per model (3 overloaded operations within 2 minutes open it); once it opens, the model leaves automatic selection only for organizations that have each observed 2 overloads themselves. Traffic through an organization's own gateway gets a circuit of its own that no other organization feeds or sees. `/force-model` still reaches the model, and one request probes it after 30s, doubling to a 10-minute cap on each failed probe. Retries on the same binding count as one overloaded operation, and a claimed probe holds the slot for up to 15 minutes (a long streamed turn) before another request may claim it. Thresholds are fixed in `internal/router/breaker/thresholds.go` rather than configurable, because every replica pools organizations' evidence about the same provider and a per-deployment knob would only let replicas disagree; change them there, with a test, when production evidence says so. Org-overridable as `provider_overloaded`. |
+| `ROUTER_PROVIDER_OVERLOADED`      | `true`                       | Per-model 529 circuit breaker. Provider-direct overloaded responses from every organization feed one shared circuit per model (3 overloaded operations within 2 minutes open it); once it opens, the model leaves automatic selection only for organizations that have each observed 2 overloads themselves. Traffic through an organization's own gateway gets a circuit of its own that no other organization feeds or sees, and is held back and probed by that circuit only, never by the shared one. `/force-model` still reaches the model, and one request probes it after 30s, doubling to a 10-minute cap on each failed probe. Retries on the same binding count as one overloaded operation, and a claimed probe holds the slot for up to 15 minutes (a long streamed turn) before another request may claim it. Thresholds are fixed in `internal/router/breaker/thresholds.go` rather than configurable, because every replica pools organizations' evidence about the same provider and a per-deployment knob would only let replicas disagree; change them there, with a test, when production evidence says so. Org-overridable as `provider_overloaded`. |
 
 If the routing policy can't decide (sidecar unavailable, invalid decision,
 etc.), the router returns HTTP 503 — it does *not* silently fall back to a
@@ -931,10 +933,8 @@ and keeps the default.
 | `ROUTER_NATIVE_OPENAI_RESPONSE_SIGNALS` | `true` | The same extraction for the OpenAI-native chat/completions and `/v1/responses` passthrough surfaces. |
 | `ROUTER_BAND_SWAP` | `false` | Per-turn large-vs-small action-classifier swap; enabling loads the compiled-in head. |
 | `ROUTER_TURN_SIGNAL_CAPTURE_ENABLED` | `true` | Per-turn signal snapshot on telemetry rows. Always skipped for opted-out installations. |
-| `ROUTER_HMM_DOWNGRADE_GATE` | `false` | Confidence floor for authoritative HMM picks that are cheaper than the pin (mirror of the upgrade gate). |
-| `ROUTER_HMM_DOWNGRADE_HYSTERESIS_TURNS` | `hmm.DefaultDowngradeHysteresisTurns`, 0 allowed | Consecutive cheaper-than-pin authoritative HMM votes required before a downgrade is served. Set to `0` to switch on the first vote. |
-| `ROUTER_HMM_DOWNGRADE_HYSTERESIS_SHADOW_TURNS` | `2`, 0 allowed | Telemetry threshold for served authoritative HMM downgrades. Set to `0` to disable this shadow. |
-| `ROUTER_HMM_AUTHORITY_CACHE_SHADOW` | `true` | Records the HMM cache gate's counterfactual verdict on authoritative-per-turn turns, which return before that gate runs. |
+| `ROUTER_HMM_DOWNGRADE_GATE` | `true` | Confidence floor for HMM CostGate picks that are cheaper than the pin (mirror of the upgrade threshold). |
+| `ROUTER_HMM_DOWNGRADE_HYSTERESIS_TURNS` | `hmm.DefaultDowngradeHysteresisTurns`, 0 allowed | Consecutive cheaper-than-pin HMM CostGate votes required before a downgrade is served. Set to `0` to switch on the first vote. |
 | `ROUTER_POLICY_DEADLINE_FALLBACK` | `false` | Serves the session pin, or `ROUTER_POLICY_DEADLINE_DEFAULT_MODEL`, when a policy sidecar misses its deadline or fails in transport. |
 | `ROUTER_POLICY_DEADLINE_DEFAULT_MODEL` | *(none)* | Static fallback for a deadline miss with no pin; empty keeps the 503. |
 | `ROUTER_SUBSCRIBER_ALLOWANCE_ENABLED` | `false` | Enforces and meters individual Max/Boost allowances. Only meaningful with billing wired. |
@@ -946,36 +946,19 @@ and keeps the default.
 | `PUBSUB_SUBSCRIPTION_ROUTER_INVALIDATION` | *(required)* | Subscription-name prefix. Each replica creates `<prefix>-<uuid>` so every replica receives every cache invalidation; a shared subscription would load-balance and break the broadcast. The 5-minute auth cache TTL bounds staleness if the listener falls behind. |
 | `PUBSUB_TOPIC_ROUTER_AUTOPAY` | *(none)* | When set with billing wired, the debit hook publishes a signal once an organization's balance crosses its recharge threshold. Unset leaves autopay disabled. |
 
-### Authoritative upgrade evidence policy
+### HMM switch gating and shadow rules
 
 For the independent observation-only agreement experiment, see
 [Internal agreement shadow](HMM_GO_SELECTION.md#internal-agreement-shadow).
 Its organization-only `agreement_shadow_epoch` is 0 (off) by default and
 restricted to admitted internal traffic; it never replaces the gates below.
 
-Authoritative HMM turns evaluate a typed evidence policy for expensive fresh
-models in shadow; it is logged and never served. The deployment default is
-`score`, the `ROUTER_HMM_UPGRADE_CONFIDENCE_THRESHOLD` floor. `off` (also the
-installation override `authoritative_upgrade_policy`) serves the fresh HMM pick
-without that floor.
-
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `ROUTER_HMM_UPGRADE_POLICY` | `score` | `score` or `off`. Installation override wins. |
-| `ROUTER_HMM_UPGRADE_VOTES` | `3` | Consecutive same-group expensive votes required before the shadow evidence policy would switch. `0` disables vote hysteresis. |
-| `ROUTER_HMM_UPGRADE_SHADOW_MARGIN` | unset | Top-1 minus top-2 classifier margin threshold in `[0,1]`. Unset falls back to the score gate for margin-needed cases. |
-| `ROUTER_HMM_UPGRADE_SHADOW_STALE_AFTER` | unset | Pin-age cutoff as a Go duration. Unset or `0s` disables the stale-pin rule. |
-| (no env var; installation override `switch_decide_shadow`) | `true` | Experiment, expires 2026-12-21. Logs `router.switch_shadow` with what the eviction-cost switch rule (downgrade horizon 10 turns, upgrade 25) would serve on HMM cost-gate turns, with its predicted rewrite cost and move value. Observation only. |
-| `ROUTER_HMM_UPGRADE_CONFIDENCE_THRESHOLD` | `0.50` | Minimum top-class classifier probability (four groups, floor 0.25) for an upgrade to a pricier model than the session pin. |
-| `ROUTER_HMM_UPGRADE_GATE` | `true` | Confidence-floor kill switch, used when policy is `score`. |
-| `ROUTER_HMM_UPGRADE_SLIDING_THRESHOLD` | `false` | Upgrade by the predicted class's probability, bypassing the confidence floor. From a low/medium pin, maximum at 0.3-0.5 serves high and at >=0.5 maximum; from low, high at 0.3-0.5 serves medium and at >=0.5 high, and medium at >=0.3 serves medium; from medium, high needs >=0.4; from high, maximum needs >=0.5. Below a band, and for other transitions, the gates above decide. Installation override `authoritative_upgrade_sliding_threshold`. |
+| `ROUTER_HMM_UPGRADE_CONFIDENCE_THRESHOLD` | `0.50` | Minimum top-class classifier probability (four groups, floor 0.25) for an HMM CostGate upgrade or downgrade relative to the session pin; phase-change upgrades bypass this floor. |
+| (no env var; installation override `switch_decide_shadow`) | `true` | Experiment, expires 2026-12-21. Logs `router.switch_shadow` with what the eviction-cost switch rule (downgrade horizon 2 turns, upgrade 25) would serve on HMM cost-gate turns, with its predicted rewrite cost and move value. Observation only. |
 
-Invalid policy, margin, or duration values fail startup. Force/hard
-pins, utility turns, deadline fallbacks, and active escalation floors still win.
-A content-free `authoritative upgrade evidence` log records mode, applied,
-outcome, reason, margin, votes, and served model.
-
-## Escalation target and tool-result hold
+## Escalation target
 
 A key-scoped cluster model list labelled `escalation` names the models served
 while an escalation verdict or persisted floor constrains a request. It
@@ -983,11 +966,6 @@ replaces the effective group's list only on escalated turns, so a key can keep
 every unescalated group on one model and promote only escalated sessions. The
 LLM escalation judge skips a checkpoint (`served_escalation_target`) when the
 turn was already served by one of these models.
-
-`hmm_tool_result_hold` is an organization-overridable boolean flag, stored in
-the installation's flag overrides (no environment variable), default `false`.
-When enabled, authoritative HMM selection reuses the session pin for tool-result
-calls unless escalation constrains the request.
 
 ## Per-organization flag overrides
 
@@ -1008,8 +986,6 @@ override, then organization override, then deployment default.
 - `ROUTER_FLAG_OVERRIDES_DISABLED=true` suppresses every organization override
   deployment-wide, so an incident rollback through a deployment default cannot
   be defeated by a stored per-organization row.
-- `hmm_tool_result_hold` is an eval control owned by router policy: promote or
-  remove it after the escalation benchmark comparison.
 - Routing code reads a flag through the `Resolve*` helpers in
   `internal/proxy/flag_resolution.go`. Reading the deployment default off
   `proxy.Service` directly silently ignores any organization override.
@@ -1208,8 +1184,7 @@ displaces every other provider instead.
 From a terminal, `npx @weave-os/router models` lists every deployed
 model with its on/off state and `models enable` / `models disable` edit it,
 reading the endpoint and key from the Claude Code (or else Codex) install already on disk.
-Claude Code gets the same thing as `/router-models` (alias `/models`). While
-either env var is set the CLI surfaces the 403 verbatim rather than pretending
+While either env var is set the CLI surfaces the 403 verbatim rather than pretending
 the edit landed. See [install/README.md](../install/README.md#choosing-which-models-the-router-may-pick).
 
 Exclusions are authoritative, not a preference. An excluded provider is
@@ -1236,8 +1211,7 @@ automatic routing. Each replica serves it from a snapshot refreshed every
 minute, so an edit takes up to that long to reach every replica. A failed
 refresh keeps the previous snapshot, and a replica whose first read fails
 excludes nothing rather than refusing traffic. These are soft exclusions: the
-router never picks such a model, but an explicit force still serves it, and
-`/router-models` marks it separately from hard exclusions. A model whose
+router never picks such a model, but an explicit force still serves it. A model whose
 overload circuit is open joins the same soft set.
 
 ### Request-scoped model subset (`x-weave-allowed-models`)
@@ -1274,16 +1248,18 @@ because the subset is not part of the cache key.
 pin applies to parent and child agent threads that share the same client-session
 identity, regardless of their first prompt or active routing strategy. Clients
 that send no session identity can only be pinned at the current thread scope.
-Codex handles its own `/model` locally and never sends the command itself; on
-an opted-in install (`X-Weave-Codex-Native-Model-Pin: 1`) the router instead
-keys off the `<model_switch>` developer fragment Codex records when the user
-switches models mid-session, and pins the request's model from then on. An
-install that also loads the router catalog (`X-Weave-Codex-Model-Catalog: 1`)
-gets the same pin from the `<model_instructions>` fragment Codex records
-instead; other installs ignore that fragment, since Codex also emits it when
-base instructions change without a switch. The
-model a session launched with is a baseline and routes automatically. The
-installed `$force-model` / `$fm` skill remains the persistent-pin path.
+Codex handles its own `/model` locally and never sends the command itself;
+installs that carry `X-Weave-Model-Passthrough: 1` or the router catalog
+header (`X-Weave-Codex-Model-Catalog: 1`) pass through any named model that is
+not a routing model and not prefixed by `codex-auto-` or `gpt-daybreak-`,
+including the model a session launched with. Catalog-header installs that also
+send `X-Weave-Codex-Native-Model-Pin: 1` still record explicit selection from
+`<model_switch>` and `<model_instructions>` developer fragments as well (other
+installs ignore `<model_instructions>`, since Codex also emits it when base
+instructions change without a switch). Older installs without the passthrough or
+catalog headers that opt into `X-Weave-Codex-Native-Model-Pin: 1` keep routing
+their launch model and only pin on `<model_switch>`. The installed
+`$force-model` / `$fm` skill remains the persistent-pin path.
 An explicit force-model choice also takes precedence over an installation's
 passthrough policy, including users without an assignment in assigned mode.
 Those policies disable automatic model selection, not the caller's explicit
@@ -1321,7 +1297,7 @@ routing on, so a typo can't look like it took effect.
 
 | Header | Effect |
 | ------ | ------ |
-| `x-weave-force-model` | Pins the session to one model, exactly as `/force-model` does — same exact-match rule. Accepts a canonical catalog ID, a bare name, or an alias (`opus`, `gpt`, `qwen-max`, …) plus an optional `:level` effort suffix (`opus:high`). Separator spelling doesn't matter (`claude-opus-5.5`, `opus 5.5`, and `claude-opus-5-5` are one name), the `claude-` prefix and Claude Code's `[1m]` tag are optional, and the effort may follow a space or dash (`astra high`). A spelling that two models share is rejected rather than guessed. A value naming no catalog model is HTTP 400; for the typed command, a close typo (`opsu`) gets a "did you mean" hint but is never pinned. |
+| `x-weave-force-model` | Pins the session to one model, exactly as `/force-model` does — same exact-match rule. Classifier turns skip the pin and return `x-router-force-model-skipped: classifier`. A short test request with no tools, 1–3 messages and `max_tokens` of 5–256 can qualify. Check `x-router-model` for the model served. The pin stays in effect for subsequent eligible turns. Accepts a canonical catalog ID, a bare name, or an alias (`opus`, `gpt`, `qwen-max`, …) plus an optional `:level` effort suffix (`opus:high`). Separator spelling doesn't matter (`claude-opus-5.5`, `opus 5.5`, and `claude-opus-5-5` are one name), the `claude-` prefix and Claude Code's `[1m]` tag are optional, and the effort may follow a space or dash (`astra high`). A spelling that two models share is rejected rather than guessed. A value naming no catalog model is HTTP 400; for the typed command, a close typo (`opsu`) gets a "did you mean" hint but is never pinned. |
 | `x-weave-force-cluster` | Constrains serving to one of the policy sidecar's routing clusters, leaving the choice *within* it to the policy. |
 
 `x-weave-force-cluster` takes an opaque label — the router holds no list of

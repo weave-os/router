@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,11 +15,12 @@ import (
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/subscriptions"
 )
 
 func (s *Service) withSubscriptionFundingAuthorization(ctx context.Context, headers http.Header) context.Context {
-	ctx = credentials.WithManagedSubscriptionUsage(ctx)
+	ctx = credentials.WithManagedSubscriptionUsage(credentials.WithCallerSubscriptionLogins(ctx, headers))
 	ctx, _ = credentials.WithSubscriptionAdmissionBudget(ctx)
 	if dispatch.AuthorizationFromContext(ctx) != nil {
 		return ctx
@@ -36,6 +38,12 @@ func (s *Service) withSubscriptionFundingAuthorization(ctx context.Context, head
 	ctx = s.withClaudeSubscriptionProfile(ctx, headers)
 	admissionCtx := ctx
 	return dispatch.WithAuthorization(ctx, func(callCtx context.Context, target inference.Target) error {
+		preference := catalog.PreferredProviderFor(target.CatalogID, preferredProviderForRequest(callCtx), credentials.WithoutSuppressedModelPlans(callCtx, target.CatalogID, planProvidersForRequest(callCtx, s, headers)))
+		fundingProvider := preference.OutsidePlan()
+		if slices.Contains(s.customBindingsForRequest(callCtx)[target.CatalogID], target.Provider) {
+			fundingProvider = preference.Provider
+		}
+		callCtx = credentials.WithPreferredFundingProvider(callCtx, fundingProvider)
 		return s.credentials.AuthorizeFunding(callCtx, admissionCtx, credentials.CredentialsFromContext(callCtx), target, codexToken, claudeToken)
 	})
 }
@@ -109,10 +117,9 @@ func (a seatAdmission) mayAdmit(ctx context.Context, provider, model string) boo
 		return false
 	}
 	pool, _ := credentials.ManagedSubscriptionProviderFromUpstream(provider, model)
-	enterpriseOverage := pool == subscriptions.ProviderClaude && (credentials.ClaudeEnterpriseOnly(ctx) || !a.verifiedPlanOnly && credentials.ClaudeEnterpriseEnabled(ctx))
 	return credentials.ManagedSeatCanCover(ctx, pool, a.now, func(candidate credentials.ManagedSubscriptionCandidate) bool {
 		switch {
-		case enterpriseOverage, pool == subscriptions.ProviderClaude && a.enterpriseSeat(ctx, candidate, provider, model):
+		case pool == subscriptions.ProviderClaude && a.claudeOverageSeat(ctx, candidate, provider, model):
 			return false
 		case credentials.RecordedQuotaExhausted(ctx, candidate, a.now):
 			return true
@@ -124,8 +131,18 @@ func (a seatAdmission) mayAdmit(ctx context.Context, provider, model string) boo
 	})
 }
 
-func (a seatAdmission) enterpriseSeat(ctx context.Context, candidate credentials.ManagedSubscriptionCandidate, provider, model string) bool {
-	return credentials.ClaudeEnterpriseEnabled(ctx) && a.claudePlans.SeatPlan(candidate.AccountID) == providers.SubscriptionPlanEnterprise && !a.seatDenied(ctx, candidate.AccountID, provider, model)
+func (a seatAdmission) claudeOverageSeat(ctx context.Context, candidate credentials.ManagedSubscriptionCandidate, provider, model string) bool {
+	if credentials.ClaudeEnterpriseOnly(ctx) {
+		return true
+	}
+	if a.seatDenied(ctx, candidate.AccountID, provider, model) {
+		return false
+	}
+	plan := a.claudePlans.SeatPlan(candidate.AccountID)
+	if a.verifiedPlanOnly {
+		return credentials.ClaudeSeatCarriesOverage(ctx, plan)
+	}
+	return credentials.ClaudeSeatMayCarryOverage(ctx, plan)
 }
 
 func (a seatAdmission) seatDenied(ctx context.Context, account, provider, model string) bool {

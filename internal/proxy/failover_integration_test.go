@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -172,6 +173,51 @@ func TestProxyMessages_FireworksFailureFallbackToOpenRouter(t *testing.T) {
 	reasoning, ok := got["reasoning"].(map[string]any)
 	require.True(t, ok, "OpenRouter request must carry the `reasoning` hint for deepseek/*")
 	assert.Equal(t, false, reasoning["enabled"], "reasoning.enabled must be false to avoid burning max_tokens on hidden thinking")
+}
+
+func TestProxyMessages_NoFailoverOnTrailingOpenRouterUsage(t *testing.T) {
+	var fireworksCalls, openRouterCalls atomic.Int32
+	fireworks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fireworksCalls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer fireworks.Close()
+	openRouter := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		openRouterCalls.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"content":"hello"}}]}
+
+data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":2}}
+
+data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":11,"completion_tokens":7}}
+
+data: [DONE]
+
+`)
+	}))
+	defer openRouter.Close()
+	svc := proxy.WithStrategyPorts(proxy.NewService(
+		&fakeRouter{decision: router.Decision{Provider: "openrouter", Model: "deepseek/deepseek-v4-pro"}},
+		dispatch.NewClients(map[string]providers.Client{
+			"openrouter": openaicompat.NewClient("test-or-key", openRouter.URL),
+			"fireworks":  openaicompat.NewClient("test-fw-key", fireworks.URL),
+		}), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts()).
+		WithDeploymentKeyedProviders(map[string]struct{}{"openrouter": {}, "fireworks": {}})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
+	body := []byte(`{"model":"deepseek/deepseek-v4-pro","stream":true,"messages":[{"role":"user","content":"hello"}]}`)
+	require.NoError(t, svc.ProxyMessages(t.Context(), body, rec, req))
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, int32(1), openRouterCalls.Load())
+	assert.Zero(t, fireworksCalls.Load())
+	stream := rec.Body.String()
+	assert.NotContains(t, stream, "event: error")
+	assert.Equal(t, 1, strings.Count(stream, "event: message_stop\n"))
+	_, delta, found := strings.Cut(stream, "event: message_delta\ndata: ")
+	require.True(t, found)
+	data, _, _ := strings.Cut(delta, "\n")
+	assert.Contains(t, data, `"input_tokens":11`)
+	assert.Contains(t, data, `"output_tokens":7`)
 }
 
 // TestProxyMessages_BothBindingsFail asserts the format-specific

@@ -108,6 +108,7 @@ func (r *SessionPinRepo) UpdateUsage(ctx context.Context, sessionKey [sessionpin
 		OutputLimitReached:      usage.OutputLimitReached,
 		LastServedModel:         usage.ServedModel,
 		LastServedProvider:      usage.ServedProvider,
+		ClearPolicyGroup:        usage.ClearPolicyGroup,
 		PriorServedModel:        usage.PriorServedModel,
 		SessionEverSwitched:     usage.SessionEverSwitched,
 		ExpectedRoutingStrategy: string(usage.Strategy),

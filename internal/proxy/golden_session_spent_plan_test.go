@@ -266,3 +266,145 @@ func TestPlansThatCanStillServeAreKept(t *testing.T) {
 		})
 	}
 }
+
+type goldenMixedStatePools struct {
+	goldenProviderPools
+	spent map[string]time.Time
+}
+
+func (p goldenMixedStatePools) Lease(ctx context.Context, owner auth.SubscriptionOwner, provider subscriptions.Provider, model string) (subscriptions.Lease, bool, error) {
+	lease, ok, err := p.goldenProviderPools.Lease(ctx, owner, provider, model)
+	if err == nil {
+		if until, isSpent := p.spent[lease.AccountID]; isSpent {
+			lease.State, lease.CooldownUntil = auth.SubscriptionAccountStateExhausted, until
+		}
+	}
+	return lease, ok, err
+}
+
+func goldenThrottledSeat(id string, provider auth.SubscriptionProvider, until time.Time) *auth.SubscriptionAccount {
+	return &auth.SubscriptionAccount{
+		ID:            id,
+		Provider:      provider,
+		Enabled:       true,
+		State:         auth.SubscriptionAccountStateCooldown,
+		CooldownUntil: &until,
+	}
+}
+
+// TestThrottledClaudePoolHoldsSessionOffClaudeUntilHoldExpires reproduces a
+// mixed pool where most Claude seats are spent until reset and the remaining
+// seat is in a short 429 rate-limit cooldown. Moving the turn to Codex must
+// hold the session off Claude for the five-minute hold window so later turns
+// do not ping-pong back to Claude when the 60s seat cooldown briefly clears,
+// then return to Claude once the session hold expires.
+func TestThrottledClaudePoolHoldsSessionOffClaudeUntilHoldExpires(t *testing.T) {
+	t.Parallel()
+	const throttleBody = `{"type":"error","error":{"type":"rate_limit_error","message":"Rate limit exceeded"}}`
+
+	for _, tc := range []struct {
+		name           string
+		alreadyCooling bool
+		anthropicSteps []goldenStep
+	}{
+		{
+			name:           "throttled_on_turn",
+			alreadyCooling: false,
+			anthropicSteps: []goldenStep{
+				goldenUpstreamError(http.StatusTooManyRequests, throttleBody),
+				anthropicOK(true, "claude recovered"),
+			},
+		},
+		{
+			name:           "already_cooling",
+			alreadyCooling: true,
+			anthropicSteps: []goldenStep{
+				anthropicOK(true, "claude recovered"),
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			throttleUntil := goldenEpoch.Add(time.Minute)
+			throttledSeat := goldenSessionSeat("claude-throttled", auth.SubscriptionProviderClaude, false)
+			if tc.alreadyCooling {
+				throttledSeat = goldenThrottledSeat("claude-throttled", auth.SubscriptionProviderClaude, throttleUntil)
+			}
+			seats := goldenSessionPlanCtx(
+				true,
+				goldenSessionSeat("codex-seat", auth.SubscriptionProviderCodex, false),
+				goldenSessionSeat("claude-spent", auth.SubscriptionProviderClaude, true),
+				throttledSeat,
+			)
+			sc := goldenScenario{
+				name:      ingressResponses + "_stream_throttled_claude_pool_holds_session_" + tc.name,
+				ingress:   ingressResponses,
+				decisions: goldenClaudeFirstPicks,
+				upstreams: map[string][]goldenStep{
+					providers.ProviderOpenAI:    {goldenResponsesOK("codex 1"), goldenResponsesOK("codex 2"), goldenResponsesOK("codex 3")},
+					providers.ProviderAnthropic: tc.anthropicSteps,
+				},
+				requests: goldenSessionTurns(seats, 0, 10*time.Second, 90*time.Second, 6*time.Minute),
+				configure: func(svc *proxy.Service, h *goldenHarness) *proxy.Service {
+					claudePool := newGoldenSubscriptionPool(h.clock.Now, "claude-spent", "claude-throttled")
+					if tc.alreadyCooling {
+						claudePool.cooling["claude-throttled"] = throttleUntil
+					}
+					pools := goldenProviderPools{
+						subscriptions.ProviderCodex:  newGoldenSubscriptionPool(h.clock.Now, "codex-seat"),
+						subscriptions.ProviderClaude: claudePool,
+					}
+					h.sessionPools = pools
+					return svc.WithManagedSubscriptions(goldenMixedStatePools{
+						goldenProviderPools: pools,
+						spent:               map[string]time.Time{"claude-spent": goldenClaudeSeatReset},
+					}).WithClaudeSubscriptionPlanReader(goldenClaudePlan(providers.SubscriptionPlanTeam))
+				},
+			}
+
+			turns := serveSessionTurns(t, sc)
+			require.NotContains(t, turns[0].routed, goldenSecondClaudeModel, "turn 1 must not walk a second model on the throttled Claude pool")
+			require.Equal(t, "codex_subscription", turns[0].funding, "turn 1 falls back to Codex")
+			require.Equal(t, "codex_subscription", turns[1].funding, "turn 2 stays on Codex during cooldown")
+			require.Zero(t, turns[1].claudeLeases, "turn 2 must not re-lease Claude while session hold is active")
+			require.Equal(t, "codex_subscription", turns[2].funding, "turn 3 stays on Codex even after 60s seat cooldown expires")
+			require.Zero(t, turns[2].claudeLeases, "turn 3 must not flip back to Claude before session hold expires")
+			require.Equal(t, "subscription", turns[3].funding, "turn 4 returns to Claude after the session hold expires")
+		})
+	}
+}
+
+// TestKnownNonEnterpriseSpentClaudeSeatSkippedBeforeLease verifies that once a
+// Claude seat's plan is known to be non-Enterprise (e.g. Team) and its quota
+// is spent until reset, even a stateless request skips Claude pre-dispatch
+// without leasing the spent seat.
+func TestKnownNonEnterpriseSpentClaudeSeatSkippedBeforeLease(t *testing.T) {
+	t.Parallel()
+	seats := goldenSessionPlanCtx(
+		true,
+		goldenSessionSeat("codex-seat", auth.SubscriptionProviderCodex, false),
+		goldenSessionSeat("claude-seat", auth.SubscriptionProviderClaude, true),
+	)
+	sc := goldenScenario{
+		name:      ingressResponses + "_stream_known_team_spent_claude_seat_skipped_before_lease",
+		ingress:   ingressResponses,
+		decisions: goldenClaudeFirstPicks,
+		upstreams: map[string][]goldenStep{
+			providers.ProviderOpenAI:    {goldenResponsesOK("session 1 codex"), goldenResponsesOK("stateless codex")},
+			providers.ProviderAnthropic: goldenUnusedClaudeSteps,
+		},
+		requests: []goldenRequest{
+			{body: goldenCodexPortableToolTurn, headers: goldenCodexSessionHeadersFor("5e51"), decorateContext: seats},
+			{body: goldenCodexPortableToolTurn, decorateContext: seats, advance: 10 * time.Second},
+		},
+		configure: func(svc *proxy.Service, h *goldenHarness) *proxy.Service {
+			return withSessionPools([]string{"codex-seat"}, []string{"claude-seat"}, true)(svc, h).
+				WithClaudeSubscriptionPlanReader(goldenClaudePlan(providers.SubscriptionPlanTeam))
+		},
+	}
+
+	turns := serveSessionTurns(t, sc)
+	require.Equal(t, "codex_subscription", turns[0].funding, "turn 1 falls back to Codex after discovering seat is Team")
+	require.Equal(t, "codex_subscription", turns[1].funding, "turn 2 routes straight to Codex")
+	require.Zero(t, turns[1].claudeLeases, "turn 2 must skip the known non-Enterprise spent Claude seat before leasing")
+}

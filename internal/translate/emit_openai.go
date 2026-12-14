@@ -608,7 +608,7 @@ func buildOpenAIToolResultMessage(block gjson.Result) string {
 	inner.Key("tool_call_id")
 	inner.Str(clampOpenAIToolCallID(block.Get("tool_use_id").String()))
 	inner.Key("content")
-	inner.Str(toolResultContentGJSON(block.Get("content")))
+	inner.Str(markAnthropicToolResultError(block, toolResultContentGJSON(block.Get("content"))))
 	inner.EndObj()
 	return string(inner.Bytes())
 }
@@ -651,52 +651,6 @@ func buildOpenAIImagePart(block gjson.Result) string {
 }
 
 const openAIMaxTools = 128
-
-func writeOpenAIToolsFromAnthropic(jw *jsonWriter, body []byte) {
-	tools := gjson.GetBytes(body, "tools")
-	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
-		return
-	}
-
-	jw.Key("tools")
-	jw.Arr()
-	count := 0
-	tools.ForEach(func(_, tool gjson.Result) bool {
-		if count >= openAIMaxTools {
-			return false
-		}
-		count++
-		var params any
-		if schema := tool.Get("input_schema"); schema.Exists() {
-			_ = json.Unmarshal([]byte(schema.Raw), &params)
-			params = inlineSchemaDefs(params)
-			sanitizeOpenAIToolSchema(params)
-		}
-		jw.Obj()
-		jw.Key("type")
-		jw.Str("function")
-		jw.Key("function")
-		jw.Obj()
-		jw.Key("name")
-		jw.Str(sanitizeResponsesToolAlias(tool.Get("name").String()))
-		if desc := tool.Get("description"); desc.Exists() {
-			jw.Key("description")
-			jw.Raw(desc.Raw)
-		}
-		paramBytes := emptyOpenAIToolParameters
-		if params != nil {
-			if marshaled, err := json.Marshal(params); err == nil {
-				paramBytes = marshaled
-			}
-		}
-		jw.Key("parameters")
-		jw.RawBytes(paramBytes)
-		jw.EndObj()
-		jw.EndObj()
-		return true
-	})
-	jw.EndArr()
-}
 
 func writeOpenAIMaxTokensFromAnthropic(jw *jsonWriter, body []byte, opts EmitOptions) {
 	reasoning := opts.Capabilities.Supports(router.CapReasoning)

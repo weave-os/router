@@ -41,11 +41,12 @@ type messagesAttemptDeps struct {
 	streamCost              *streamCostWriter
 	extractor               **telemetry.UsageExtractor
 	toolValidator           *toolcheck.Validator
+	firstRouted             bool
 }
 
 func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target router.Decision, targetOpts translate.EmitOptions, targetMarker string, fundingCtx context.Context) (dispatch.UpstreamAttempt, error) {
 	targetNotice := routerNoticeForRequest(withOwnClaudeRejectionNudge(ctx, deps.request.Header, deps.svc.credentials.UsageObserver), deps.request.Header, subscriptions.ProviderClaude, target.Model, targetMarker)
-	targetNotice = addRoutingFundingSource(fundingCtx, seatAdmissionOf(deps.svc), target.Provider, target.Model, targetNotice)
+	targetNotice = withFirstRoutedPromptPrefix(addRoutingFundingSource(fundingCtx, seatAdmissionOf(deps.svc), target.Provider, target.Model, targetNotice), deps.firstRouted, deps.env.Stream(), false)
 	switch providers.FamilyFor(target.Provider) {
 	case providers.FamilyAnthropic:
 		prep, emitErr := routingpolicy.PrepareAnthropicForTurn(deps.env, deps.request.Header, targetOpts, deps.routeRes.TurnType)
@@ -56,27 +57,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 		*deps.crossFormat = false
 		logUpstreamBody(deps.log, deps.routeRes.SessionKey, target, deps.feats, prep.Body)
 		tiered := deps.anthropicTierAttemptFor(targetOpts, prep, targetNotice)
-		return func(actx context.Context, d router.Decision, p dispatch.Upstream) error {
-			attemptOpts, err := tiered.dispatch(actx, d, p, deps.recordFastServed)
-			if err == nil || committed(deps.preludeBuf) || !providers.IsUpstreamOutputConfigFormatRejection(err) {
-				return err
-			}
-			unstructuredOpts := attemptOpts
-			unstructuredOpts.StripOutputConfigFormat = true
-			unstructuredPrep, emitErr := deps.env.PrepareAnthropic(deps.request.Header, unstructuredOpts)
-			if emitErr != nil {
-				deps.log.Error("Failed to re-emit Anthropic body without output_config.format", "err", emitErr)
-				return err
-			}
-			deps.log.Warn("Retrying Anthropic request without output_config.format after upstream rejected it",
-				"model", d.Model,
-				"provider", d.Provider)
-			if deps.preludeBuf != nil {
-				deps.preludeBuf.Discard()
-			}
-			logUpstreamBody(deps.log, deps.routeRes.SessionKey, target, deps.feats, unstructuredPrep.Body)
-			return deps.svc.anthropicNativeAttempt(deps.env, deps.request, unstructuredPrep, deps.sink, deps.preludeBuf, deps.anthropicPrelude, deps.streamCut, targetNotice, deps.setExtractor, deps.setStreamCost)(actx, d, p)
-		}, nil
+		return tiered.attempt(deps.recordFastServed), nil
 	case providers.FamilyOpenAICompat:
 		*deps.crossFormat = true
 		dispatchOpenAICompat := func(actx context.Context, d router.Decision, p dispatch.Upstream, useResponses, stripPromptCacheKey bool) (func(error) error, error) {

@@ -85,8 +85,9 @@ func (s *Service) rescueDecisions(ctx context.Context, failed router.Decision, c
 	}
 	automaticExcluded := s.rescueExcludedModels(ctx)
 	imageCount := requestcontext.RequestImageCountFromContext(ctx)
+	preferredProvider, planProviders := preferredProviderForRequest(ctx), planProvidersForRequest(ctx, s, nil)
 	providerFor := func(id string) (string, bool) {
-		return siblingProvider(id, candidateProviders, available, imageCount, preferredProviderForRequest(ctx))
+		return siblingProvider(id, candidateProviders, available, imageCount, catalog.PreferredProviderFor(id, preferredProvider, planProviders))
 	}
 	return s.rescueWalkOrReadmitCooling(ctx, failed, candidates, reason, excludedModels, automaticExcluded, est, sigSavings, outputReserve, providerFor)
 }
@@ -116,7 +117,7 @@ func (s *Service) rescueWalkOrReadmitCooling(
 	if len(decisions) > 0 || reason != ReasonSiblingFailover {
 		return decisions
 	}
-	if overloaded := slices.Sorted(maps.Keys(s.throttling.Overload.OpenModels(ctx, overloadOrg(ctx)))); len(overloaded) > 0 {
+	if overloaded := slices.Sorted(maps.Keys(s.throttling.Overload.OpenModels(ctx, overloadOrg(ctx), overloadIsolated(ctx)))); len(overloaded) > 0 {
 		if decisions = s.readmissionWalk(ctx, failed, candidates, overloaded, reason, excludedModels, est, sigSavings, outputReserve, providerFor); len(decisions) > 0 {
 			return decisions
 		}
@@ -171,7 +172,7 @@ func (s *Service) readmissionWalk(
 		}
 	}
 	readmitExcluded = candidatefilter.MergeExcludedModels(readmitExcluded, s.controlPlaneExcludedModels(ctx))
-	for model := range s.throttling.Overload.OpenModels(ctx, overloadOrg(ctx)) {
+	for model := range s.throttling.Overload.OpenModels(ctx, overloadOrg(ctx), overloadIsolated(ctx)) {
 		if !slices.Contains(readmit, model) {
 			readmitExcluded[model] = struct{}{}
 		}
@@ -375,10 +376,10 @@ func siblingCandidateOrder(md *router.RoutingMetadata) []string {
 	return order
 }
 
-func siblingProvider(model string, resolved map[string]string, available map[string]struct{}, imageCount int, preferredProvider ...string) (string, bool) {
-	preferred := ""
-	if len(preferredProvider) > 0 {
-		preferred = preferredProvider[0]
+func siblingProvider(model string, resolved map[string]string, available map[string]struct{}, imageCount int, preferences ...catalog.Preference) (string, bool) {
+	var preferred catalog.Preference
+	if len(preferences) > 0 {
+		preferred = preferences[0]
 	}
 	if p, ok := resolved[model]; ok && p != "" {
 		if _, keyed := available[p]; keyed {

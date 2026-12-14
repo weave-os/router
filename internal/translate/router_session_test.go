@@ -67,7 +67,7 @@ func TestExtractRouterSessionCommand_IgnoresNonLeadingAndArgumentForms(t *testin
 	}
 }
 
-// Same guard as router-models: a pasted <error>...</error> under the directive
+// Same guard as list-models: a pasted <error>...</error> under the directive
 // is the user's text, and short-circuiting would lose it entirely.
 func TestExtractRouterSessionCommand_TaggedTrailingTextIsNotSynthetic(t *testing.T) {
 	for _, text := range []string{
