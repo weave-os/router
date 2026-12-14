@@ -906,9 +906,11 @@ codex_existing_option() {
 codex_passthrough_installed() {
   local config_file="$1"
   [ -f "$config_file" ] || return 1
-  if command -v python3 >/dev/null 2>&1; then
+  local py_bin
+  py_bin="$(command -v python3 2>/dev/null || true)"
+  if [ -n "$py_bin" ] && { [ "$(uname -s)" != "Darwin" ] || [ "$py_bin" != "/usr/bin/python3" ] || xcode-select -p >/dev/null 2>&1; }; then
     local py_status=0
-    python3 - "$config_file" <<'PY' 2>/dev/null || py_status=$?
+    "$py_bin" -I - "$config_file" <<'PY' 2>/dev/null || py_status=$?
 import sys
 try:
     import tomllib
@@ -916,10 +918,10 @@ except ImportError:
     sys.exit(2)
 try:
     with open(sys.argv[1], "rb") as f:
-        data = tomllib.load(f)
+        config = tomllib.load(f)
 except Exception:
     sys.exit(2)
-headers = ((data.get("model_providers") or {}).get("weave") or {}).get("http_headers") or {}
+headers = ((config.get("model_providers") or {}).get("weave") or {}).get("http_headers") or {}
 sys.exit(0 if headers.get("X-Weave-Model-Passthrough") == "1" else 1)
 PY
     if [ "$py_status" -eq 0 ] || [ "$py_status" -eq 1 ]; then
