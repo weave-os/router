@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/router/eligibility"
 	"weave-os/router/internal/router/hmm/selection"
 	"weave-os/router/internal/router/rosterdata"
 )
@@ -71,4 +72,113 @@ func TestRoutingDistributionHonorsExclusions(t *testing.T) {
 		require.Len(t, point.Models, 1)
 		assert.NotEqual(t, "gpt-5.6-luna", point.Models[0].Model)
 	}
+}
+
+func TestRoutingDistributionWeightsBucketsAndHarnessMix(t *testing.T) {
+	roster := &rosterdata.Roster{
+		SchemaVersion: rosterdata.SchemaVersionV7,
+		Ranking: rosterdata.Ranking{
+			Alpha:              map[string]float64{"low": 0.4, "medium": 0.65, "high": 0.85, "maximum": 0.95},
+			AlphaMin:           map[string]float64{"low": 0.05, "medium": 0.25, "high": 0.6, "maximum": 0.85},
+			AlphaMax:           map[string]float64{"low": 0.8, "medium": 0.92, "high": 0.98, "maximum": 0.995},
+			QualityBiasNeutral: 0.7,
+		},
+		Clusters: map[string]rosterdata.Cluster{
+			"low": {
+				Arms: []string{"openai/gpt-6-luna"},
+				ArmsByHarness: map[rosterdata.Harness][]string{
+					rosterdata.HarnessClaudeCode: {"anthropic/claude-haiku-5.5"},
+				},
+			},
+			"medium": {
+				Arms: []string{"openai/gpt-6.1-terra"},
+				ArmsByHarness: map[rosterdata.Harness][]string{
+					rosterdata.HarnessClaudeCode: {"anthropic/claude-sonnet-5.5"},
+				},
+			},
+			"high": {
+				Arms: []string{"openai/gpt-6.2-sol"},
+				ArmsByHarness: map[rosterdata.Harness][]string{
+					rosterdata.HarnessClaudeCode: {"anthropic/claude-opus-5.5"},
+				},
+			},
+			"maximum": {
+				Arms: []string{"openai/gpt-6.2-sol"},
+				ArmsByHarness: map[rosterdata.Harness][]string{
+					rosterdata.HarnessClaudeCode: {"anthropic/claude-opus-5.5"},
+				},
+			},
+		},
+	}
+
+	points, err := selection.RoutingDistribution(roster, 2, nil, nil)
+	require.NoError(t, err)
+	require.Len(t, points, 2)
+
+	shares := map[string]float64{}
+	for _, share := range points[0].Models {
+		shares[share.Model] = share.Share
+	}
+	// Production bucket weights put high+maximum near ~50% and reflect claude_code harness pins.
+	assert.Greater(t, shares["gpt-6.2-sol"], 0.25)
+	assert.Greater(t, shares["claude-opus-5-5"], 0.10)
+	assert.Greater(t, shares["claude-sonnet-5-5"], 0.10)
+	assert.Greater(t, shares["claude-haiku-5-5"], 0.08)
+	assert.InDelta(t, 1.0, shares["gpt-6.2-sol"]+shares["gpt-6.1-terra"]+shares["gpt-6-luna"]+
+		shares["claude-opus-5-5"]+shares["claude-sonnet-5-5"]+shares["claude-haiku-5-5"], 1e-6)
+}
+
+func TestRoutingDistributionFiltersForceModelOnlyFallbackProviderAndPlanBoundary(t *testing.T) {
+	roster := &rosterdata.Roster{
+		SchemaVersion: rosterdata.SchemaVersionV7,
+		Clusters: map[string]rosterdata.Cluster{
+			"low": {
+				// qwen4-max is ForceModelOnly; deepseek-v4.1-flash is open-source with multiple providers.
+				Arms: []string{"qwen/qwen4-max", "anthropic/claude-haiku-5.5", "deepseek/deepseek-v4.1-flash"},
+			},
+		},
+	}
+
+	// Even without exclusions, ForceModelOnly models must never be projected for automatic routing.
+	points, err := selection.RoutingDistribution(roster, 2, nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "claude-haiku-5-5", points[0].Models[0].Model)
+
+	// Open-source plan boundary excludes closed-source claude-haiku-5-5, leaving deepseek-v4.1-flash.
+	// Also excluding deepseek's primary provider still allows it via its fallback provider binding.
+	maxPoints, err := selection.RoutingDistributionWithOptions(roster, 2, selection.DistributionOptions{
+		ExcludedProviders: map[string]struct{}{"fireworks": {}},
+		Boundary:          eligibility.MaxOpenSourceOnly,
+	})
+	require.NoError(t, err)
+	require.Len(t, maxPoints[0].Models, 1)
+	assert.Equal(t, "deepseek/deepseek-v4.1-flash", maxPoints[0].Models[0].Model)
+}
+
+func TestRoutingDistributionAutomaticExclusionSoftFallback(t *testing.T) {
+	roster := &rosterdata.Roster{
+		SchemaVersion: rosterdata.SchemaVersionV7,
+		Clusters: map[string]rosterdata.Cluster{
+			"low": {
+				Arms: []string{"z-ai/glm-5.3-flash", "deepseek/deepseek-v4.1-flash"},
+			},
+			"high": {
+				Arms: []string{"z-ai/glm-5.3-flash"},
+			},
+		},
+	}
+
+	points, err := selection.RoutingDistributionWithOptions(roster, 2, selection.DistributionOptions{
+		AutomaticExcludedModels: map[string]struct{}{"z-ai/glm-5.3-flash": {}},
+	})
+	require.NoError(t, err)
+	shares := map[string]float64{}
+	for _, share := range points[0].Models {
+		shares[share.Model] = share.Share
+	}
+	// Low cluster skips globally excluded glm-5.3-flash for deepseek-v4.1-flash.
+	// High cluster has no other candidate, so soft automatic exclusion falls back to glm-5.3-flash.
+	assert.Positive(t, shares["deepseek/deepseek-v4.1-flash"])
+	assert.Positive(t, shares["z-ai/glm-5.3-flash"])
+	assert.Greater(t, shares["z-ai/glm-5.3-flash"], shares["deepseek/deepseek-v4.1-flash"])
 }
