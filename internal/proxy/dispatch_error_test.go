@@ -267,6 +267,18 @@ func TestClassifyDispatchError_TranslationCompatibleProviderUnavailableIs503(t *
 	assert.True(t, cls.RetryAfter)
 }
 
+func TestClassifyDispatchError_TranslationExcludedByPlanIsNonRetryable400(t *testing.T) {
+	cls, ok := proxy.ClassifyDispatchError(fmt.Errorf("%w: target family %q", proxy.ErrTranslationExcludedByPlan, "openai"))
+
+	require.True(t, ok)
+	assert.Equal(t, ingress.DispatchErrorTranslationExcludedByPlan, cls.Kind)
+	assert.Equal(t, http.StatusBadRequest, cls.Status)
+	assert.True(t, cls.Kind.IsClientError())
+	assert.True(t, cls.NoClientRetry)
+	assert.False(t, cls.RetryAfter)
+	assert.NotContains(t, cls.Message, "org admin")
+}
+
 func TestClassifyDispatchError_UserSpendLimitReachedIs402(t *testing.T) {
 	err := fmt.Errorf("%w: spent 5 of 5 usd micros", billing.ErrUserMonthlySpendLimitReached)
 
