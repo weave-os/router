@@ -123,14 +123,25 @@ Operator-facing behavior of the same features is in [CONFIGURATION.md](CONFIGURA
 ## Handover summarizer and the credential boundary
 
 The model-switch handover in `turnloop.go` runs the summarizer on the
-caller's own credentials for the summarizer's provider when the request carries
-them. Otherwise the summarizer
-runs on deployment credentials, with request credentials cleared, only when
-the request itself uses deployment credentials. A BYOK or client-keyed request
-without matching summarizer credentials skips summarization and keeps the full
-(or client-compacted) history, so a tenant's history never reaches the
-summarizer on the deployment key. Claude subscription OAuth tokens cannot fund
-the synthetic summarizer call and are ignored for it.
+installation's stored BYOK key for the summarizer's provider. If the
+organization cannot pay that key's BYOK fee (`billing.ByokFeeUnpayable`), the
+handover skips summarization instead. Without such a key, a request that is
+not router-keyed uses its inbound provider API key for the summarizer's
+provider. Otherwise the summarizer runs on deployment credentials, with request
+credentials cleared, only when the turn itself is deployment-funded: the
+deployment is not BYOK-only (`Brokerage.BYOKOnly`), the installation has no
+stored BYOK keys, the request carries no subscription token (a Claude or Codex
+OAuth token, or a Cloud Code sign-in in `X-Weave-Cloud-Code-Authorization`)
+and, without a router key, no inbound provider API key. Every other case skips
+summarization and keeps the full (or client-compacted) history: a BYOK-only
+deployment, stored keys only for other providers, a subscription token, an
+inbound key only for another provider, or an unpayable BYOK fee. A tenant's
+history therefore never reaches the summarizer on the deployment key.
+Subscription tokens cannot fund the synthetic summarizer call and are never
+used for it. A request authenticated with a router key ignores an inbound
+provider API key here, as the main dispatch path does: the summarizer never
+runs on that key, and the key alone does not make the turn
+non-deployment-funded.
 
 The guard is pinned by
 `TestTurnLoop_HandoverSkippedWhenStoredBYOKKeyIsForAnotherProvider`.
