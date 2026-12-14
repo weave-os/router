@@ -136,6 +136,14 @@ set -e
 check "standalone --uninstall without WEAVE_UNINSTALL_URL fails closed" test "$rc" -ne 0
 check "standalone --uninstall instructs npx @weave-os/router --uninstall" has "$out" "npx @weave-os/router --uninstall"
 
+set +e
+out="$(env HOME="$work/standalone-home" XDG_CACHE_HOME="$work/standalone-home/.cache" \
+  WEAVE_UNINSTALL_URL= NO_COLOR=1 bash "$standalone_dir/install.sh" --uninstall --claude --scope project --dir "$work/my repo" </dev/null 2>&1)"
+rc=$?
+set -e
+check "standalone --uninstall with flags fails closed" test "$rc" -ne 0
+check "standalone --uninstall retry command preserves client, scope, and dir flags" has "$out" "npx @weave-os/router --uninstall --claude --scope project --dir"
+
 bad_uninstall="$work/bad-uninstall.sh"
 printf '#!/usr/bin/env bash\nif then fi (\n' >"$bad_uninstall"
 set +e

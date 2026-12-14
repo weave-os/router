@@ -1835,9 +1835,15 @@ for arg in "$@"; do
     fi
 
     if [ -z "${WEAVE_UNINSTALL_URL:-}" ]; then
+      retry_cmd="npx $npm_package_name --uninstall"
+      if [ "${#cleaned_args[@]}" -gt 0 ]; then
+        retry_args=""
+        printf -v retry_args ' %q' "${cleaned_args[@]}"
+        retry_cmd="${retry_cmd}${retry_args}"
+      fi
       err "uninstall.sh was not found next to install.sh."
-      printf "  %sRun 'npx %s --uninstall' (or set WEAVE_UNINSTALL_URL for a custom fork).%s\n" \
-        "$C_DIM" "$npm_package_name" "$C_RESET" >&2
+      printf "  %sRun '%s' (or set WEAVE_UNINSTALL_URL for a custom fork).%s\n" \
+        "$C_DIM" "$retry_cmd" "$C_RESET" >&2
       exit 1
     fi
 
