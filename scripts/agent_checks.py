@@ -407,6 +407,7 @@ def validation_environment(suite: SuiteID) -> dict[str, str]:
         "XAI_",
         "META_",
         "WAFER_",
+        "AIMLAPI_",
         "AWS_",
         "AZURE_",
         "GCP_",

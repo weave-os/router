@@ -14,6 +14,7 @@ var CacheTTL = map[string]time.Duration{
 	ProviderMeta:             5 * time.Minute,
 	ProviderWafer:            5 * time.Minute,
 	ProviderWaferAnthropic:   5 * time.Minute,
+	ProviderAIMLAPI:          5 * time.Minute,
 	ProviderAnthropicGateway: 5 * time.Minute,
 	ProviderOpenAIGateway:    5 * time.Minute,
 }

@@ -10,6 +10,8 @@ The single source of truth for per-model data: tier, per-provider upstream IDs a
 - Retiring a model from routing means making its row untiered, not deleting it; the HMM rosters dropping a model is not enough, since a tiered row keeps the legacy strategy selecting it.
 - `Source` is required on every row (an unset value fails the catalog tests). Open-source-only products read dispatch eligibility from it; an ID with no catalog row is refused by `PermittedBy`, because a boundary cannot vouch for a model it cannot classify. `Source` is an alias of the eligibility leaf type so model rows are only written here.
 - `ModelID` constants exist so call sites that name a known model don't repeat raw strings; lookup itself stays string-keyed because the table is data.
+- Provider overlays (`withConcentrateBindings`, `withAIMLAPIBindings`) append their bindings after a row's own bindings but ahead of any `SubscriptionOverflowOnly` binding, so enabling an overlay provider never displaces a provider an installation already resolves to. Compose a new overlay outside the earlier ones: `withAIMLAPIBindings(withConcentrateBindings(rows))` keeps Concentrate ahead of AI/ML API on rows both serve.
+- AI/ML API serves the catalog IDs as-is and documents a 1,000,000-token window, narrower than the catalog window on the DeepSeek rows, so its bindings carry `ContextWindow: 1_000_000` and the overflow pre-filter runs before dispatch.
 
 ### Model fields (zero value in parentheses)
 
