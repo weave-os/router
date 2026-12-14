@@ -53,7 +53,7 @@ func ResponsesToChatCompletions(body []byte) ([]byte, bool, string, error) {
 var ErrResponsesChatCompletionsBody = errors.New("unsupported parameter: 'messages'. In the Responses API, this parameter has moved to 'input'")
 
 func validateResponsesRequest(body []byte) error {
-	if err := validateJSONObject(body); err != nil {
+	if err := ValidateJSONObject(body); err != nil {
 		return err
 	}
 	if gjson.GetBytes(body, "messages").Exists() {
