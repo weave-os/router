@@ -7,13 +7,15 @@ import (
 )
 
 func (t *ResponsesWriter) validateNativeResponsesEvent(event gjson.Result) error {
+	if !t.hasUpstreamOutput && nativeResponsesExplicitIncompleteFailure(event) {
+		return nil
+	}
 	if nativeResponsesEventHasUsableOutput(event) {
 		t.hasUpstreamOutput = true
 	}
 	switch responsesEventType(event.Get("type").Str) {
 	case responsesCompleted, responsesIncomplete:
-		resp := event.Get("response")
-		if !t.hasUpstreamOutput && !nativeResponsesIncompleteFailure(resp) && nativeResponsesIsEmptyTerminal(resp) {
+		if !t.hasUpstreamOutput && nativeResponsesIsEmptyTerminal(event.Get("response")) {
 			t.nativeEmptyRejected = true
 			return emptyCompletionOpenAIError()
 		}

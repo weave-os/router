@@ -19,6 +19,15 @@ func nativeResponsesIncompleteFailure(resp gjson.Result) bool {
 	return resp.Get("status").Str == "incomplete" && responsesTerminalIsFailure(resp)
 }
 
+func nativeResponsesExplicitIncompleteFailure(event gjson.Result) bool {
+	if responsesEventType(event.Get("type").Str) != responsesIncomplete {
+		return false
+	}
+	resp := event.Get("response")
+	return nativeResponsesIncompleteFailure(resp) &&
+		(resp.Get("incomplete_details.reason").Str != "" || resp.Get("error").IsObject())
+}
+
 func NativeResponsesIncompleteError(payload []byte) error {
 	resp := gjson.GetBytes(payload, "response")
 	if !nativeResponsesIncompleteFailure(resp) {
