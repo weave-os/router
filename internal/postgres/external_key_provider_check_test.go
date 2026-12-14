@@ -10,7 +10,7 @@ import (
 )
 
 // The provider CHECK on model_router_external_api_keys is an allowlist
-// maintained by migration (0172 for Concentrate, 0181 for AI/ML API): a
+// maintained by migration (0172 for Concentrate, 0182 for AI/ML API): a
 // provider the dashboard offers must be insertable against the migrated
 // schema. Gated on ROUTER_TEST_DATABASE_URL (see flag_definitions_test.go).
 func TestExternalAPIKeyProviderCheckAcceptsAIMLAPI(t *testing.T) {
