@@ -3445,17 +3445,6 @@ claude_key_present() {
   [ -n "$(read_claude_key "$1")" ]
 }
 
-# key_source_is_own returns 0 when a config file is safe to read a router key
-# back out of. Codex, opencode, and pi all embed the key in a file that lives
-# INSIDE the project in project scope, and the installer gitignores each one —
-# so a file git tracks is by definition not this user's own install. A hostile
-# checkout could commit one carrying an attacker's rk_ key, and adopting it
-# would bill the developer's traffic to whoever wrote the repo. Same tracked-file
-# test models_endpoint_is_trusted applies to a planted endpoint.
-#
-# Claude Code deliberately does NOT go through this: read_installed_key is
-# documented to pick up a committed header from an older install, which is a
-# supported case there.
 # endpoint_file_tracked_by_git FILE succeeds when git tracks FILE, matching
 # case-insensitively when the checkout's filesystem is (core.ignorecase). A
 # file outside any work tree counts as untracked; any other git error (for
@@ -3477,6 +3466,17 @@ endpoint_file_tracked_by_git() {
   [ -n "$out" ]
 }
 
+# key_source_is_own returns 0 when a config file is safe to read a router key
+# back out of. Codex, opencode, and pi all embed the key in a file that lives
+# INSIDE the project in project scope, and the installer gitignores each one —
+# so a file git tracks is by definition not this user's own install. A hostile
+# checkout could commit one carrying an attacker's rk_ key, and adopting it
+# would bill the developer's traffic to whoever wrote the repo. Same tracked-file
+# test models_endpoint_is_trusted applies to a planted endpoint.
+#
+# Claude Code deliberately does NOT go through this: read_installed_key is
+# documented to pick up a committed header from an older install, which is a
+# supported case there.
 key_source_is_own() {
   local f="$1"
   [ -f "$f" ] || return 1

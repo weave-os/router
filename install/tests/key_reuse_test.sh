@@ -559,7 +559,9 @@ check "codex: a git-tracked config's key is not adopted" "$?" 1
 # and opening .codex/config.toml reads that file on a case-insensitive filesystem.
 git -C "$hostile" mv .codex/config.toml .codex/Config.toml
 git -C "$hostile" commit -qm "rename to mixed case"
-cp "$hostile/.codex/Config.toml" "$hostile/.codex/config.toml"
+if [ ! -e "$hostile/.codex/config.toml" ]; then
+  cp "$hostile/.codex/Config.toml" "$hostile/.codex/config.toml"
+fi
 git -C "$hostile" config core.ignorecase true
 ( cd "$hostile" && HOME="$hostile_home" XDG_CACHE_HOME="$hostile_home/.cache" \
     PATH="$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="" \
