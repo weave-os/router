@@ -74,13 +74,13 @@ func TestLoginHandlerCookieInsecureDropsSecureFlag(t *testing.T) {
 }
 
 type countingReader struct {
-	r io.Reader
-	n int
+	r         io.Reader
+	bytesRead int
 }
 
 func (c *countingReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
-	c.n += n
+	c.bytesRead += n
 	return n, err
 }
 
@@ -99,5 +99,5 @@ func TestLoginHandlerRejectsOversizedBody(t *testing.T) {
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
 	assert.Equal(t, "request_too_large", body["error"])
-	assert.LessOrEqual(t, counter.n, (4<<10)+1, "body read must stop at maxAdminLoginBodyBytes")
+	assert.LessOrEqual(t, counter.bytesRead, (4<<10)+1, "body read must stop at maxAdminLoginBodyBytes")
 }
