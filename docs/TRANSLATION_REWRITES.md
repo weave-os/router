@@ -41,8 +41,9 @@ The budget measures **expansion only**: a node is charged only while the walk is
 inside a `$ref` expansion, and depth counts `$ref` hops rather than structural
 nesting. A schema that expands nothing therefore costs nothing, so a large
 inline body, a large enum or a deep object tree keeps working exactly as before;
-only copied definitions can exhaust the budget. Cycles are still caught by the
-per-path guard, not by the budget.
+only copied definitions can exhaust the budget. The per-path guard still catches
+cycles it reaches first; a cycle longer than the depth budget hits the depth
+budget instead, which also stops the walk.
 
 When the budget trips the targets degrade differently, matching what each already
 does for a schema it cannot represent:

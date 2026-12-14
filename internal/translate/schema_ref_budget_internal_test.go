@@ -98,6 +98,7 @@ func TestInlineSchemaDefs_LargeInlineSchemaIsNotBudgeted(t *testing.T) {
 	resolved, ok := out.(map[string]any)
 	require.True(t, ok)
 	assert.Len(t, resolved["properties"], 12_000)
+	assert.NotContains(t, resolved, "$defs", "definitions are still stripped from the emitted schema")
 }
 
 // Depth counts $ref hops, not structural nesting: a long acyclic chain of
@@ -118,8 +119,28 @@ func TestInlineSchemaDefs_LongRefChainResolves(t *testing.T) {
 	assert.NotContains(t, jsonOf(t, out), "$ref")
 }
 
-// Many siblings that each expand a shared definition must stop when the budget
-// trips, instead of copying the definition once per sibling.
+// An unreachable definition must not be walked: only what a reachable $ref
+// actually pulls in may consume the budget.
+func TestInlineSchemaDefs_UnusedDefinitionIsNotWalked(t *testing.T) {
+	var unused strings.Builder
+	unused.WriteString(`"L0":{"type":"object","properties":{"leaf":{"type":"string"}}}`)
+	for i := 1; i <= 40; i++ {
+		fmt.Fprintf(&unused, `,"L%d":{"type":"object","properties":{"a":{"$ref":"#/$defs/L%d"},"b":{"$ref":"#/$defs/L%d"}}}`, i, i-1, i-1)
+	}
+	var schema map[string]any
+	raw := `{"$defs":{"unused":{"type":"object","properties":{"a":{"$ref":"#/$defs/L40"},"b":{"$ref":"#/$defs/L40"}}},` +
+		unused.String() + `,"reachable":{"type":"string"}},"type":"object","properties":{"leaf":{"$ref":"#/$defs/reachable"}}}`
+	require.NoError(t, json.Unmarshal([]byte(raw), &schema))
+
+	budget := newSchemaRefBudget()
+	budget.maxNodes = 50
+	out := inlineSchemaDefsWithBudget(schema, budget)
+
+	require.False(t, budget.exceeded, "an unreachable definition must not spend the budget")
+	assert.NotContains(t, jsonOf(t, out), "$ref")
+	assert.NotContains(t, jsonOf(t, out), "$defs")
+}
+
 func TestInlineSchemaDefs_ManySharedRefSiblingsStopAtTheBudget(t *testing.T) {
 	var defBody strings.Builder
 	for i := 0; i < 200; i++ {

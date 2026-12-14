@@ -55,6 +55,17 @@ func TestPrepareOpenAI_SharedSchemaRefsStayWithinBudget(t *testing.T) {
 	}
 }
 
+func TestPrepareGemini_UnresolvedRefWithoutDefinitionsStillDegrades(t *testing.T) {
+	body := []byte(`{"model":"m","max_tokens":16,"messages":[{"role":"user","content":"go"}],"tools":[{"name":"do","input_schema":{"type":"object","properties":{"x":{"$ref":"#/$defs/Missing"}}}}]}`)
+	env, err := ParseAnthropic(body)
+	require.NoError(t, err)
+
+	prep, err := env.PrepareGemini(nil, EmitOptions{TargetModel: "gemini-3-pro"})
+	require.NoError(t, err)
+	assert.False(t, gjson.GetBytes(prep.Body, `tools.0.functionDeclarations.0.parameters`).Exists(),
+		"a $ref with no definitions must keep degrading, not reach Gemini as an under-constrained schema")
+}
+
 func TestPrepareGemini_SharedSchemaRefsStopAtTheBudget(t *testing.T) {
 	env, err := ParseAnthropic(sharedRefSchemaBody(16))
 	require.NoError(t, err)

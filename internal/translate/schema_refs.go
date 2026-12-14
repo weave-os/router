@@ -62,7 +62,14 @@ func inlineSchemaDefsWithBudget(node any, budget *schemaRefBudget) any {
 	if len(defs) == 0 {
 		return node
 	}
-	resolved := resolveSchemaRefs(node, defs, map[string]struct{}{}, budget, false, 0)
+	walk := make(map[string]any, len(root))
+	for k, v := range root {
+		if k == "$defs" || k == "definitions" {
+			continue
+		}
+		walk[k] = v
+	}
+	resolved := resolveSchemaRefs(walk, defs, map[string]struct{}{}, budget, false, 0)
 	if budget.exceeded {
 		return node
 	}
@@ -70,8 +77,6 @@ func inlineSchemaDefsWithBudget(node any, budget *schemaRefBudget) any {
 	if !ok {
 		return resolved
 	}
-	delete(out, "$defs")
-	delete(out, "definitions")
 	return out
 }
 
@@ -137,9 +142,6 @@ func inlineGeminiSchemaRefs(v any) (any, error) {
 				defs[key+"/"+name] = value
 			}
 		}
-	}
-	if len(defs) == 0 {
-		return v, nil
 	}
 	return resolveGeminiSchemaRefs(v, defs, map[string]struct{}{}, newSchemaRefBudget(), false, "$", 0)
 }
