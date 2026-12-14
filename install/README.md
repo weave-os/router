@@ -318,11 +318,11 @@ The Antigravity App and IDE sign in with Google and are not routed by this launc
 | `providers.weave` in the profile's `config.yaml` | A `chat_completions` provider at `<router>/v1`, key from `WEAVE_ROUTER_API_KEY`, default model `auto`. Sends `X-App: hermes` and `X-Weave-Model-Passthrough: 1`. |
 | `model.provider` / `model.default` | Set to `custom:weave` / `auto`. Fallback providers are left alone. |
 | `WEAVE_ROUTER_API_KEY` in the profile's `.env` | The router key, mode `0600`, written directly so it never appears on a command line. Other lines are kept. Re-running the installer rotates it in place. |
-| `.weave-router-parked` beside `config.yaml` | The `model.provider` / `model.default` you had before, so `--uninstall --hermes` can put them back. A re-run never overwrites it. |
+| `.weave-router-parked` beside `config.yaml` | The `model.provider` / `model.default` you had before, so `off` and `--uninstall --hermes` can put them back, plus the router model `on` returns to. A re-run never overwrites it. |
 
 `--profile NAME` configures one [Hermes profile](https://github.com/NousResearch/hermes-agent) instead of the active one; pass it to `--uninstall` too.
 
-Hermes handles slash commands itself, so the router's `/force-model` never reaches it. The passthrough header serves an explicit model as asked instead: `/model custom:weave:<model id>` pins one model for the session, and `/model custom:weave:auto` goes back to routing. Off/on/status toggles are not supported yet; `/model` switches away for a session.
+Hermes handles slash commands itself, so the router's `/force-model` never reaches it. The passthrough header serves an explicit model as asked instead: `/model custom:weave:<model id>` pins one model for the session, and `/model custom:weave:auto` goes back to routing. `npx @weave-os/router off --hermes` puts the parked model back and keeps the `weave` provider and key, so `/model custom:weave:auto` still works for a session; `on --hermes` switches back to the router model you had. Both take `--profile`. A model you pick while off becomes the one `off` returns to.
 
 Start a new Hermes chat (`/new`) after installing, updating or uninstalling. Hermes pins each open chat to the provider settings it started with, and an open chat whose `weave` provider changed refuses to run (`launch_credentials_unavailable`).
 

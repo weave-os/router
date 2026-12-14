@@ -112,7 +112,7 @@ grep -qx 'NVIDIA_API_KEY=nv-keep' "$env_file" || fail "another .env line was los
 grep -qx 'export OTHER=1' "$env_file" || fail "another .env line was lost"
 [ "$(stat -c %a "$env_file" 2>/dev/null || stat -f %Lp "$env_file")" = "600" ] || fail ".env is not 0600"
 grep -q rk_hermes "$work/hermes-argv.log" && fail "router key passed on a hermes command line"
-[ "$(cat "$parked")" = "$(printf 'model.provider=nvidia\nmodel.default=z-ai/glm-5.3-flash')" ] || fail "parked model: $(cat "$parked")"
+[ "$(cat "$parked")" = "$(printf 'model.provider=nvidia\nmodel.default=z-ai/glm-5.3-flash\nrouter.default=auto')" ] || fail "parked model: $(cat "$parked")"
 
 # --- re-run rotates the key and keeps the original parked model ---
 install_with_key rk_hermes_two >/dev/null 2>&1 || fail "re-install failed"
@@ -125,10 +125,31 @@ run bash "$installer" --update --hermes --quiet --non-interactive >/dev/null 2>&
 [ "$(sed -n 's/^WEAVE_ROUTER_API_KEY=//p' "$env_file")" = "rk_hermes_two" ] || fail "update lost the key"
 [ "$(get "$cfg" .providers.weave.api)" = "http://127.0.0.1:9/v1" ] || fail "update lost the endpoint"
 
+# --- off / on ---
+toggle() { run bash "$installer" "$1" --hermes --quiet --non-interactive "${@:2}" >/dev/null 2>&1; }
+toggle off || fail "off failed"
+[ "$(get "$cfg" .model.provider)" = "nvidia" ] || fail "off did not restore the direct provider: $(cat "$cfg")"
+[ "$(get "$cfg" .model.default)" = "z-ai/glm-5.3-flash" ] || fail "off did not restore the direct model"
+[ "$(get "$cfg" .providers.weave.api)" = "http://127.0.0.1:9/v1" ] || fail "off removed the weave provider"
+grep -q '^WEAVE_ROUTER_API_KEY=rk_hermes_two$' "$env_file" || fail "off removed the key"
+toggle off || fail "a second off failed"
+[ "$(get "$cfg" .model.provider)" = "nvidia" ] || fail "a second off changed the model"
+run env HERMES_HOME="$hh" hermes config set model.default other/model >/dev/null
+toggle on || fail "on failed"
+[ "$(get "$cfg" .model.provider)" = "custom:weave" ] || fail "on did not select the router"
+[ "$(get "$cfg" .model.default)" = "auto" ] || fail "on did not restore the router model"
+toggle off || fail "off after on failed"
+[ "$(get "$cfg" .model.default)" = "other/model" ] || fail "off forgot the model picked while off"
+run env HERMES_HOME="$hh" hermes config set model.default z-ai/glm-5.3-flash >/dev/null
+toggle on || fail "second on failed"
+[ "$(get "$cfg" .model.provider)" = "custom:weave" ] || fail "second on did not select the router"
+grep -qx 'model.provider=nvidia' "$parked" || fail "on/off lost the direct provider: $(cat "$parked")"
+grep -qx 'model.default=z-ai/glm-5.3-flash' "$parked" || fail "on/off lost the direct model: $(cat "$parked")"
+
 # --- refusals ---
 run bash "$installer" --hermes --scope project --non-interactive --base-url http://127.0.0.1:9 >/dev/null 2>&1 \
   && fail "--scope project was accepted"
-run bash "$installer" off --hermes >/dev/null 2>&1 && fail "toggle verb was accepted"
+run bash "$installer" status --hermes >/dev/null 2>&1 && fail "status --hermes was accepted"
 run bash "$installer" --codex --profile wizard --non-interactive >/dev/null 2>&1 && fail "--profile was accepted without --hermes"
 install_with_key rk_x --profile '../x' >/dev/null 2>&1 && fail "a path-like profile name was accepted"
 install_with_key rk_x --profile ghost >/dev/null 2>&1 && fail "a missing profile was accepted"

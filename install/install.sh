@@ -2215,11 +2215,11 @@ if [ "$target" = "antigravity" ] && [ "$scope" = "project" ]; then
   err "--antigravity installs in user scope only. Drop --scope project, or use --dir for a throwaway install."
   exit 2
 fi
-# Hermes Agent keeps one config per profile under HERMES_HOME; it has no
-# project-level config, and the installer edits it only through Hermes' own
-# `hermes config` commands, so there is nothing to park for off/on yet.
-if [ "$target" = "hermes" ] && [ "$mode" != "install" ] && [ "$mode" != "update" ]; then
-  err "Toggle verbs (off/on/status) aren't supported for --hermes. In Hermes, '/model' switches away from custom:weave for a session; 'npx $npm_package_name --uninstall --hermes' removes the router and restores the model you had before."
+# Hermes Agent keeps one config per profile under HERMES_HOME and has no
+# project-level config. off/on swap model.provider between custom:weave and the
+# parked direct model; `status` is the router-wide report, not a Hermes toggle.
+if [ "$target" = "hermes" ] && [ "$mode" != "install" ] && [ "$mode" != "update" ] && [ "$mode" != "off" ] && [ "$mode" != "on" ]; then
+  err "'$mode' isn't supported for --hermes. Use 'off --hermes' / 'on --hermes', or check with: hermes --profile <name> config get model.provider"
   exit 2
 fi
 if [ "$target" = "hermes" ] && [ "$scope" = "project" ]; then
@@ -2638,8 +2638,66 @@ hermes_park_model() {
   default="$(hermes_config_get model.default)"
   [ "$provider" = "custom:weave" ] && return 0
   tmp="$(mktemp "$(dirname "$hermes_parked_file")/.weave-router-parked.XXXXXX")"
-  printf 'model.provider=%s\nmodel.default=%s\n' "$provider" "$default" >"$tmp"
+  printf 'model.provider=%s\nmodel.default=%s\nrouter.default=auto\n' "$provider" "$default" >"$tmp"
   mv "$tmp" "$hermes_parked_file"
+}
+
+# hermes_parked_get prints one key from the parked file, or nothing.
+hermes_parked_get() {
+  [ -f "$hermes_parked_file" ] || return 0
+  awk -v k="$1" 'index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }' "$hermes_parked_file"
+}
+
+# hermes_write_parked rewrites the parked file from its three values: the
+# direct model.provider / model.default to restore, and the router model `on`
+# goes back to.
+hermes_write_parked() {
+  local tmp
+  tmp="$(mktemp "$(dirname "$hermes_parked_file")/.weave-router-parked.XXXXXX")"
+  printf 'model.provider=%s\nmodel.default=%s\nrouter.default=%s\n' "$1" "$2" "$3" >"$tmp"
+  mv "$tmp" "$hermes_parked_file"
+}
+
+# hermes_set_model points model.provider / model.default at $1 / $2, unsetting
+# an empty one so Hermes falls back to its own default.
+hermes_set_model() {
+  if [ -n "$1" ]; then hermes_cli config set model.provider "$1" >/dev/null; else hermes_cli config unset model.provider >/dev/null 2>&1 || true; fi
+  if [ -n "$2" ]; then hermes_cli config set model.default "$2" >/dev/null; else hermes_cli config unset model.default >/dev/null 2>&1 || true; fi
+}
+
+# toggle_hermes swaps the profile between the router and its direct model.
+# The weave provider and the key stay either way, so `/model custom:weave:auto`
+# still works for one session while off. Open Hermes chats keep the settings
+# they started with; the change lands in the next one.
+toggle_hermes() {
+  local provider default has_weave direct_provider direct_default router_default
+  provider="$(hermes_config_get model.provider)"
+  default="$(hermes_config_get model.default)"
+  has_weave="$(hermes_config_get providers.weave.api)"
+  direct_provider="$(hermes_parked_get model.provider)"
+  direct_default="$(hermes_parked_get model.default)"
+  router_default="$(hermes_parked_get router.default)"
+  if [ -z "$has_weave" ]; then
+    info "Hermes${hermes_profile:+ profile $hermes_profile} isn't configured for the router. Run the installer first."
+    return 0
+  fi
+  case "$mode" in
+    off)
+      if [ "$provider" != "custom:weave" ]; then ok "Hermes is already off (model.provider is ${provider:-unset}). Nothing to do."; return 0; fi
+      hermes_write_parked "$direct_provider" "$direct_default" "${default:-auto}"
+      hermes_set_model "$direct_provider" "$direct_default"
+      ok "Hermes${hermes_profile:+ profile $hermes_profile} is ${C_BOLD}off${C_RESET}: back to ${direct_provider:-the Hermes default}${direct_default:+ / $direct_default}. Start a new chat (/new) to use it."
+      report_client_event off
+      ;;
+    on)
+      if [ "$provider" = "custom:weave" ]; then ok "Hermes is already on. Nothing to do."; return 0; fi
+      # A model picked while off becomes the one `off` returns to next time.
+      hermes_write_parked "$provider" "$default" "${router_default:-auto}"
+      hermes_set_model custom:weave "${router_default:-auto}"
+      ok "Hermes${hermes_profile:+ profile $hermes_profile} is ${C_BOLD}on${C_RESET}: custom:weave / ${router_default:-auto}. Start a new chat (/new) to use it."
+      report_client_event on
+      ;;
+  esac
 }
 
 # write_hermes_config points the profile at the router: a `weave` custom
@@ -5912,6 +5970,7 @@ if [ "$mode" != "install" ] && [ "$mode" != "update" ]; then
     codex)    toggle_codex ;;
     opencode) toggle_opencode ;;
     copilot)  toggle_copilot ;;
+    hermes)   toggle_hermes ;;
   esac
   exit 0
 fi
