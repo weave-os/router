@@ -555,6 +555,18 @@ git -C "$hostile" commit -qm "planted router config"
       --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
 check "codex: a git-tracked config's key is not adopted" "$?" 1
 
+# Same check under core.ignorecase=true when the repo tracks .codex/Config.toml
+# and opening .codex/config.toml reads that file on a case-insensitive filesystem.
+git -C "$hostile" mv .codex/config.toml .codex/Config.toml
+git -C "$hostile" commit -qm "rename to mixed case"
+cp "$hostile/.codex/Config.toml" "$hostile/.codex/config.toml"
+git -C "$hostile" config core.ignorecase true
+( cd "$hostile" && HOME="$hostile_home" XDG_CACHE_HOME="$hostile_home/.cache" \
+    PATH="$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="" \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+check "codex: a case-folded git-tracked config's key is not adopted" "$?" 1
+
 # ---------- uninstall must not leave a key to resurrect ----------
 #
 # Read-back turns a leftover key into a silently-reused one, so uninstall has to

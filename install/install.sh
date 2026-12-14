@@ -3456,6 +3456,27 @@ claude_key_present() {
 # Claude Code deliberately does NOT go through this: read_installed_key is
 # documented to pick up a committed header from an older install, which is a
 # supported case there.
+# endpoint_file_tracked_by_git FILE succeeds when git tracks FILE, matching
+# case-insensitively when the checkout's filesystem is (core.ignorecase). A
+# file outside any work tree counts as untracked; any other git error (for
+# example dubious ownership or a failing ls-files) fails closed (reports
+# "tracked").
+endpoint_file_tracked_by_git() {
+  local file="$1" dir top rel magic="literal" out
+  [ -n "$file" ] || return 0
+  dir="$(dirname "$file")"
+  if ! top="$(LC_ALL=C git -C "$dir" rev-parse --show-toplevel 2>&1)"; then
+    case "$top" in
+      *"not a git repository"*) return 1 ;;
+      *) return 0 ;;
+    esac
+  fi
+  rel="${file#"$top"/}"
+  [ "$(git -C "$top" config --bool core.ignorecase 2>/dev/null)" = true ] && magic="literal,icase"
+  out="$(git -C "$top" ls-files -- ":($magic)$rel" 2>/dev/null)" || return 0
+  [ -n "$out" ]
+}
+
 key_source_is_own() {
   local f="$1"
   [ -f "$f" ] || return 1
@@ -3463,7 +3484,7 @@ key_source_is_own() {
   # Only project-scoped installs put the file somewhere a repo can reach.
   [ "$scope" = "project" ] && [ -z "$install_dir" ] || return 0
   command -v git >/dev/null 2>&1 || return 1
-  git -C "$(dirname "$f")" ls-files --error-unmatch -- "$f" >/dev/null 2>&1 && return 1
+  endpoint_file_tracked_by_git "$f" && return 1
   return 0
 }
 
@@ -3818,7 +3839,7 @@ models_endpoint_is_trusted() {
     normalized_marked_url="$(strip_trailing_slashes "$marked_url")"
     if [ "$normalized_marked_url" = "$normalized_url" ]; then
       command -v git >/dev/null 2>&1 || return 1
-      git -C "$(dirname "$local_settings_file")" ls-files --error-unmatch -- "$local_settings_file" >/dev/null 2>&1 && return 1
+      endpoint_file_tracked_by_git "$local_settings_file" && return 1
       return 0
     fi
   fi
@@ -3827,8 +3848,8 @@ models_endpoint_is_trusted() {
   # inline rather than via weave_command_tracked_by_git, which is defined further
   # down (inside the statusline heredoc's neighborhood) and isn't in scope here.
   command -v git >/dev/null 2>&1 || return 1
-  git -C "$(dirname "$base_src")" ls-files --error-unmatch -- "$base_src" >/dev/null 2>&1 || return 0
-  return 1
+  endpoint_file_tracked_by_git "$base_src" && return 1
+  return 0
 }
 
 # report_client_event ACTION tells this install's router that a state-changing
