@@ -27,10 +27,42 @@ placeholder that is never copied. Events are buffered across fragmented writes.
 output-bearing frames (content, reasoning, tool-call fragments, a terminal
 finish reason), never on keepalives, pings, or empty/role-only frames.
 
+### Tool schema `$ref` inlining
+
+OpenAI-compatible upstreams want tool parameters inline, so `$defs`/`definitions`
+are resolved before dispatch. The split matters more than the inlining: a schema
+that shares one definition at every level doubles the copy count per `$ref`
+level, so 1.5 KB of JSON becomes roughly 6.5 MB at 16 levels, keeps quadrupling
+every two levels after that, and does it before routing on `/v1/responses`.
+`resolveSchemaRefs` and `resolveGeminiSchemaRefs` therefore resolve under one
+budget per tool schema, tracked by `schemaRefBudget`.
+
+The budget measures **expansion only**: a node is charged only while the walk is
+inside a `$ref` expansion, and depth counts `$ref` hops rather than structural
+nesting. A schema that expands nothing therefore costs nothing, so a large
+inline body, a large enum or a deep object tree keeps working exactly as before;
+only copied definitions can exhaust the budget. The per-path guard still catches
+cycles it reaches first; a cycle longer than the depth budget hits the depth
+budget instead, which also stops the walk.
+
+When the budget trips the targets degrade differently, matching what each already
+does for a schema it cannot represent:
+
+- OpenAI-compatible and Responses targets get the schema **unchanged**, `$defs`
+  included, so a `$ref` never ends up without the definitions it points at. The
+  Responses/Codex paths then see a schema that still contains references and take
+  their existing native-only fallback.
+- Gemini gets `ErrGeminiSchemaIncompatible`, which the tool writer already turns
+  into a warning and a declaration without parameters, so the turn continues.
+
+The budget is per tool schema, not per request, so one pathological tool cannot
+starve the rest of the tools in the same turn.
+
 ### Feedback footer
 
 Footers appear only on natural answer turns: Anthropic `end_turn`/`stop_sequence`,
 OpenAI `stop`, Gemini `STOP`, and never on a turn that streamed a tool call.
+
 
 - Anthropic folds the footer into the final text block as one more `text_delta`
   just before that block's `content_block_stop`, which is held until the next
