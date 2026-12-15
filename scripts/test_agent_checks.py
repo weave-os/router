@@ -190,6 +190,18 @@ class AgentChecksTest(unittest.TestCase):
             self.assertNotEqual(0, mixed.returncode)
             self.assertIn("separately", mixed.stderr)
 
+    def test_missing_venv_support_blocks_docs_and_tooling(self):
+        for suite in CHECKS.SUITES:
+            if suite.id not in (CHECKS.SuiteID.DOCS, CHECKS.SuiteID.TOOLING):
+                continue
+            with self.subTest(suite=suite.id), patch(
+                "importlib.util.find_spec", return_value=None
+            ), patch.object(CHECKS, "run_command") as run:
+                receipt = CHECKS.run_suite(Path.cwd(), suite, False)
+                self.assertEqual(CHECKS.Outcome.BLOCKED, receipt["outcome"])
+                self.assertIn("python3-venv", receipt["reason"])
+                run.assert_not_called()
+
     def test_missing_prerequisite_is_blocked_not_passed(self):
         suite = next(suite for suite in CHECKS.SUITES if suite.id == CHECKS.SuiteID.GO)
         with patch.object(CHECKS.shutil, "which", return_value=None):

@@ -119,7 +119,11 @@ mode.
   `full`, route-handler errors on the OpenAI paths use the OpenAI error
   envelope, and a body with no readable `messages` or `input` gets `400`.
   Middleware rejections such as rate limits keep their `error.code` and
-  `error.message` shape.
+  `error.message` shape. A `full` decision is a preview: it does not read or
+  write session pins (see **Session pins** below), and serving the turn
+  re-runs routing, so per-turn arm selection can return a different arm than
+  the previewed decision. Compact decisions run the pin lookup a served turn
+  runs.
 - **Compact decision.** The response is only `model`, an optional `effort` and
   an optional `thinking` object. `model` is one of the organization's
   `route_decision_models` flag override (comma-separated catalog model IDs;
@@ -243,6 +247,7 @@ mode.
   and it serves that model, and is ignored otherwise, so a wrong value never drops the usage. The
   router writes the counts, the served model and the turn end onto the
   switch-history row (the force-model history row for a forced turn), and `stop_reason: "max_tokens"` marks the output limit.
+  When the reported model is a different base model from the decided one, the row has no active pin, and the write advances the row's turn end, the router also clears the decided model's policy band from that row, so the next turn is not compared against a band that belonged to another model.
   It writes one telemetry row per decision and no usage or billing row. The
   first callback from the owning installation consumes the stored decision,
   so a repeat writes nothing. The switch-history write applies atomically

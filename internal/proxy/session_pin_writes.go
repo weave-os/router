@@ -88,18 +88,3 @@ func (s *Service) bandSwapServed(ctx context.Context, turnType turntype.TurnType
 	)
 	return served
 }
-
-func isAuthoritativePinHoldMismatch(res routingpolicy.TurnRoute, served router.Decision) bool {
-	if served.Metadata != nil {
-		return false
-	}
-	switch routingpolicy.AuthoritativePinTier(res.PinTier) {
-	case routingpolicy.PinTierAuthoritativeExcludedPin,
-		routingpolicy.PinTierAuthoritativeUpgradeConfidenceLow,
-		routingpolicy.PinTierAuthoritativeDowngradeConfidenceLow,
-		routingpolicy.PinTierAuthoritativeDowngradeHysteresis:
-		return true
-	default:
-		return false
-	}
-}

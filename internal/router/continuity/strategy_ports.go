@@ -18,14 +18,9 @@ type Ownership interface {
 type DecisionFacts interface {
 	ClassifierTelemetryOf(md *router.RoutingMetadata) ClassifierTelemetry
 	PinStateOf(pin sessionpin.Pin) PinState
-	ClassifierMargin(dec router.Decision) *float64
-	CandidateScore(dec router.Decision, servedIdentity, provider, rosterArmID string) *float64
 }
 
 type UpgradeJudge interface {
-	EvaluateAuthoritativeUpgrade(evidence UpgradeEvidence) UpgradeVerdict
-	JudgeAuthoritative(guards AuthoritativeGuards, pin sessionpin.Pin, pinFound bool, fresh router.Decision, inputTokens int) AuthoritativeVerdict
-	SlidingThresholdServes(req router.Request, pin sessionpin.Pin, fresh router.Decision) SlidingThreshold
 	EffortHysteresisHold(fresh router.Decision, prevServedModel, chosenModel, chosenEffort string) string
 	AppendEffortHysteresisReason(reason string) string
 	FreshIsMoreExpensive(stayPin sessionpin.Pin, fresh router.Decision, inputTokens int) bool

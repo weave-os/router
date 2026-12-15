@@ -3,7 +3,6 @@ package routingpolicy
 import (
 	"time"
 
-	"weave-os/router/internal/flags"
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/breaker"
@@ -29,6 +28,7 @@ type TurnRoute struct {
 	cacheShape                TurnCacheShape
 	downgradeVotes            int
 	preserveDowngradeVotes    bool
+	ordinalTailShadow         OrdinalTailShadow
 
 	Decision                    router.Decision
 	SessionKey                  [sessionpin.SessionKeyLen]byte
@@ -78,48 +78,17 @@ type TurnRoute struct {
 	SessionDemotedModels        []string
 	ObservedOverflowModels      []string
 	SessionCooldownModels       map[string]time.Time
-	CooldownProbeReleases       []func()
-	OverloadProbe               *breaker.Probe
+	CooldownProbeReleases       []func()       `json:"-"`
+	OverloadProbe               *breaker.Probe `json:"-"`
 	CooldownProbes              map[string]time.Time
 	CooldownProbeDeniedModels   []string
 	SessionStrikeReadmitModels  []string
-	AuthorityShadow             AuthorityCacheShadow
-	UpgradeShadow               *AuthoritativeUpgradeDecision
-	DowngradeShadow             DowngradeGuardShadow
 }
 
 func (r TurnRoute) ReleaseCooldownProbes() {
 	for _, release := range r.CooldownProbeReleases {
 		release()
 	}
-}
-
-type DowngradeGuardShadow struct {
-	Served              bool
-	Votes               int
-	HysteresisWouldHold bool
-	ConfidenceWouldHold bool
-}
-
-type AuthorityCacheShadow struct {
-	Computed     bool
-	Decision     planner.Decision
-	StayModel    string
-	StayProvider string
-	Sticky       bool
-	StayScore    *float64
-	FreshScore   *float64
-}
-
-func (a AuthorityCacheShadow) Reason() string {
-	if !a.Computed {
-		return ""
-	}
-	return a.Decision.Reason
-}
-
-func (a AuthorityCacheShadow) EVRan() bool {
-	return a.Computed && a.Decision.ShadowComputed
 }
 
 func (r TurnRoute) ModelSwitched() bool {
@@ -136,21 +105,6 @@ func (r TurnRoute) DispatchPurpose(surface inference.Purpose) inference.Purpose 
 		return r.Purpose
 	}
 	return surface
-}
-
-type AuthoritativeUpgradeDecision struct {
-	Mode             flags.AuthoritativeUpgradePolicy
-	Evidence         continuity.UpgradeEvidence
-	Verdict          continuity.UpgradeVerdict
-	PinModel         string
-	PinProvider      string
-	PinTier          catalog.Tier
-	RequestedTier    catalog.Tier
-	PinAgeSec        *int64
-	MarginThreshold  *float64
-	StalePinAfterSec *int64
-	FreshScore       *float64
-	Applied          bool
 }
 
 func (r *TurnRoute) ServeForceModelPin(forceModelPin sessionpin.Pin) {
@@ -181,10 +135,10 @@ func (r TurnRoute) PreserveDowngradeVotes() bool { return r.preserveDowngradeVot
 
 func (r *TurnRoute) SetPreserveDowngradeVotes(preserve bool) { r.preserveDowngradeVotes = preserve }
 
+func (r TurnRoute) OrdinalTailShadow() OrdinalTailShadow { return r.ordinalTailShadow }
+
+func (r *TurnRoute) SetOrdinalTailShadow(shadow OrdinalTailShadow) { r.ordinalTailShadow = shadow }
+
 func (r TurnRoute) IsEligibleHMMDecision(ports continuity.StrategyPorts) bool {
 	return ports.Ownership.IsDecision(r.Fresh) && !r.HardPinned && !r.ForcedPinDropped && !r.PolicyFallback && !r.CallerModelPassthrough && !r.UsageBypass && !floor.RoutingApplied(r.Fresh)
-}
-
-func (r TurnRoute) IsAuthoritativeHMMDecision(ports continuity.StrategyPorts) bool {
-	return r.AuthoritativePerTurn && r.IsEligibleHMMDecision(ports)
 }

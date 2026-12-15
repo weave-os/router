@@ -193,6 +193,10 @@ func (c *RescueChain) SiblingRescue(ctx context.Context) {
 	}
 }
 
+func (c *RescueChain) siblingRescueSkipped() bool {
+	return c.RescueArmed && !c.SiblingRescueRan && !c.BaselineAttempted
+}
+
 func (c *RescueChain) DispatchSibling(ctx context.Context, siblingDecision router.Decision) {
 	r := c.HTTPRequest
 	log := c.Log

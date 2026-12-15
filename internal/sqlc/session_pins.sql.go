@@ -751,12 +751,18 @@ SET last_input_tokens        = CASE
       WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
         THEN $7::varchar
       ELSE last_served_model
+    END,
+    policy_group             = CASE
+      WHEN $15::boolean AND pinned_model = ''
+        AND (last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at)
+        THEN ''
+      ELSE policy_group
     END
-WHERE session_key = $15::bytea
-  AND role        = $16::varchar
+WHERE session_key = $16::bytea
+  AND role        = $17::varchar
   AND (
-    routing_strategy = $17::varchar
-    OR (routing_strategy = '' AND $17::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
+    routing_strategy = $18::varchar
+    OR (routing_strategy = '' AND $18::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
   )
   AND (
     $9::timestamptz IS NULL
@@ -779,6 +785,7 @@ type UpdateSessionPinUsageParams struct {
 	ExpectedServedModel     string
 	ModelCacheModel         string
 	ModelCache              []byte
+	ClearPolicyGroup        bool
 	SessionKey              []byte
 	Role                    string
 	ExpectedRoutingStrategy string
@@ -811,6 +818,10 @@ type UpdateSessionPinUsageParams struct {
 // When that decision alone introduced a switch (prior_served_model differs from
 // the decided model and session_ever_switched is false) and the report names the
 // prior model, the switch never happened and the latch is cleared.
+// policy_group is cleared on a history row (empty pinned_model) when
+// clear_policy_group says the reported served model is a different base
+// model from the decided one and the write advances last_served_model, so
+// a fallback never keeps the decided model's band.
 //
 //	UPDATE router.session_pins
 //	SET last_input_tokens        = CASE
@@ -875,12 +886,18 @@ type UpdateSessionPinUsageParams struct {
 //	      WHEN last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at
 //	        THEN $7::varchar
 //	      ELSE last_served_model
+//	    END,
+//	    policy_group             = CASE
+//	      WHEN $15::boolean AND pinned_model = ''
+//	        AND (last_turn_ended_at IS NULL OR $1::timestamptz >= last_turn_ended_at)
+//	        THEN ''
+//	      ELSE policy_group
 //	    END
-//	WHERE session_key = $15::bytea
-//	  AND role        = $16::varchar
+//	WHERE session_key = $16::bytea
+//	  AND role        = $17::varchar
 //	  AND (
-//	    routing_strategy = $17::varchar
-//	    OR (routing_strategy = '' AND $17::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
+//	    routing_strategy = $18::varchar
+//	    OR (routing_strategy = '' AND $18::varchar NOT IN ('hmm_beta', 'hmm_qwen'))
 //	  )
 //	  AND (
 //	    $9::timestamptz IS NULL
@@ -902,6 +919,7 @@ func (q *Queries) UpdateSessionPinUsage(ctx context.Context, arg UpdateSessionPi
 		arg.ExpectedServedModel,
 		arg.ModelCacheModel,
 		arg.ModelCache,
+		arg.ClearPolicyGroup,
 		arg.SessionKey,
 		arg.Role,
 		arg.ExpectedRoutingStrategy,
@@ -1101,6 +1119,7 @@ type UpsertSessionPinParams struct {
 // stored one, and a model or strategy change without a group clears it.
 // The pin-sticky arm-selector guard compares it against the fresh decision's
 // group, so a stale group must never survive onto a different pinned model.
+// UpdateSessionPinUsage can also clear it on a history row; see the comment above that query.
 //
 // pinned_effort always takes the incoming value: it belongs to the pinned
 // model, so a rewrite that carries no level intentionally clears it.

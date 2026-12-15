@@ -90,6 +90,7 @@ func RecordRouteUsage(ctx context.Context, rows continuity.HistoryRows, rec cont
 	usage.Strategy = rows.Strategy
 	usage.EndedAt = rows.Now()
 	usage.ReplacesTurnEndedAt, usage.ReplacesServedModel = rec.DecidedAt, rec.DecidedModel
+	usage.ClearPolicyGroup = usage.ServedModel != "" && candidates.BaseModelOf(usage.ServedModel) != candidates.BaseModelOf(rec.DecidedModel)
 	err = rows.Store.UpdateUsage(ctx, rec.SessionKey, role, usage)
 	if errors.Is(err, sessionpin.ErrUsageSuperseded) {
 		return false, nil
