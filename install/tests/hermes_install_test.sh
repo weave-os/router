@@ -47,7 +47,7 @@ cfg="\$dir/config.yaml"
 path_of() { jq -cn --arg k "\$1" '\$k | split(".")'; }
 case "\$2" in
   path) printf '%s\\n' "\$cfg" ;;
-  env-path) printf '%s\\n' "\$dir/.env" ;;
+  env-path) printf '%s\\n' "\${FAKE_HERMES_PIN_ENV:-\$dir/.env}" ;;
   get)
     value="\$(jq -r --argjson p "\$(path_of "\$3")" 'getpath(\$p) // empty | if type == "object" then tojson else . end' "\$cfg")"
     [ -n "\$value" ] || { echo "Config key not set: \$3"; exit 1; }
@@ -66,6 +66,20 @@ esac
 FAKE_HERMES
 chmod +x "$fake_bin/curl" "$fake_bin/hermes"
 test_path="$fake_bin:$PATH"
+# A PATH holding every tool this suite needs but no `hermes`, so the
+# missing-Hermes assertions don't depend on what the host happens to have.
+no_hermes_bin="$work/no-hermes-bin"
+mkdir -p "$no_hermes_bin"
+printf '%s\n' "$test_path" | tr ':' '\n' | while IFS= read -r tool_dir; do
+  [ -d "$tool_dir" ] || continue
+  for entry in "$tool_dir"/*; do
+    [ -x "$entry" ] || continue
+    name="${entry##*/}"
+    [ "$name" = hermes ] && continue
+    [ -e "$no_hermes_bin/$name" ] || ln -s "$entry" "$no_hermes_bin/$name"
+  done
+done
+[ -e "$no_hermes_bin/hermes" ] && fail "the isolated PATH still has a hermes"
 hh="$home/.hermes"
 cfg="$hh/config.yaml"
 env_file="$hh/.env"
@@ -153,7 +167,7 @@ run bash "$installer" status --hermes >/dev/null 2>&1 && fail "status --hermes w
 run bash "$installer" --codex --profile wizard --non-interactive >/dev/null 2>&1 && fail "--profile was accepted without --hermes"
 install_with_key rk_x --profile '../x' >/dev/null 2>&1 && fail "a path-like profile name was accepted"
 install_with_key rk_x --profile ghost >/dev/null 2>&1 && fail "a missing profile was accepted"
-run env WEAVE_ROUTER_KEY=rk_x PATH="$(dirname "$(command -v jq)"):/usr/bin:/bin" bash "$installer" --hermes --quiet \
+run env WEAVE_ROUTER_KEY=rk_x PATH="$no_hermes_bin" bash "$installer" --hermes --quiet \
   --non-interactive --base-url http://127.0.0.1:9 >"$work/nohermes.out" 2>&1 && fail "install without hermes succeeded"
 grep -q 'hermes is required' "$work/nohermes.out" || fail "missing-hermes message: $(cat "$work/nohermes.out")"
 
@@ -188,6 +202,39 @@ run env FAKE_HERMES_PIN_HOME="$pinned" WEAVE_ROUTER_KEY=rk_x bash "$installer" -
   --base-url http://127.0.0.1:9 --dir "$work/sandbox2" >/dev/null 2>&1 && fail "install wrote outside the --dir sandbox"
 [ ! -e "$pinned/config.yaml" ] || [ "$(jq -r '.providers.weave // empty' "$pinned/config.yaml")" = "" ] \
   || fail "a pinned-home hermes got the router config"
+if [ -f "$pinned/.env" ] && grep -q '^WEAVE_ROUTER_API_KEY=' "$pinned/.env"; then
+  fail "a pinned-home hermes got the router key"
+fi
+[ ! -e "$pinned/.weave-router-parked" ] || fail "a pinned-home hermes got the parked model"
+
+# a hermes whose .env path escapes the sandbox is refused on both sides
+pin_env_dir="$work/pinned-env"
+mkdir -p "$pin_env_dir"
+run env FAKE_HERMES_PIN_ENV="$pin_env_dir/.env" WEAVE_ROUTER_KEY=rk_x bash "$installer" --hermes --quiet \
+  --non-interactive --base-url http://127.0.0.1:9 --dir "$work/sandbox3" >/dev/null 2>&1 \
+  && fail "install wrote an .env path outside the --dir sandbox"
+[ ! -e "$pin_env_dir/.env" ] || fail "install wrote an .env outside the --dir sandbox"
+run env FAKE_HERMES_PIN_ENV="$pin_env_dir/.env" bash "$uninstaller" --hermes --dir "$work/sandbox2" >/dev/null 2>&1 \
+  && fail "uninstall edited an .env path outside the --dir sandbox"
+[ ! -e "$pin_env_dir/.env" ] || fail "uninstall wrote an .env outside the --dir sandbox"
+
+# a symlinked HERMES_HOME is refused instead of edited through
+linked_home="$work/linked-home"
+seed_profile "$linked_home"
+run env WEAVE_ROUTER_KEY=rk_link HERMES_HOME="$linked_home" bash "$installer" --hermes --quiet \
+  --non-interactive --base-url http://127.0.0.1:9 >/dev/null 2>&1 || fail "install into a seeded home failed"
+ln -s "$linked_home" "$work/linked-home-link"
+run env HERMES_HOME="$work/linked-home-link" bash "$uninstaller" --hermes >/dev/null 2>&1 \
+  && fail "uninstall followed a symlinked HERMES_HOME"
+grep -q '^WEAVE_ROUTER_API_KEY=' "$linked_home/.env" || fail "the symlink refusal still removed the key"
+[ -f "$linked_home/.weave-router-parked" ] || fail "the symlink refusal still removed the parked model"
+run env HERMES_HOME="$linked_home" bash "$uninstaller" --hermes >/dev/null 2>&1 || fail "uninstalling the real home failed"
+
+# a bare --uninstall without hermes on PATH must not report a clean skip
+run env WEAVE_UNINSTALL_ALL_CHILD=1 PATH="$no_hermes_bin" bash "$uninstaller" --hermes >/dev/null 2>&1 && status=0 || status=$?
+if [ "$status" = "0" ] || [ "$status" = "3" ]; then
+  fail "a bare uninstall without hermes exited $status while router config was still present"
+fi
 
 # --- uninstall restores the parked model ---
 run bash "$uninstaller" --hermes >/dev/null 2>&1 || fail "uninstall failed"
@@ -201,7 +248,14 @@ grep -qx 'NVIDIA_API_KEY=nv-keep' "$env_file" || fail "uninstall removed other .
 [ "$(get "$hh/profiles/wizard/config.yaml" .model.provider)" = "custom:weave" ] || fail "uninstall without --profile touched another profile"
 
 run bash "$uninstaller" --hermes --profile wizard >/dev/null 2>&1 || fail "--profile uninstall failed"
-[ "$(get "$hh/profiles/wizard/config.yaml" .model.provider)" = "nvidia" ] || fail "--profile uninstall did not restore the profile"
+profile_cfg="$hh/profiles/wizard/config.yaml"
+profile_env="$hh/profiles/wizard/.env"
+[ "$(get "$profile_cfg" .model.provider)" = "nvidia" ] || fail "--profile uninstall did not restore the profile"
+[ "$(get "$profile_cfg" .model.default)" = "z-ai/glm-5.3-flash" ] || fail "--profile uninstall did not restore the profile's model"
+[ "$(get "$profile_cfg" '.providers.weave // empty')" = "" ] || fail "--profile uninstall left the profile's weave provider"
+grep -q '^WEAVE_ROUTER_API_KEY=' "$profile_env" && fail "--profile uninstall left the profile's router key"
+grep -qx 'NVIDIA_API_KEY=nv-keep' "$profile_env" || fail "--profile uninstall removed other profile .env lines"
+[ ! -e "$hh/profiles/wizard/.weave-router-parked" ] || fail "--profile uninstall left the profile's parked file"
 
 # --- bare --uninstall: hermes reports only when it was configured ---
 run env WEAVE_UNINSTALL_ALL_CHILD=1 bash "$uninstaller" --hermes >/dev/null 2>&1 && status=0 || status=$?
@@ -210,5 +264,44 @@ install_with_key rk_hermes_three >/dev/null 2>&1 || fail "install before uninsta
 output="$(run bash "$uninstaller" 2>&1)" || fail "uninstall-all failed: $output"
 printf '%s' "$output" | grep -q 'Removed Weave Router from: .*Hermes Agent' || fail "uninstall-all did not report Hermes: $output"
 [ "$(get "$cfg" .model.provider)" = "nvidia" ] || fail "uninstall-all did not restore the model"
+[ "$(get "$cfg" .model.default)" = "z-ai/glm-5.3-flash" ] || fail "uninstall-all did not restore the model default"
+[ "$(get "$cfg" '.providers.weave // empty')" = "" ] || fail "uninstall-all left providers.weave"
+grep -q '^WEAVE_ROUTER_API_KEY=' "$env_file" && fail "uninstall-all left the router key"
+[ ! -e "$parked" ] || fail "uninstall-all left the parked file"
+
+# --- a provider picked after the install is not overwritten ---
+seed_profile "$hh/profiles/aftermath"
+install_with_key rk_after --profile aftermath >/dev/null 2>&1 || fail "install for the aftermath profile failed"
+jq '.model.provider = "anthropic" | .model.default = "claude-sonnet-4"' "$hh/profiles/aftermath/config.yaml" >"$work/a.json"
+mv "$work/a.json" "$hh/profiles/aftermath/config.yaml"
+run bash "$uninstaller" --hermes --profile aftermath >/dev/null 2>&1 || fail "uninstall after a model change failed"
+[ "$(get "$hh/profiles/aftermath/config.yaml" .model.provider)" = "anthropic" ] || fail "uninstall overwrote a provider chosen after the install"
+[ "$(get "$hh/profiles/aftermath/config.yaml" .model.default)" = "claude-sonnet-4" ] || fail "uninstall overwrote a model chosen after the install"
+[ "$(get "$hh/profiles/aftermath/config.yaml" '.providers.weave // empty')" = "" ] || fail "uninstall left the weave provider after a model change"
+grep -q '^WEAVE_ROUTER_API_KEY=' "$hh/profiles/aftermath/.env" && fail "uninstall left the router key after a model change"
+[ ! -e "$hh/profiles/aftermath/.weave-router-parked" ] || fail "uninstall left the parked file after a model change"
+
+# --- a hand-written weave provider is left alone ---
+seed_profile "$hh/profiles/handwritten"
+jq '.providers.weave = {"api":"https://own.invalid/v1"}' "$hh/profiles/handwritten/config.yaml" >"$work/hw.json"
+mv "$work/hw.json" "$hh/profiles/handwritten/config.yaml"
+run bash "$uninstaller" --hermes --profile handwritten >"$work/hw.out" 2>&1 || fail "uninstall over a hand-written provider failed"
+grep -q "wasn't written by the installer" "$work/hw.out" || fail "no ownership warning: $(cat "$work/hw.out")"
+[ "$(get "$hh/profiles/handwritten/config.yaml" .providers.weave.api)" = "https://own.invalid/v1" ] || fail "uninstall deleted a hand-written provider"
+[ "$(get "$hh/profiles/handwritten/config.yaml" .model.provider)" = "nvidia" ] || fail "uninstall changed a hand-written profile's model"
+run env WEAVE_UNINSTALL_ALL_CHILD=1 bash "$uninstaller" --hermes --profile handwritten >/dev/null 2>&1 && status=0 || status=$?
+[ "$status" = "3" ] || fail "a bare uninstall treated a hand-written provider as its own (exit $status)"
+
+# --- --profile only ever means one Hermes profile ---
+run bash "$uninstaller" --codex --profile wizard >/dev/null 2>&1 && fail "--profile was accepted with --codex"
+run bash "$uninstaller" --profile '' --hermes >/dev/null 2>&1 && fail "an empty --profile name was accepted"
+run bash "$installer" --hermes --profile '' --non-interactive >/dev/null 2>&1 && fail "an empty --profile name was accepted by the installer"
+install_with_key rk_only --profile wizard >/dev/null 2>&1 || fail "wizard reinstall failed"
+install_with_key rk_default >/dev/null 2>&1 || fail "default reinstall failed"
+run bash "$uninstaller" --profile wizard >/dev/null 2>&1 || fail "a bare --uninstall --profile failed"
+[ "$(get "$hh/profiles/wizard/config.yaml" '.providers.weave // empty')" = "" ] || fail "a bare --uninstall --profile skipped its profile"
+[ "$(get "$cfg" .model.provider)" = "custom:weave" ] || fail "a bare --uninstall --profile uninstalled another profile too"
+run bash "$uninstaller" --hermes --profile wizard >/dev/null 2>&1 || fail "second --profile uninstall failed"
+run bash "$uninstaller" --hermes >/dev/null 2>&1 || fail "uninstall of the default profile failed"
 
 echo "PASS: hermes install lifecycle"

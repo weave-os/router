@@ -1933,7 +1933,9 @@ while [ $# -gt 0 ]; do
       target="hermes"; target_explicit="true"; shift
       ;;
     --profile)
-      hermes_profile="${2:-}"; shift 2 || { err "--profile requires a Hermes profile name."; exit 2; }
+      hermes_profile="${2:-}"
+      [ -n "$hermes_profile" ] || { err "--profile requires a Hermes profile name."; exit 2; }
+      shift 2 || { err "--profile requires a Hermes profile name."; exit 2; }
       ;;
     --wire)
       copilot_wire="${2:-}"; shift 2
@@ -2617,7 +2619,9 @@ hermes_config_get() {
 
 read_hermes_key() {
   [ -f "$hermes_env_file" ] || return 0
-  sed -n 's/^WEAVE_ROUTER_API_KEY=//p' "$hermes_env_file" | tail -n 1 | tr -d "\"'"
+  # tr also drops carriage returns, so a CRLF .env cannot seed a reused key
+  # with a stray CR.
+  sed -n 's/^WEAVE_ROUTER_API_KEY=//p' "$hermes_env_file" | tail -n 1 | tr -d "\"'\r"
 }
 
 # write_hermes_key replaces (or adds) WEAVE_ROUTER_API_KEY in the profile's
@@ -2641,9 +2645,11 @@ hermes_park_model() {
   provider="$(hermes_config_get model.provider)"
   default="$(hermes_config_get model.default)"
   [ "$provider" = "custom:weave" ] && return 0
-  tmp="$(mktemp "$(dirname "$hermes_parked_file")/.weave-router-parked.XXXXXX")"
-  printf 'model.provider=%s\nmodel.default=%s\nrouter.default=auto\n' "$provider" "$default" >"$tmp"
-  mv "$tmp" "$hermes_parked_file"
+  # Every step is checked: this runs with errexit suppressed (its caller is
+  # invoked under ||), so a failure must return 1 to be noticed.
+  tmp="$(mktemp "$(dirname "$hermes_parked_file")/.weave-router-parked.XXXXXX")" || return 1
+  printf 'model.provider=%s\nmodel.default=%s\nrouter.default=auto\n' "$provider" "$default" >"$tmp" || { rm -f "$tmp"; return 1; }
+  mv "$tmp" "$hermes_parked_file" || return 1
 }
 
 # hermes_parked_get prints one key from the parked file, or nothing.
@@ -2657,16 +2663,18 @@ hermes_parked_get() {
 # goes back to.
 hermes_write_parked() {
   local tmp
-  tmp="$(mktemp "$(dirname "$hermes_parked_file")/.weave-router-parked.XXXXXX")"
-  printf 'model.provider=%s\nmodel.default=%s\nrouter.default=%s\n' "$1" "$2" "$3" >"$tmp"
-  mv "$tmp" "$hermes_parked_file"
+  tmp="$(mktemp "$(dirname "$hermes_parked_file")/.weave-router-parked.XXXXXX")" || return 1
+  printf 'model.provider=%s\nmodel.default=%s\nrouter.default=%s\n' "$1" "$2" "$3" >"$tmp" || { rm -f "$tmp"; return 1; }
+  mv "$tmp" "$hermes_parked_file" || return 1
 }
 
 # hermes_set_model points model.provider / model.default at $1 / $2, unsetting
 # an empty one so Hermes falls back to its own default.
 hermes_set_model() {
-  if [ -n "$1" ]; then hermes_cli config set model.provider "$1" >/dev/null; else hermes_cli config unset model.provider >/dev/null 2>&1 || true; fi
-  if [ -n "$2" ]; then hermes_cli config set model.default "$2" >/dev/null; else hermes_cli config unset model.default >/dev/null 2>&1 || true; fi
+  # The sets are checked (this runs under a || caller, so errexit is off);
+  # the unsets are best-effort — an unset key simply is not there.
+  if [ -n "$1" ]; then hermes_cli config set model.provider "$1" >/dev/null || return 1; else hermes_cli config unset model.provider >/dev/null 2>&1 || true; fi
+  if [ -n "$2" ]; then hermes_cli config set model.default "$2" >/dev/null || return 1; else hermes_cli config unset model.default >/dev/null 2>&1 || true; fi
 }
 
 # toggle_hermes swaps the profile between the router and its direct model.
@@ -2688,16 +2696,16 @@ toggle_hermes() {
   case "$mode" in
     off)
       if [ "$provider" != "custom:weave" ]; then ok "Hermes is already off (model.provider is ${provider:-unset}). Nothing to do."; return 0; fi
-      hermes_write_parked "$direct_provider" "$direct_default" "${default:-auto}"
-      hermes_set_model "$direct_provider" "$direct_default"
+      hermes_write_parked "$direct_provider" "$direct_default" "${default:-auto}" || return 1
+      hermes_set_model "$direct_provider" "$direct_default" || return 1
       ok "Hermes${hermes_profile:+ profile $hermes_profile} is ${C_BOLD}off${C_RESET}: back to ${direct_provider:-the Hermes default}${direct_default:+ / $direct_default}. Start a new chat (/new) to use it."
       report_client_event off
       ;;
     on)
       if [ "$provider" = "custom:weave" ]; then ok "Hermes is already on. Nothing to do."; return 0; fi
       # A model picked while off becomes the one `off` returns to next time.
-      hermes_write_parked "$provider" "$default" "${router_default:-auto}"
-      hermes_set_model custom:weave "${router_default:-auto}"
+      hermes_write_parked "$provider" "$default" "${router_default:-auto}" || return 1
+      hermes_set_model custom:weave "${router_default:-auto}" || return 1
       ok "Hermes${hermes_profile:+ profile $hermes_profile} is ${C_BOLD}on${C_RESET}: custom:weave / ${router_default:-auto}. Start a new chat (/new) to use it."
       report_client_event on
       ;;
@@ -2726,10 +2734,13 @@ write_hermes_config() {
   if [ ! -f "$hermes_parked_file" ] && [ -n "$(hermes_config_get providers.weave.api)" ]; then
     warn "Replacing the existing providers.weave in $hermes_config_file with the router's."
   fi
-  hermes_park_model
-  hermes_cli config set providers.weave "$provider_json" >/dev/null
-  hermes_cli config set model.provider custom:weave >/dev/null
-  hermes_cli config set model.default auto >/dev/null
+  # Each write is checked: this function is called under || (errexit is
+  # suppressed inside it), so without these the installer would report success
+  # after a failed config write.
+  hermes_park_model || return 1
+  hermes_cli config set providers.weave "$provider_json" >/dev/null || return 1
+  hermes_cli config set model.provider custom:weave >/dev/null || return 1
+  hermes_cli config set model.default auto >/dev/null || return 1
 }
 
 # Resolve the base directory. User scope always uses $HOME. Project scope uses
@@ -2913,16 +2924,19 @@ elif [ "$target" = "hermes" ]; then
     err "Could not read Hermes' config paths${hermes_profile:+ for profile $hermes_profile} ('hermes config path' failed). Check that the profile exists: hermes profile list"
     exit 1
   fi
-  # A hermes launcher that pins its own HERMES_HOME would send a --dir sandbox
-  # install into the real one. Refuse instead of writing outside the sandbox.
+  # A hermes launcher that pins its own HERMES_HOME or .env path would send a
+  # --dir sandbox install into the real one. Both paths Hermes reports must
+  # stay inside the sandbox; refuse instead of writing outside it.
   if [ -n "$install_dir" ]; then
-    case "$hermes_config_file" in
-      "$hermes_home"/*) ;;
-      *)
-        err "hermes ignored HERMES_HOME=$hermes_home and reports $hermes_config_file. Refusing to write outside the --dir sandbox."
-        exit 1
-        ;;
-    esac
+    for hermes_path in "$hermes_config_file" "$hermes_env_file"; do
+      case "$hermes_path" in
+        "$hermes_home"/*) ;;
+        *)
+          err "hermes ignored HERMES_HOME=$hermes_home and reports $hermes_path. Refusing to write outside the --dir sandbox."
+          exit 1
+          ;;
+      esac
+    done
   fi
   hermes_parked_file="$(dirname "$hermes_config_file")/.weave-router-parked"
   refuse_if_symlink "$hermes_config_file"
@@ -5973,7 +5987,10 @@ if [ "$mode" != "install" ] && [ "$mode" != "update" ]; then
     codex)    toggle_codex ;;
     opencode) toggle_opencode ;;
     copilot)  toggle_copilot ;;
-    hermes)   toggle_hermes ;;
+    # toggle_hermes runs with errexit suppressed under ||, so its own writes
+    # are checked internally; a failure here must not exit 0 over a half-done
+    # provider switch.
+    hermes)   toggle_hermes || { err "Hermes toggle failed; the profile may be partially switched. Check it with: hermes config get model.provider"; exit 1; } ;;
   esac
   exit 0
 fi
