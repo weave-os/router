@@ -1,0 +1,170 @@
+internal/proxy/golden_inference_execution_test.go
+  s_28245fdc47b8c1::t_0bf1a993199998 83-84
+  s_28245fdc47b8c1::t_57d42ef7aaa948 107-108,110-111
+internal/proxy/golden_inference_test.go
+  s_28245fdc47b8c1::t_5369a7b005de5f 29,132-134,165-167
+  s_28245fdc47b8c1::t_0bf1a993199998 238-241,280-281
+  s_28245fdc47b8c1::t_429bf38957f27f 25-28,30
+internal/proxy/golden_routing_policy_test.go
+  s_28245fdc47b8c1::t_57d42ef7aaa948 32
+internal/proxy/testdata/golden/anthropic_messages_conversation_client_trim_keeps_compacted_history.json
+  s_28245fdc47b8c1::t_349ffcb7f111b1 9,17,74,140-141,143,158-160,162,173,207,223,232,235,237,243-244,254,258,263-264,267,295,303,320,386-387,389,404-406,408,419,455-456,458,477,479,488,491,493,499-500,510,514,519-520,523,528
+internal/proxy/testdata/golden/anthropic_messages_nonstream_bindings_exhausted.json
+  s_28245fdc47b8c1::t_76d1a7e885efa0 9,17,26,33,42,73-74,76,96-97,99,132,165,188,190
+internal/proxy/testdata/golden/anthropic_messages_nonstream_client_cancel_before_first_byte.json
+  s_28245fdc47b8c1::t_9d456d8cf38e74 9,17,26,48-49,51,63,93,107,114-115,117
+internal/proxy/testdata/golden/anthropic_messages_nonstream_compat_success.json
+  s_28245fdc47b8c1::t_736469e8eccd5f 9,17,26,45-46,48,63-65,67,78,112,128,137,140,142,148-149,158,162,167-168,171
+internal/proxy/testdata/golden/anthropic_messages_nonstream_credentials_byok_compat_provider.json
+  s_28245fdc47b8c1::t_dbb6cb6df920ae 9,17,30,49-50,52,67-69,71,82,116,132,143,145,151-152,161,168,173-174,177
+internal/proxy/testdata/golden/anthropic_messages_nonstream_credentials_subscription_not_sent_to_compat.json
+  s_28245fdc47b8c1::t_620d81fbde87c6 9,17,29,48-49,51,66-68,70,81,115,131,140,143,145,151-152,161,165,170-171,174
+internal/proxy/testdata/golden/anthropic_messages_nonstream_credentials_subscription_overload_rescue_uses_deployment.json
+  s_28245fdc47b8c1::t_473081f47f1d6d 188,200,349-350,352,367-369,371,382,433,452,455,457,463-464,467,477,481,488
+internal/proxy/testdata/golden/anthropic_messages_nonstream_overloaded_sibling_rescue.json
+  s_28245fdc47b8c1::t_3a29e448df0052 89,98,182-183,185,200-202,204,215,266,285,288,290,296-297,300,310,314,321
+internal/proxy/testdata/golden/anthropic_messages_nonstream_prompt_past_primary_window.json
+  s_28245fdc47b8c1::t_c42e9157d0f493 12,20,22-23,41-42,44,59-61,63,74,108,124,133,136,138,144-145,154,158,163-164,167
+internal/proxy/testdata/golden/anthropic_messages_nonstream_rate_limited_binding_failover.json
+  s_28245fdc47b8c1::t_f65c19d2c6d9e0 9,17,26,33,42,73-74,76,93-94,96,111-113,117,128,162,178,187,190,192,198-199,208,212,219-220,223
+internal/proxy/testdata/golden/anthropic_messages_nonstream_server_error_binding_failover.json
+  s_28245fdc47b8c1::t_b242ab1d1b5191 9,17,26,33,42,73-74,76,93-94,96,111-113,117,128,162,178,187,190,192,198-199,208,212,219-220,223
+internal/proxy/testdata/golden/anthropic_messages_nonstream_timeout_binding_failover.json
+  s_28245fdc47b8c1::t_d31eeb04ca3ddc 9,17,26,33,42,73-74,76,92-93,95,110-112,116,127,161,177,186,189,191,197-198,207,211,218-219,222
+internal/proxy/testdata/golden/anthropic_messages_stream_bindings_exhausted.json
+  s_28245fdc47b8c1::t_3a1e734e56d886 9,17,26,36,45,79-80,82,102-103,105,138,171,194,196
+internal/proxy/testdata/golden/anthropic_messages_stream_client_cancel_before_first_byte.json
+  s_28245fdc47b8c1::t_dcda2ea969df16 9,17,26,51-52,54,66,96,110,117-118,120
+internal/proxy/testdata/golden/anthropic_messages_stream_compat_success.json
+  s_28245fdc47b8c1::t_2311684cd55269 9,17,26,48-49,51,65,75,131-133,169,185,194,197,199,205-206,215,219,225-226,229
+internal/proxy/testdata/golden/anthropic_messages_stream_cut_after_content_chunk.json
+  s_28245fdc47b8c1::t_090b4e1efbff49 9,17,26,51-52,54,69,79,175,189,196-197,199
+internal/proxy/testdata/golden/anthropic_messages_stream_cut_after_role_chunk.json
+  s_28245fdc47b8c1::t_d9e1ba9c0ce49d 9,17,26,36,45,79-80,82,98-99,101,117,127,183-185,221,237,246,249,251,257-258,267,271,279-280,283
+internal/proxy/testdata/golden/anthropic_messages_stream_native_cut_after_message_start_rescued.json
+  s_28245fdc47b8c1::t_9c6baf82b03966 89,98,182-183,185,199,209,237,294-296,349,368,371,373,379-380,383,394,398,406
+internal/proxy/testdata/golden/anthropic_messages_stream_overload_breaker_cooldown.json
+  s_28245fdc47b8c1::t_aca549d89f6853 89,98,185-186,188,202,212,268-270,323,342,345,347,353-354,357,367,371,379,618,621,684,692,701,723-724,726,740,750,806-808,846-847,849,868,870,879,882,884,890-891,900,904,910-911,914,951,960,982-983,985,999,1009,1065-1067,1105-1106,1108,1127,1129,1158,1160,1175,1178,1180,1186-1187,1196,1200,1206,1210,1215,1217,1220
+internal/proxy/testdata/golden/anthropic_messages_stream_overloaded_sibling_rescue.json
+  s_28245fdc47b8c1::t_228568e624bfcc 89,98,185-186,188,202,212,268-270,323,342,345,347,353-354,357,367,371,379
+internal/proxy/testdata/golden/anthropic_messages_stream_prompt_past_primary_window.json
+  s_28245fdc47b8c1::t_4f709de54e57e0 12,20,22-23,41-42,44,58,68,124-126,162,178,187,190,192,198-199,208,212,218-219,222
+internal/proxy/testdata/golden/anthropic_messages_stream_rate_limited_binding_failover.json
+  s_28245fdc47b8c1::t_cb8359ae22a410 9,17,26,36,45,79-80,82,99-100,102,118,128,184-186,222,238,247,250,252,258-259,268,272,280-281,284
+internal/proxy/testdata/golden/anthropic_messages_stream_rescued_overload_keeps_arm.json
+  s_28245fdc47b8c1::t_f1e3d038398861 89,98,185-186,188,202,212,268-270,323,342,345,347,353-354,357,367,371,379,618,621
+internal/proxy/testdata/golden/anthropic_messages_stream_rescued_rate_limit_cooldown_expires.json
+  s_28245fdc47b8c1::t_2b23bd7ac9ffce 89,98,185-186,188,202,212,268-270,323,360,363,365,371-372,375,385,389,397,433,441,450,472-473,475,489,499,555-557,606-607,609,628,630,639,642,644,650-651,660,664,670-671,674,711,720,742-743,745,759,769,825-827,868-869,871,890,892,924,926,941,944,946,952-953,962,966,972,976,981,983,986
+internal/proxy/testdata/golden/anthropic_messages_stream_rescued_rate_limit_demotes_without_cooldown.json
+  s_28245fdc47b8c1::t_f0965db9a7062e 89,98,185-186,188,202,212,268-270,323,358,361,363,369-370,373,383,387,395,431,439,448,470-471,473,487,497,553-555,604-605,607,626,628,637,640,642,648-649,658,662,668-669,672
+internal/proxy/testdata/golden/anthropic_messages_stream_rescued_server_error_demotes_arm.json
+  s_28245fdc47b8c1::t_a592316f1de5ab 89,98,185-186,188,202,212,268-270,323,358,361,363,369-370,373,383,387,395,431,439,448,470-471,473,487,497,553-555,604-605,607,626,628,637,640,642,648-649,658,662,668-669,672
+internal/proxy/testdata/golden/anthropic_messages_stream_server_error_binding_failover.json
+  s_28245fdc47b8c1::t_d3f15d1399938c 9,17,26,36,45,79-80,82,99-100,102,118,128,184-186,222,238,247,250,252,258-259,268,272,280-281,284
+internal/proxy/testdata/golden/anthropic_messages_stream_subagent_sibling_rescue_hides_model_marker.json
+  s_28245fdc47b8c1::t_1670608bf8f363 116,129,216-217,219,233,243,299-301,354,373,376,378,384-385,388,393,401
+internal/proxy/testdata/golden/anthropic_messages_stream_timeout_binding_failover.json
+  s_28245fdc47b8c1::t_c3a030313940c2 9,17,26,36,45,79-80,82,98-99,101,117,127,183-185,221,237,246,249,251,257-258,267,271,279-280,283
+internal/proxy/testdata/golden/anthropic_messages_stream_tool_turn_rescue_strikes_arm_for_turn.json
+  s_28245fdc47b8c1::t_0179ac212a3efe 185,213,317-318,320,334,344,372,429-431,484,503,506,508,514-515,518,529,533,541,588,596,624,663-664,666,680,690,746-748,786-787,789,811,813,822,825,827,833-834,844,848,854-855,858
+internal/proxy/testdata/golden/openai_chat_nonstream_bindings_exhausted.json
+  s_28245fdc47b8c1::t_b888c21d93c11a 9,17,26,33,42,73-74,76,96-97,99,114,152,165,174-175,177
+internal/proxy/testdata/golden/openai_chat_nonstream_client_cancel_before_first_byte.json
+  s_28245fdc47b8c1::t_94147bc88f88f9 9,17,26,48-49,51,63,93,106,113-114,116
+internal/proxy/testdata/golden/openai_chat_nonstream_compat_success.json
+  s_28245fdc47b8c1::t_1f034ff4d5c1ea 9,17,26,45-46,48,63-65,67,82,114,130,139,142,144,150-151,160,163,168-169,172
+internal/proxy/testdata/golden/openai_chat_nonstream_overloaded_sibling_rescue.json
+  s_28245fdc47b8c1::t_bb425f2d283fde 89,98,182-183,185,200-202,204,219,268,287,290,292,298-299,302,312,316,323
+internal/proxy/testdata/golden/openai_chat_nonstream_prompt_past_primary_window.json
+  s_28245fdc47b8c1::t_ed24474dbcf650 12,20,22-23,41-42,44,59-61,63,78,110,126,135,138,140,146-147,156,159,164-165,168
+internal/proxy/testdata/golden/openai_chat_nonstream_rate_limited_binding_failover.json
+  s_28245fdc47b8c1::t_b58caa93f93383 9,17,26,33,42,73-74,76,93-94,96,111-113,117,132,164,180,189,192,194,200-201,210,213,220-221,224
+internal/proxy/testdata/golden/openai_chat_nonstream_server_error_binding_failover.json
+  s_28245fdc47b8c1::t_639f4240a8bef3 9,17,26,33,42,73-74,76,93-94,96,111-113,117,132,164,180,189,192,194,200-201,210,213,220-221,224
+internal/proxy/testdata/golden/openai_chat_nonstream_subagent_hides_model_marker.json
+  s_28245fdc47b8c1::t_4f09f9884e851f 9,17,26,45-46,48,63-65,67,82,114,130,139,142,144,150-151,153,158-159,162
+internal/proxy/testdata/golden/openai_chat_nonstream_timeout_binding_failover.json
+  s_28245fdc47b8c1::t_bf585846eb6304 9,17,26,33,42,73-74,76,92-93,95,110-112,116,131,163,179,188,191,193,199-200,209,212,219-220,223
+internal/proxy/testdata/golden/openai_chat_stream_bindings_exhausted.json
+  s_28245fdc47b8c1::t_1e1ae5e34c3bc2 9,17,26,36,45,79-80,82,102-103,105,120,158,171,180-181,183
+internal/proxy/testdata/golden/openai_chat_stream_client_cancel_before_first_byte.json
+  s_28245fdc47b8c1::t_83faae77d36d1c 9,17,26,51-52,54,66,96,109,116-117,119
+internal/proxy/testdata/golden/openai_chat_stream_compat_success.json
+  s_28245fdc47b8c1::t_08ab540144a163 9,17,26,48-49,51,65,82,98,112,120,157,173,182,185,187,193-194,203,206,211-212,215
+internal/proxy/testdata/golden/openai_chat_stream_cut_after_content_chunk.json
+  s_28245fdc47b8c1::t_32ad179e7e085d 9,17,26,51-52,54,68,85,101,142,155,162-163,165
+internal/proxy/testdata/golden/openai_chat_stream_cut_after_role_chunk.json
+  s_28245fdc47b8c1::t_5efe054438a105 9,17,26,51-52,54,68,85,126,139,146-147,149
+internal/proxy/testdata/golden/openai_chat_stream_overloaded_sibling_rescue.json
+  s_28245fdc47b8c1::t_302d792c7bf255 89,98,185-186,188,202,219,235,249,257,311,330,333,335,341-342,345,355,359,366
+internal/proxy/testdata/golden/openai_chat_stream_prompt_past_primary_window.json
+  s_28245fdc47b8c1::t_6af681d90f6689 12,20,22-23,41-42,44,58,75,91,105,113,150,166,175,178,180,186-187,196,199,204-205,208
+internal/proxy/testdata/golden/openai_chat_stream_rate_limited_binding_failover.json
+  s_28245fdc47b8c1::t_7200249af9a323 9,17,26,36,45,79-80,82,99-100,102,118,135,151,165,173,210,226,235,238,240,246-247,256,259,266-267,270
+internal/proxy/testdata/golden/openai_chat_stream_rescued_overload_keeps_arm.json
+  s_28245fdc47b8c1::t_7433cb6a0a9ba1 89,98,185-186,188,202,219,235,249,257,311,330,333,335,341-342,345,355,359,366,605,608
+internal/proxy/testdata/golden/openai_chat_stream_rescued_rate_limit_cooldown_expires.json
+  s_28245fdc47b8c1::t_13c82cb204eb8e 89,98,185-186,188,202,219,235,249,257,311,348,351,353,359-360,363,373,377,384,419,427,436,458-459,461,475,492,508,522,530,580-581,583,602,604,613,616,618,624-625,634,637,642-643,646,682,691,713-714,716,730,747,763,777,785,827-828,830,849,851,860,863,865,871-872,881,884,889,893,897,899,902
+internal/proxy/testdata/golden/openai_chat_stream_rescued_rate_limit_demotes_without_cooldown.json
+  s_28245fdc47b8c1::t_f0f3bf8ea6b78b 89,98,185-186,188,202,219,235,249,257,311,346,349,351,357-358,361,371,375,382,417,425,434,456-457,459,473,490,506,520,528,578-579,581,600,602,611,614,616,622-623,632,635,640-641,644
+internal/proxy/testdata/golden/openai_chat_stream_rescued_server_error_demotes_arm.json
+  s_28245fdc47b8c1::t_461855bbb245b7 89,98,185-186,188,202,219,235,249,257,311,346,349,351,357-358,361,371,375,382,417,425,434,456-457,459,473,490,506,520,528,578-579,581,600,602,611,614,616,622-623,632,635,640-641,644
+internal/proxy/testdata/golden/openai_chat_stream_server_error_binding_failover.json
+  s_28245fdc47b8c1::t_76c416190ca5d9 9,17,26,36,45,79-80,82,99-100,102,118,135,151,165,173,210,226,235,238,240,246-247,256,259,266-267,270
+internal/proxy/testdata/golden/openai_chat_stream_subagent_hides_model_marker.json
+  s_28245fdc47b8c1::t_f9256dc84d1226 9,17,26,48-49,51,65,82,98,112,120,157,173,182,185,187,193-194,196,201-202,205
+internal/proxy/testdata/golden/openai_chat_stream_timeout_binding_failover.json
+  s_28245fdc47b8c1::t_14f33d7e463438 9,17,26,36,45,79-80,82,98-99,101,117,134,150,164,172,209,225,234,237,239,245-246,255,258,265-266,269
+internal/proxy/testdata/golden/openai_responses_nonstream_bindings_exhausted.json
+  s_28245fdc47b8c1::t_d6d08e809f274f 9,17,26,33,42,73-74,76,96-97,99,114,149,162,171-172,174
+internal/proxy/testdata/golden/openai_responses_nonstream_compat_success.json
+  s_28245fdc47b8c1::t_34683c0cb6991e 9,17,26,45-46,48,63-65,67,72,120,136,145,148,150,156-157,166,169,174-175,178
+internal/proxy/testdata/golden/openai_responses_nonstream_overloaded_sibling_rescue.json
+  s_28245fdc47b8c1::t_2c25b3fb785a3e 89,98,182-183,185,200-202,204,209,274,293,296,298,304-305,308,318,322,329
+internal/proxy/testdata/golden/openai_responses_nonstream_prompt_past_primary_window.json
+  s_28245fdc47b8c1::t_077603f96f65f6 12,20,22-23,41-42,44,59-61,63,68,116,132,141,144,146,152-153,162,165,170-171,174
+internal/proxy/testdata/golden/openai_responses_nonstream_rate_limited_binding_failover.json
+  s_28245fdc47b8c1::t_6c1e7f336f5abb 9,17,26,33,42,73-74,76,93-94,96,111-113,117,122,170,186,195,198,200,206-207,216,219,226-227,230
+internal/proxy/testdata/golden/openai_responses_nonstream_server_error_binding_failover.json
+  s_28245fdc47b8c1::t_91c4d17786488c 9,17,26,33,42,73-74,76,93-94,96,111-113,117,122,170,186,195,198,200,206-207,216,219,226-227,230
+internal/proxy/testdata/golden/openai_responses_nonstream_timeout_binding_failover.json
+  s_28245fdc47b8c1::t_a1a8f70c07bd2d 9,17,26,33,42,73-74,76,92-93,95,110-112,116,121,169,185,194,197,199,205-206,215,218,225-226,229
+internal/proxy/testdata/golden/openai_responses_stream_bindings_exhausted.json
+  s_28245fdc47b8c1::t_d62c693dc3a0f6 9,17,26,36,45,79-80,82,102-103,105,120,155,168,177-178,180
+internal/proxy/testdata/golden/openai_responses_stream_compat_empty_stream.json
+  s_28245fdc47b8c1::t_0ce35dd65e7992 9,17,26,48-49,51,65,91,125,140,154,157,162-163,165
+internal/proxy/testdata/golden/openai_responses_stream_compat_success.json
+  s_28245fdc47b8c1::t_255a515bfc2a1d 9,17,26,48-49,51,65,175,228,244,253,256,258,264-265,274,277,282-283,286
+internal/proxy/testdata/golden/openai_responses_stream_cut_after_content_chunk.json
+  s_28245fdc47b8c1::t_4c9df3f72206bd 9,17,26,51-52,54,68,77,182,230,243,250-251,253
+internal/proxy/testdata/golden/openai_responses_stream_cut_after_role_chunk.json
+  s_28245fdc47b8c1::t_ba2aa1d94afa48 9,17,31,41,55,89-90,92,108-109,111,125,134,176,190,202,216,323,330,389,405,414,417,419,425-426,436,439,446-447,450
+internal/proxy/testdata/golden/openai_responses_stream_overloaded_sibling_rescue.json
+  s_28245fdc47b8c1::t_4aaddec9ad0a16 89,98,185-186,188,312,382,401,404,406,412-413,416,426,430,437
+internal/proxy/testdata/golden/openai_responses_stream_prompt_past_primary_window.json
+  s_28245fdc47b8c1::t_f8ad155c026f50 12,20,22-23,41-42,44,58,168,221,237,246,249,251,257-258,267,270,275-276,279
+internal/proxy/testdata/golden/openai_responses_stream_rate_limited_binding_failover.json
+  s_28245fdc47b8c1::t_572bd476ffbe9e 9,17,26,36,45,79-80,82,99-100,102,118,127,228,281,297,306,309,311,317-318,327,330,337-338,341
+internal/proxy/testdata/golden/openai_responses_stream_server_error_binding_failover.json
+  s_28245fdc47b8c1::t_0b8c49d363cfca 9,17,26,36,45,79-80,82,99-100,102,118,127,228,281,297,306,309,311,317-318,327,330,337-338,341
+internal/proxy/testdata/golden/openai_responses_stream_timeout_binding_failover.json
+  s_28245fdc47b8c1::t_a1fcea5ea36ac3 9,17,26,36,45,79-80,82,98-99,101,117,126,227,280,296,305,308,310,316-317,326,329,336-337,340
+internal/proxy/testdata/golden/opencode_compat_chat_tool_history.json
+  s_28245fdc47b8c1::t_ac1418ff64e82c 9,17,57,90-91,93,107,116,158,172,184,198,305,312,371,387,396,399,401,407-408,418,421,426-427,430
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8921c191fb588122e144ac3cf2ea2147937a2ac6",
+  "prompts": {},
+  "sessions": {
+    "s_28245fdc47b8c1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a274c1-5ea4-7980-bd61-dc38ac512f64",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Drew Bailey <drew@workweave.ai>"
+    }
+  }
+}
