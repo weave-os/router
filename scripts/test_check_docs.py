@@ -12,6 +12,35 @@ from scripts import check_docs
 
 
 class CheckDocsTests(unittest.TestCase):
+    @patch("subprocess.check_output", return_value=b"internal/router/router.go\0internal/router/widget/main.go\0")
+    def test_skill_paths_detect_deleted_package_even_when_directory_remains(self, _ls_files) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            skill = Path(".agents/skills/example/SKILL.md")
+            (root / skill).parent.mkdir(parents=True)
+            (root / skill).write_text(
+                "```md\n`internal/fenced`\n```\n"
+                "`internal/<adapter>/` `internal/router/...` `internal/translate/responses*.go`\n"
+                "`go test ./internal/example` `internal/router/{a,b}`\n"
+                "`internal/router` `./internal/router/widget/` `internal/router/widget/main.go`\n"
+            )
+            (root / "doc.md").write_text("`internal/example`\n")
+            source = root / "internal/router/widget/main.go"
+            source.parent.mkdir(parents=True)
+            source.write_text("package widget\n")
+            (source.parent.parent / "router.go").write_text("package router\n")
+            markdown = [skill, Path("doc.md")]
+            self.assertEqual(check_docs.check_skill_paths(root, markdown), [])
+            source.unlink()
+            (source.parent / "untracked.go").write_text("package widget\n")
+            self.assertEqual(
+                check_docs.check_skill_paths(root, markdown),
+                [
+                    f"{skill}:6: missing internal path './internal/router/widget/'",
+                    f"{skill}:6: missing internal path 'internal/router/widget/main.go'",
+                ],
+            )
+
     def test_tracked_scan_skips_deleted_sources_without_hiding_broken_links(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

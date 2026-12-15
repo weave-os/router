@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check repository-local documentation links, symbols, and index drift."""
+"""Check repository-local documentation links, skill paths, symbols, and index drift."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ INLINE_LINK_RE = re.compile(r"!?\[[^\]]*\]\((<[^>]+>|[^)\s]+)")
 REFERENCE_LINK_RE = re.compile(r"^\s*\[(?!\^)[^\]]+\]:\s*(<[^>]+>|\S+)", re.MULTILINE)
 HEADING_RE = re.compile(r"^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$", re.MULTILINE)
 CODE_SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
+INTERNAL_PATH_RE = re.compile(r"(?:\./)?internal/(?:[\w-]+/)*[\w-]+(?:\.[\w-]+)*/?")
 QUALIFIED_SYMBOL_RE = re.compile(r"\b([a-z][a-z0-9_]*)\.([A-Z][A-Za-z0-9_]*)\b(\*)?")
 FENCE_RE = re.compile(r"^ {0,3}(```|~~~).*?^ {0,3}\1\s*$", re.MULTILINE | re.DOTALL)
 
@@ -122,6 +123,28 @@ def check_links(
     return errors, linked
 
 
+def check_skill_paths(root: Path, markdown: list[Path]) -> list[str]:
+    """Check standalone literal paths against the files a clean checkout contains."""
+    files = set(tracked(root, "internal/*"))
+    directories = {parent for path in files for parent in path.parents}
+    errors = []
+    for relative in markdown:
+        if not relative.is_relative_to(".agents/skills"):
+            continue
+        text = without_fences((root / relative).read_text())
+        for span in CODE_SPAN_RE.finditer(text):
+            literal = span.group(1).strip()
+            if not INTERNAL_PATH_RE.fullmatch(literal):
+                continue
+            path = Path(literal)
+            if path in directories or (not literal.endswith("/") and path in files):
+                continue
+            errors.append(
+                f"{relative}:{line_number(text, span.start())}: missing internal path {literal!r}"
+            )
+    return errors
+
+
 def repository_packages(root: Path) -> dict[str, set[str]]:
     """Map each Go package name to the identifiers its non-test sources declare."""
     sources = [
@@ -180,6 +203,7 @@ def main() -> int:
         link_errors, linked = check_links(root, markdown)
         errors = (
             link_errors
+            + check_skill_paths(root, markdown)
             + check_symbols(root, markdown)
             + check_docs_index(markdown, linked)
         )
