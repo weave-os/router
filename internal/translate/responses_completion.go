@@ -40,6 +40,46 @@ func responsesHasOutputOrCap(hasOutput bool, finishReason string) bool {
 	return hasOutput || finishReason == string(chatFinishLength)
 }
 
+func (t *ResponsesWriter) completeAtDone() error {
+	if err := t.closeOpenItems(); err != nil {
+		return err
+	}
+	if !responsesHasOutputOrCap(t.lifecycle.OutputStarted(), t.finishReason) || t.completedEmitted {
+		return nil
+	}
+	if err := t.lifecycle.Terminal(); err != nil {
+		return err
+	}
+	t.completedEmitted = true
+	return t.emitCompleted()
+}
+
+func (t *ResponsesWriter) finishChatChunk(finishReason string) error {
+	t.finishReason = finishReason
+	if !responsesHasOutputOrCap(t.hasUpstreamOutput, t.finishReason) {
+		if len(t.toolMappings) > 0 && len(t.toolItems) > 0 {
+			if err := t.closeOpenItems(); err != nil {
+				return err
+			}
+		}
+		return emptyCompletionOpenAIError()
+	}
+	if err := t.ensureBadgeItem(); err != nil {
+		return err
+	}
+	if err := t.closeOpenItems(); err != nil {
+		return err
+	}
+	if !t.UsageFacts().Present || t.completedEmitted {
+		return nil
+	}
+	if err := t.lifecycle.Terminal(); err != nil {
+		return err
+	}
+	t.completedEmitted = true
+	return t.emitCompleted()
+}
+
 func (t *ResponsesWriter) emitCompleted() error {
 	env := t.responseEnvelope("completed")
 	eventType := applyResponsesCompletionStatus(env, t.finishReason, t.sawToolCall)
