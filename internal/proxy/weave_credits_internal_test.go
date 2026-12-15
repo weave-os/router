@@ -14,8 +14,11 @@ import (
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/subscriptions/entitlement"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -102,4 +105,100 @@ func TestOpenAIPaidCredential_IgnoresDeploymentKeyWhenCreditsDenied(t *testing.T
 	assert.True(t, svc.openAIPaidCredentialAvailable(context.Background(), http.Header{}))
 	assert.False(t, svc.openAIPaidCredentialAvailable(deniedCtxWithKeys(), http.Header{}))
 	assert.True(t, svc.openAIPaidCredentialAvailable(deniedCtxWithKeys(&auth.ExternalAPIKey{Provider: providers.ProviderOpenAI, Plaintext: []byte("synthetic-byok")}), http.Header{}))
+}
+
+func TestReachableForcedBinding_PreservesSpentAllowanceFundingError(t *testing.T) {
+	cases := []struct {
+		plan     entitlement.Plan
+		planName string
+	}{
+		{plan: entitlement.PlanMax, planName: "Max"},
+		{plan: entitlement.PlanBoost, planName: "Boost"},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.plan), func(t *testing.T) {
+			store := &recordingPinStore{}
+			svc := withHMMPorts(NewService(nil, dispatch.NewClients(map[string]providers.Client{
+				providers.ProviderAnthropic: &captureTestProvider{},
+			}), nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+			window := entitlement.SpentWindow{
+				Plan:     tc.plan,
+				Kind:     entitlement.PeriodKindSixHour,
+				ResetsAt: time.Date(2026, 3, 14, 12, 0, 0, 0, time.UTC),
+			}
+			ctx := billing.WithWeaveCreditsDenied(t.Context())
+			ctx = credentials.WithManagedSubscriptionCandidates(ctx, []*auth.SubscriptionAccount{{Provider: auth.SubscriptionProviderCodex}})
+			ctx = credentials.WithCodexChatEndpoint(ctx)
+			ctx = entitlement.WithSpentWindow(ctx, window)
+			ctx = credentials.WithWeaveCreditsFunding(ctx, http.Header{})
+
+			_, refusal := forceModelResolver{s: svc, surface: providers.ProviderOpenAI, headers: http.Header{}}.reachableForcedBinding(ctx, "gpt-5.4", providers.ProviderOpenAI)
+			require.NotNil(t, refusal)
+
+			req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", nil)
+			require.NoError(t, reqErr)
+			req.Header.Set(requestcontext.ForceModelHeader, "gpt-5.4")
+			_, model, headerErr := svc.applyForceModelHeader(ctx, providers.ProviderOpenAI, req, uuid.New(), [sessionpin.SessionKeyLen]byte{})
+			assert.Empty(t, model)
+			assert.Empty(t, store.upserts)
+
+			paths := []struct {
+				name string
+				err  error
+			}{
+				{name: "reachableForcedBinding", err: refusal},
+				{name: "applyForceModelHeader", err: headerErr},
+			}
+			for _, p := range paths {
+				t.Run(p.name, func(t *testing.T) {
+					require.ErrorIs(t, p.err, ErrForcedModelExcluded)
+					require.ErrorIs(t, p.err, credentials.ErrWeaveCreditsDisabled)
+					var spent *credentials.IncludedAllowanceSpentError
+					require.ErrorAs(t, p.err, &spent)
+					assert.Equal(t, window, spent.Window)
+					class, ok := ClassifyDispatchError(p.err)
+					require.True(t, ok)
+					assert.Equal(t, ingress.DispatchErrorWeaveCreditsDisabled, class.Kind)
+					assert.Equal(t, http.StatusPaymentRequired, class.Status)
+					assert.True(t, class.NoClientRetry)
+					assert.Contains(t, class.Message, tc.planName+" plan's")
+					assert.Contains(t, class.Message, "six-hour allowance is used up")
+					assert.Contains(t, class.Message, "12:00 UTC on Mar 14")
+				})
+			}
+		})
+	}
+}
+
+func TestForcedModelExcludedError_UnwrapCreditsDisabledFallback(t *testing.T) {
+	err := error(&ForcedModelExcludedError{
+		Model:           "gpt-5.4",
+		Reason:          credentials.ForcedModelUnfundedReason,
+		CreditsDisabled: true,
+	})
+
+	require.ErrorIs(t, err, ErrForcedModelExcluded)
+	require.ErrorIs(t, err, credentials.ErrWeaveCreditsDisabled)
+	class, ok := ClassifyDispatchError(err)
+	require.True(t, ok)
+	assert.Equal(t, ingress.DispatchErrorWeaveCreditsDisabled, class.Kind)
+	assert.Equal(t, http.StatusPaymentRequired, class.Status)
+	assert.True(t, class.NoClientRetry)
+}
+
+func TestReachableForcedBinding_NonCreditsExclusionStaysBadRequest(t *testing.T) {
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(map[string]providers.Client{
+		providers.ProviderAnthropic: &captureTestProvider{},
+	}), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+
+	_, refusal := forceModelResolver{s: svc, surface: providers.ProviderOpenAI, headers: http.Header{}}.reachableForcedBinding(t.Context(), "gpt-5.4", providers.ProviderOpenAI)
+
+	require.NotNil(t, refusal)
+	err := error(refusal)
+	require.ErrorIs(t, err, ErrForcedModelExcluded)
+	require.NotErrorIs(t, err, credentials.ErrWeaveCreditsDisabled)
+	class, ok := ClassifyDispatchError(err)
+	require.True(t, ok)
+	assert.Equal(t, ingress.DispatchErrorForcedModelExcluded, class.Kind)
+	assert.Equal(t, http.StatusBadRequest, class.Status)
 }
