@@ -2,6 +2,7 @@ package translate_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"weave-os/router/internal/providers"
@@ -216,4 +217,13 @@ func TestChatAssistantFromAnthropic_SkipsTargetsWithoutChatReasoning(t *testing.
 			assert.False(t, assistant.Get("reasoning_content").Exists(), doc.Raw)
 		})
 	}
+}
+
+// A request that turns thinking off gets no replayed reasoning either.
+func TestChatAssistantFromAnthropic_SkipsWhenThinkingDisabled(t *testing.T) {
+	body := []byte(strings.Replace(string(claudeCodeChatToolLoop()), `"stream":true,`, `"stream":true,"thinking":{"type":"disabled"},`, 1))
+	doc := prepareChatToolLoop(t, body, translate.EmitOptions{TargetModel: "deepseek/deepseek-v4.1-flash", TargetProvider: providers.ProviderFireworks})
+	assistant := doc.Get(`messages.#(role=="assistant")`)
+	require.True(t, assistant.Exists(), doc.Raw)
+	assert.False(t, assistant.Get("reasoning_content").Exists(), doc.Raw)
 }

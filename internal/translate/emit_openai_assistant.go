@@ -14,8 +14,8 @@ type openAIReasoningReplay struct {
 	idx  int
 }
 
-func newOpenAIReasoningReplay(messages gjson.Result, opts EmitOptions) *openAIReasoningReplay {
-	if !chatReasoningReplayAllowed(opts) {
+func newOpenAIReasoningReplay(body []byte, messages gjson.Result, opts EmitOptions) *openAIReasoningReplay {
+	if !chatReasoningReplayAllowed(opts) || gjson.GetBytes(body, "thinking.type").String() == "disabled" {
 		return &openAIReasoningReplay{from: -1, idx: -1}
 	}
 	return &openAIReasoningReplay{from: latestUserPromptIndex(messages) + 1, idx: -1}
