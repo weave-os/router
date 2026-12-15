@@ -12,6 +12,20 @@ from scripts import check_docs
 
 
 class CheckDocsTests(unittest.TestCase):
+    def test_parser_preserves_live_links_after_fenced_examples(self) -> None:
+        examples = {
+            "thematic break": "- - -\n  ~~~\n[sample](example.md)\n  ~~~",
+            "paragraph number": "Paragraph\n2. continuation\n  ~~~\n[sample](example.md)\n  ~~~",
+            "tab indentation": "- item\n  ~~~\n\t[sample](example.md)\n  ~~~",
+            "wrapped list paragraph": "- item\nwrapped\n\n  ~~~\n  [sample](example.md)",
+        }
+        for case, example in examples.items():
+            with self.subTest(case=case):
+                text = f"{example}\n\n[real](missing.md)\n"
+                self.assertEqual(
+                    list(check_docs.markdown_targets(text)), [(text.index("[real]"), "missing.md")]
+                )
+
     def test_dedent_ends_list_fence_before_unrelated_marker(self) -> None:
         text = "- List\n\n  ~~~\n  [sample](example.md)\n\n[real](missing.md)\n\n    ~~~\n"
         self.assertEqual(list(check_docs.markdown_targets(text)), [(text.index("[real]"), "missing.md")])

@@ -12,7 +12,7 @@
 .PHONY: generate generate-statusline generate-inference-policy check-inference-policy generate-candidate-requirements check-candidate-requirements inference-boundary generate-agent-guides check-agent-guides check-docs build test test-verbose test-statusline setup-install-tests test-install smoke initdb migrate-up migrate-down migrate-create seed setup full-setup db dev check fmt vet precommit install-hooks help install-cc uninstall-cc up up-hmm down down-hmm logs
 
 # Load DATABASE_URL from .env files (matches docker-compose defaults).
-SAFE_AGENT_GOALS := doctor check-plan check-changed smoke
+SAFE_AGENT_GOALS := doctor check-plan check-changed smoke setup-docs
 ifneq ($(filter $(SAFE_AGENT_GOALS),$(MAKECMDGOALS)),)
 ifneq ($(filter-out $(SAFE_AGENT_GOALS),$(MAKECMDGOALS)),)
 $(error Run agent/smoke targets separately from targets that load developer env files)
@@ -58,9 +58,17 @@ generate-agent-guides: ## Generate AGENTS.md mirrors from authoritative CLAUDE.m
 check-agent-guides: ## Check that generated AGENTS.md mirrors are current
 	@python3 scripts/generate_agent_guides.py --check
 
-check-docs: ## Check repository-local documentation links, symbols, and index
-	@python3 scripts/check_docs.py
-	@python3 -m unittest scripts/test_check_docs.py scripts/test_weave_checks_pin.py
+.PHONY: setup-docs
+setup-docs: scripts/.venv/.docs-installed
+
+scripts/.venv/.docs-installed: scripts/requirements-docs.txt
+	"$(realpath $(shell command -v python3))" -m venv scripts/.venv
+	scripts/.venv/bin/python -m pip install --only-binary=:all: --require-hashes -r $<
+	touch $@
+
+check-docs: setup-docs ## Check repository-local documentation links, skill paths, symbols, and index
+	@scripts/.venv/bin/python scripts/check_docs.py
+	@scripts/.venv/bin/python -m unittest scripts/test_check_docs.py scripts/test_weave_checks_pin.py
 
 build: ## Typecheck the entire module
 	go build -o /dev/null ./...

@@ -141,16 +141,18 @@ SUITES = (
         ("*",),
         (
             ("python3", "scripts/generate_agent_guides.py", "--check"),
-            ("python3", "scripts/check_docs.py"),
+            ("make", "setup-docs"),
+            ("scripts/.venv/bin/python", "scripts/check_docs.py"),
         ),
-        ("python3", "git"),
+        ("python3", "git", "make", "go"),
     ),
     Suite(
         SuiteID.TOOLING,
         ("scripts/*", ".agents/*", ".claude/*", "Makefile", ".github/*"),
         (
+            ("make", "setup-docs"),
             (
-                "python3",
+                "scripts/.venv/bin/python",
                 "-m",
                 "unittest",
                 "discover",

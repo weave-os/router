@@ -9,8 +9,11 @@ import re
 import subprocess
 import sys
 from collections import defaultdict
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+
+from markdown_it import MarkdownIt
 
 
 INLINE_LINK_RE = re.compile(r"!?\[[^\]]*\]\((<[^>]+>|[^)\s]+)")
@@ -19,8 +22,7 @@ HEADING_RE = re.compile(r"^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$", re.MULTILINE)
 CODE_SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 INTERNAL_PATH_RE = re.compile(r"(?:\./)?internal/(?:[\w-]+/)*[\w-]+(?:\.[\w-]+)*/?")
 QUALIFIED_SYMBOL_RE = re.compile(r"\b([a-z][a-z0-9_]*)\.([A-Z][A-Za-z0-9_]*)\b(\*)?")
-FENCE_RE = re.compile(r" {0,3}(?P<marker>`{3,}|~{3,})(?P<info>.*)")
-LIST_ITEM_RE = re.compile(r" {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )| )")
+MARKDOWN = MarkdownIt("commonmark").disable("inline")
 
 MODULE_ROOT = Path(__file__).resolve().parent.parent
 
@@ -42,36 +44,15 @@ def tracked(root: Path, pattern: str) -> list[Path]:
     return [Path(name.decode()) for name in output.split(b"\0") if name and (root / Path(name.decode())).is_file()]
 
 
+@lru_cache(maxsize=256)
 def without_fences(text: str) -> str:
-    """Mask fenced blocks while preserving every source character offset."""
+    """Mask Markdown code blocks without shifting offsets used by diagnostics."""
     lines = text.split("\n")
-    list_indents = [0]
-    opening = ""
-    for index, line in enumerate(lines):
-        if not line.strip():
-            continue
-
-        # Dedenting out of a list also ends any fence owned by that item.
-        indent = len(line) - len(line.lstrip(" "))
-        while indent < list_indents[-1]:
-            list_indents.pop()
-            opening = ""
-
-        if not opening:
-            while item := LIST_ITEM_RE.match(line, list_indents[-1]):
-                list_indents.append(item.end())
-
-        fence = FENCE_RE.match(line, list_indents[-1])
-        if not opening:
-            if not fence:
-                continue
-            # Markdown forbids backticks in a backtick fence's info string.
-            if fence["marker"].startswith("`") and "`" in fence["info"]:
-                continue
-            opening = fence["marker"]
-        elif fence and fence["marker"].startswith(opening) and not fence["info"].strip():
-            opening = ""
-        lines[index] = " " * len(line)
+    for token in MARKDOWN.parse(text):
+        if token.type in {"fence", "code_block"}:
+            start, end = token.map
+            for index in range(start, end):
+                lines[index] = " " * len(lines[index])
     return "\n".join(lines)
 
 
