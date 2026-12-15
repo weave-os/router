@@ -19,8 +19,8 @@ HEADING_RE = re.compile(r"^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$", re.MULTILINE)
 CODE_SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 INTERNAL_PATH_RE = re.compile(r"(?:\./)?internal/(?:[\w-]+/)*[\w-]+(?:\.[\w-]+)*/?")
 QUALIFIED_SYMBOL_RE = re.compile(r"\b([a-z][a-z0-9_]*)\.([A-Z][A-Za-z0-9_]*)\b(\*)?")
-FENCE_RE = re.compile(r"^(?P<indent> *)(?P<marker>`{3,}|~{3,})(?P<info>.*)", re.MULTILINE)
-LIST_ITEM_RE = re.compile(r" *(?:[-+*]|[0-9]{1,9}[.)]) +")
+FENCE_RE = re.compile(r" {0,3}(?P<marker>`{3,}|~{3,})(?P<info>.*)")
+LIST_ITEM_RE = re.compile(r" {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: {1,4}(?! )| )")
 
 MODULE_ROOT = Path(__file__).resolve().parent.parent
 
@@ -42,45 +42,37 @@ def tracked(root: Path, pattern: str) -> list[Path]:
     return [Path(name.decode()) for name in output.split(b"\0") if name and (root / Path(name.decode())).is_file()]
 
 
-def fence_list_indent(text: str, opening: re.Match[str]) -> int:
-    """Find the list item owning an indented fence, across blank and continuation lines."""
-    indent = len(opening["indent"])
-    for line in reversed(text[:opening.start()].splitlines()):
-        if not line.strip():
-            continue
-        item = LIST_ITEM_RE.match(line)
-        if item and item.end() <= indent:
-            return item.end()
-        indent = min(indent, len(line) - len(line.lstrip(" ")))
-        if not indent:
-            break
-    return 0
-
-
 def without_fences(text: str) -> str:
     """Mask fenced blocks while preserving every source character offset."""
-    masked = list(text)
-    opening = None
-    for match in FENCE_RE.finditer(text):
-        if opening is None:
-            if len(match["indent"]) > 3:
+    lines = text.split("\n")
+    list_indents = [0]
+    opening = ""
+    for index, line in enumerate(lines):
+        if not line.strip():
+            continue
+
+        # Dedenting out of a list also ends any fence owned by that item.
+        indent = len(line) - len(line.lstrip(" "))
+        while indent < list_indents[-1]:
+            list_indents.pop()
+            opening = ""
+
+        if not opening:
+            while item := LIST_ITEM_RE.match(line, list_indents[-1]):
+                list_indents.append(item.end())
+
+        fence = FENCE_RE.match(line, list_indents[-1])
+        if not opening:
+            if not fence:
                 continue
             # Markdown forbids backticks in a backtick fence's info string.
-            if match["marker"].startswith("`") and "`" in match["info"]:
+            if fence["marker"].startswith("`") and "`" in fence["info"]:
                 continue
-            opening = match
-        elif (
-            match["marker"].startswith(opening["marker"])
-            and not match["info"].strip()
-            and (
-                len(match["indent"]) <= 3
-                or len(match["indent"]) <= 3 + fence_list_indent(text, opening)
-            )
-        ):
-            start, end = opening.start(), match.end()
-            masked[start:end] = re.sub(r"[^\n]", " ", text[start:end])
-            opening = None
-    return "".join(masked)
+            opening = fence["marker"]
+        elif fence and fence["marker"].startswith(opening) and not fence["info"].strip():
+            opening = ""
+        lines[index] = " " * len(line)
+    return "\n".join(lines)
 
 
 def line_number(text: str, offset: int) -> int:

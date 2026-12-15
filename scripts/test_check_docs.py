@@ -12,6 +12,14 @@ from scripts import check_docs
 
 
 class CheckDocsTests(unittest.TestCase):
+    def test_dedent_ends_list_fence_before_unrelated_marker(self) -> None:
+        text = "- List\n\n  ~~~\n  [sample](example.md)\n\n[real](missing.md)\n\n    ~~~\n"
+        self.assertEqual(list(check_docs.markdown_targets(text)), [(text.index("[real]"), "missing.md")])
+
+    def test_bullet_inside_example_cannot_indent_the_next_fence(self) -> None:
+        text = "  ~~~\n- sample\n  ~~~\n\n  ~~~\n    ~~~\n[sample](example.md)\n  ~~~\n[real](missing.md)\n"
+        self.assertEqual(list(check_docs.markdown_targets(text)), [(text.index("[real]"), "missing.md")])
+
     def test_top_level_fence_keeps_deeply_indented_marker_in_example(self) -> None:
         text = "  ~~~\n    ~~~\n[sample](example.md)\n  ~~~\n[real](missing.md)\n"
         self.assertEqual(list(check_docs.markdown_targets(text)), [(text.index("[real]"), "missing.md")])
