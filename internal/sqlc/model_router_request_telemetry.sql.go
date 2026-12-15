@@ -1049,6 +1049,7 @@ SELECT
         ELSE 'router_pick'
     END)::text AS decision_type,
     (CASE WHEN lower(COALESCE(requested_model, '')) = 'weave-auto-efficient' THEN 'weave-auto-efficient' ELSE '' END)::text AS comparison_routing_model,
+    COALESCE(decision_provider, '')::text AS decision_provider,
     COUNT(*)::bigint AS request_count,
     COALESCE(SUM(input_tokens), 0)::bigint AS input_tokens,
     COALESCE(SUM(output_tokens), 0)::bigint AS output_tokens,
@@ -1060,7 +1061,7 @@ WHERE span_type = 'router.upstream'
   AND timestamp >= $2::timestamptz
   AND timestamp < $3::timestamptz
   AND ($4::uuid IS NULL OR installation_id = $4::uuid)
-GROUP BY 1, 2, 3, 4, 5
+GROUP BY 1, 2, 3, 4, 5, 6
 ORDER BY 1
 `
 
@@ -1077,6 +1078,7 @@ type GetTelemetryDashboardFactsRow struct {
 	SubscriptionServed     bool
 	DecisionType           string
 	ComparisonRoutingModel string
+	DecisionProvider       string
 	RequestCount           int64
 	InputTokens            int64
 	OutputTokens           int64
@@ -1103,6 +1105,7 @@ type GetTelemetryDashboardFactsRow struct {
 //	        ELSE 'router_pick'
 //	    END)::text AS decision_type,
 //	    (CASE WHEN lower(COALESCE(requested_model, '')) = 'weave-auto-efficient' THEN 'weave-auto-efficient' ELSE '' END)::text AS comparison_routing_model,
+//	    COALESCE(decision_provider, '')::text AS decision_provider,
 //	    COUNT(*)::bigint AS request_count,
 //	    COALESCE(SUM(input_tokens), 0)::bigint AS input_tokens,
 //	    COALESCE(SUM(output_tokens), 0)::bigint AS output_tokens,
@@ -1114,7 +1117,7 @@ type GetTelemetryDashboardFactsRow struct {
 //	  AND timestamp >= $2::timestamptz
 //	  AND timestamp < $3::timestamptz
 //	  AND ($4::uuid IS NULL OR installation_id = $4::uuid)
-//	GROUP BY 1, 2, 3, 4, 5
+//	GROUP BY 1, 2, 3, 4, 5, 6
 //	ORDER BY 1
 func (q *Queries) GetTelemetryDashboardFacts(ctx context.Context, arg GetTelemetryDashboardFactsParams) ([]GetTelemetryDashboardFactsRow, error) {
 	rows, err := q.db.Query(ctx, getTelemetryDashboardFacts,
@@ -1136,6 +1139,7 @@ func (q *Queries) GetTelemetryDashboardFacts(ctx context.Context, arg GetTelemet
 			&i.SubscriptionServed,
 			&i.DecisionType,
 			&i.ComparisonRoutingModel,
+			&i.DecisionProvider,
 			&i.RequestCount,
 			&i.InputTokens,
 			&i.OutputTokens,

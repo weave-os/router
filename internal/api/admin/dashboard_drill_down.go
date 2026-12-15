@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/telemetry/turnrecord"
 )
 
@@ -138,7 +139,7 @@ func drillDownPeople(rows []turnrecord.TelemetryDrillDownRow) []dashboardDrillDo
 			DecisionModel:        row.DecisionModel,
 			Providers:            row.Providers,
 			CatalogCostUSD:       billedCost(row.TelemetryDashboardFact),
-			ComparisonCostUSD:    comparisonCost(row.TelemetryDashboardFact),
+			ComparisonCostUSD:    comparisonCost(withTokenBasis(row.TelemetryDashboardFact, row.Providers)),
 			Requests:             row.RequestCount,
 			SubscriptionRequests: subscriptionRequests,
 		})
@@ -171,4 +172,18 @@ func drillDownPeople(rows []turnrecord.TelemetryDrillDownRow) []dashboardDrillDo
 		return cmp.Compare(personCost(b), personCost(a))
 	})
 	return out
+}
+
+func withTokenBasis(fact turnrecord.TelemetryDashboardFact, served []string) turnrecord.TelemetryDashboardFact {
+	if len(served) == 0 {
+		return fact
+	}
+	anthropicBasis := providers.FamilyFor(served[0]) == providers.FamilyAnthropic
+	for _, provider := range served[1:] {
+		if (providers.FamilyFor(provider) == providers.FamilyAnthropic) != anthropicBasis {
+			return fact
+		}
+	}
+	fact.DecisionProvider = served[0]
+	return fact
 }

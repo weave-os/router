@@ -259,6 +259,7 @@ type TelemetryBucket struct {
 type TelemetryDashboardFact struct {
 	Bucket                 time.Time
 	DecisionModel          string
+	DecisionProvider       string
 	SubscriptionServed     bool
 	DecisionType           string
 	ComparisonRoutingModel string
