@@ -91,7 +91,7 @@ func TestAgreementShadowForceUnforceBeforeToolResultBreaksVotes(t *testing.T) {
 	}
 	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, pins, false, providers.ProviderOpenAI, catalog.ModelGPT6Luna, store)).
 		WithDeploymentKeyedProviders(keyed(providers.ProviderOpenAI)).
-		WithPolicyStrategy(policy.StrategySpec{Strategy: router.StrategyHMM, Router: &authorityShadowTestRouter{decision: initial.Fresh}, Capabilities: policy.Capabilities{AuthoritativePerTurnSelection: true}})
+		WithPolicyStrategy(policy.StrategySpec{Strategy: router.StrategyHMM, Router: &authoritativeTestRouter{decision: initial.Fresh}})
 	applyAgreementShadowTelemetry(hmm.ServingPorts(), ctx, &p, initial)
 	key := p.AgreementShadow.Key
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))

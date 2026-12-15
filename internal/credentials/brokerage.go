@@ -31,7 +31,7 @@ type Brokerage struct {
 
 var _ Broker = (*Brokerage)(nil)
 
-func (b *Brokerage) Eligibility(_ context.Context, req EligibilityRequest) Eligibility {
+func (b *Brokerage) Eligibility(ctx context.Context, req EligibilityRequest) Eligibility {
 	excluded := b.ExcludedProviders(req.InstallationExcludedProviders, req.SessionDisabledProviders)
 	return Eligibility{
 		EnabledProviders:       b.enabledProviders(req, excluded),
@@ -40,6 +40,7 @@ func (b *Brokerage) Eligibility(_ context.Context, req EligibilityRequest) Eligi
 		SubscriptionProviders:  req.SubscriptionProviders,
 		CustomBindings:         CustomBindings(req.ExternalKeys),
 		ExcludedModels:         req.ExcludedModels,
+		PlanProviders:          b.PlanProviders(ctx, req.Headers, excluded),
 		UsesNonDeploymentCreds: b.UsesNonDeploymentCreds(req.ExternalKeys, req.Headers),
 	}
 }

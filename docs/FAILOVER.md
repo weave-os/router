@@ -25,7 +25,7 @@ Invariants:
 - The deferred upstream error reaches the client exactly once. Whichever rescue owns the deferred flush writes it when it declines to run; a failed retry keeps the same dark model and holds the error so the sibling rescue can still serve.
 - A managed-pool failure is rendered by the handler from the classified sentinel pre-commit; post-commit the proxy writes an in-stream frame but still returns the sentinel so the handler classifies and logs it.
 - Telemetry (`crossFormat`, response summary, request stats) reflects the binding that actually served; `baseline_failover` is true only when the baseline actually served.
-- Paid recovery is suppressed when credits are depleted. When the plan credential is the only reason the walk is open, the sibling walk waits for the plan's own 5xx; a 429 or timeout on the plan does not buy a paid sibling.
+- Paid recovery is suppressed when credits are depleted. When the plan credential is the only reason the walk is open, the sibling walk waits for the plan's own 5xx; a 429 or timeout on the plan does not buy a paid sibling, and the walk then writes the held error itself.
 
 ### Sibling rescue candidates
 
@@ -55,7 +55,7 @@ OpenAI's cybersecurity classifier declines the turn itself, so the retry must le
 ## Provider overload (529)
 
 - `maybeDisableProviderAfterOverload` expires both the active pin and the HMM history row, because `hmmStayPin` treats each as a stay candidate.
-- The per-model circuit breaker (`ROUTER_PROVIDER_OVERLOADED`, overridable per organization) uses `breaker.Defaults()`: three overloads within two minutes open the circuit. Separately, `providerOverloadStrikeThreshold` disables a provider for one session after two consecutive overload-exhausted turns. Organizations see shared circuits they confirmed with their own failures plus their own gateway circuits. A half-open probe readmits the model for one request; a 529 through an organization's own gateway is evidence about that endpoint only.
+- The per-model circuit breaker (`ROUTER_PROVIDER_OVERLOADED`, overridable per organization) uses `breaker.Defaults()`: three overloads within two minutes open the circuit. Separately, `providerOverloadStrikeThreshold` disables a provider for one session after two consecutive overload-exhausted turns. Each circuit applies to its own kind of traffic: an organization's provider-direct requests see the shared circuits it confirmed with its own failures, and its requests through its own gateway see only its gateway circuits. A half-open probe readmits the model for one request of that kind: only provider-direct traffic claims and resolves a shared circuit's probe, and only an organization's own gateway traffic claims and resolves its gateway circuit's probe, so a success or a 529 through an organization's own gateway is evidence about that endpoint only.
 
 ## Context overflow
 

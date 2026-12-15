@@ -17,8 +17,9 @@ func TestBareDirectives_ShareTheSameRules(t *testing.T) {
 		token   string
 		extract func(*translate.RequestEnvelope) bool
 	}{
-		"router-models":  {"$router-models", (*translate.RequestEnvelope).ExtractRouterModelsCommand},
+		"router-help":    {"$router-help", (*translate.RequestEnvelope).ExtractRouterHelpCommand},
 		"router-session": {"$router-session", (*translate.RequestEnvelope).ExtractRouterSessionCommand},
+		"list-models":    {"$list-models", (*translate.RequestEnvelope).ExtractListModelsCommand},
 	}
 
 	for name, e := range extractors {

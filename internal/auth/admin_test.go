@@ -2,7 +2,10 @@ package auth
 
 import (
 	"encoding/base64"
+	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -241,4 +244,42 @@ func TestAdminSession_RotatingPasswordInvalidatesExistingSessions(t *testing.T) 
 	_, err = svc.VerifyAdminSession(token)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrAdminSessionInvalid)
+}
+
+func TestVerifyAdminPasswordFromIP_ParallelGuessesHonourLockout(t *testing.T) {
+	svc, _ := newAdminTestService(t)
+	const (
+		ip         = "203.0.113.12"
+		goroutines = 200
+	)
+
+	start := make(chan struct{})
+	var invalidCount atomic.Int32
+	var rateLimitedCount atomic.Int32
+	var otherCount atomic.Int32
+	var wg sync.WaitGroup
+
+	wg.Add(goroutines)
+	for range goroutines {
+		go func() {
+			defer wg.Done()
+			<-start
+			err := svc.VerifyAdminPasswordFromIP(ip, "wrong-password")
+			switch {
+			case errors.Is(err, ErrAdminSessionInvalid):
+				invalidCount.Add(1)
+			case errors.Is(err, ErrAdminLoginRateLimited):
+				rateLimitedCount.Add(1)
+			default:
+				otherCount.Add(1)
+			}
+		}()
+	}
+
+	close(start)
+	wg.Wait()
+
+	assert.Equal(t, int32(adminLoginMaxFailures), invalidCount.Load(), "exactly adminLoginMaxFailures guesses may be evaluated")
+	assert.Equal(t, int32(goroutines-adminLoginMaxFailures), rateLimitedCount.Load(), "remaining guesses must be rate limited")
+	assert.Zero(t, otherCount.Load(), "no unexpected errors expected")
 }

@@ -805,76 +805,6 @@ func (s *Service) verifyAPIKey(ctx context.Context, rawToken string, includeUpst
 	return installation, apiKey, s.resolveUpstreamSecrets(ctx, externalKeys), clusterModelLists, nil
 }
 
-func (s *Service) ResolveAndStashUser(ctx context.Context, installationID, email, claudeAccountUUID, displayName string) context.Context {
-	log := observability.FromContext(ctx)
-	if s.users == nil || installationID == "" {
-		log.Info("ResolveAndStashUser bailout", "reason", "nil_users_or_empty_inst", "users_nil", s.users == nil, "inst_empty", installationID == "")
-		return ctx
-	}
-	if email == "" && claudeAccountUUID == "" {
-		log.Info("ResolveAndStashUser bailout", "reason", "no_identity_signal", "installation_id", installationID)
-		return ctx
-	}
-
-	identityKey := userIdentityKey(email, claudeAccountUUID)
-	if cached, ok := s.userCache.Get(installationID, identityKey); ok {
-		log.Debug("ResolveAndStashUser cache hit", "installation_id", installationID, "user_id", cached)
-		return s.withUserSettings(ctx, installationID, cached)
-	}
-
-	var namePtr *string
-	if displayName != "" {
-		namePtr = &displayName
-	}
-
-	log.Debug("ResolveAndStashUser upsert", "installation_id", installationID, "email_present", email != "", "account_present", claudeAccountUUID != "", "name_present", namePtr != nil)
-	var user *User
-	var err error
-	if email != "" {
-		var accountPtr *string
-		if claudeAccountUUID != "" {
-			accountPtr = &claudeAccountUUID
-		}
-		user, err = s.users.UpsertByEmail(ctx, UpsertUserParams{
-			InstallationID:    installationID,
-			Email:             email,
-			ClaudeAccountUUID: accountPtr,
-			DisplayName:       namePtr,
-		})
-	} else {
-		user, err = s.users.UpsertByAccountUUID(ctx, UpsertUserByAccountUUIDParams{
-			InstallationID:    installationID,
-			ClaudeAccountUUID: claudeAccountUUID,
-			DisplayName:       namePtr,
-		})
-	}
-	if err != nil {
-		observability.FromContext(ctx).Warn(
-			"Failed to resolve router user",
-			"installation_id", installationID,
-			"err", err,
-		)
-		return ctx
-	}
-	s.userCache.Set(installationID, identityKey, user.ID)
-	log.Debug("ResolveAndStashUser upsert ok", "installation_id", installationID, "user_id", user.ID)
-	return s.withUserSettings(ctx, installationID, user.ID)
-}
-
-func (s *Service) ResolveAndStashKeyOwner(ctx context.Context, installationID, credentialSubjectID, displayName string) context.Context {
-	var optionalName *string
-	if displayName != "" {
-		optionalName = &displayName
-	}
-	return s.resolveAndStashScopedUser(ctx, installationID, "subject:"+credentialSubjectID, func() (*User, error) {
-		return s.users.UpsertByCredentialSubject(ctx, UpsertUserByCredentialSubjectParams{
-			InstallationID:      installationID,
-			CredentialSubjectID: credentialSubjectID,
-			DisplayName:         optionalName,
-		})
-	})
-}
-
 func (s *Service) withUserSettings(ctx context.Context, installationID, routerUserID string) context.Context {
 	ctx = s.withUserClusterLists(ctx, installationID, routerUserID)
 	if RoutingPolicyFrom(ctx).Mode != "" && RoutingPolicyFrom(ctx).Mode != RoutingPolicyInherit {
@@ -983,13 +913,6 @@ func (s *Service) fetchBlindExperiment(ctx context.Context, installationID, rout
 		observability.FromContext(ctx).Warn("Failed to fetch blind router experiment assignment", "router_user_id", routerUserID, "err", result.Err, "value_type", fmt.Sprintf("%T", result.Val))
 	}
 	return state, ok
-}
-
-func userIdentityKey(email, claudeAccountUUID string) string {
-	if email != "" {
-		return "email:" + email
-	}
-	return "account:" + claudeAccountUUID
 }
 
 func (s *Service) fireMarkUsed(ctx context.Context, apiKey *APIKey, installation *Installation) {

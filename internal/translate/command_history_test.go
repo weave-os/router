@@ -176,7 +176,7 @@ func TestStripHistoricalCommandsFromResponsesInput_EveryDirectiveFamily(t *testi
 	for _, directive := range []string{
 		"/force-model sonnet", "$fm opus", "/model gpt", "/force-parent astra",
 		"/unforce-model", "$ufm", "/rf- too slow", "$router-feedback 👍",
-		"/router-session", "$router-models", "/models", "/list-models", "$list-models",
+		"/router-session", "/router-help", "$router-help", "/list-models", "$list-models",
 	} {
 		t.Run(directive, func(t *testing.T) {
 			body := responsesBody(t,

@@ -75,20 +75,6 @@ func TestAuthoritativeGuardsDowngradeHysteresis(t *testing.T) {
 	assert.Equal(t, 2, served.DowngradeVotes)
 }
 
-func TestAuthoritativeGuardsServedDowngradeShadow(t *testing.T) {
-	guards := hmm.AuthoritativeGuards{ConfidenceThreshold: 0.6, ShadowHysteresisTurns: 3}
-	got := guards.Judge(guardPin(pricyModel, 0), true, scoredPick(cheapModel, 0.4), 1000)
-	assert.Equal(t, hmm.AuthoritativeServe, got.Hold)
-	assert.True(t, got.Downgrade)
-	assert.Equal(t, 3, got.ShadowHysteresisTurns)
-	assert.True(t, got.HysteresisWouldHold)
-	assert.True(t, got.ConfidenceWouldHold)
-
-	confident := guards.Judge(guardPin(pricyModel, 2), true, scoredPick(cheapModel, 0.9), 1000)
-	assert.False(t, confident.HysteresisWouldHold)
-	assert.False(t, confident.ConfidenceWouldHold)
-}
-
 func TestAuthoritativeGuardsTreatsEqualPriceHigherTierAsUpgrade(t *testing.T) {
 	guards := allGuardsOn
 	guards.HysteresisTurns = 2

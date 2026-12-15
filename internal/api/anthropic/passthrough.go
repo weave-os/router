@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"regexp"
 
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
@@ -16,8 +17,19 @@ type Passthrough interface {
 	PassthroughToProvider(ctx context.Context, body []byte, w http.ResponseWriter, r *http.Request) error
 }
 
+var modelPathSegment = regexp.MustCompile(`^[A-Za-z0-9](?:\.?[A-Za-z0-9_:@-])*$`)
+
+func namesMalformedModel(params gin.Params) bool {
+	model, ok := params.Get("model")
+	return ok && !modelPathSegment.MatchString(model)
+}
+
 func PassthroughHandler(svc Passthrough, vocab ingress.ErrorVocabulary) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if namesMalformedModel(c.Params) {
+			writeAnthropicError(c, http.StatusNotFound, "not_found_error", "Unknown model.")
+			return
+		}
 		log := observability.FromGin(c)
 
 		body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))

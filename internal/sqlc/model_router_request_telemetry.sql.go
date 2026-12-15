@@ -893,7 +893,7 @@ SELECT
     COALESCE(t.requested_model, '')::text AS requested_model,
     COALESCE(t.decision_model, '')::text AS decision_model,
     COALESCE(array_agg(DISTINCT t.decision_provider) FILTER (WHERE COALESCE(t.decision_provider, '') <> ''), '{}')::text[] AS providers,
-    (t.credential_source IN ('subscription', 'codex_subscription'))::boolean AS subscription_served,
+    COALESCE(t.credential_source IN ('subscription', 'codex_subscription'), false)::boolean AS subscription_served,
     (CASE
         WHEN t.blind_experiment_arm = 'passthrough' OR t.decision_reason = 'cluster_argmax' THEN 'passthrough'
         WHEN t.decision_reason LIKE 'user_forced%' THEN 'forced'
@@ -965,7 +965,7 @@ type GetTelemetryDashboardDrillDownRow struct {
 //	    COALESCE(t.requested_model, '')::text AS requested_model,
 //	    COALESCE(t.decision_model, '')::text AS decision_model,
 //	    COALESCE(array_agg(DISTINCT t.decision_provider) FILTER (WHERE COALESCE(t.decision_provider, '') <> ''), '{}')::text[] AS providers,
-//	    (t.credential_source IN ('subscription', 'codex_subscription'))::boolean AS subscription_served,
+//	    COALESCE(t.credential_source IN ('subscription', 'codex_subscription'), false)::boolean AS subscription_served,
 //	    (CASE
 //	        WHEN t.blind_experiment_arm = 'passthrough' OR t.decision_reason = 'cluster_argmax' THEN 'passthrough'
 //	        WHEN t.decision_reason LIKE 'user_forced%' THEN 'forced'
@@ -1038,7 +1038,7 @@ const getTelemetryDashboardFacts = `-- name: GetTelemetryDashboardFacts :many
 SELECT
     date_trunc($1::text, timestamp)::timestamptz AS bucket,
     COALESCE(decision_model, '')::text AS decision_model,
-    (credential_source IN ('subscription', 'codex_subscription'))::boolean AS subscription_served,
+    COALESCE(credential_source IN ('subscription', 'codex_subscription'), false)::boolean AS subscription_served,
     (CASE
         WHEN blind_experiment_arm = 'passthrough' OR decision_reason = 'cluster_argmax' THEN 'passthrough'
         WHEN decision_reason LIKE 'user_forced%' THEN 'forced'
@@ -1092,7 +1092,7 @@ type GetTelemetryDashboardFactsRow struct {
 //	SELECT
 //	    date_trunc($1::text, timestamp)::timestamptz AS bucket,
 //	    COALESCE(decision_model, '')::text AS decision_model,
-//	    (credential_source IN ('subscription', 'codex_subscription'))::boolean AS subscription_served,
+//	    COALESCE(credential_source IN ('subscription', 'codex_subscription'), false)::boolean AS subscription_served,
 //	    (CASE
 //	        WHEN blind_experiment_arm = 'passthrough' OR decision_reason = 'cluster_argmax' THEN 'passthrough'
 //	        WHEN decision_reason LIKE 'user_forced%' THEN 'forced'
@@ -1161,7 +1161,7 @@ SELECT
     COALESCE(MAX(u.email), '')::text AS email,
     date_trunc($1::text, t.timestamp)::timestamptz AS bucket,
     COALESCE(t.decision_model, '')::text AS decision_model,
-    (t.credential_source IN ('subscription', 'codex_subscription'))::boolean AS subscription_served,
+    COALESCE(t.credential_source IN ('subscription', 'codex_subscription'), false)::boolean AS subscription_served,
     (CASE
         WHEN t.blind_experiment_arm = 'passthrough' OR t.decision_reason = 'cluster_argmax' THEN 'passthrough'
         WHEN t.decision_reason LIKE 'user_forced%' THEN 'forced'
@@ -1224,7 +1224,7 @@ type GetTelemetryDashboardIndividualFactsRow struct {
 //	    COALESCE(MAX(u.email), '')::text AS email,
 //	    date_trunc($1::text, t.timestamp)::timestamptz AS bucket,
 //	    COALESCE(t.decision_model, '')::text AS decision_model,
-//	    (t.credential_source IN ('subscription', 'codex_subscription'))::boolean AS subscription_served,
+//	    COALESCE(t.credential_source IN ('subscription', 'codex_subscription'), false)::boolean AS subscription_served,
 //	    (CASE
 //	        WHEN t.blind_experiment_arm = 'passthrough' OR t.decision_reason = 'cluster_argmax' THEN 'passthrough'
 //	        WHEN t.decision_reason LIKE 'user_forced%' THEN 'forced'
@@ -1491,7 +1491,8 @@ SELECT
     COALESCE(SUM(input_tokens::bigint + output_tokens::bigint), 0)::bigint AS total_tokens,
     COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint AS actual_cost_usd
 FROM router.model_router_request_telemetry
-WHERE span_type = 'router.upstream'
+WHERE installation_id = ANY (ARRAY(SELECT id FROM router.model_router_installations))
+  AND span_type = 'router.upstream'
   AND timestamp >= $1::timestamptz
   AND timestamp < $2::timestamptz
 GROUP BY date_trunc('day', timestamp), COALESCE(decision_model, '')
@@ -1521,7 +1522,8 @@ type GetTelemetryModelBreakdownDailyAllRow struct {
 //	    COALESCE(SUM(input_tokens::bigint + output_tokens::bigint), 0)::bigint AS total_tokens,
 //	    COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint AS actual_cost_usd
 //	FROM router.model_router_request_telemetry
-//	WHERE span_type = 'router.upstream'
+//	WHERE installation_id = ANY (ARRAY(SELECT id FROM router.model_router_installations))
+//	  AND span_type = 'router.upstream'
 //	  AND timestamp >= $1::timestamptz
 //	  AND timestamp < $2::timestamptz
 //	GROUP BY date_trunc('day', timestamp), COALESCE(decision_model, '')
@@ -1632,7 +1634,8 @@ SELECT
     COALESCE(SUM(input_tokens::bigint + output_tokens::bigint), 0)::bigint AS total_tokens,
     COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint AS actual_cost_usd
 FROM router.model_router_request_telemetry
-WHERE span_type = 'router.upstream'
+WHERE installation_id = ANY (ARRAY(SELECT id FROM router.model_router_installations))
+  AND span_type = 'router.upstream'
   AND timestamp >= $1::timestamptz
   AND timestamp < $2::timestamptz
 GROUP BY date_trunc('hour', timestamp), COALESCE(decision_model, '')
@@ -1663,7 +1666,8 @@ type GetTelemetryModelBreakdownHourlyAllRow struct {
 //	    COALESCE(SUM(input_tokens::bigint + output_tokens::bigint), 0)::bigint AS total_tokens,
 //	    COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint AS actual_cost_usd
 //	FROM router.model_router_request_telemetry
-//	WHERE span_type = 'router.upstream'
+//	WHERE installation_id = ANY (ARRAY(SELECT id FROM router.model_router_installations))
+//	  AND span_type = 'router.upstream'
 //	  AND timestamp >= $1::timestamptz
 //	  AND timestamp < $2::timestamptz
 //	GROUP BY date_trunc('hour', timestamp), COALESCE(decision_model, '')
@@ -1774,7 +1778,8 @@ SELECT
     COALESCE(SUM(input_tokens::bigint + output_tokens::bigint), 0)::bigint AS total_tokens,
     COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint AS actual_cost_usd
 FROM router.model_router_request_telemetry
-WHERE span_type = 'router.upstream'
+WHERE installation_id = ANY (ARRAY(SELECT id FROM router.model_router_installations))
+  AND span_type = 'router.upstream'
   AND timestamp >= $1::timestamptz
   AND timestamp < $2::timestamptz
 GROUP BY date_trunc('week', timestamp), COALESCE(decision_model, '')
@@ -1804,7 +1809,8 @@ type GetTelemetryModelBreakdownWeeklyAllRow struct {
 //	    COALESCE(SUM(input_tokens::bigint + output_tokens::bigint), 0)::bigint AS total_tokens,
 //	    COALESCE(SUM(actual_input_cost_usd + actual_output_cost_usd), 0)::bigint AS actual_cost_usd
 //	FROM router.model_router_request_telemetry
-//	WHERE span_type = 'router.upstream'
+//	WHERE installation_id = ANY (ARRAY(SELECT id FROM router.model_router_installations))
+//	  AND span_type = 'router.upstream'
 //	  AND timestamp >= $1::timestamptz
 //	  AND timestamp < $2::timestamptz
 //	GROUP BY date_trunc('week', timestamp), COALESCE(decision_model, '')
@@ -2321,7 +2327,8 @@ SELECT
         (actual_input_cost_usd + actual_output_cost_usd)
     ), 0)::bigint                                             AS total_savings_usd
 FROM router.model_router_request_telemetry
-WHERE span_type = 'router.upstream'
+WHERE installation_id = ANY (ARRAY(SELECT id FROM router.model_router_installations))
+  AND span_type = 'router.upstream'
   AND timestamp >= $1::timestamptz
   AND timestamp < $2::timestamptz
 `
@@ -2353,7 +2360,8 @@ type GetTelemetrySummaryAllRow struct {
 //	        (actual_input_cost_usd + actual_output_cost_usd)
 //	    ), 0)::bigint                                             AS total_savings_usd
 //	FROM router.model_router_request_telemetry
-//	WHERE span_type = 'router.upstream'
+//	WHERE installation_id = ANY (ARRAY(SELECT id FROM router.model_router_installations))
+//	  AND span_type = 'router.upstream'
 //	  AND timestamp >= $1::timestamptz
 //	  AND timestamp < $2::timestamptz
 func (q *Queries) GetTelemetrySummaryAll(ctx context.Context, arg GetTelemetrySummaryAllParams) (GetTelemetrySummaryAllRow, error) {
@@ -2905,7 +2913,8 @@ INSERT INTO router.model_router_request_telemetry (
     error_class,
     failure_owner,
     latest_tool_call_counts,
-    context_snapshot
+    context_snapshot,
+    ordinal_tail_shadow
 ) VALUES (
     $1::uuid,
     $2::uuid,
@@ -3096,7 +3105,8 @@ INSERT INTO router.model_router_request_telemetry (
     $187::varchar,
     $188::varchar,
     $189::jsonb,
-    $190::jsonb
+    $190::jsonb,
+    $191::jsonb
 )
 ON CONFLICT (installation_id, request_id, span_type) DO NOTHING
 `
@@ -3292,6 +3302,7 @@ type InsertRequestTelemetryParams struct {
 	FailureOwner                             *string
 	LatestToolCallCounts                     []byte
 	ContextSnapshot                          []byte
+	OrdinalTailShadow                        []byte
 }
 
 // Records a completed proxied request for the dashboard UI and routing
@@ -3550,7 +3561,8 @@ type InsertRequestTelemetryParams struct {
 //	    error_class,
 //	    failure_owner,
 //	    latest_tool_call_counts,
-//	    context_snapshot
+//	    context_snapshot,
+//	    ordinal_tail_shadow
 //	) VALUES (
 //	    $1::uuid,
 //	    $2::uuid,
@@ -3741,7 +3753,8 @@ type InsertRequestTelemetryParams struct {
 //	    $187::varchar,
 //	    $188::varchar,
 //	    $189::jsonb,
-//	    $190::jsonb
+//	    $190::jsonb,
+//	    $191::jsonb
 //	)
 //	ON CONFLICT (installation_id, request_id, span_type) DO NOTHING
 func (q *Queries) InsertRequestTelemetry(ctx context.Context, arg InsertRequestTelemetryParams) error {
@@ -3936,6 +3949,7 @@ func (q *Queries) InsertRequestTelemetry(ctx context.Context, arg InsertRequestT
 		arg.FailureOwner,
 		arg.LatestToolCallCounts,
 		arg.ContextSnapshot,
+		arg.OrdinalTailShadow,
 	)
 	return err
 }

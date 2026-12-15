@@ -672,15 +672,15 @@ func (t *AnthropicSSETranslator) Finalize() error {
 		if t.closed {
 			return nil
 		}
-		if err := t.processFinalOpenAISSETail(); err != nil {
+		if err := t.processFinalOpenAISSETail(); err != nil || t.closed {
 			return err
 		}
-		if t.upstreamErrorStatus != 0 {
-			if t.lifecycle.State() == StreamStarted {
-				if err := t.lifecycle.Fail(); err != nil {
-					return err
-				}
+		if t.upstreamErrorStatus != 0 && t.lifecycle.State() == StreamStarted {
+			if err := t.lifecycle.Fail(); err != nil {
+				return err
 			}
+		}
+		if t.upstreamErrorStatus != 0 {
 			return t.finishStream()
 		}
 		if err := t.lifecycle.EOF(); err != nil {
