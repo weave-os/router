@@ -1141,7 +1141,8 @@ SELECT
     COALESCE(SUM(t.output_tokens), 0)::bigint AS output_tokens,
     COALESCE(SUM(t.cache_creation_tokens), 0)::bigint AS cache_creation_tokens,
     COALESCE(SUM(t.cache_read_tokens), 0)::bigint AS cache_read_tokens,
-    COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd
+    COALESCE(SUM(t.actual_input_cost_usd + t.actual_output_cost_usd), 0)::bigint AS actual_cost_usd,
+    bool_and(COALESCE(t.decision_provider, '') <> '')::boolean AS providers_recorded
 FROM router.model_router_request_telemetry t
 LEFT JOIN router.model_router_users u ON u.id = t.router_user_id
 LEFT JOIN router.model_router_api_keys k ON k.id = t.api_key_id

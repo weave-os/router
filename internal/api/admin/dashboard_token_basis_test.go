@@ -67,20 +67,21 @@ func TestComparisonCostReadsTokensOnTheServedProviderBasis(t *testing.T) {
 
 func TestDrillDownComparisonUsesTheServedProviderBasis(t *testing.T) {
 	at := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
-	row := func(served ...string) turnrecord.TelemetryDrillDownRow {
+	row := func(session string, recorded bool, served ...string) turnrecord.TelemetryDrillDownRow {
 		fact := cachedTurn("gpt-5.6-sol", "", 1_000_000)
 		fact.Bucket = at
 		return turnrecord.TelemetryDrillDownRow{
-			TelemetryDashboardFact: fact, PersonID: "p", SessionID: "s-" + served[len(served)-1],
-			Providers: served, StartedAt: at, FinishedAt: at.Add(time.Minute),
+			TelemetryDashboardFact: fact, PersonID: "p", SessionID: session,
+			Providers: served, ProvidersRecorded: recorded, StartedAt: at, FinishedAt: at.Add(time.Minute),
 		}
 	}
 	people := drillDownPeople([]turnrecord.TelemetryDrillDownRow{
-		row(providers.ProviderOpenAI, providers.ProviderOpenRouter),
-		row(providers.ProviderOpenAI, providers.ProviderAnthropic),
+		row("s-"+providers.ProviderOpenRouter, true, providers.ProviderOpenAI, providers.ProviderOpenRouter),
+		row("s-"+providers.ProviderAnthropic, true, providers.ProviderOpenAI, providers.ProviderAnthropic),
+		row("s-unrecorded", false, providers.ProviderOpenAI),
 	})
-	if len(people) != 1 || len(people[0].Sessions) != 2 {
-		t.Fatalf("people = %+v, want one person with two sessions", people)
+	if len(people) != 1 || len(people[0].Sessions) != 3 {
+		t.Fatalf("people = %+v, want one person with three sessions", people)
 	}
 	byProviders := map[string]float64{}
 	for _, session := range people[0].Sessions {
@@ -92,5 +93,8 @@ func TestDrillDownComparisonUsesTheServedProviderBasis(t *testing.T) {
 	}
 	if got, want := byProviders["s-"+providers.ProviderAnthropic], comparisonCost(served); math.Abs(got-want) > 1e-9 {
 		t.Fatalf("mixed-basis session comparison = %.4f, want the unchanged %.4f", got, want)
+	}
+	if got, want := byProviders["s-unrecorded"], comparisonCost(served); math.Abs(got-want) > 1e-9 {
+		t.Fatalf("session with unrecorded providers = %.4f, want the unchanged %.4f", got, want)
 	}
 }
