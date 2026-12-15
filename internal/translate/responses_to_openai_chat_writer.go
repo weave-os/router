@@ -284,7 +284,7 @@ func (t *ResponsesToOpenAIChatWriter) translateEvent(raw []byte) error {
 			return t.emitStreamError(errType, msg)
 		}
 
-		if !t.lifecycle.OutputStarted() && responsesResponseHasChatOutput(resp) {
+		if responsesResponseHasChatOutput(resp) {
 			if err := t.emitTerminalOutput(resp); err != nil {
 				return err
 			}
