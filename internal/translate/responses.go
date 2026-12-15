@@ -434,6 +434,8 @@ type ResponsesWriter struct {
 	lifecycle                   *StreamLifecycle
 	toolLedger                  *ToolCallLedger
 	toolMappings                map[string]ResponsesToolMapping
+
+	preserveConversationCompletion bool
 }
 
 type responsesTextItem struct {
@@ -1452,9 +1454,21 @@ func (t *ResponsesWriter) flushBufferedNativeBody(upstreamErr error) error {
 	if t.finalized {
 		return nil
 	}
+	status := t.statusCode
+	if status == 0 {
+		status = http.StatusOK
+	}
+	if status < http.StatusBadRequest {
+		if resp, ok := upstreamErrorHTTPStatus(upstreamErr); ok {
+			status = resp
+		}
+	}
 	body := t.buf.Bytes()
 	if root := gjson.ParseBytes(body); nativeResponsesIsEmptyTerminal(root) {
-		return emptyCompletionOpenAIError()
+		okStatus := status >= http.StatusOK && status < http.StatusMultipleChoices
+		if !t.preserveConversationCompletion || nativeResponsesStatus(root.Get("status").Str) != nativeResponsesStatusCompleted || !okStatus || !gjson.ValidBytes(body) {
+			return emptyCompletionOpenAIError()
+		}
 	}
 	if len(body) == 0 {
 		return nil
@@ -1462,15 +1476,6 @@ func (t *ResponsesWriter) flushBufferedNativeBody(upstreamErr error) error {
 	t.resetSSEScanState()
 	if rewritten, changed := t.rewriteNativeNonStreamingBody(body); changed {
 		body = rewritten
-	}
-	status := t.statusCode
-	if status == 0 {
-		status = http.StatusOK
-	}
-	if status < 400 {
-		if resp, ok := upstreamErrorHTTPStatus(upstreamErr); ok && resp >= 400 {
-			status = resp
-		}
 	}
 	if !t.httpHeadersSent {
 		if t.inner.Header().Get("Content-Type") == "" {
@@ -1484,20 +1489,6 @@ func (t *ResponsesWriter) flushBufferedNativeBody(upstreamErr error) error {
 		t.finalized = true
 	}
 	return err
-}
-
-func (t *ResponsesWriter) processFinalPassthroughSSETail() error {
-	if t.buf.Len() > 0 {
-		event := append([]byte(nil), t.buf.Bytes()...)
-		t.buf.Reset()
-		t.nativeStreamScanner.Reset()
-		if err := t.writeNativeResponsesEvent(event, nil); err != nil {
-			return err
-		}
-	} else {
-		t.nativeStreamScanner.Reset()
-	}
-	return t.flushNativeHeldEvents(t.footerText != "" && !t.sawToolCall)
 }
 
 func (t *ResponsesWriter) sealInner() {
