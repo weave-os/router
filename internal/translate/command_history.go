@@ -401,7 +401,10 @@ func stripAnsweredPromptDirective(items []gjson.Result, idx, trailingIdx int, ms
 	return gjson.Parse(raw)
 }
 
-func isChatToolResult(msg gjson.Result) bool { return msg.Get("role").Str == "tool" }
+func isChatToolResult(msg gjson.Result) bool {
+	role := msg.Get("role").Str
+	return role == "tool" || role == "function"
+}
 
 func isResponsesToolOutput(item gjson.Result) bool {
 	switch item.Get("type").Str {

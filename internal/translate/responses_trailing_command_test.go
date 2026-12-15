@@ -84,3 +84,17 @@ func TestStripHistoricalCommandsKeepsBareCommandOnToolTurns(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/force-model gpt-5", gjson.GetBytes(prepared.Body, "messages.0.content").String())
 }
+
+func TestStripHistoricalCommandsStripsNextLinePromptOnLegacyFunctionTurns(t *testing.T) {
+	chat := []byte(`{"model":"gpt-5","messages":[
+		{"role":"user","content":"/force-model gpt-5\nlist the files"},
+		{"role":"assistant","content":null,"function_call":{"name":"ls","arguments":"{}"}},
+		{"role":"function","name":"ls","content":"a.txt"}]}`)
+	env, err := translate.ParseOpenAI(chat)
+	require.NoError(t, err)
+	_, err = env.StripHistoricalCommands()
+	require.NoError(t, err)
+	prepared, err := env.PrepareOpenAI(nil, translate.EmitOptions{TargetModel: "gpt-5"})
+	require.NoError(t, err)
+	assert.Equal(t, "list the files", gjson.GetBytes(prepared.Body, "messages.0.content").String())
+}
