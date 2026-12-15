@@ -126,3 +126,31 @@ func TestService_UnforceModelWithPromptOnlyAcknowledges(t *testing.T) {
 	assert.Empty(t, upstream.proxyBodies)
 	assert.Contains(t, rec.Body.String(), "force-model cleared")
 }
+
+// Generic Responses clients resend the original user message on every tool
+// turn after a next-line prompt; the command line must stay out of it.
+func TestService_GenericResponsesToolTurnKeepsForceModelLineOut(t *testing.T) {
+	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-5", Reason: "cluster"}}
+	openAIProvider := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"id":"resp_2","object":"response","status":"completed","model":"gpt-5","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`))
+	}}
+	svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(map[string]providers.Client{
+		providers.ProviderAnthropic: &fakeProvider{},
+		providers.ProviderOpenAI:    openAIProvider,
+	}), nil, newFakePinStore(), false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts())
+
+	body := `{"model":"auto","input":[
+		{"type":"message","role":"user","content":[{"type":"input_text","text":"/force-model gpt-5\nlist the files"}]},
+		{"type":"function_call","call_id":"c1","name":"ls","arguments":"{}"},
+		{"type":"function_call_output","call_id":"c1","output":"a.txt"}]}`
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader(""))
+	require.NoError(t, svc.ProxyOpenAIResponses(authedCtx(uuid.New().String()), []byte(body), rec, req))
+
+	require.Len(t, openAIProvider.proxyBodies, 1)
+	served := string(openAIProvider.proxyBodies[0])
+	assert.Contains(t, served, "list the files")
+	assert.NotContains(t, served, "/force-model")
+}
