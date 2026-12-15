@@ -46,8 +46,10 @@ func TestStripRouterCommandsFromResponsesInput_EscapedAndNonMutation(t *testing.
 	require.NoError(t, err)
 	assert.Equal(t, orig, escaped)
 	assert.True(t, json.Valid(stripped))
-	assert.Empty(t, gjson.GetBytes(stripped, "input.0.output").Str)
-	assert.Empty(t, gjson.GetBytes(stripped, "input.1.output.0.text").Str)
+	assert.JSONEq(t, `{"input":[
+		{"type":"function_call_output","call_id":"call_1","output":""},
+		{"type":"custom_tool_call_output","call_id":"call_2","output":[{"type":"input_text","text":""}]}
+	]}`, string(stripped))
 }
 
 func TestStripCommandOutcomes_EscapedKeyAndCleanFastPath(t *testing.T) {

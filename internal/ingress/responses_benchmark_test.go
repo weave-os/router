@@ -22,7 +22,7 @@ func BenchmarkResponsesDispatchBodies(b *testing.B) {
 			body := benchmarkResponsesConversation(turns, true, false)
 			runDispatchBodiesBenchmark(b, body, true, false)
 		})
-		b.Run("router-reasoning-terminal/"+itemsLabel, func(b *testing.B) {
+		b.Run("router-reasoning-terminal/"+strconv.Itoa(turns*5), func(b *testing.B) {
 			body := benchmarkResponsesConversation(turns, true, true)
 			runDispatchBodiesBenchmark(b, body, true, false)
 		})
