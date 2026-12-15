@@ -3,11 +3,6 @@ package catalog
 import "weave-os/router/internal/providers"
 
 var ionetBindings = map[string][]ProviderBinding{
-	"deepseek/deepseek-v4-flash": {
-		{Provider: providers.ProviderIONet, UpstreamID: "deepseek-ai/DeepSeek-V4-Flash",
-			ContextWindow: 32_768,
-			Price:         Pricing{InputUSDPer1M: 0.288, OutputUSDPer1M: 0.556, CacheReadMultiplier: 0.50}},
-	},
 	"deepseek/deepseek-v4-pro": {
 		{Provider: providers.ProviderIONet, UpstreamID: "deepseek-ai/DeepSeek-V4-Pro",
 			Price: Pricing{InputUSDPer1M: 1.4288, OutputUSDPer1M: 2.7996, CacheReadMultiplier: 0.50}},
@@ -76,11 +71,6 @@ var ionetBindings = map[string][]ProviderBinding{
 	"z-ai/glm-5": {
 		{Provider: providers.ProviderIONet, UpstreamID: "zai-org/GLM-5",
 			Price: Pricing{InputUSDPer1M: 0.94, OutputUSDPer1M: 3.008, CacheReadMultiplier: 0.50}},
-	},
-	"z-ai/glm-5.1": {
-		{Provider: providers.ProviderIONet, UpstreamID: "zai-org/GLM-5.1",
-			ContextWindow: 202_750,
-			Price:         Pricing{InputUSDPer1M: 1.34428, OutputUSDPer1M: 4.22488, CacheReadMultiplier: 0.50}},
 	},
 	"z-ai/glm-5.2": {
 		{Provider: providers.ProviderIONet, UpstreamID: "zai-org/GLM-5.2",

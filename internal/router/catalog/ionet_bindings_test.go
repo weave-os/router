@@ -9,8 +9,33 @@ import (
 )
 
 func TestIONetBindingsResolve(t *testing.T) {
-	for id, bindings := range ionetBindings {
+	expectedIDs := []string{
+		"deepseek/deepseek-v4-pro",
+		"deepseek/deepseek-v4-pro-0813",
+		"deepseek/deepseek-v4.1-flash",
+		"google/gemma-4-26b-a4b-it",
+		"google/gemma-4-31b-it",
+		"minimax/minimax-m2.7",
+		"moonshotai/kimi-k2.5",
+		"moonshotai/kimi-k2.6",
+		"moonshotai/kimi-k2.7",
+		"moonshotai/kimi-k3",
+		"moonshotai/kimi-k3.1",
+		"qwen/qwen3-next-80b-a3b-instruct",
+		"qwen/qwen3.6-35b-a3b",
+		"qwen/qwen3.8-27b",
+		"xiaomi/mimo-v2.6-flash",
+		"z-ai/glm-5",
+		"z-ai/glm-5.2",
+		"z-ai/glm-5.3",
+		"z-ai/glm-5.3-flash",
+	}
+	require.Len(t, ionetBindings, len(expectedIDs))
+	for _, id := range expectedIDs {
 		t.Run(id, func(t *testing.T) {
+			bindings := ionetBindings[id]
+			require.Len(t, bindings, 1)
+			require.Equal(t, providers.ProviderIONet, bindings[0].Provider)
 			model, ok := ByID(id)
 			require.True(t, ok)
 			require.Equal(t, id, model.ID)
