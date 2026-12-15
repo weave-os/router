@@ -19,7 +19,12 @@ HEADING_RE = re.compile(r"^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$", re.MULTILINE)
 CODE_SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 INTERNAL_PATH_RE = re.compile(r"(?:\./)?internal/(?:[\w-]+/)*[\w-]+(?:\.[\w-]+)*/?")
 QUALIFIED_SYMBOL_RE = re.compile(r"\b([a-z][a-z0-9_]*)\.([A-Z][A-Za-z0-9_]*)\b(\*)?")
-FENCE_RE = re.compile(r"^ {0,3}(```|~~~).*?^ {0,3}\1\s*$", re.MULTILINE | re.DOTALL)
+# The closing run must use the opening marker and be at least as long.
+FENCE_RE = re.compile(
+    r"^ {0,3}(?P<fence>(?P<marker>[`~])(?P=marker){2,})(?!(?P=marker))"
+    r".*?^ {0,3}(?P=fence)(?P=marker)*[ \t]*$",
+    re.MULTILINE | re.DOTALL,
+)
 
 MODULE_ROOT = Path(__file__).resolve().parent.parent
 

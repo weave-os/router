@@ -19,7 +19,8 @@ class CheckDocsTests(unittest.TestCase):
             skill = Path(".agents/skills/example/SKILL.md")
             (root / skill).parent.mkdir(parents=True)
             (root / skill).write_text(
-                "```md\n`internal/fenced`\n```\n"
+                "````md\n```\n`internal/fenced`\n````\n"
+                "~~~md\n`internal/example`\n~~~~\n"
                 "`internal/<adapter>/` `internal/router/...` `internal/translate/responses*.go`\n"
                 "`go test ./internal/example` `internal/router/{a,b}`\n"
                 "`internal/router` `./internal/router/widget/` `internal/router/widget/main.go`\n"
@@ -36,8 +37,8 @@ class CheckDocsTests(unittest.TestCase):
             self.assertEqual(
                 check_docs.check_skill_paths(root, markdown),
                 [
-                    f"{skill}:6: missing internal path './internal/router/widget/'",
-                    f"{skill}:6: missing internal path 'internal/router/widget/main.go'",
+                    f"{skill}:10: missing internal path './internal/router/widget/'",
+                    f"{skill}:10: missing internal path 'internal/router/widget/main.go'",
                 ],
             )
 
