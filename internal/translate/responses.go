@@ -268,54 +268,45 @@ const responsesTerminalBadgeSentinel = routerNoticeSentinel
 var responsesTerminalBadgePattern = regexp.MustCompile(`(?is)\A(?:` + regexp.QuoteMeta(routerNoticeSentinel) + `.*?\n\n` + rescueDetailExpression + `|` + firstRoutedPromptPrefixExpression + `)`)
 
 func StripRouterCommandsFromResponsesInput(body []byte) ([]byte, error) {
+	if !bodyMayContainRouterToolCommand(body) {
+		return body, nil
+	}
 	input := gjson.GetBytes(body, "input")
 	if !input.IsArray() {
 		return body, nil
 	}
-	out := body
-	changed := false
-	for itemIndex, item := range input.Array() {
+	rw := bodySpanRewriter{body: body}
+	input.ForEach(func(_, item gjson.Result) bool {
 		typ := item.Get("type").Str
 		if typ != "function_call_output" && typ != "custom_tool_call_output" {
-			continue
+			return true
 		}
-		output := item.Get("output")
+		output, ok := firstObjectField(item, "output")
+		if !ok {
+			return true
+		}
 		if output.Type == gjson.String {
-			stripped, found := stripRouterCommandText(output.Str)
-			if !found {
-				continue
+			if stripped, found := stripRouterCommandText(output.Str); found {
+				rw.spliceString(output, stripped)
 			}
-			var err error
-			out, err = sjson.SetBytes(out, "input."+strconv.Itoa(itemIndex)+".output", stripped)
-			if err != nil {
-				return nil, fmt.Errorf("strip router command from Responses tool output: %w", err)
-			}
-			changed = true
-			continue
+			return true
 		}
 		if !output.IsArray() {
-			continue
+			return true
 		}
-		for partIndex, part := range output.Array() {
-			if part.Get("type").Str != "input_text" {
-				continue
+		output.ForEach(func(_, part gjson.Result) bool {
+			partType, textVal := parseResponsesContentPart(part)
+			if partType != "input_text" || textVal.Type != gjson.String {
+				return true
 			}
-			stripped, found := stripRouterCommandText(part.Get("text").Str)
-			if !found {
-				continue
+			if stripped, found := stripRouterCommandText(textVal.Str); found {
+				rw.spliceString(textVal, stripped)
 			}
-			var err error
-			out, err = sjson.SetBytes(out, "input."+strconv.Itoa(itemIndex)+".output."+strconv.Itoa(partIndex)+".text", stripped)
-			if err != nil {
-				return nil, fmt.Errorf("strip router command from Responses tool output part: %w", err)
-			}
-			changed = true
-		}
-	}
-	if !changed {
-		return body, nil
-	}
-	return out, nil
+			return true
+		})
+		return true
+	})
+	return rw.finish(), nil
 }
 
 func stripRouterCommandText(text string) (string, bool) {

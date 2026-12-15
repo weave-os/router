@@ -1,12 +1,9 @@
 package translate
 
 import (
-	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 const routerReasoningItemIDPrefix = "rs_router"
@@ -92,19 +89,23 @@ func isRouterReasoningItem(item gjson.Result) bool {
 }
 
 func StripRouterReasoningFromResponsesInput(body []byte) ([]byte, error) {
-	items := gjson.GetBytes(body, "input").Array()
-	out := body
-	for index := len(items) - 1; index >= 0; index-- {
-		if _, _, isSignatureCarrier := parseGeminiSignatureCarrier(items[index]); !isRouterReasoningItem(items[index]) && !isSignatureCarrier {
-			continue
-		}
-		stripped, err := sjson.DeleteBytes(out, "input."+strconv.Itoa(index))
-		if err != nil {
-			return nil, fmt.Errorf("strip router reasoning input %d: %w", index, err)
-		}
-		out = stripped
+	if !bodyMayContainRouterReasoning(body) {
+		return body, nil
 	}
-	return out, nil
+	input := gjson.GetBytes(body, "input")
+	if !input.IsArray() {
+		return body, nil
+	}
+	rw := newResponsesInputRewriter(body, input)
+	input.ForEach(func(_, item gjson.Result) bool {
+		if _, _, isSignatureCarrier := parseGeminiSignatureCarrier(item); isRouterReasoningItem(item) || isSignatureCarrier {
+			rw.dropItem()
+			return true
+		}
+		rw.keepItem(item)
+		return true
+	})
+	return rw.finish(), nil
 }
 
 func (r *ResponsesConversion) addReasoningInput(item gjson.Result, path string) {

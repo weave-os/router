@@ -18,11 +18,18 @@ func (Responses) DispatchBodies(body []byte, terminalResponses bool) (nativeBody
 	if !terminalResponses {
 		return nativeBody, body, nil
 	}
-	nativeBody, err = stripResponsesTerminalArtifacts(nativeBody)
+	preVisualNative, err := stripResponsesNonVisualTerminalArtifacts(nativeBody)
 	if err != nil {
 		return nil, nil, err
 	}
 	conversionBody, err = stripResponsesVisualArtifacts(body)
+	if err != nil {
+		return nil, nil, err
+	}
+	if sameByteSlice(preVisualNative, body) {
+		return conversionBody, conversionBody, nil
+	}
+	nativeBody, err = stripResponsesVisualArtifacts(preVisualNative)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -72,14 +79,17 @@ func stripResponsesVisualArtifacts(body []byte) ([]byte, error) {
 	return stripped, nil
 }
 
-func stripResponsesTerminalArtifacts(body []byte) ([]byte, error) {
+func stripResponsesNonVisualTerminalArtifacts(body []byte) ([]byte, error) {
 	stripped, err := translate.StripRouterCommandsFromResponsesInput(body)
 	if err != nil {
 		return nil, fmt.Errorf("strip Responses router command: %w", err)
 	}
-	stripped, err = translate.StripHistoricalCommandsFromResponsesInput(stripped)
-	if err != nil {
-		return nil, err
+	return translate.StripHistoricalCommandsFromResponsesInput(stripped)
+}
+
+func sameByteSlice(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
 	}
-	return stripResponsesVisualArtifacts(stripped)
+	return len(a) == 0 || &a[0] == &b[0]
 }
