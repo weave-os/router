@@ -25,4 +25,3 @@ var APIKeyEnvVars = map[string]string{
 func APIKeyEnvVar(provider string) string {
 	return APIKeyEnvVars[provider]
 }
-
