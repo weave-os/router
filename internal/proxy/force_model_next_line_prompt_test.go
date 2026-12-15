@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -17,7 +18,9 @@ import (
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/hmm"
+	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/routingpolicy"
+	"weave-os/router/internal/translate"
 )
 
 const forceModelPromptTools = `"stream":true,"tools":[{"name":"Bash","input_schema":{"type":"object"}}],"max_tokens":4096`
@@ -130,16 +133,19 @@ func TestService_UnforceModelWithPromptOnlyAcknowledges(t *testing.T) {
 // Generic Responses clients resend the original user message on every tool
 // turn after a next-line prompt; the command line must stay out of it.
 func TestService_GenericResponsesToolTurnKeepsForceModelLineOut(t *testing.T) {
-	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-5", Reason: "cluster"}}
+	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-4o", Reason: "cluster"}}
 	openAIProvider := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"id":"resp_2","object":"response","status":"completed","model":"gpt-5","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`))
 	}}
+	store := newFakePinStore()
+	store.hasPin = true
+	store.pin = sessionpin.Pin{Provider: providers.ProviderOpenAI, Model: "gpt-5", Reason: translate.ReasonUserForceModel, PinnedUntil: time.Now().Add(time.Hour)}
 	svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(map[string]providers.Client{
 		providers.ProviderAnthropic: &fakeProvider{},
 		providers.ProviderOpenAI:    openAIProvider,
-	}), nil, newFakePinStore(), false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts())
+	}), nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts())
 
 	body := `{"model":"auto","input":[
 		{"type":"message","role":"user","content":[{"type":"input_text","text":"/force-model gpt-5\nlist the files"}]},
@@ -151,6 +157,8 @@ func TestService_GenericResponsesToolTurnKeepsForceModelLineOut(t *testing.T) {
 
 	require.Len(t, openAIProvider.proxyBodies, 1)
 	served := string(openAIProvider.proxyBodies[0])
+	assert.Equal(t, "gpt-5", gjson.Get(served, "model").String(), "the tool turn stays on the forced model")
+	assert.Zero(t, fr.routeCalls)
 	assert.Contains(t, served, "list the files")
 	assert.NotContains(t, served, "/force-model")
 }
