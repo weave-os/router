@@ -47,11 +47,14 @@ func customToolInput(arguments string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("%w: required string field input is missing, got keys %v", ErrCustomToolArguments, argumentKeyNames(wrapper))
 	}
-	var input string
+	var input *string
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return "", fmt.Errorf("%w: input must be a string: %w", ErrCustomToolArguments, err)
 	}
-	return input, nil
+	if input == nil {
+		return "", fmt.Errorf("%w: input must be a string, got null", ErrCustomToolArguments)
+	}
+	return *input, nil
 }
 
 var argumentKeyName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,31}$`)

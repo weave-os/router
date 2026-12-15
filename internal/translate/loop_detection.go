@@ -3,9 +3,15 @@ package translate
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 
 	"github.com/tidwall/gjson"
+)
+
+const (
+	maxCanonicalJSONBytes = 64 << 10
+	maxCanonicalJSONDepth = 64
 )
 
 type ToolCallSig struct {
@@ -172,6 +178,9 @@ func isMeaningfulInputRaw(raw string) bool {
 	case "", "{}", "null":
 		return false
 	}
+	if len(raw) > maxCanonicalJSONBytes || jsonNestingDepthExceeded([]byte(raw), maxCanonicalJSONDepth) {
+		return true
+	}
 	parsed := gjson.Parse(raw)
 	if !parsed.IsObject() {
 		return raw != ""
@@ -187,6 +196,10 @@ func isMeaningfulInputRaw(raw string) bool {
 func hashCanonicalJSON(raw string) string {
 	if raw == "" {
 		h := sha256.Sum256(nil)
+		return hex.EncodeToString(h[:])
+	}
+	if len(raw) > maxCanonicalJSONBytes || jsonNestingDepthExceeded([]byte(raw), maxCanonicalJSONDepth) {
+		h := sha256.Sum256([]byte(raw))
 		return hex.EncodeToString(h[:])
 	}
 	parsed := gjson.Parse(raw)
@@ -216,7 +229,7 @@ func canonicalizeInto(b *strings.Builder, r gjson.Result) {
 			fields[ks] = v
 			return true
 		})
-		sortStrings(keys)
+		slices.Sort(keys)
 		b.WriteByte('{')
 		for i, k := range keys {
 			if i > 0 {
@@ -241,14 +254,6 @@ func canonicalizeInto(b *strings.Builder, r gjson.Result) {
 		b.WriteByte(']')
 	default:
 		b.WriteString(r.Raw)
-	}
-}
-
-func sortStrings(s []string) {
-	for i := 1; i < len(s); i++ {
-		for j := i; j > 0 && s[j-1] > s[j]; j-- {
-			s[j-1], s[j] = s[j], s[j-1]
-		}
 	}
 }
 

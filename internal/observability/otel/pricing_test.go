@@ -104,6 +104,11 @@ var lookupTestCases = []struct {
 	// ── Tencent ────────────────────────────────────────────
 	{name: "tencent/hy4-flash", model: "tencent/hy4-flash", wantInput: 0.07, wantOutput: 0.28},
 
+	// ── Open models (Concentrate) ──────────────────────────
+	{name: "qwen/qwen3.8-flash", model: "qwen/qwen3.8-flash", wantInput: 0.113, wantOutput: 0.382},
+	{name: "inclusionai/ling-3.2-flash", model: "inclusionai/ling-3.2-flash", wantInput: 0.30, wantOutput: 0.90},
+	{name: "deepseek/deepseek-v4.1-flash-1017", model: "deepseek/deepseek-v4.1-flash-1017", wantInput: 0.30, wantOutput: 1.20},
+
 	// ── Dated variants (8-digit suffix normalization) ──────
 	{name: "claude-haiku-4-5-20251001", model: "claude-haiku-4-5-20251001", wantInput: 1.00, wantOutput: 5.00},
 	{name: "claude-sonnet-4-5-20260315", model: "claude-sonnet-4-5-20260315", wantInput: 3.00, wantOutput: 15.00},

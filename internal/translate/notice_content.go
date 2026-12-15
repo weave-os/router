@@ -159,13 +159,24 @@ func announcedModel(text string, pattern *regexp.Regexp) string {
 }
 
 func stripResponsesTerminalBadges(text string) string {
-	for {
+	for strings.HasPrefix(text, routerNoticeSentinel) {
+		rest := text[len(routerNoticeSentinel):]
+		sep := strings.Index(rest, "\n\n")
+		if sep < 0 {
+			return text
+		}
+		after := rest[sep+2:]
+		if !strings.HasPrefix(after, SlowStartPrefix) {
+			text = after
+			continue
+		}
 		span := responsesTerminalBadgePattern.FindStringIndex(text)
 		if span == nil {
 			return text
 		}
 		text = text[span[1]:]
 	}
+	return text
 }
 
 func noticeWireText(text string) string {
