@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import importlib.util
 import json
 import os
 import shutil
@@ -144,7 +145,7 @@ SUITES = (
             ("make", "setup-docs"),
             ("scripts/.venv/docs/bin/python", "scripts/check_docs.py"),
         ),
-        ("python3", "git", "make", "go"),
+        ("python3", "python3-venv", "git", "make", "go"),
     ),
     Suite(
         SuiteID.TOOLING,
@@ -172,7 +173,7 @@ SUITES = (
                 "test_*.py",
             ),
         ),
-        ("python3", "bash", "make", "git"),
+        ("python3", "python3-venv", "bash", "make", "git"),
     ),
     Suite(
         SuiteID.GO,
@@ -361,11 +362,20 @@ def plan(paths: list[str] | None) -> dict:
     }
 
 
+def tool_available(tool: str) -> bool:
+    if tool == "python3-venv":
+        return all(
+            importlib.util.find_spec(module) is not None
+            for module in ("venv", "ensurepip")
+        )
+    return shutil.which(tool) is not None
+
+
 def doctor(root: Path) -> dict:
     tools = sorted({tool for suite in SUITES for tool in suite.prerequisites})
     return {
         "schema_version": 1,
-        "tools": {tool: shutil.which(tool) is not None for tool in tools},
+        "tools": {tool: tool_available(tool) for tool in tools},
         "files": {
             name: (root / name).exists()
             for name in (
@@ -475,7 +485,7 @@ def validation_environment(suite: SuiteID) -> dict[str, str]:
 
 
 def run_suite(root: Path, suite: Suite, integration: bool) -> dict:
-    missing = [tool for tool in suite.prerequisites if shutil.which(tool) is None]
+    missing = [tool for tool in suite.prerequisites if not tool_available(tool)]
     receipt: dict = {"suite": suite.id, "outcome": Outcome.BLOCKED, "commands": []}
     if missing:
         receipt["reason"] = "Missing tools: " + ", ".join(missing)
