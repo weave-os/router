@@ -9,6 +9,7 @@ import (
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/sse"
 	"weave-os/router/internal/translate"
 
 	"github.com/tidwall/gjson"
@@ -144,24 +145,24 @@ func rewriteSSEModel(events []byte, model string) []byte {
 	if !bytes.Contains(events, []byte(`"model"`)) && !bytes.Contains(events, []byte(`"weave_cost"`)) {
 		return events
 	}
-	lines := bytes.Split(events, []byte("\n"))
-	for i, line := range lines {
-		payload, ok := bytes.CutPrefix(line, []byte("data:"))
-		if !ok {
-			continue
+	out := make([]byte, 0, len(events))
+	for len(events) > 0 {
+		event, n := sse.SplitNext(events)
+		if n == 0 {
+			event = events
+			n = len(events)
 		}
-		trimmed := bytes.TrimLeft(payload, " ")
-		hadCR := bytes.HasSuffix(trimmed, []byte("\r"))
-		trimmed = bytes.TrimSuffix(trimmed, []byte("\r"))
-		rewritten := rewriteJSONModel(trimmed, model)
-		if !bytes.Equal(rewritten, trimmed) {
-			lines[i] = append([]byte("data: "), rewritten...)
-			if hadCR {
-				lines[i] = append(lines[i], '\r')
-			}
+		_, payload := sse.ParseJSONEvent(event)
+		rewritten := rewriteJSONModel(payload, model)
+		delimiter := events[len(event):n]
+		if !bytes.Equal(rewritten, payload) {
+			event = sse.ReplaceJSONData(event, rewritten)
 		}
+		out = append(out, event...)
+		out = append(out, delimiter...)
+		events = events[n:]
 	}
-	return bytes.Join(lines, []byte("\n"))
+	return out
 }
 
 func rewriteJSONModel(doc []byte, model string) []byte {

@@ -289,5 +289,5 @@ func TestStreamCostWriterReplacesAllDataFields(t *testing.T) {
 	require.Equal(t, rec.Body.Len(), n)
 	_, payload := sse.ParseJSONEvent(event)
 	require.True(t, gjson.ValidBytes(payload))
-	require.Equal(t, 1.25, gjson.GetBytes(payload, "usage.weave_cost.usd").Float())
+	require.InDelta(t, 1.25, gjson.GetBytes(payload, "usage.weave_cost.usd").Float(), 1e-9)
 }

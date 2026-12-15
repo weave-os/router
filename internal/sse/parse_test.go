@@ -230,3 +230,7 @@ func TestReplaceJSONData(t *testing.T) {
 	assert.Equal(t, ": data: ignored\r\nid: 2\r\ndata: {\ndata:   \"ok\":true}\r\nevent: end\r\n\r\n", string(sse.ReplaceJSONData([]byte(raw), []byte(replacement))))
 	assert.Equal(t, "data:\t new\n\n", string(sse.ReplaceJSONData([]byte("data:\t old\n\n"), []byte("new"))))
 }
+
+func TestEncodeDataValuePrefixesEveryLineEnding(t *testing.T) {
+	assert.Equal(t, "{\ndata: \"n\":\ndata: 1\ndata: }", string(sse.EncodeDataValue([]byte("{\r\"n\":\r\n1\n}"))))
+}

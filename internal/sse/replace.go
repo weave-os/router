@@ -3,6 +3,10 @@ package sse
 import "bytes"
 
 func EncodeDataValue(data []byte) []byte {
+	if bytes.IndexByte(data, '\r') >= 0 {
+		data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+		data = bytes.ReplaceAll(data, []byte("\r"), []byte("\n"))
+	}
 	if !bytes.Contains(data, []byte("\n")) {
 		return data
 	}
@@ -11,7 +15,7 @@ func EncodeDataValue(data []byte) []byte {
 
 func ReplaceJSONData(event, replacement []byte) []byte {
 	out := make([]byte, 0, len(event))
-	var last []byte
+	var lastDataLine []byte
 	pending := 0
 	for line := range bytes.Lines(event) {
 		if _, ok := dataValue(bytes.TrimRight(line, "\r\n")); !ok {
@@ -21,12 +25,12 @@ func ReplaceJSONData(event, replacement []byte) []byte {
 		out = append(out, event[:pending]...)
 		event = event[pending+len(line):]
 		pending = 0
-		last = line
+		lastDataLine = line
 	}
-	if last == nil {
+	if lastDataLine == nil {
 		return event
 	}
-	content := bytes.TrimRight(last, "\r\n")
+	content := bytes.TrimRight(lastDataLine, "\r\n")
 	if bytes.Equal(content, []byte("data")) {
 		out = append(out, "data: "...)
 	} else {
@@ -34,6 +38,6 @@ func ReplaceJSONData(event, replacement []byte) []byte {
 		out = append(out, content[:len(content)-len(value)]...)
 	}
 	out = append(out, EncodeDataValue(replacement)...)
-	out = append(out, last[len(content):]...)
+	out = append(out, lastDataLine[len(content):]...)
 	return append(out, event...)
 }
