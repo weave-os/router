@@ -830,11 +830,7 @@ func (t *ResponsesWriter) Finalize() error {
 			if !t.hasUpstreamOutput {
 				return emptyCompletionOpenAIError()
 			}
-			if err := t.lifecycle.Terminal(); err != nil {
-				return err
-			}
-			t.completedEmitted = true
-			if err := t.emitCompleted(); err != nil {
+			if err := t.emitTerminalCompleted(); err != nil {
 				return err
 			}
 		}
@@ -1647,20 +1643,7 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 		return nil
 	}
 	if t.completesAtDone(bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]"))) {
-		if err := t.closeOpenItems(); err != nil {
-			return err
-		}
-		if !t.lifecycle.OutputStarted() {
-			return nil
-		}
-		if t.completedEmitted {
-			return nil
-		}
-		if err := t.lifecycle.Terminal(); err != nil {
-			return err
-		}
-		t.completedEmitted = true
-		return t.emitCompleted()
+		return t.completeAtDone()
 	}
 	if !gjson.ValidBytes(data) {
 		return nil
@@ -1671,6 +1654,9 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 		t.model = strings.Clone(m)
 	}
 	t.observeUsage(root.Get("usage"), usage.ParseOpenAI, nil)
+	if t.completedEmitted || t.finishReason != "" {
+		return nil
+	}
 
 	choice := root.Get("choices.0")
 	if !choice.Exists() {
@@ -1706,29 +1692,7 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 	}
 
 	if fr := choice.Get("finish_reason"); fr.Type == gjson.String && fr.Str != "" {
-		t.finishReason = fr.Str
-		if !t.hasUpstreamOutput {
-			if len(t.toolMappings) > 0 && len(t.toolItems) > 0 {
-				if err := t.closeOpenItems(); err != nil {
-					return err
-				}
-			}
-			return emptyCompletionOpenAIError()
-		}
-		if err := t.ensureBadgeItem(); err != nil {
-			return err
-		}
-		if err := t.closeOpenItems(); err != nil {
-			return err
-		}
-		if !t.UsageFacts().Present || t.completedEmitted {
-			return nil
-		}
-		if err := t.lifecycle.Terminal(); err != nil {
-			return err
-		}
-		t.completedEmitted = true
-		return t.emitCompleted()
+		return t.finishChatChunk(fr.Str)
 	}
 	return nil
 }

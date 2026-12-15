@@ -239,6 +239,9 @@ func (t *SSETranslator) handleMessageStart(data []byte) error {
 }
 
 func (t *SSETranslator) handleContentBlockStart(data []byte) error {
+	if !streamTerminal(t.lifecycle) && t.pendingFinishReason != "" {
+		return nil
+	}
 	bType := gjson.GetBytes(data, "content_block.type").Str
 	t.currentIsTool = bType == "tool_use"
 	if !t.currentIsTool {
@@ -266,6 +269,9 @@ func (t *SSETranslator) handleContentBlockStart(data []byte) error {
 }
 
 func (t *SSETranslator) handleContentBlockDelta(data []byte) error {
+	if !streamTerminal(t.lifecycle) && t.pendingFinishReason != "" {
+		return nil
+	}
 	deltaType := gjson.GetBytes(data, "delta.type").Str
 
 	switch deltaType {
@@ -307,36 +313,8 @@ func (t *SSETranslator) handleContentBlockDelta(data []byte) error {
 	}
 }
 
-func (t *SSETranslator) handleContentBlockStop() error {
-	if !t.currentIsTool {
-		return nil
-	}
-	t.currentIsTool = false
-	entry, _ := t.toolLedger.Entry(t.currentToolSource)
-	fallback := ""
-	if entry.Arguments.Len() == 0 {
-		fallback = t.toolInitialArguments
-	}
-	entry = t.toolLedger.Close(t.currentToolSource, "", "", fallback)
-	call := entry.Accept(nil)
-	if call.Issue != nil {
-		t.toolCallIssues = append(t.toolCallIssues, *call.Issue)
-	}
-	if call.Suppression != ToolCallNotSuppressed {
-		return nil
-	}
-	t.writeChunkHeader()
-	t.bw.WriteString(`"choices":[{"index":0,"delta":{"tool_calls":[{"index":`)
-	sse.WriteJSONInt(t.bw, int64(t.toolIdx))
-	t.bw.WriteString(`,"function":{"arguments":`)
-	sse.WriteJSONString(t.bw, call.Arguments)
-	t.bw.WriteString("}}]},\"finish_reason\":null}]}\n\n")
-	t.toolIdx++
-	return t.flushEvent()
-}
-
 func (t *SSETranslator) handleMessageDelta(data []byte) error {
-	if streamTerminal(t.lifecycle) {
+	if streamTerminal(t.lifecycle) || t.pendingFinishReason != "" || gjson.GetBytes(data, "delta.stop_reason").Str == "" {
 		t.observeLateAnthropicUsage(gjson.GetBytes(data, "usage"))
 		return nil
 	}
