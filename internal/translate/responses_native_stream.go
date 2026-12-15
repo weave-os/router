@@ -48,7 +48,7 @@ func (t *ResponsesWriter) writeNativeResponsesFrame(event, delimiter []byte) err
 		return err
 	}
 	t.nativeStreamStarted = true
-	_, payload := sse.ParseEvent(event)
+	_, payload := sse.ParseJSONEvent(event)
 	if !gjson.ValidBytes(payload) {
 		return nil
 	}

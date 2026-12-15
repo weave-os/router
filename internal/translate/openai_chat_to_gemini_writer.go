@@ -138,7 +138,7 @@ func (t *OpenAIChatToGeminiWriter) processSSEBuffer() error {
 }
 
 func (t *OpenAIChatToGeminiWriter) translateEvent(raw []byte) error {
-	_, data := sse.ParseEvent(raw)
+	_, data := sse.ParseJSONEvent(raw)
 	if len(data) == 0 || t.finished {
 		return nil
 	}

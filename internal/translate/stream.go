@@ -188,7 +188,7 @@ func (t *SSETranslator) processFinalSSETail() error {
 }
 
 func (t *SSETranslator) translateEvent(raw []byte) error {
-	eventType, data := sse.ParseEvent(raw)
+	eventType, data := sse.ParseJSONEvent(raw)
 	if len(data) == 0 {
 		return nil
 	}
@@ -752,7 +752,7 @@ func (t *AnthropicSSETranslator) processFinalOpenAISSETail() error {
 }
 
 func (t *AnthropicSSETranslator) translateOpenAIEvent(raw []byte) error {
-	_, data := sse.ParseEvent(raw)
+	_, data := sse.ParseJSONEvent(raw)
 	if len(data) == 0 {
 		return nil
 	}
