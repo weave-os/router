@@ -12,6 +12,10 @@ from scripts import check_docs
 
 
 class CheckDocsTests(unittest.TestCase):
+    def test_top_level_fence_keeps_deeply_indented_marker_in_example(self) -> None:
+        text = "  ~~~\n    ~~~\n[sample](example.md)\n  ~~~\n[real](missing.md)\n"
+        self.assertEqual(list(check_docs.markdown_targets(text)), [(text.index("[real]"), "missing.md")])
+
     def test_list_fence_with_indented_closer_preserves_later_links(self) -> None:
         text = "1. Example\n\n   ~~~\n   [sample](example.md)\n    ~~~\n\n[real](missing.md)\n"
         self.assertEqual(list(check_docs.markdown_targets(text)), [(text.index("[real]"), "missing.md")])
