@@ -1,0 +1,19 @@
+.github/workflows/weave-checks.yml
+  s_828e5bafa4e8db::t_ade67a8e8a4ade 16-17,46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5a3268b7ced62d3c23e6871f2df061d51ffe028e",
+  "prompts": {},
+  "sessions": {
+    "s_828e5bafa4e8db": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27aea-2356-7692-b035-7ffa991e75a4",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Drew Bailey <drew@workweave.ai>"
+    }
+  }
+}
