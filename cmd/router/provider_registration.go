@@ -35,6 +35,17 @@ func registerDeploymentKeyedProvider(
 	}
 }
 
+func registerProviderExtensions(
+	providerMap map[string]providers.Client,
+	envKeyedProviders map[string]struct{},
+	logger *slog.Logger,
+	byokOnly bool,
+	discoveryHTTPClient *http.Client,
+) {
+	registerConcentrateProviders(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
+	registerNodecodeProvider(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
+}
+
 func registerConcentrateProviders(
 	providerMap map[string]providers.Client,
 	envKeyedProviders map[string]struct{},
