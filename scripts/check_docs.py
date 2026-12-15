@@ -19,12 +19,7 @@ HEADING_RE = re.compile(r"^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$", re.MULTILINE)
 CODE_SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 INTERNAL_PATH_RE = re.compile(r"(?:\./)?internal/(?:[\w-]+/)*[\w-]+(?:\.[\w-]+)*/?")
 QUALIFIED_SYMBOL_RE = re.compile(r"\b([a-z][a-z0-9_]*)\.([A-Z][A-Za-z0-9_]*)\b(\*)?")
-# The closing run must use the opening marker and be at least as long.
-FENCE_RE = re.compile(
-    r"^ {0,3}(?P<fence>(?P<marker>[`~])(?P=marker){2,})(?!(?P=marker))"
-    r".*?^ {0,3}(?P=fence)(?P=marker)*[ \t]*$",
-    re.MULTILINE | re.DOTALL,
-)
+FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)")
 
 MODULE_ROOT = Path(__file__).resolve().parent.parent
 
@@ -48,10 +43,22 @@ def tracked(root: Path, pattern: str) -> list[Path]:
 
 def without_fences(text: str) -> str:
     """Mask fenced blocks while preserving every source character offset."""
-    return FENCE_RE.sub(
-        lambda match: "".join("\n" if char == "\n" else " " for char in match.group(0)),
-        text,
-    )
+    lines = text.split("\n")
+    opening = ""
+    for index, line in enumerate(lines):
+        match = FENCE_RE.match(line)
+        if not opening:
+            if not match:
+                continue
+            marker, info = match.groups()
+            # Markdown forbids backticks in a backtick fence's info string.
+            if marker.startswith("`") and "`" in info:
+                continue
+            opening = marker
+        elif match and match[1].startswith(opening) and not match[2].strip():
+            opening = ""
+        lines[index] = " " * len(line)
+    return "\n".join(lines)
 
 
 def line_number(text: str, offset: int) -> int:

@@ -12,6 +12,20 @@ from scripts import check_docs
 
 
 class CheckDocsTests(unittest.TestCase):
+    def test_inline_backticks_do_not_hide_paths_before_a_fence(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            skill = Path(".agents/skills/example/SKILL.md")
+            (root / skill).parent.mkdir(parents=True)
+            (root / skill).write_text(
+                "````inline `example````\n\n"
+                "`internal/missing`\n\n"
+                "````\n`internal/fenced`\n````\n"
+            )
+            with patch.object(check_docs, "tracked", return_value=[]):
+                errors = check_docs.check_skill_paths(root, [skill])
+            self.assertEqual(errors, [f"{skill}:3: missing internal path 'internal/missing'"])
+
     @patch("subprocess.check_output", return_value=b"internal/router/router.go\0internal/router/widget/main.go\0")
     def test_skill_paths_detect_deleted_package_even_when_directory_remains(self, _ls_files) -> None:
         with tempfile.TemporaryDirectory() as directory:
