@@ -47,4 +47,10 @@ var forceOnlyModels = []Model{
 			LongContext: &LongContextPricing{ThresholdTokens: 200_000, InputUSDPer1M: 2.50, OutputUSDPer1M: 5.00, CacheReadMultiplier: 0.40 / 2.50},
 		}},
 	}},
+	{ID: "nodecode-cyber-v1", Source: SourceOpenSource, ForceModelOnly: true, ContextWindow: 1_048_576, MaxOutputTokens: 131_072, Providers: []ProviderBinding{
+		{Provider: providers.ProviderNodecode, UpstreamID: "nodecode-cyber-v1", Price: Pricing{
+			InputUSDPer1M: 0.33, OutputUSDPer1M: 1.32, CacheReadMultiplier: 0.009 / 0.33,
+			LongContext: &LongContextPricing{ThresholdTokens: 262_144, InputUSDPer1M: 0.33, OutputUSDPer1M: 1.32, CacheReadMultiplier: (0.009 * 4) / 0.33},
+		}},
+	}},
 }

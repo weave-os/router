@@ -352,6 +352,8 @@ func main() {
 
 	registerConcentrateProviders(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
 
+	registerNodecodeProvider(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
+
 	{
 		bedrockRegion := config.GetOr("AWS_REGION", "us-east-1")
 		bedrockBaseURL := config.GetOr("BEDROCK_BASE_URL", openaiCompatProvider.BedrockMantleBaseURL(bedrockRegion))
