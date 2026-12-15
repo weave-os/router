@@ -60,6 +60,7 @@ func prepareChatResponsesPrelude(ctx context.Context, d chatResponsesPreludeDeps
 	}
 	p.responseSwitch.buffer = p.preludeBuf
 	if p.isResponses {
+		p.responsesWriter.SetReasoningHeartbeat(d.svc.ingress.Keepalive, p.preludeBuf.Committed)
 		if err := p.startResponses(ctx, d, initialNativeResponses, responsesPreludeWillEmit); err != nil {
 			return chatResponsesPrelude{}, err
 		}

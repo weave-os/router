@@ -32,7 +32,9 @@ variables are in [CONFIGURATION.md](../../docs/CONFIGURATION.md).
   left Claude Code with only marker text and no `tool_use` after an `api_error`;
   the cost is one round-trip of buffered SSE bytes. The keepalive writer is the innermost wrap and
   only arms once the prelude commits, so a ping can never strand a response the
-  router still wants to retry.
+  router still wants to retry. The translated Responses reasoning heartbeat
+  (`response.in_progress`) follows the same rule: it is written only after the
+  prelude buffer has committed.
 - A committed Responses stream that fails upstream is terminated with
   `response.failed` instead of a JSON error envelope.
 
