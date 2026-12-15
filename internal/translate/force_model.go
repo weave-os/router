@@ -385,7 +385,7 @@ func parseForceModelCommandFromSource(text string, fromToolResult bool) (res For
 	remaining = append(remaining, lines[cmdIdx+1:]...)
 	bodyStripped := strings.Join(remaining, "\n")
 	stripped = strings.TrimSpace(prefix + bodyStripped)
-	res.HasPrompt = !isOnlyKnownInjectedText(stripped)
+	res.HasPrompt = promptFollowsCommand(res, stripped)
 	return res, true, stripped
 }
 
@@ -461,4 +461,8 @@ func isTagNameByte(c byte, first bool) bool {
 	default:
 		return false
 	}
+}
+
+func promptFollowsCommand(cmd ForceModelResult, stripped string) bool {
+	return !cmd.Clear && !isOnlyKnownInjectedText(stripped)
 }

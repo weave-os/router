@@ -1137,6 +1137,7 @@ func TestService_SessionPin_OpenAI_ForceModelCommandSetsPin(t *testing.T) {
 	require.NoError(t, svc.ProxyOpenAIChatCompletion(ctx, []byte(forceBody), rec, httpReq))
 
 	assert.Equal(t, 0, fr.routeCalls, "the next-line prompt continues on the forced pin, not the scorer")
+	require.NotEmpty(t, store.upserts)
 	forced := store.upserts[0]
 	assert.Equal(t, routingpolicy.ForceModelSessionRole, forced.Role)
 	assert.Equal(t, "gpt-5", forced.Model)
