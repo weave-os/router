@@ -18,5 +18,12 @@ func CodexSkillTurnFrom(ctx context.Context) translate.CodexSkillTurn {
 }
 
 func AgentForceModelContinuesTurn(ctx context.Context, cmd translate.ForceModelResult) bool {
-	return cmd.FromToolResult && CodexSkillTurnFrom(ctx) != translate.CodexSkillTurnForceModel
+	if cmd.FromToolResult {
+		return CodexSkillTurnFrom(ctx) != translate.CodexSkillTurnForceModel
+	}
+	return cmd.HasPrompt
+}
+
+func ForceModelContinuesTurn(cmd translate.ForceModelResult) bool {
+	return cmd.FromToolResult || cmd.HasPrompt
 }

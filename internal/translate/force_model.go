@@ -20,6 +20,8 @@ type ForceModelResult struct {
 	Clear bool
 
 	FromToolResult bool
+
+	HasPrompt bool
 }
 
 func (e *RequestEnvelope) ExtractForceModelCommand() (ForceModelResult, bool) {
@@ -383,6 +385,7 @@ func parseForceModelCommandFromSource(text string, fromToolResult bool) (res For
 	remaining = append(remaining, lines[cmdIdx+1:]...)
 	bodyStripped := strings.Join(remaining, "\n")
 	stripped = strings.TrimSpace(prefix + bodyStripped)
+	res.HasPrompt = !isOnlyKnownInjectedText(stripped)
 	return res, true, stripped
 }
 

@@ -24,6 +24,7 @@ import (
 	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/telemetry/turnrecord"
 	"weave-os/router/internal/translate"
 
@@ -1118,6 +1119,46 @@ func TestService_SessionPin_OpenAI_ForceModelCommandSetsPin(t *testing.T) {
 		]
 	}`
 	store := newFakePinStore()
+	store.persistUpserts = true
+	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-4o", Reason: "cluster"}}
+	upstream := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"id":"chatcmpl_1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
+	}}
+	svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(map[string]providers.Client{
+		providers.ProviderAnthropic: &fakeProvider{},
+		providers.ProviderOpenAI:    upstream,
+	}), nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts())
+
+	ctx := authedCtx(uuid.New().String())
+	rec := httptest.NewRecorder()
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
+	require.NoError(t, svc.ProxyOpenAIChatCompletion(ctx, []byte(forceBody), rec, httpReq))
+
+	assert.Equal(t, 0, fr.routeCalls, "the next-line prompt continues on the forced pin, not the scorer")
+	forced := store.upserts[0]
+	assert.Equal(t, routingpolicy.ForceModelSessionRole, forced.Role)
+	assert.Equal(t, "gpt-5", forced.Model)
+	assert.Equal(t, providers.ProviderOpenAI, forced.Provider)
+	assert.Equal(t, translate.ReasonUserForceModel, forced.Reason)
+	require.Len(t, upstream.proxyBodies, 1, "docs/CONFIGURATION.md: the prompt on the next line is served in the same turn")
+	served := string(upstream.proxyBodies[0])
+	assert.Contains(t, served, "gpt-5")
+	assert.Contains(t, served, "use this model for now",
+		"the command line is stripped and the prompt is what the model sees")
+	assert.NotContains(t, served, "/force-model", "the command line itself never reaches the model")
+}
+
+func TestService_SessionPin_OpenAI_ForceModelCommandWithoutPromptOnlyAcknowledges(t *testing.T) {
+	const forceBody = `{
+		"model":"gpt-4o",
+		"messages":[
+			{"role":"system","content":"You are helpful."},
+			{"role":"user","content":"/force-model gpt-5"}
+		]
+	}`
+	store := newFakePinStore()
 	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-4o", Reason: "cluster"}}
 	svc := newOpenAIPinSvc(fr, store)
 
@@ -1126,8 +1167,9 @@ func TestService_SessionPin_OpenAI_ForceModelCommandSetsPin(t *testing.T) {
 	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
 	require.NoError(t, svc.ProxyOpenAIChatCompletion(ctx, []byte(forceBody), rec, httpReq))
 
-	assert.Equal(t, 0, fr.routeCalls, "force-model command must short-circuit routing")
+	assert.Equal(t, 0, fr.routeCalls, "a bare force-model command still short-circuits routing")
 	require.Len(t, store.upserts, 1)
+	assert.Equal(t, routingpolicy.ForceModelSessionRole, store.upserts[0].Role)
 	assert.Equal(t, "gpt-5", store.upserts[0].Model)
 	assert.Equal(t, providers.ProviderOpenAI, store.upserts[0].Provider)
 	assert.Equal(t, translate.ReasonUserForceModel, store.upserts[0].Reason)
@@ -1176,6 +1218,41 @@ func TestService_SessionPin_OpenAIResponses_OpenCodeForceModelCommandFromToolOut
 	assert.Equal(t, providers.ProviderOpenAI, store.upserts[0].Provider)
 	assert.Equal(t, "gpt-5", rec.Header().Get(requestcontext.HeaderRouterModel))
 	assert.Contains(t, rec.Body.String(), "ok")
+}
+
+// On /v1/responses the router forwards the client's own Responses body, so
+// the command line must be stripped from that body too, not only from the
+// translated copy, before the next-line prompt continues on the pinned model.
+func TestService_SessionPin_OpenAIResponses_ForceModelNextLinePromptStripsCommand(t *testing.T) {
+	for name, input := range map[string]string{
+		"string input":  `"/force-model gpt-5\nsummarise the diff"`,
+		"message input": `[{"type":"message","role":"user","content":[{"type":"input_text","text":"/force-model gpt-5\nsummarise the diff"}]}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := newFakePinStore()
+			store.persistUpserts = true
+			fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-4o", Reason: "cluster"}}
+			openAIProvider := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, `{"id":"resp_1","object":"response","status":"completed","model":"gpt-5","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`)
+			}}
+			svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(map[string]providers.Client{
+				providers.ProviderAnthropic: &fakeProvider{},
+				providers.ProviderOpenAI:    openAIProvider,
+			}), nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts())
+
+			rec := httptest.NewRecorder()
+			httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader(""))
+			require.NoError(t, svc.ProxyOpenAIResponses(authedCtx(uuid.New().String()), []byte(`{"model":"auto","input":`+input+`}`), rec, httpReq))
+
+			assert.Equal(t, 0, fr.routeCalls)
+			require.Len(t, openAIProvider.proxyBodies, 1, "the next-line prompt is served in the same turn")
+			served := string(openAIProvider.proxyBodies[0])
+			assert.Contains(t, served, "summarise the diff")
+			assert.NotContains(t, served, "/force-model", "the command line never reaches the model")
+		})
+	}
 }
 
 func TestService_SessionPin_OpenAI_UnforceModelCommandClearsPin(t *testing.T) {

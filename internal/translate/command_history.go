@@ -2,6 +2,7 @@ package translate
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -356,4 +357,31 @@ func responsesUserMessage(item gjson.Result) bool {
 		return false
 	}
 	return item.Get("role").Str == "user"
+}
+
+func StripTrailingCommandFromResponsesInput(body []byte) ([]byte, error) {
+	input := gjson.GetBytes(body, "input")
+	if input.Type == gjson.String {
+		stripped, found := stripHistoricalDirective(input.Str)
+		if !found || isOnlyKnownInjectedText(stripped) {
+			return body, nil
+		}
+		return sjson.SetBytes(body, "input", stripped)
+	}
+	if !input.IsArray() {
+		return body, nil
+	}
+	items := input.Array()
+	idx := trailingUserTurnIndex(items, responsesUserMessage)
+	if idx < 0 {
+		return body, nil
+	}
+	raw, edited, keep, err := stripDirectiveFromMessage(items[idx], "input_text")
+	if err != nil {
+		return nil, err
+	}
+	if !edited || !keep {
+		return body, nil
+	}
+	return sjson.SetRawBytes(body, "input."+strconv.Itoa(idx), []byte(raw))
 }

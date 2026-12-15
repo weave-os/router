@@ -114,7 +114,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 			Handlers:                turnCommands{s: s, w: w, env: env, target: routingpolicy.SessionTarget{Strategy: strategy, InstallationID: facts.InstallationID, SessionKey: sessionKey}, forceModelSessionKey: forceModelSessionKey, inputTokens: feats.Tokens, requestedModel: feats.Model, surface: providers.ProviderAnthropic, headers: r.Header},
 			Protocol:                "ProxyMessages",
 			ForceModelEnabled:       s.pinStore != nil,
-			ForceModelContinuesTurn: func(cmd translate.ForceModelResult) bool { return cmd.FromToolResult },
+			ForceModelContinuesTurn: conversation.ForceModelContinuesTurn,
 			SyntheticFeedback:       func(cmd translate.RouterFeedbackResult) bool { return !cmd.FromToolResult },
 		}.Run(ctx)
 		if err != nil || outcome.Handled {
