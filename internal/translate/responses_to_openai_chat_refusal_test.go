@@ -57,12 +57,13 @@ func TestResponsesToOpenAIChatWriter_StreamsStructuredOutputRefusal(t *testing.T
 	upstreams := map[string]struct {
 		body          string
 		refusalChunks int
+		reasoning     string
 	}{
-		"refusal deltas":         {structuredRefusalStream, 2},
-		"output_item.done only":  {"data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":" + structuredRefusalItem + "}\n\n" + structuredRefusalCompleted, 1},
-		"terminal response only": {structuredRefusalCompleted, 1},
+		"refusal deltas":         {structuredRefusalStream, 2, ""},
+		"output_item.done only":  {"data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":" + structuredRefusalItem + "}\n\n" + structuredRefusalCompleted, 1, ""},
+		"terminal response only": {structuredRefusalCompleted, 1, ""},
 		"after streamed reasoning": {"data: {\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"delta\":\"Checking policy.\"}\n\n" +
-			"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_r\",\"status\":\"completed\",\"output\":[{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Checking policy.\"}]}," + structuredRefusalItem + "],\"usage\":{\"input_tokens\":40,\"output_tokens\":9,\"total_tokens\":49}}}\n\n", 1},
+			"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_r\",\"status\":\"completed\",\"output\":[{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Checking policy.\"}]}," + structuredRefusalItem + "],\"usage\":{\"input_tokens\":40,\"output_tokens\":9,\"total_tokens\":49}}}\n\n", 1, "Checking policy."},
 	}
 	for name, upstream := range upstreams {
 		t.Run(name, func(t *testing.T) {
@@ -76,9 +77,7 @@ func TestResponsesToOpenAIChatWriter_StreamsStructuredOutputRefusal(t *testing.T
 			}
 			assert.Equal(t, upstream.refusalChunks, refusalChunks, "refusal deltas stream as they arrive")
 			assert.Empty(t, concatDelta(chunks, "content"))
-			if name == "after streamed reasoning" {
-				assert.Equal(t, "Checking policy.", concatDelta(chunks, "reasoning_content"), "streamed reasoning is not repeated")
-			}
+			assert.Equal(t, upstream.reasoning, concatDelta(chunks, "reasoning_content"), "streamed reasoning is not repeated")
 			final := chunks[len(chunks)-1]
 			assert.Equal(t, "stop", final.Get("choices.0.finish_reason").String())
 			assert.EqualValues(t, 9, final.Get("usage.completion_tokens").Int())
