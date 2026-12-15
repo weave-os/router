@@ -142,7 +142,7 @@ SUITES = (
         (
             ("python3", "scripts/generate_agent_guides.py", "--check"),
             ("make", "setup-docs"),
-            ("scripts/.venv/bin/python", "scripts/check_docs.py"),
+            ("scripts/.venv/docs/bin/python", "scripts/check_docs.py"),
         ),
         ("python3", "git", "make", "go"),
     ),
@@ -152,7 +152,7 @@ SUITES = (
         (
             ("make", "setup-docs"),
             (
-                "scripts/.venv/bin/python",
+                "scripts/.venv/docs/bin/python",
                 "-m",
                 "unittest",
                 "discover",

@@ -59,16 +59,16 @@ check-agent-guides: ## Check that generated AGENTS.md mirrors are current
 	@python3 scripts/generate_agent_guides.py --check
 
 .PHONY: setup-docs
-setup-docs: scripts/.venv/.docs-installed
-
-scripts/.venv/.docs-installed: scripts/requirements-docs.txt
-	"$(realpath $(shell command -v python3))" -m venv scripts/.venv
-	scripts/.venv/bin/python -m pip install --only-binary=:all: --require-hashes -r $<
-	touch $@
+DOCS_ENV := scripts/.venv/docs
+setup-docs: scripts/requirements-docs.txt
+	@if ! $(DOCS_ENV)/bin/python -m pip --version >/dev/null 2>&1; then \
+		"$(realpath $(shell command -v python3))" -m venv --clear $(DOCS_ENV); \
+	fi
+	$(DOCS_ENV)/bin/python -m pip install --disable-pip-version-check --only-binary=:all: --require-hashes -r $<
 
 check-docs: setup-docs ## Check repository-local documentation links, skill paths, symbols, and index
-	@scripts/.venv/bin/python scripts/check_docs.py
-	@scripts/.venv/bin/python -m unittest scripts/test_check_docs.py scripts/test_weave_checks_pin.py
+	@$(DOCS_ENV)/bin/python scripts/check_docs.py
+	@$(DOCS_ENV)/bin/python -m unittest scripts/test_check_docs.py scripts/test_weave_checks_pin.py
 
 build: ## Typecheck the entire module
 	go build -o /dev/null ./...
