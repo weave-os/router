@@ -114,11 +114,15 @@ func TestService_ForceModelRejectedWithPromptStopsTurn(t *testing.T) {
 // /unforce-model keeps its acknowledgement even with text after it.
 func TestService_UnforceModelWithPromptOnlyAcknowledges(t *testing.T) {
 	upstream := anthropicStreamProvider()
-	svc, _, _ := forceModelPromptSvc(upstream)
+	svc, fr, store := forceModelPromptSvc(upstream)
 
 	body := `{"model":"claude-opus-4-7",` + forceModelPromptTools + `,"messages":[{"role":"user","content":"/unforce-model\nfix the test"}]}`
 	rec := sendMessages(t, svc, body)
 
+	require.Len(t, store.upserts, 1)
+	assert.Equal(t, "user_unforced", store.upserts[0].Reason)
+	assert.Empty(t, store.upserts[0].Model)
+	assert.Zero(t, fr.routeCalls)
 	assert.Empty(t, upstream.proxyBodies)
 	assert.Contains(t, rec.Body.String(), "force-model cleared")
 }
