@@ -29,7 +29,7 @@ const (
 	routingPolicyTextOnly = "z-ai/glm-5.1"
 )
 
-var routingPolicyAvailableModels = map[string]struct{}{routingPolicyLow: {}, routingPolicyMid: {}, routingPolicyHigh: {}, routingPolicyTextOnly: {}, goldenCompatModel: {}}
+var routingPolicyAvailableModels = map[string]struct{}{routingPolicyLow: {}, routingPolicyMid: {}, routingPolicyHigh: {}, routingPolicyTextOnly: {}, goldenOpenRouterModel: {}}
 
 func routingPolicyFollowUp(text string) string {
 	return `{"model":"claude-sonnet-4-5","max_tokens":4096,"messages":[{"role":"user","content":"Say hi"},` +

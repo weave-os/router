@@ -22,11 +22,12 @@ import (
 )
 
 const (
-	goldenAnthropicModel = "claude-haiku-4-5"
-	goldenSiblingModel   = "claude-opus-4-7"
-	goldenCompatModel    = "deepseek/deepseek-v4-pro"
-	goldenCompatWire     = "accounts/fireworks/models/deepseek-v4-pro"
-	goldenSubscription   = "sk-ant-oat01-golden-subscription"
+	goldenAnthropicModel  = "claude-haiku-4-5"
+	goldenSiblingModel    = "claude-opus-4-7"
+	goldenCompatModel     = "deepseek/deepseek-v4.1-flash"
+	goldenCompatWire      = "accounts/fireworks/models/deepseek-v4p1-flash"
+	goldenOpenRouterModel = "deepseek/deepseek-v4-pro"
+	goldenSubscription    = "sk-ant-oat01-golden-subscription"
 )
 
 func goldenAnthropicBody(stream bool) string {
@@ -128,6 +129,9 @@ var (
 	goldenRescueDecision    = withCandidates(decision(providers.ProviderAnthropic, goldenSiblingModel),
 		map[string]string{goldenSiblingModel: providers.ProviderAnthropic, goldenCompatModel: providers.ProviderFireworks},
 		goldenSiblingModel, goldenCompatModel)
+	goldenOpenRouterRescueDecision = withCandidates(decision(providers.ProviderAnthropic, goldenSiblingModel),
+		map[string]string{goldenSiblingModel: providers.ProviderAnthropic, goldenOpenRouterModel: providers.ProviderOpenRouter},
+		goldenSiblingModel, goldenOpenRouterModel)
 	goldenOverflowBody = `{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 250000 tokens > 200000 maximum"}}`
 	goldenOverloadBody = `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`
 )
@@ -158,9 +162,9 @@ func goldenMatrixScenarios(ingress string, stream bool) []goldenScenario {
 		sc("overloaded_sibling_rescue", goldenRescueDecision, map[string][]goldenStep{
 			providers.ProviderAnthropic: {goldenUpstreamError(529, goldenOverloadBody)},
 			providers.ProviderFireworks: {compatOK(stream, "rescued")}}),
-		sc("upstream_context_overflow", goldenRescueDecision, map[string][]goldenStep{
-			providers.ProviderAnthropic: {goldenUpstreamError(http.StatusBadRequest, goldenOverflowBody)},
-			providers.ProviderFireworks: {compatOK(stream, "rescued")}}),
+		sc("upstream_context_overflow", goldenOpenRouterRescueDecision, map[string][]goldenStep{
+			providers.ProviderAnthropic:  {goldenUpstreamError(http.StatusBadRequest, goldenOverflowBody)},
+			providers.ProviderOpenRouter: {compatOKWithModel(stream, goldenOpenRouterModel, "rescued")}}),
 		sc("unbound_provider_decision", decision(providers.ProviderFireworks, goldenAnthropicModel), map[string][]goldenStep{
 			providers.ProviderFireworks: {compatOKWithModel(stream, goldenAnthropicModel, "served")},
 			providers.ProviderAnthropic: {anthropicOK(stream, "served")}}),
@@ -231,6 +235,10 @@ func goldenClaudeCodeCtx(ctx context.Context) context.Context {
 	return requestcontext.WithClientIdentity(ctx, requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppClaudeCode})
 }
 
+func goldenDisablePlannerTierUpgrade(ctx context.Context) context.Context {
+	return flags.WithOverrides(ctx, flags.Overrides{Bools: map[flags.Key]bool{flags.KeyPlannerTierUpgrade: false}})
+}
+
 // goldenAnthropicOnlyScenarios cover behavior that only the Messages ingress
 // or cross-request state exercises.
 func goldenAnthropicOnlyScenarios() []goldenScenario {
@@ -269,7 +277,8 @@ func goldenAnthropicOnlyScenarios() []goldenScenario {
 			upstreams: map[string][]goldenStep{
 				providers.ProviderAnthropic: {goldenUpstreamError(529, goldenOverloadBody)},
 				providers.ProviderFireworks: {compatOK(true, "rescued")}},
-			requests: []goldenRequest{{body: body}, {body: body}, {body: body}, {body: body, advance: 2 * time.Minute}},
+			requests: []goldenRequest{{body: body}, {body: body}, {body: body},
+				{body: body, advance: 2 * time.Minute, decorateContext: goldenDisablePlannerTierUpgrade}},
 			configure: func(svc *proxy.Service, h *goldenHarness) *proxy.Service {
 				return svc.WithProviderOverloaded(true, breaker.New(breakerCfg, h.clock.Now))
 			}},

@@ -80,7 +80,8 @@ func goldenArmScenarios(ingress string) []goldenScenario {
 			requests:  []goldenRequest{{body: body}, {body: body}},
 			configure: withArmDemotion},
 		{name: prefix + "rescued_rate_limit_cooldown_expires", ingress: ingress, decisions: rescue, upstreams: rateLimited,
-			requests: []goldenRequest{{body: body}, {body: body, advance: 30 * time.Second}, {body: body, advance: 31 * time.Second}},
+			requests: []goldenRequest{{body: body}, {body: body, advance: 30 * time.Second},
+				{body: body, advance: 31 * time.Second, decorateContext: goldenDisablePlannerTierUpgrade}},
 			configure: func(svc *proxy.Service, h *goldenHarness) *proxy.Service {
 				return withArmDemotion(svc, h).WithTransientRateLimit(true, 60)
 			}},
@@ -103,10 +104,11 @@ func goldenNativeCommitScenarios() []goldenScenario {
 				providers.ProviderAnthropic: {{status: http.StatusOK, headers: eventStreamHeaders, frames: native[:1], err: errGoldenUpstreamReset}},
 				providers.ProviderFireworks: {compatOK(true, "rescued")}},
 			requests: []goldenRequest{{body: goldenAnthropicBody(true), decorateContext: goldenClaudeCodeCtx}}},
-		{name: prefix + "native_cut_after_content_with_rescue_candidates", ingress: ingressAnthropic, decisions: rescue,
+		{name: prefix + "native_cut_after_content_with_rescue_candidates", ingress: ingressAnthropic,
+			decisions: []router.Decision{goldenOpenRouterRescueDecision, decision(providers.ProviderOpenRouter, goldenOpenRouterModel)},
 			upstreams: map[string][]goldenStep{
-				providers.ProviderAnthropic: {{status: http.StatusOK, headers: eventStreamHeaders, frames: native[:3], err: errGoldenUpstreamReset}},
-				providers.ProviderFireworks: {compatOK(true, "never")}},
+				providers.ProviderAnthropic:  {{status: http.StatusOK, headers: eventStreamHeaders, frames: native[:3], err: errGoldenUpstreamReset}},
+				providers.ProviderOpenRouter: {compatOKWithModel(true, goldenOpenRouterModel, "never")}},
 			requests:  []goldenRequest{{body: goldenAnthropicBody(true)}, {body: goldenAnthropicBody(true)}},
 			configure: withArmDemotion},
 		{name: prefix + "tool_turn_rescue_strikes_arm_for_turn", ingress: ingressAnthropic, decisions: rescue,
