@@ -37,7 +37,7 @@ func (t *SSETranslator) handleContentBlockStop() error {
 		return nil
 	}
 	t.currentIsTool = false
-	if streamTerminal(t.lifecycle) {
+	if streamTerminal(t.lifecycle) || t.pendingFinishReason != "" {
 		return nil
 	}
 	entry, _ := t.toolLedger.Entry(t.currentToolSource)

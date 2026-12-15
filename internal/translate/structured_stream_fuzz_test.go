@@ -36,6 +36,7 @@ func FuzzStructuredOpenAIChatStream(f *testing.F) {
 		wAnth.WriteHeader(http.StatusOK)
 		writeChunked(wAnth, stream, step)
 		wAnth.Flush()
+		_ = wAnth.Finalize()
 		assertEmittedSSEValidJSON(t, "AnthropicSSETranslator", recAnth.Body.Bytes())
 		assertAnthropicLifecycleValid(t, "AnthropicSSETranslator", recAnth.Body.Bytes(), stream)
 
@@ -45,6 +46,7 @@ func FuzzStructuredOpenAIChatStream(f *testing.F) {
 		wResp.WriteHeader(http.StatusOK)
 		writeChunked(wResp, stream, step)
 		wResp.Flush()
+		_ = wResp.Finalize()
 		assertEmittedSSEValidJSON(t, "ResponsesWriter", recResp.Body.Bytes())
 		assertResponsesLifecycleValid(t, "ResponsesWriter", recResp.Body.Bytes(), stream)
 
@@ -54,6 +56,7 @@ func FuzzStructuredOpenAIChatStream(f *testing.F) {
 		wGem.WriteHeader(http.StatusOK)
 		writeChunked(wGem, stream, step)
 		wGem.Flush()
+		_ = wGem.Finalize()
 		assertEmittedSSEValidJSON(t, "OpenAIChatToGeminiWriter", recGem.Body.Bytes())
 	})
 }
@@ -75,21 +78,21 @@ func FuzzStructuredResponsesStream(f *testing.F) {
 
 		recAnth := httptest.NewRecorder()
 		wAnth := translate.NewResponsesToAnthropicWriter(recAnth, "claude-sonnet-5", nil)
-		wAnth.Header().Set("Content-Type", "text/event-stream")
-		wAnth.WriteHeader(http.StatusOK)
+		_ = wAnth.Prelude(true)
 		writeChunked(wAnth, stream, step)
 		wAnth.Flush()
+		_ = wAnth.Finalize()
 		assertEmittedSSEValidJSON(t, "ResponsesToAnthropicWriter", recAnth.Body.Bytes())
 		assertAnthropicLifecycleValid(t, "ResponsesToAnthropicWriter", recAnth.Body.Bytes(), stream)
 
 		recChat := httptest.NewRecorder()
 		wChat := translate.NewResponsesToOpenAIChatWriter(recChat, "gpt-5.6-sol", nil)
-		wChat.Header().Set("Content-Type", "text/event-stream")
-		wChat.WriteHeader(http.StatusOK)
+		_ = wChat.Prelude(true)
 		writeChunked(wChat, stream, step)
 		wChat.Flush()
+		_ = wChat.Finalize()
 		assertEmittedSSEValidJSON(t, "ResponsesToOpenAIChatWriter", recChat.Body.Bytes())
-		assertOpenAIChatLifecycleValid(t, "ResponsesToOpenAIChatWriter", recChat.Body.Bytes(), stream)
+		assertOpenAIChatLifecycleValid(t, "ResponsesToOpenAIChatWriter", recChat.Body.Bytes(), stream, false)
 	})
 }
 
@@ -139,7 +142,7 @@ func buildStructuredChatSSE(ops []byte) []byte {
 			sb.WriteString(strconv.Itoa(idx))
 			sb.WriteString(`","type":"function","function":{"name":"`)
 			sb.WriteString(toolNames[idx%len(toolNames)])
-			sb.WriteString(`","arguments":"{}"}}]}}]}\n\n`)
+			sb.WriteString(`","arguments":"{}"}}]}}]}` + "\n\n")
 		case 4:
 			sb.WriteString(`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"refusal":`)
 			sb.WriteString(strconv.Quote(texts[int(arg)%len(texts)]))
@@ -346,7 +349,70 @@ func TestSSETranslator_SuppressesDuplicateFinishReasonAndPostStopToolBlock(t *te
 	}
 	w.Flush()
 	assertEmittedSSEValidJSON(t, "SSETranslator", rec.Body.Bytes())
-	assertOpenAIChatLifecycleValid(t, "SSETranslator", rec.Body.Bytes(), stream)
+	assertOpenAIChatLifecycleValid(t, "SSETranslator", rec.Body.Bytes(), stream, true)
+}
+
+func TestSSETranslator_UsageOnlyDeltaBeforeStopReason(t *testing.T) {
+	stream := []byte(
+		"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"claude-sonnet-5\",\"usage\":{\"input_tokens\":10,\"output_tokens\":0}}}\n\n" +
+			"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{},\"usage\":{\"output_tokens\":2}}\n\n" +
+			"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":4}}\n\n" +
+			"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+	)
+	rec := httptest.NewRecorder()
+	w := translate.NewSSETranslator(rec, "claude-sonnet-5", nil)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(stream); err != nil {
+		t.Fatal(err)
+	}
+	w.Flush()
+	if err := w.Finalize(); err != nil {
+		t.Fatal(err)
+	}
+	assertEmittedSSEValidJSON(t, "SSETranslator", rec.Body.Bytes())
+	assertOpenAIChatLifecycleValid(t, "SSETranslator", rec.Body.Bytes(), stream, true)
+}
+
+func TestSSETranslator_IgnoresToolBlockStopAfterMessageStop(t *testing.T) {
+	stream := []byte(
+		"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"claude-sonnet-5\",\"usage\":{\"input_tokens\":10,\"output_tokens\":0}}}\n\n" +
+			"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_0\",\"name\":\"Read\",\"input\":{}}}\n\n" +
+			"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n" +
+			"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+	)
+	rec := httptest.NewRecorder()
+	w := translate.NewSSETranslator(rec, "claude-sonnet-5", nil)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(stream); err != nil {
+		t.Fatal(err)
+	}
+	w.Flush()
+	if err := w.Finalize(); err != nil {
+		t.Fatal(err)
+	}
+	assertEmittedSSEValidJSON(t, "SSETranslator", rec.Body.Bytes())
+	assertOpenAIChatLifecycleValid(t, "SSETranslator", rec.Body.Bytes(), stream, true)
+}
+
+func TestResponsesToAnthropicWriter_NoOrphanBlockStopAfterCompleted(t *testing.T) {
+	stream := []byte(
+		"event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"Read\",\"arguments\":\"\"}}\n\n" +
+			"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_2\",\"output_index\":2,\"content_index\":0,\"delta\":\"hi\"}\n\n" +
+			"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}}\n\n" +
+			"event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"fc_0\",\"call_id\":\"call_0\",\"name\":\"Read\",\"arguments\":\"\"}}\n\n",
+	)
+	rec := httptest.NewRecorder()
+	w := translate.NewResponsesToAnthropicWriter(rec, "claude-sonnet-5", nil)
+	if err := w.Prelude(true); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write(stream)
+	w.Flush()
+	_ = w.Finalize()
+	assertEmittedSSEValidJSON(t, "ResponsesToAnthropicWriter", rec.Body.Bytes())
+	assertAnthropicLifecycleValid(t, "ResponsesToAnthropicWriter", rec.Body.Bytes(), stream)
 }
 
 func assertResponsesLifecycleValid(t *testing.T, name string, emitted, input []byte) {

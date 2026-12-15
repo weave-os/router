@@ -835,11 +835,7 @@ func (t *ResponsesWriter) Finalize() error {
 			if !responsesHasOutputOrCap(t.hasUpstreamOutput, t.finishReason) {
 				return emptyCompletionOpenAIError()
 			}
-			if err := t.lifecycle.Terminal(); err != nil {
-				return err
-			}
-			t.completedEmitted = true
-			if err := t.emitCompleted(); err != nil {
+			if err := t.emitTerminalCompleted(); err != nil {
 				return err
 			}
 		}

@@ -40,11 +40,8 @@ func responsesHasOutputOrCap(hasOutput bool, finishReason string) bool {
 	return hasOutput || finishReason == string(chatFinishLength)
 }
 
-func (t *ResponsesWriter) completeAtDone() error {
-	if err := t.closeOpenItems(); err != nil {
-		return err
-	}
-	if !responsesHasOutputOrCap(t.lifecycle.OutputStarted(), t.finishReason) || t.completedEmitted {
+func (t *ResponsesWriter) emitTerminalCompleted() error {
+	if t.completedEmitted {
 		return nil
 	}
 	if err := t.lifecycle.Terminal(); err != nil {
@@ -52,6 +49,16 @@ func (t *ResponsesWriter) completeAtDone() error {
 	}
 	t.completedEmitted = true
 	return t.emitCompleted()
+}
+
+func (t *ResponsesWriter) completeAtDone() error {
+	if err := t.closeOpenItems(); err != nil {
+		return err
+	}
+	if !responsesHasOutputOrCap(t.lifecycle.OutputStarted(), t.finishReason) {
+		return nil
+	}
+	return t.emitTerminalCompleted()
 }
 
 func (t *ResponsesWriter) finishChatChunk(finishReason string) error {
@@ -70,14 +77,10 @@ func (t *ResponsesWriter) finishChatChunk(finishReason string) error {
 	if err := t.closeOpenItems(); err != nil {
 		return err
 	}
-	if !t.UsageFacts().Present || t.completedEmitted {
+	if !t.UsageFacts().Present {
 		return nil
 	}
-	if err := t.lifecycle.Terminal(); err != nil {
-		return err
-	}
-	t.completedEmitted = true
-	return t.emitCompleted()
+	return t.emitTerminalCompleted()
 }
 
 func (t *ResponsesWriter) emitCompleted() error {
