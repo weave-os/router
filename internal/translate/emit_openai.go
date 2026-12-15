@@ -394,7 +394,8 @@ func writeOpenAISystemAndMessagesFromAnthropic(jw *jsonWriter, body []byte, opts
 		jw.EndObj()
 	}
 
-	writeOpenAIChatTurns(jw, anthropicMessagesInCallOrder(body))
+	messages := anthropicMessagesInCallOrder(body)
+	writeOpenAIChatTurns(jw, messages, newOpenAIReasoningReplay(messages, opts))
 
 	jw.EndArr()
 }
@@ -422,87 +423,6 @@ func flattenAnthropicSystemGJSON(system gjson.Result) string {
 	default:
 		return ""
 	}
-}
-
-func writeOpenAIAssistantFromAnthropic(jw *jsonWriter, msg gjson.Result) {
-	jw.Obj()
-	jw.Key("role")
-	jw.Str("assistant")
-
-	content := msg.Get("content")
-	switch content.Type {
-	case gjson.String:
-		jw.Key("content")
-		jw.Raw(content.Raw)
-	case gjson.JSON:
-		if !content.IsArray() {
-			jw.Key("content")
-			jw.Null()
-			jw.EndObj()
-			return
-		}
-		var textParts []string
-		var toolCallRaws []string
-
-		content.ForEach(func(_, block gjson.Result) bool {
-			switch block.Get("type").String() {
-			case "text":
-				if text := block.Get("text").String(); text != "" {
-					textParts = append(textParts, text)
-				}
-			case "tool_use":
-				toolCallRaws = append(toolCallRaws, buildOpenAIToolCall(block))
-			}
-			return true
-		})
-
-		switch {
-		case len(textParts) > 0:
-			jw.Key("content")
-			jw.Str(strings.Join(textParts, "\n"))
-		case len(toolCallRaws) > 0:
-			jw.Key("content")
-			jw.Null()
-		default:
-			jw.Key("content")
-			jw.Str("")
-		}
-		if len(toolCallRaws) > 0 {
-			jw.Key("tool_calls")
-			jw.Arr()
-			for _, raw := range toolCallRaws {
-				jw.Raw(raw)
-			}
-			jw.EndArr()
-		}
-	default:
-		jw.Key("content")
-		jw.Null()
-	}
-
-	jw.EndObj()
-}
-
-func buildOpenAIToolCall(block gjson.Result) string {
-	inner := newJSONWriter()
-	inner.Obj()
-	inner.Key("id")
-	inner.Str(clampOpenAIToolCallID(block.Get("id").String()))
-	inner.Key("type")
-	inner.Str("function")
-	inner.Key("function")
-	inner.Obj()
-	inner.Key("name")
-	inner.Str(sanitizeResponsesToolAlias(block.Get("name").String()))
-	inputRaw := block.Get("input").Raw
-	if inputRaw == "" {
-		inputRaw = "{}"
-	}
-	inner.Key("arguments")
-	inner.Str(inputRaw)
-	inner.EndObj()
-	inner.EndObj()
-	return string(inner.Bytes())
 }
 
 func writeOpenAIUserFromAnthropic(jw *jsonWriter, msg gjson.Result) {
