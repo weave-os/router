@@ -1814,6 +1814,15 @@ fi
 parked_file="$(dirname "$settings_file")/.weave-parked.json"
 if [ -f "$parked_file" ]; then
   refuse_if_symlink "$parked_file"
+  # Project-scope `off` hides Weave Router's commit credit with an empty
+  # attribution in settings.local.json, marked in this sidecar. Remove that
+  # override before the marker goes; a user's own attribution has no marker.
+  if [ -n "$local_settings_file" ] && [ -f "$local_settings_file" ] \
+     && jq -e '.attribution_override == true' "$parked_file" >/dev/null 2>&1 \
+     && jq -e '.attribution == {"commit":"","pr":""}' "$local_settings_file" >/dev/null 2>&1; then
+    cleaned="$(jq 'del(.attribution)' "$local_settings_file")"
+    printf '%s\n' "$cleaned" >"$local_settings_file"
+  fi
   rm -f "$parked_file"
   ok "Removed $parked_file"
 fi
