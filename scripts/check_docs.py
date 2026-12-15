@@ -19,7 +19,7 @@ HEADING_RE = re.compile(r"^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$", re.MULTILINE)
 CODE_SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 INTERNAL_PATH_RE = re.compile(r"(?:\./)?internal/(?:[\w-]+/)*[\w-]+(?:\.[\w-]+)*/?")
 QUALIFIED_SYMBOL_RE = re.compile(r"\b([a-z][a-z0-9_]*)\.([A-Z][A-Za-z0-9_]*)\b(\*)?")
-FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)")
+FENCE_RE = re.compile(r"^(?P<indent> *)(?P<marker>`{3,}|~{3,})(?P<info>.*)", re.MULTILINE)
 
 MODULE_ROOT = Path(__file__).resolve().parent.parent
 
@@ -43,22 +43,26 @@ def tracked(root: Path, pattern: str) -> list[Path]:
 
 def without_fences(text: str) -> str:
     """Mask fenced blocks while preserving every source character offset."""
-    lines = text.split("\n")
-    opening = ""
-    for index, line in enumerate(lines):
-        match = FENCE_RE.match(line)
-        if not opening:
-            if not match:
+    masked = list(text)
+    opening = None
+    for match in FENCE_RE.finditer(text):
+        if opening is None:
+            if len(match["indent"]) > 3:
                 continue
-            marker, info = match.groups()
             # Markdown forbids backticks in a backtick fence's info string.
-            if marker.startswith("`") and "`" in info:
+            if match["marker"].startswith("`") and "`" in match["info"]:
                 continue
-            opening = marker
-        elif match and match[1].startswith(opening) and not match[2].strip():
-            opening = ""
-        lines[index] = " " * len(line)
-    return "\n".join(lines)
+            opening = match
+        elif (
+            match["marker"].startswith(opening["marker"])
+            and not match["info"].strip()
+            # List continuations can add up to three spaces before the closer.
+            and len(match["indent"]) <= len(opening["indent"]) + 3
+        ):
+            start, end = opening.start(), match.end()
+            masked[start:end] = re.sub(r"[^\n]", " ", text[start:end])
+            opening = None
+    return "".join(masked)
 
 
 def line_number(text: str, offset: int) -> int:
