@@ -17,7 +17,7 @@ func (Responses) DispatchBodies(body []byte, clientApp string) (nativeBody, conv
 		return nil, nil, err
 	}
 	if !requestcontext.SupportsResponsesTerminalSurfaces(clientApp) {
-		return nativeBody, body, nil
+		return stripGenericResponsesCommands(nativeBody, body)
 	}
 	nativeBody, err = stripResponsesTerminalArtifacts(nativeBody, clientApp == requestcontext.ClientAppCodex)
 	if err != nil {
@@ -74,6 +74,18 @@ func stripResponsesVisualArtifacts(body []byte) ([]byte, error) {
 		return nil, fmt.Errorf("strip native Responses feedback footer: %w", err)
 	}
 	return stripped, nil
+}
+
+func stripGenericResponsesCommands(nativeBody, body []byte) ([]byte, []byte, error) {
+	nativeBody, err := translate.StripHistoricalCommandsFromResponsesInput(nativeBody, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	body, err = translate.StripHistoricalCommandsFromResponsesInput(body, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	return nativeBody, body, nil
 }
 
 func stripResponsesTerminalArtifacts(body []byte, codex bool) ([]byte, error) {
