@@ -35,20 +35,39 @@ func writeGeminiInlineData(jw *jsonWriter, mime, data string) {
 
 func geminiToolResultParts(name string, block gjson.Result, nested bool) (string, []string) {
 	content := block.Get("content")
-	text := toolResultContentGJSON(content)
 	isError := block.Get("is_error").Bool()
 	if nested {
-		images := geminiToolResultImages(content, geminiFunctionResponseImageTypes)
+		images, skipped := geminiToolResultImages(content, geminiFunctionResponseImageTypes)
+		text := withSkippedImageNotes(toolResultContentGJSON(content), skipped)
 		if len(images) == 0 {
 			return geminiFunctionResponsePart(name, text, isError), nil
 		}
 		return geminiFunctionResponseWithImages(name, text, isError, images), nil
 	}
+	images, skipped := geminiToolResultImages(content, geminiInlineImageTypes)
+	label := geminiToolImageLabel(name, block.Get("tool_use_id").String())
 	var parts []string
-	for _, img := range geminiToolResultImages(content, geminiInlineImageTypes) {
-		parts = append(parts, geminiTextPart("Image returned by tool "+name+":"), geminiInlineDataPart(img.mime, img.data))
+	for _, img := range images {
+		parts = append(parts, geminiTextPart(label), geminiInlineDataPart(img.mime, img.data))
 	}
-	return geminiFunctionResponsePart(name, text, isError), parts
+	return geminiFunctionResponsePart(name, withSkippedImageNotes(toolResultContentGJSON(content), skipped), isError), parts
+}
+
+func geminiToolImageLabel(name, callID string) string {
+	if callID == "" {
+		return "Image returned by tool " + name + ":"
+	}
+	return "Image returned by tool " + name + " (call " + callID + "):"
+}
+
+func withSkippedImageNotes(text string, skipped []string) string {
+	for _, mime := range skipped {
+		if text != "" {
+			text += "\n"
+		}
+		text += "[" + mime + " image omitted: Gemini does not accept this image type]"
+	}
+	return text
 }
 
 func geminiFunctionResponseWithImages(name, text string, isError bool, images []geminiImage) string {
@@ -80,11 +99,12 @@ func geminiFunctionResponseWithImages(name, text string, isError bool, images []
 	return string(pw.Bytes())
 }
 
-func geminiToolResultImages(content gjson.Result, accepted map[string]bool) []geminiImage {
+func geminiToolResultImages(content gjson.Result, accepted map[string]bool) ([]geminiImage, []string) {
 	if content.Type != gjson.JSON || !content.IsArray() {
-		return nil
+		return nil, nil
 	}
 	var images []geminiImage
+	var skipped []string
 	content.ForEach(func(_, inner gjson.Result) bool {
 		if inner.Get("type").String() != "image" || inner.Get("source.type").String() != "base64" {
 			return true
@@ -94,12 +114,16 @@ func geminiToolResultImages(content gjson.Result, accepted map[string]bool) []ge
 		if mime == "" {
 			mime = "image/jpeg"
 		}
-		if data != "" && accepted[mime] {
+		switch {
+		case data == "":
+		case accepted[mime]:
 			images = append(images, geminiImage{mime: mime, data: data})
+		default:
+			skipped = append(skipped, mime)
 		}
 		return true
 	})
-	return images
+	return images, skipped
 }
 
 func insertGeminiParts(parts []string, at int, inserted []string) []string {

@@ -2774,8 +2774,8 @@ func TestCrossFormat_AnthropicToGemini_ToolResultImagesFollowResponses(t *testin
 	}
 	require.Equal(t, []string{
 		"functionResponse", "functionResponse",
-		"text:Image returned by tool Read:", "inlineData",
-		"text:Image returned by tool Screenshot:", "inlineData",
+		"text:Image returned by tool Read (call toolu_a):", "inlineData",
+		"text:Image returned by tool Screenshot (call toolu_b):", "inlineData",
 		"text:reminder", "inlineData",
 	}, kinds)
 	assert.Equal(t, "PNG image data", getMap(t, getMap(t, mustAs[map[string]any](t, parts[0]), "functionResponse"), "response")["result"])
@@ -2797,8 +2797,9 @@ func TestCrossFormat_AnthropicToGemini3_ToolResultImagesNestInFunctionResponse(t
 	assert.Equal(t, "image/jpeg", getMap(t, mustAs[map[string]any](t, mustAs[[]any](t, shot["parts"])[0]), "inlineData")["mimeType"])
 }
 
-// Image types Gemini rejects, and non-base64 sources, are left out as before
-// rather than turning the turn into a 400.
+// Image types Gemini rejects, and non-base64 sources, are left out rather than
+// turning the turn into a 400; a rejected type is named so the model knows an
+// image was omitted.
 func TestCrossFormat_AnthropicToGemini_ToolResultUnsupportedImagesSkipped(t *testing.T) {
 	unsupported := `{"type": "tool_result", "tool_use_id": "toolu_a", "content": [
 		{"type": "image", "source": {"type": "base64", "media_type": "image/gif", "data": "R0lG"}},
@@ -2809,6 +2810,7 @@ func TestCrossFormat_AnthropicToGemini_ToolResultUnsupportedImagesSkipped(t *tes
 			require.Len(t, parts, 1)
 			fr := getMap(t, mustAs[map[string]any](t, parts[0]), "functionResponse")
 			assert.NotContains(t, fr, "parts")
+			assert.Equal(t, "[image/gif image omitted: Gemini does not accept this image type]", getMap(t, fr, "response")["result"])
 		})
 	}
 }
