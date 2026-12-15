@@ -9,6 +9,7 @@ import (
 )
 
 type BindingRequest struct {
+	Cooled                   map[string]bool
 	Decision                 router.Decision
 	DeploymentKeyedProviders map[string]struct{}
 	CustomerKeyedProviders   map[string]struct{}
@@ -22,6 +23,10 @@ type BindingRequest struct {
 }
 
 func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
+	return cooledLast(orderedBindings(req), req)
+}
+
+func orderedBindings(req BindingRequest) []catalog.ProviderBinding {
 	decision := req.Decision
 	primary := catalog.ProviderBinding{Provider: decision.Provider}
 	if binding, known := catalog.BindingFor(decision.Model, decision.Provider); known && binding.ForceModelOnly && !req.UserForced && !req.ForceModel {
@@ -70,6 +75,33 @@ func OrderedBindings(req BindingRequest) []catalog.ProviderBinding {
 		}
 	}
 	return customerKeyedFirst(withPrimaryFirst(bindings, primary, primaryExcluded), req.CustomerKeyedProviders)
+}
+
+func cooledLast(bindings []catalog.ProviderBinding, req BindingRequest) []catalog.ProviderBinding {
+	if len(bindings) < 2 || len(req.Cooled) == 0 {
+		return bindings
+	}
+	ordered := make([]catalog.ProviderBinding, 0, len(bindings))
+	for _, binding := range bindings {
+		if !sharedBindingCooled(binding.Provider, req) {
+			ordered = append(ordered, binding)
+		}
+	}
+	if len(ordered) == 0 || len(ordered) == len(bindings) {
+		return bindings
+	}
+	for _, binding := range bindings {
+		if sharedBindingCooled(binding.Provider, req) {
+			ordered = append(ordered, binding)
+		}
+	}
+	return ordered
+}
+
+func sharedBindingCooled(provider string, req BindingRequest) bool {
+	_, customerKeyed := req.CustomerKeyedProviders[provider]
+	subscriptionFunded := req.SubscriptionServes && provider == req.Decision.Provider
+	return req.Cooled[provider] && !customerKeyed && !subscriptionFunded
 }
 
 func customerKeyedFirst(bindings []catalog.ProviderBinding, customerKeyed map[string]struct{}) []catalog.ProviderBinding {

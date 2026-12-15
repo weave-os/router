@@ -135,9 +135,8 @@ func TestDispatchPlanned_WireModelMismatchNeverReachesProvider(t *testing.T) {
 }
 
 func TestDispatchPlanned_WireModelMayNameUpstreamID(t *testing.T) {
-	entry, ok := catalog.ByID(plannedTestModel)
+	binding, ok := catalog.BindingFor(plannedTestModel, providers.ProviderConcentrate)
 	require.True(t, ok)
-	binding := entry.Providers[0]
 	require.NotEmpty(t, binding.UpstreamID)
 	client := &fakeClient{name: binding.Provider, outcomes: []fakeOutcome{{writeBytes: []byte("ok")}}}
 	s := newServiceWithProviders(t, map[string]providers.Client{binding.Provider: client})

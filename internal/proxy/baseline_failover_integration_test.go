@@ -36,10 +36,6 @@ const anthropicMessageSSE = "event: message_start\ndata: {\"type\":\"message_sta
 	"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n" +
 	"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
 
-// TestProxyMessages_OSSOutageFailsOverToBaselineAnthropic: when a cost-routed
-// OSS model (deepseek/deepseek-v4-pro) fails on every binding, the turn
-// re-dispatches the requested model (claude-opus-4-8) on Anthropic instead of
-// surfacing "model may not exist" (the Redwood demo double outage).
 func TestProxyMessages_OSSOutageFailsOverToBaselineAnthropic(t *testing.T) {
 	var (
 		mu                     sync.Mutex
@@ -85,7 +81,7 @@ func TestProxyMessages_OSSOutageFailsOverToBaselineAnthropic(t *testing.T) {
 	tel := newCaptureTelemetry()
 	svc := proxy.WithStrategyPorts(proxy.NewService(
 
-		&fakeRouter{decision: router.Decision{Provider: "fireworks", Model: "deepseek/deepseek-v4-pro"}},
+		&fakeRouter{decision: router.Decision{Provider: "fireworks", Model: "deepseek/deepseek-v4.1-flash"}},
 		dispatch.NewClients(map[string]providers.Client{
 			"fireworks":  openaicompat.NewClient("test-fw-key", fireworks.URL),
 			"openrouter": openaicompat.NewClient("test-or-key", openrouter.URL),
@@ -127,7 +123,7 @@ func TestProxyMessages_OSSOutageFailsOverToBaselineAnthropic(t *testing.T) {
 	var contextSnapshot turnrecord.ContextSnapshot
 	require.NoError(t, json.Unmarshal(telemetryRow.ContextSnapshot, &contextSnapshot))
 	assert.Equal(t, "claude-opus-4-8", contextSnapshot.ServedModel)
-	initialMarker := strings.Index(respBody, "deepseek/deepseek-v4-pro")
+	initialMarker := strings.Index(respBody, "deepseek/deepseek-v4.1-flash")
 	fallbackMarker := strings.Index(respBody, "claude-opus-4-8")
 	require.Equal(t, -1, initialMarker, "failed initial decision marker stays hidden")
 	require.NotEqual(t, -1, fallbackMarker, "fallback correction names the serving model")
@@ -172,7 +168,7 @@ func TestProxyMessages_AuthoritativePolicyNeverChangesModelOnFailover(t *testing
 	strategy := router.Strategy("authoritative-failover-test")
 	policyRouter := &fakeRouter{decision: router.Decision{
 		Provider: providers.ProviderFireworks,
-		Model:    "deepseek/deepseek-v4-pro",
+		Model:    "deepseek/deepseek-v4.1-flash",
 		Reason:   "authoritative-test_policy",
 		Metadata: &router.RoutingMetadata{
 			RouteID:                       "route-authoritative",

@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	multiBindingModel = "deepseek/deepseek-v4-pro"
+	multiBindingModel = "moonshotai/kimi-k2.6"
 	imageCappedModel  = "xiaomi/mimo-v2.6-pro"
 )
 
@@ -121,9 +121,21 @@ func TestOrderedBindingsCustomerKeyedPrimaryFailsOverToDeploymentKey(t *testing.
 		Decision:                 router.Decision{Model: multiBindingModel, Provider: providers.ProviderFireworks},
 		DeploymentKeyedProviders: keyed(providers.ProviderOpenRouter),
 		CustomerKeyedProviders:   keyed(providers.ProviderFireworks),
+		Cooled:                   map[string]bool{providers.ProviderFireworks: true},
 	}
 	assert.Equal(t, []string{providers.ProviderFireworks, providers.ProviderOpenRouter}, providersOf(dispatch.OrderedBindings(req)))
 	assert.Equal(t, keyed(providers.ProviderOpenRouter), req.DeploymentKeyedProviders, "the keyed set must not be mutated")
+}
+
+func TestOrderedBindingsSharedCooldownPreservesSubscriptionPrimary(t *testing.T) {
+	req := dispatch.BindingRequest{
+		Decision:                 router.Decision{Model: multiBindingModel, Provider: providers.ProviderFireworks},
+		DeploymentKeyedProviders: keyed(providers.ProviderFireworks, providers.ProviderOpenRouter),
+		SubscriptionServes:       true,
+		Cooled:                   map[string]bool{providers.ProviderFireworks: true},
+	}
+	got := dispatch.OrderedBindings(req)
+	assert.Equal(t, []string{providers.ProviderFireworks, providers.ProviderOpenRouter}, providersOf(got))
 }
 
 func TestOrderedBindingsCustomerKeyedAlternativesPrecedeDeploymentKeys(t *testing.T) {
@@ -131,6 +143,7 @@ func TestOrderedBindingsCustomerKeyedAlternativesPrecedeDeploymentKeys(t *testin
 		Decision:                 router.Decision{Model: "moonshotai/kimi-k3", Provider: providers.ProviderOpenRouter},
 		DeploymentKeyedProviders: keyed(providers.ProviderFireworks),
 		CustomerKeyedProviders:   keyed(providers.ProviderOpenRouter, providers.ProviderWafer),
+		Cooled:                   map[string]bool{providers.ProviderWafer: true},
 	}
 	assert.Equal(t, []string{providers.ProviderOpenRouter, providers.ProviderWafer, providers.ProviderFireworks}, providersOf(dispatch.OrderedBindings(req)))
 }
@@ -140,6 +153,7 @@ func TestOrderedBindingsForcedTurnReachesForceModelOnlyBinding(t *testing.T) {
 		Decision:                 router.Decision{Model: router.ModelGemini4Neon, Provider: providers.ProviderOpenRouter},
 		DeploymentKeyedProviders: keyed(providers.ProviderOpenRouter),
 		UserForced:               true,
+		Cooled:                   map[string]bool{providers.ProviderOpenRouter: true},
 	}
 	got := dispatch.OrderedBindings(req)
 	require.NotEmpty(t, got)
@@ -212,4 +226,14 @@ func TestOrderedBindingsPreferredOverflowJoinsFailoverForAnthropicDecision(t *te
 		providers = append(providers, binding.Provider)
 	}
 	assert.Contains(t, providers, "openrouter", "the preferred overflow binding joins the failover walk for a direct-provider decision")
+}
+
+func TestOrderedBindingsCooledPreferredProviderYieldsToHealthySibling(t *testing.T) {
+	bindings := dispatch.OrderedBindings(dispatch.BindingRequest{
+		Decision:                 router.Decision{Model: "claude-haiku-4-5", Provider: providers.ProviderOpenRouter},
+		DeploymentKeyedProviders: keyed(providers.ProviderAnthropic, providers.ProviderOpenRouter),
+		PreferredProvider:        providers.ProviderOpenRouter,
+		Cooled:                   map[string]bool{providers.ProviderOpenRouter: true},
+	})
+	assert.Equal(t, []string{providers.ProviderAnthropic, providers.ProviderOpenRouter}, providersOf(bindings))
 }

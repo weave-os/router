@@ -14,7 +14,7 @@ import (
 
 func maxResolver() *policy.Resolver {
 	return policy.NewResolver(
-		set("deepseek/deepseek-v4-pro", "claude-opus-4-8", "muse-spark-1.3"),
+		set("z-ai/glm-5.1", "claude-opus-4-8", "muse-spark-1.3"),
 		set(providers.ProviderFireworks, providers.ProviderAnthropic, providers.ProviderMeta),
 		catalogRosterID,
 		policy.ManagedProviderPolicy(),
@@ -25,7 +25,7 @@ func TestResolverWithoutProductBoundaryKeepsEveryModel(t *testing.T) {
 	resolved := maxResolver().Resolve(router.Request{})
 
 	assert.ElementsMatch(t,
-		[]string{"deepseek/deepseek-v4-pro", "claude-opus-4-8", "muse-spark-1.3"},
+		[]string{"z-ai/glm-5.1", "claude-opus-4-8", "muse-spark-1.3"},
 		catalogIDs(resolved.Candidates),
 	)
 }
@@ -33,7 +33,7 @@ func TestResolverWithoutProductBoundaryKeepsEveryModel(t *testing.T) {
 func TestResolverDropsClosedAndUnknownSourceModelsUnderMax(t *testing.T) {
 	resolved := maxResolver().Resolve(router.Request{ProductEligibility: eligibility.MaxOpenSourceOnly})
 
-	require.Equal(t, []string{"deepseek/deepseek-v4-pro"}, catalogIDs(resolved.Candidates))
+	require.Equal(t, []string{"z-ai/glm-5.1"}, catalogIDs(resolved.Candidates))
 	for _, id := range []string{"claude-opus-4-8", "muse-spark-1.3"} {
 		assert.Containsf(t, resolved.Diagnostics, policy.Diagnostic{
 			CatalogID: id,
@@ -74,7 +74,7 @@ func TestProductRefusalOutranksTheDesugaredExclusion(t *testing.T) {
 		},
 	})
 
-	require.Equal(t, []string{"deepseek/deepseek-v4-pro"}, catalogIDs(resolved.Candidates))
+	require.Equal(t, []string{"z-ai/glm-5.1"}, catalogIDs(resolved.Candidates))
 	for _, id := range []string{"claude-opus-4-8", "muse-spark-1.3"} {
 		assert.Containsf(t, resolved.Diagnostics, policy.Diagnostic{
 			CatalogID: id,
@@ -88,13 +88,13 @@ func TestEligibleModelStillReportsRequestedExclusion(t *testing.T) {
 	resolved := maxResolver().Resolve(router.Request{
 		ProductEligibility: eligibility.MaxOpenSourceOnly,
 		Candidates: router.Candidates{
-			ExcludedModels: set("deepseek/deepseek-v4-pro"),
+			ExcludedModels: set("z-ai/glm-5.1"),
 		},
 	})
 
 	assert.Empty(t, resolved.Candidates)
 	assert.Contains(t, resolved.Diagnostics, policy.Diagnostic{
-		CatalogID: "deepseek/deepseek-v4-pro",
+		CatalogID: "z-ai/glm-5.1",
 		Reason:    policy.ExclusionRequested,
 	})
 }
