@@ -395,7 +395,7 @@ func writeOpenAISystemAndMessagesFromAnthropic(jw *jsonWriter, body []byte, opts
 	}
 
 	messages := anthropicMessagesInCallOrder(body)
-	writeOpenAIChatTurns(jw, messages, newOpenAIReasoningReplay(messages, opts))
+	writeOpenAIChatTurns(jw, messages, newOpenAIReasoningReplay(body, messages, opts))
 
 	jw.EndArr()
 }
