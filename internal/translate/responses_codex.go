@@ -37,6 +37,7 @@ type responsesToolIdentity struct {
 }
 
 type portableCodexResponsesConverter struct {
+	schemaBudget            *schemaInlineBudget
 	lossy                   bool
 	result                  ResponsesConversion
 	toolAliases             map[responsesToolIdentity]string
@@ -177,7 +178,8 @@ func convertPortableCodexResponses(original []byte, lossy bool) (ResponsesConver
 		return ResponsesConversion{}, err
 	}
 	converter := portableCodexResponsesConverter{
-		lossy: lossy,
+		schemaBudget: newRequestSchemaInlineBudget(),
+		lossy:        lossy,
 		result: ResponsesConversion{
 			OriginalBody: original,
 			Requirements: router.TranslationRequirements{
@@ -302,10 +304,7 @@ func (c *portableCodexResponsesConverter) collectToolArray(tools gjson.Result, n
 }
 
 func (c *portableCodexResponsesConverter) collectFunctionTool(tool gjson.Result, namespace, path string) {
-	name := tool.Get("name").Str
-	if name == "" {
-		name = tool.Get("function.name").Str
-	}
+	name := firstNonEmpty(tool.Get("name").Str, tool.Get("function.name").Str)
 	if name == "" {
 		c.markNativeOnly("responses_function_tool_native_only", path)
 		return
@@ -328,8 +327,8 @@ func (c *portableCodexResponsesConverter) collectFunctionTool(tool gjson.Result,
 			return
 		}
 		hadDefinitions := schemaContainsDefinitionsOrRefs(schema)
-		schema = inlineSchemaDefs(schema)
-		if schemaContainsDefinitionsOrRefs(schema) {
+		schema, err := inlineSchemaDefsWithBudget(schema, c.schemaBudget.forTool())
+		if err != nil || schemaContainsDefinitionsOrRefs(schema) {
 			c.markNativeOnly("responses_function_schema_native_only", path+".parameters")
 			return
 		}

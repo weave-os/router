@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:6853dfe708e39746",
+  "pricing_version": "catalog-sha256:1e991506c3d7492a",
   "models": [
     {
       "id": "claude-fable-5",
@@ -620,7 +620,7 @@
     {
       "id": "deepseek/deepseek-v4.1-flash-1017",
       "routable": true,
-      "tier": "unknown",
+      "tier": "low",
       "provider": "fireworks",
       "vendor": "deepseek",
       "roster_id": "deepseek/deepseek-v4.1-flash-1017",
@@ -1907,6 +1907,44 @@
       }
     },
     {
+      "id": "gpt-6.3-astra",
+      "routable": true,
+      "tier": "high",
+      "provider": "openai",
+      "vendor": "openai",
+      "roster_id": "openai/gpt-6.3-astra",
+      "price": {
+        "input_pico_usd_per_token": 8000000,
+        "output_pico_usd_per_token": 40000000,
+        "cache_read_pico_usd_per_token": 400000,
+        "cache_write_pico_usd_per_token": 10000000,
+        "cache_write_1h_pico_usd_per_token": 10000000
+      },
+      "fast_price": {
+        "input_pico_usd_per_token": 16000000,
+        "output_pico_usd_per_token": 80000000,
+        "cache_read_pico_usd_per_token": 800000,
+        "cache_write_pico_usd_per_token": 20000000,
+        "cache_write_1h_pico_usd_per_token": 20000000,
+        "long_context": {
+          "threshold_tokens": 272000,
+          "input_pico_usd_per_token": 32000000,
+          "output_pico_usd_per_token": 120000000,
+          "cache_read_pico_usd_per_token": 1600000,
+          "cache_write_pico_usd_per_token": 40000000,
+          "cache_write_1h_pico_usd_per_token": 40000000
+        }
+      },
+      "long_context": {
+        "threshold_tokens": 272000,
+        "input_pico_usd_per_token": 16000000,
+        "output_pico_usd_per_token": 60000000,
+        "cache_read_pico_usd_per_token": 800000,
+        "cache_write_pico_usd_per_token": 20000000,
+        "cache_write_1h_pico_usd_per_token": 20000000
+      }
+    },
+    {
       "id": "gpt-image-2",
       "routable": false,
       "tier": "unknown",
@@ -2591,7 +2629,7 @@
     {
       "id": "qwen/qwen3.8-flash",
       "routable": true,
-      "tier": "unknown",
+      "tier": "low",
       "provider": "deepinfra",
       "vendor": "qwen",
       "roster_id": "qwen/qwen3.8-flash",
@@ -2631,6 +2669,21 @@
         "cache_read_pico_usd_per_token": 71000,
         "cache_write_pico_usd_per_token": 1766250,
         "cache_write_1h_pico_usd_per_token": 1766250
+      }
+    },
+    {
+      "id": "tencent/hy4-flash",
+      "routable": true,
+      "tier": "low",
+      "provider": "fireworks",
+      "vendor": "tencent",
+      "roster_id": "tencent/hy4-flash",
+      "price": {
+        "input_pico_usd_per_token": 70000,
+        "output_pico_usd_per_token": 280000,
+        "cache_read_pico_usd_per_token": 3000,
+        "cache_write_pico_usd_per_token": 87500,
+        "cache_write_1h_pico_usd_per_token": 87500
       }
     },
     {

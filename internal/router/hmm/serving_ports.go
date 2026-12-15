@@ -27,24 +27,6 @@ func (servingPorts) ClassifierTelemetryOf(md *router.RoutingMetadata) Classifier
 
 func (servingPorts) PinStateOf(pin sessionpin.Pin) PinState { return PinStateOf(pin) }
 
-func (servingPorts) ClassifierMargin(dec router.Decision) *float64 { return ClassifierMargin(dec) }
-
-func (servingPorts) CandidateScore(dec router.Decision, servedIdentity, provider, rosterArmID string) *float64 {
-	return CandidateScore(dec, servedIdentity, provider, rosterArmID)
-}
-
-func (servingPorts) EvaluateAuthoritativeUpgrade(evidence UpgradeEvidence) UpgradeVerdict {
-	return EvaluateAuthoritativeUpgrade(evidence)
-}
-
-func (servingPorts) JudgeAuthoritative(guards continuity.AuthoritativeGuards, pin sessionpin.Pin, pinFound bool, fresh router.Decision, inputTokens int) AuthoritativeVerdict {
-	return AuthoritativeGuards(guards).Judge(pin, pinFound, fresh, inputTokens)
-}
-
-func (servingPorts) SlidingThresholdServes(req router.Request, pin sessionpin.Pin, fresh router.Decision) SlidingThreshold {
-	return SlidingThresholdServes(req, pin, fresh)
-}
-
 func (servingPorts) EffortHysteresisHold(fresh router.Decision, prevServedModel, chosenModel, chosenEffort string) string {
 	return EffortHysteresisHold(fresh, prevServedModel, chosenModel, chosenEffort)
 }

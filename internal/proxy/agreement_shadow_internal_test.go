@@ -90,19 +90,16 @@ func TestAgreementShadowOptInAndInternalAdmission(t *testing.T) {
 func TestAgreementShadowUsesRawEligibleProposalAndResolvedBinding(t *testing.T) {
 	p, res := agreementFixture()
 	md := res.Fresh.Metadata
-	md.SelectionTrace.OverrideReason = router.SelectionOverrideSlidingThreshold
-	md.SelectionTrace.SelectedGroup = string(escalation.Medium)
-	res.Fresh.Model = catalog.ModelGPT6Luna
-	md.SelectionTrace.SelectedArm = "openai/" + catalog.ModelGPT6Luna
 	md.SelectionTrace.EffectiveOrders[string(escalation.High)] = []string{"openai/gpt-6-astra:high", "openai/" + agreementSol + ":high"}
 	applyAgreementShadowTelemetry(hmm.ServingPorts(), agreementContext(policyregistry.TargetInternal, true), &p, res)
 	if p.AgreementShadow == nil || p.AgreementShadow.Observation.Gap != switchpolicy.ShadowGapNone || p.AgreementShadow.Observation.Proposal.Target.Model != agreementSol {
-		t.Fatalf("serving sliding decision contaminated the raw proposal: %+v", p.AgreementShadow)
+		t.Fatalf("unexpected raw proposal: %+v", p.AgreementShadow)
 	}
 	if string(p.AgreementShadow.Key.SessionKey) == string(p.SessionKey) {
 		t.Fatal("shadow must use the admission-scoped state namespace")
 	}
 	md.CandidateProviders[agreementSol] = providers.ProviderOpenAIGateway
+	res.Fresh.Provider = providers.ProviderOpenAIGateway
 	p, _ = agreementFixture()
 	applyAgreementShadowTelemetry(hmm.ServingPorts(), agreementContext(policyregistry.TargetInternal, true), &p, res)
 	if p.AgreementShadow.Observation.Proposal.Target.Provider != providers.ProviderOpenAIGateway {

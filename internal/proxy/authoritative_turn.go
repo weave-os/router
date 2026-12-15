@@ -33,38 +33,26 @@ type sessionTurnInput struct {
 }
 
 func sessionTurnFor(ctx context.Context, s *Service, in sessionTurnInput) routingpolicy.SessionTurn {
-	settings := sessionSettingsFor(ctx, s)
-	settings.HMMToolResultHold = s.strategyPorts.ResolveHMMToolResultHold(ctx, in.strategy)
 	return routingpolicy.SessionTurn{
 		Strategy: in.strategy, Request: in.req, Pin: in.pin, PinFound: in.pinFound, SwitchHistory: in.switchHistory, Fresh: in.fresh, PrefixBroken: in.prefixBroken,
 		PlannerTokens: s.plannerTokensFor(ctx, in.env, in.feats), Pins: in.sessionPins, InstallationID: in.installationID,
-		Ports: s.strategyPorts, Scorer: strategyScorer{service: s, strategy: in.strategy}, Settings: settings,
+		Ports: s.strategyPorts, Scorer: strategyScorer{service: s, strategy: in.strategy}, Settings: sessionSettingsFor(ctx, s),
 		Serving: turnServing{s: s, env: in.env, headers: in.reqHeaders, pins: in.sessionPins, pin: pinIfFound(in.pin, in.pinFound)}, Now: s.clock.Now,
 		ForcedTierFloor: in.forcedTier,
 	}
 }
 
 func sessionSettingsFor(ctx context.Context, s *Service) routingpolicy.SessionSettings {
-	downgradeGate := s.hmmConfig.ResolveAuthoritativeDowngradeGate(ctx)
-	downgradeHysteresis := s.hmmConfig.ResolveHMMDowngradeHysteresisTurns(ctx)
 	costGate := hmmCostGateFor(s)
-	costGate.DowngradeGate = downgradeGate
-	costGate.DowngradeHysteresisTurns = downgradeHysteresis
+	costGate.DowngradeGate = s.hmmConfig.ResolveAuthoritativeDowngradeGate(ctx)
+	costGate.DowngradeHysteresisTurns = s.hmmConfig.ResolveHMMDowngradeHysteresisTurns(ctx)
 	return routingpolicy.SessionSettings{
-		UpgradePolicy:                  s.hmmConfig.ResolveAuthoritativeUpgradePolicy(ctx),
-		UpgradeGate:                    s.hmmConfig.ResolveAuthoritativeUpgradeGate(ctx),
-		UpgradeVotes:                   s.hmmConfig.ResolveAuthoritativeUpgradeVotes(ctx),
-		DowngradeGate:                  downgradeGate,
-		DowngradeHysteresisTurns:       downgradeHysteresis,
-		DowngradeHysteresisShadowTurns: s.hmmConfig.ResolveHMMDowngradeHysteresisShadowTurns(ctx),
-		CacheShadowEnabled:             s.hmmConfig.ResolveAuthorityCacheShadow(ctx),
-		HMMConfig:                      s.hmmConfig,
-		AvailableModels:                s.routing.AvailableModels(),
-		CostGate:                       costGate,
-		Planner:                        plannerConfigFor(ctx, s.continuityConfig.Planner),
-		PlannerEnabled:                 s.continuityConfig.ResolvePlannerEnabled(ctx),
-		ContinuityPlanner:              s.continuityConfig.Planner,
-		ScoreToolResultTurns:           s.continuityConfig.ResolveScoreToolResultTurns(ctx),
+		AvailableModels:      s.routing.AvailableModels(),
+		CostGate:             costGate,
+		Planner:              plannerConfigFor(ctx, s.continuityConfig.Planner),
+		PlannerEnabled:       s.continuityConfig.ResolvePlannerEnabled(ctx),
+		ContinuityPlanner:    s.continuityConfig.Planner,
+		ScoreToolResultTurns: s.continuityConfig.ResolveScoreToolResultTurns(ctx),
 	}
 }
 

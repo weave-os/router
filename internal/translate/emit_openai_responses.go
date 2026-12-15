@@ -3,11 +3,9 @@ package translate
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"net/http"
 
-	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/websearch"
@@ -259,7 +257,9 @@ func (e *RequestEnvelope) buildResponsesFromAnthropic(opts EmitOptions) ([]byte,
 		jw.EndArr()
 	}
 
-	writeResponsesToolsFromAnthropic(jw, body)
+	if err := writeResponsesToolsFromAnthropic(jw, body); err != nil {
+		return nil, stats, err
+	}
 	writeResponsesToolChoiceFromAnthropic(jw, body)
 	writeOpenAIParallelToolCallsFromAnthropic(jw, body)
 
@@ -368,7 +368,7 @@ func writeResponsesInputFromAnthropic(jw *jsonWriter, body []byte, scope string)
 				callID, _ := extractOpenAIReasoningSignatureFromID(block.Get("tool_use_id").String())
 				jw.Str(clampOpenAIToolCallID(callID))
 				jw.Key("output")
-				jw.Str(flattenAnthropicToolResultContent(block.Get("content")))
+				jw.Str(markAnthropicToolResultError(block, flattenAnthropicToolResultContent(block.Get("content"))))
 				jw.EndObj()
 			}
 			return true
@@ -516,78 +516,6 @@ func flattenAnthropicToolResultContent(content gjson.Result) string {
 	default:
 		return ""
 	}
-}
-
-func writeResponsesToolsFromAnthropic(jw *jsonWriter, body []byte) {
-	var collected []responsesFunctionTool
-	gjson.GetBytes(body, "tools").ForEach(func(_, tool gjson.Result) bool {
-		collected = append(collected, responsesFunctionTool{
-			name:        tool.Get("name").String(),
-			description: tool.Get("description"),
-			schema:      tool.Get("input_schema"),
-		})
-		return true
-	})
-	writeResponsesFunctionTools(jw, collected)
-}
-
-type responsesFunctionTool struct {
-	name        string
-	description gjson.Result
-	schema      gjson.Result
-}
-
-func writeResponsesFunctionTools(jw *jsonWriter, tools []responsesFunctionTool) {
-	if len(tools) == 0 {
-		return
-	}
-	jw.Key("tools")
-	jw.Arr()
-	for i, tool := range tools {
-		if i >= openAIMaxTools {
-			break
-		}
-		var params any
-		strict := false
-		if tool.schema.Exists() {
-			_ = json.Unmarshal([]byte(tool.schema.Raw), &params)
-			params = inlineSchemaDefs(params)
-			sanitizeOpenAIToolSchema(params)
-			if strictParams, ok := strictifyOpenAISchema(params); ok {
-				params = strictParams
-				strict = true
-			} else {
-				if closedParams, ok := closeOpenAISchemaObjects(params); ok {
-					params = closedParams
-				}
-				observability.Get().Info("Responses strictify fallback — emitting non-strict tool",
-					"tool_name", tool.name)
-			}
-		}
-		jw.Obj()
-		jw.Key("type")
-		jw.Str("function")
-		jw.Key("name")
-		jw.Str(sanitizeResponsesToolAlias(tool.name))
-		if tool.description.Exists() {
-			jw.Key("description")
-			jw.Raw(tool.description.Raw)
-		}
-		paramBytes := emptyOpenAIToolParameters
-		if params != nil {
-			if marshaled, err := json.Marshal(params); err == nil {
-				paramBytes = marshaled
-			} else {
-				strict = false
-			}
-		}
-		jw.Key("parameters")
-		jw.RawBytes(paramBytes)
-		jw.Key("strict")
-		jw.Bool(strict)
-		jw.EndObj()
-	}
-	jw.EndArr()
 }
 
 func writeResponsesToolChoiceFromAnthropic(jw *jsonWriter, body []byte) {

@@ -1,5 +1,7 @@
 package catalog
 
+import "time"
+
 type ProviderBinding struct {
 	Provider                            string
 	UpstreamID                          string
@@ -11,4 +13,5 @@ type ProviderBinding struct {
 	SubscriptionOverflowOnly            bool
 	ForceModelOnly                      bool
 	AcceptsCrossModelThinkingSignatures bool
+	PromptCacheMinTTL                   time.Duration
 }

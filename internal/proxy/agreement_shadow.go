@@ -62,7 +62,7 @@ func applyAgreementShadowTelemetry(ports continuity.StrategyPorts, ctx context.C
 		return
 	}
 	trace := classifier.SelectionTrace
-	if trace.ForcedGroup != "" || trace.ClusterOverridesPresent || (trace.OverrideReason != router.SelectionOverrideNone && trace.OverrideReason != router.SelectionOverrideSlidingThreshold) {
+	if trace.ForcedGroup != "" || trace.ClusterOverridesPresent || trace.OverrideReason != router.SelectionOverrideNone {
 		return
 	}
 	selectedBase, _ := armid.SplitEffort(trace.SelectedArm)
@@ -91,7 +91,7 @@ func applyAgreementShadowTelemetry(ports continuity.StrategyPorts, ctx context.C
 			shadow.Observation.Gap = switchpolicy.ShadowGapMissing
 			return
 		}
-		if trace.SelectedGroup != string(group) && trace.OverrideReason != router.SelectionOverrideSlidingThreshold {
+		if trace.SelectedGroup != string(group) {
 			shadow.Observation.Gap = switchpolicy.ShadowGapMissing
 			return
 		}

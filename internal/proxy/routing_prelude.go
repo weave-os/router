@@ -24,7 +24,11 @@ type requestNoticeStream struct {
 
 func (s *requestNoticeStream) prepare(ctx context.Context, sink http.ResponseWriter, prelude *preludeBuffer, format translate.Format, streaming bool, notice translate.RouterNotice) (http.ResponseWriter, error) {
 	if s.delivery == nil {
-		capabilities := translate.NoticeCapabilities{Format: format, Streaming: streaming, Presentation: translate.NoticeText, Eager: streaming && (format == translate.FormatOpenAI || format == translate.FormatOpenAIResponses)}
+		eager := streaming && (format == translate.FormatOpenAI || format == translate.FormatOpenAIResponses)
+		if format == translate.FormatOpenAIResponses && subscriptionStateModelsEnabled(ctx) && !requestcontext.SupportsResponsesTerminalSurfaces(requestcontext.ClientIdentityFrom(ctx).ClientApp) {
+			eager = false
+		}
+		capabilities := translate.NoticeCapabilities{Format: format, Streaming: streaming, Presentation: translate.NoticeText, Eager: eager}
 		s.delivery = translate.NewNoticeDelivery(ctx, translate.NewProtocolNoticeSink(sink, capabilities), capabilities)
 	}
 	if trace := attemptTraceFromContext(ctx); trace != nil && streaming {
@@ -55,6 +59,15 @@ func (s *requestNoticeStream) selectModel(model string) {
 	if s != nil && s.delivery != nil {
 		s.delivery.SetRoutedModel(model)
 	}
+}
+
+func (s *requestNoticeStream) discardUncommitted() {
+	if s == nil || s.delivery == nil || (s.prelude != nil && s.prelude.PreludeSent()) {
+		return
+	}
+	s.delivery.ResetAttempt(false)
+	s.lastNotice = translate.RouterNotice{}
+	s.modelShown = false
 }
 
 func (s *requestNoticeStream) shownMarker() string {
@@ -167,6 +180,15 @@ func credentialFundingSource(ctx context.Context, credentialSource string) strin
 }
 
 func setFundingSource(notice translate.RouterNotice, source string) translate.RouterNotice {
+	prefix := ""
+	if strings.HasPrefix(notice.Text, translate.FirstRoutedPromptPrefix) {
+		prefix = translate.FirstRoutedPromptPrefix
+		notice.Text = strings.TrimPrefix(notice.Text, translate.FirstRoutedPromptPrefix)
+		if notice.Text == "" {
+			notice.Text = prefix
+			return notice
+		}
+	}
 	lineEnd := strings.IndexByte(notice.Text, '\n')
 	firstLine := notice.Text
 	if lineEnd >= 0 {
@@ -179,9 +201,9 @@ func setFundingSource(notice translate.RouterNotice, source string) translate.Ro
 		firstLine += " · funded by " + source
 	}
 	if lineEnd < 0 {
-		notice.Text = firstLine
+		notice.Text = prefix + firstLine
 		return notice
 	}
-	notice.Text = firstLine + notice.Text[lineEnd:]
+	notice.Text = prefix + firstLine + notice.Text[lineEnd:]
 	return notice
 }

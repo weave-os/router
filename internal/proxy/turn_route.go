@@ -34,7 +34,7 @@ func routeTurn(ctx context.Context, s *Service, clock auth.Clock, log *slog.Logg
 	routeCtx, routeSpan := spans.StartRoutingSpan(ctx, turn.Failure.Strategy, turn.Request)
 	routeRes, err := route(routeCtx)
 	if err == nil {
-		preferCustomerKeyProvider(ctx, log, turn.Header, &routeRes, turn.CheckTarget)
+		preferCustomerKeyProvider(ctx, log, turn.Header, turn.Request.PlanProviders, &routeRes, turn.CheckTarget)
 	}
 	spans.FinishRoutingSpan(routeSpan, routeRes.Decision, err)
 	routeMs := clock.Now().Sub(turn.Started).Milliseconds()
@@ -75,7 +75,7 @@ func withRouteSessionState(ctx context.Context, routeRes routingpolicy.TurnRoute
 	return ctx
 }
 
-func preferCustomerKeyProvider(ctx context.Context, log *slog.Logger, headers http.Header, routeRes *routingpolicy.TurnRoute, checkTarget func(provider string) error) {
+func preferCustomerKeyProvider(ctx context.Context, log *slog.Logger, headers http.Header, planProviders map[string]struct{}, routeRes *routingpolicy.TurnRoute, checkTarget func(provider string) error) {
 	decision := &routeRes.Decision
 	if !customerKeyPreferenceAllowed(*routeRes) {
 		return
@@ -84,7 +84,7 @@ func preferCustomerKeyProvider(ctx context.Context, log *slog.Logger, headers ht
 	if checkTarget != nil {
 		maps.DeleteFunc(enabled, func(provider string, _ struct{}) bool { return checkTarget(provider) != nil })
 	}
-	provider, ok := credentials.CustomerKeyProvider(ctx, headers, decision.Model, decision.Provider, enabled, preferredProviderForRequest(ctx))
+	provider, ok := credentials.CustomerKeyProvider(ctx, headers, decision.Model, decision.Provider, enabled, catalog.PreferredProviderFor(decision.Model, preferredProviderForRequest(ctx), planProviders))
 	if !ok {
 		return
 	}

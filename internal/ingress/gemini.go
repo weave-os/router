@@ -15,6 +15,10 @@ import (
 
 var ErrRequestNotJSONObject = translate.ErrNotJSONObject
 
+func ValidateJSONObject(body []byte) error {
+	return translate.ValidateJSONObject(body)
+}
+
 var ErrGeminiCrossFormatUnsupported = errors.New("gemini cross-format emit not implemented")
 
 type Gemini struct{}

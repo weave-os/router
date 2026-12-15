@@ -28,7 +28,6 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 	var passthroughUnknown *PassthroughModelUnknownError
 	var forcedClusterStrategy *ForcedClusterUnsupportedStrategyError
 	var forcedClusterUnservable *policy.ForcedClusterUnservableError
-	var resolution *policy.ResolutionError
 	var compactionUnservable *CompactionUnservableError
 	switch {
 	case errors.Is(err, auth.ErrAnthropicFederationUnavailable):
@@ -53,9 +52,7 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 	case credentials.SubscriptionLaneRefused(err):
 		return subscriptionLaneRefusalClass(err), true
 	case errors.Is(err, credentials.ErrWeaveCreditsDisabled):
-		return refusalClass(ingress.DispatchErrorWeaveCreditsDisabled, refusal.WeaveCreditsDisabled,
-			"Weave credits are turned off for your organization, and none of your plans or provider API keys can serve this request. Connect a provider key or plan for this model, or allow Weave credits in settings. Provider keys: "+refusal.ProvidersURL,
-			"warn", "Request refused: Weave credits disabled and no customer funding source"), true
+		return weaveCreditsRefusalClass(err), true
 	case errors.Is(err, credentials.ErrClaudeEnterpriseSubscriptionUnavailable):
 		return refusalClass(ingress.DispatchErrorClaudeEnterpriseOnly, refusal.ClaudeEnterpriseOnly,
 			"Claude Enterprise-only billing is enabled, but no usable Claude account can serve this request. Connect or reconnect a Claude account, or turn off Enterprise-only billing in settings.",
@@ -187,6 +184,22 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 			LogLevel:   "warn",
 			LogMessage: "Compatible translation provider unavailable",
 		}, true
+	default:
+		return classifyRoutingDispatchError(err)
+	}
+}
+
+func classifyRoutingDispatchError(err error) (ingress.DispatchErrorClass, bool) {
+	var resolution *policy.ResolutionError
+	switch {
+	case errors.Is(err, translate.ErrSchemaInlineBudgetExceeded):
+		return ingress.DispatchErrorClass{
+			Kind:       ingress.DispatchErrorToolSchemaTooLarge,
+			Status:     http.StatusBadRequest,
+			Message:    "Tool schema is too large after $ref expansion.",
+			LogLevel:   "warn",
+			LogMessage: "Rejected request: tool schema $ref expansion exceeded budget",
+		}, true
 	case translate.IsIntrinsicallyIncompatible(err):
 		return ingress.DispatchErrorClass{
 			Kind:       ingress.DispatchErrorRoutedModelIncompatible,
@@ -285,10 +298,15 @@ var allowancePlanNames = map[entitlement.Plan]string{
 }
 
 func includedAllowanceSpentMessage(e *credentials.IncludedAllowanceSpentError) string {
-	message := fmt.Sprintf("Your Weave router %s plan's %s allowance is used up and your subscription can't serve this turn (rate-limited, or the requested model isn't subscription-covered).",
-		allowancePlanNames[e.Window.Plan], allowanceWindowNames[e.Window.Kind])
+	message := fmt.Sprintf("Your Weave router %s plan's %s allowance is used up.", allowancePlanNames[e.Window.Plan], allowanceWindowNames[e.Window.Kind])
+	if !errors.Is(e.OrgGate, credentials.ErrWeaveCreditsDisabled) {
+		message = fmt.Sprintf("Your Weave router %s plan's %s allowance is used up and your subscription can't serve this turn (rate-limited, or the requested model isn't subscription-covered).", allowancePlanNames[e.Window.Plan], allowanceWindowNames[e.Window.Kind])
+	}
 	if !e.Window.ResetsAt.IsZero() {
 		message += " Included usage resumes at " + e.Window.ResetsAt.UTC().Format("15:04 MST on Jan 2") + "."
+	}
+	if errors.Is(e.OrgGate, credentials.ErrWeaveCreditsDisabled) {
+		return message + " No connected provider key or plan can serve this request, and Weave credits are turned off. Connect a provider key or plan, or allow Weave credits in settings. Provider keys: " + refusal.ProvidersURL
 	}
 	if errors.Is(e.OrgGate, credentials.ErrSpendCapSubscriptionUnavailable) {
 		return message + " A Weave router spend cap blocks paid routing until then."

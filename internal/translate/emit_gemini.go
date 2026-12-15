@@ -2,7 +2,6 @@ package translate
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -130,6 +129,7 @@ func sanitizeGeminiToolsRaw(v any) (any, error) {
 	}
 	out := make([]any, 0, len(tools))
 	seen := make(map[string]any)
+	budget := newRequestSchemaInlineBudget()
 	for _, t := range tools {
 		tool, _ := t.(map[string]any)
 		if tool == nil {
@@ -154,11 +154,11 @@ func sanitizeGeminiToolsRaw(v any) (any, error) {
 			}
 			if params, ok := fdMap["parameters"]; ok && params != nil {
 				fdMap = copyMap(fdMap)
-				var err error
-				fdMap["parameters"], err = sanitizeSchemaForGemini(params)
+				clean, err := budget.geminiParameters(params, name)
 				if err != nil {
-					return nil, fmt.Errorf("function %q parameters: %w", name, err)
+					return nil, err
 				}
+				fdMap["parameters"] = clean
 			}
 			if previous, exists := seen[name]; exists {
 				if !semanticJSONEqual(previous, fdMap) {
@@ -269,7 +269,7 @@ func writeGeminiFromOpenAI(jw *jsonWriter, body []byte, opts EmitOptions) error 
 			result := toolResultContentGJSON(msg.Get("content"))
 			entries = append(entries, contentEntry{
 				role:  "user",
-				parts: []string{geminiFunctionResponsePart(name, result)},
+				parts: []string{geminiFunctionResponsePart(name, result, false)},
 			})
 		}
 		return true
@@ -375,7 +375,7 @@ func openAIAssistantPartsGJSON(msg gjson.Result) ([]string, error) {
 		pw.Key("name")
 		pw.Str(name)
 		pw.Key("args")
-		if argsStr != "" {
+		if argsStr != "" && gjson.Parse(argsStr).IsObject() {
 			pw.Raw(argsStr)
 		} else {
 			pw.Raw("{}")
@@ -411,63 +411,15 @@ func writeGeminiToolsFromOpenAI(jw *jsonWriter, body []byte) error {
 	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
 		return nil
 	}
-
-	declarations := make([]any, 0, int(tools.Get("#").Int()))
-	var emitErr error
-	tools.ForEach(func(_, t gjson.Result) bool {
-		fn := t.Get("function")
-		if !fn.Exists() {
-			return true
-		}
-		name := fn.Get("name").String()
-		if name == "" {
-			return true
-		}
-		declaration := map[string]any{"name": name}
-		if desc := fn.Get("description"); desc.Exists() {
-			declaration["description"] = desc.String()
-		}
-		if params := fn.Get("parameters"); params.Exists() {
-			var schema any
-			if err := json.Unmarshal([]byte(params.Raw), &schema); err != nil {
-				emitErr = fmt.Errorf("function %q parameters: invalid JSON: %w", name, err)
-				return false
-			}
-			clean, err := sanitizeSchemaForGemini(schema)
-			if err != nil {
-				observability.Get().Warn("Gemini tool schema is unrepresentable — emitting declaration without parameters", "tool_name", name, "err", err)
-			} else {
-				declaration["parameters"] = clean
-			}
-		}
-		declarations = append(declarations, declaration)
-		return true
-	})
-	if emitErr != nil {
-		return emitErr
-	}
-	declarations, err := dedupeGeminiDeclarations(declarations)
+	fragment, err := geminiToolsFragmentCached(tools.Raw)
 	if err != nil {
 		return err
 	}
-	if len(declarations) == 0 {
+	if len(fragment) == 0 {
 		return nil
 	}
 	jw.Key("tools")
-	jw.Arr()
-	jw.Obj()
-	jw.Key("functionDeclarations")
-	jw.Arr()
-	for _, declaration := range declarations {
-		encoded, err := json.Marshal(declaration)
-		if err != nil {
-			return fmt.Errorf("marshal function declaration: %w", err)
-		}
-		jw.RawBytes(encoded)
-	}
-	jw.EndArr()
-	jw.EndObj()
-	jw.EndArr()
+	jw.RawBytes(fragment)
 	return nil
 }
 
@@ -660,7 +612,16 @@ func emitGeminiContents(jw *jsonWriter, entries []contentEntry) {
 	jw.EndArr()
 }
 
-func geminiFunctionResponsePart(name, result string) string {
+const (
+	geminiFunctionResponseResult = "result"
+	geminiFunctionResponseError  = "error"
+)
+
+func geminiFunctionResponsePart(name, text string, isError bool) string {
+	key := geminiFunctionResponseResult
+	if isError {
+		key = geminiFunctionResponseError
+	}
 	pw := newJSONWriter()
 	pw.Obj()
 	pw.Key("functionResponse")
@@ -669,8 +630,8 @@ func geminiFunctionResponsePart(name, result string) string {
 	pw.Str(name)
 	pw.Key("response")
 	pw.Obj()
-	pw.Key("result")
-	pw.Str(result)
+	pw.Key(key)
+	pw.Str(text)
 	pw.EndObj()
 	pw.EndObj()
 	pw.EndObj()
@@ -745,21 +706,7 @@ func anthropicUserPartsGJSON(content gjson.Result, toolNames map[string]string) 
 				if name == "" {
 					return true
 				}
-				result := toolResultContentGJSON(block.Get("content"))
-				pw := newJSONWriter()
-				pw.Obj()
-				pw.Key("functionResponse")
-				pw.Obj()
-				pw.Key("name")
-				pw.Str(name)
-				pw.Key("response")
-				pw.Obj()
-				pw.Key("result")
-				pw.Str(result)
-				pw.EndObj()
-				pw.EndObj()
-				pw.EndObj()
-				parts = append(parts, string(pw.Bytes()))
+				parts = append(parts, geminiFunctionResponsePart(name, toolResultContentGJSON(block.Get("content")), block.Get("is_error").Bool()))
 			}
 			return true
 		})
@@ -807,7 +754,7 @@ func anthropicAssistantPartsGJSON(content gjson.Result) []string {
 			case "tool_use":
 				name := block.Get("name").String()
 				inputRaw := block.Get("input").Raw
-				if inputRaw == "" || inputRaw == "null" {
+				if !gjson.Parse(inputRaw).IsObject() {
 					inputRaw = "{}"
 				}
 				pw := newJSONWriter()
@@ -835,68 +782,6 @@ func anthropicAssistantPartsGJSON(content gjson.Result) []string {
 		return parts
 	default:
 	}
-	return nil
-}
-
-func writeGeminiToolsFromAnthropic(jw *jsonWriter, body []byte) error {
-	tools := gjson.GetBytes(body, "tools")
-	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
-		return nil
-	}
-
-	declarations := make([]any, 0, int(tools.Get("#").Int()))
-	var emitErr error
-	tools.ForEach(func(_, t gjson.Result) bool {
-		name := t.Get("name").String()
-		if name == "" {
-			return true
-		}
-		declaration := map[string]any{"name": name}
-		if desc := t.Get("description"); desc.Exists() {
-			declaration["description"] = desc.String()
-		}
-		if params := t.Get("input_schema"); params.Exists() {
-			var schema any
-			if err := json.Unmarshal([]byte(params.Raw), &schema); err != nil {
-				emitErr = fmt.Errorf("function %q input_schema: invalid JSON: %w", name, err)
-				return false
-			}
-			clean, err := sanitizeSchemaForGemini(schema)
-			if err != nil {
-				observability.Get().Warn("Gemini tool schema is unrepresentable — emitting declaration without parameters", "tool_name", name, "err", err)
-			} else {
-				declaration["parameters"] = clean
-			}
-		}
-		declarations = append(declarations, declaration)
-		return true
-	})
-	if emitErr != nil {
-		return emitErr
-	}
-	var err error
-	declarations, err = dedupeGeminiDeclarations(declarations)
-	if err != nil {
-		return err
-	}
-	if len(declarations) == 0 {
-		return nil
-	}
-	jw.Key("tools")
-	jw.Arr()
-	jw.Obj()
-	jw.Key("functionDeclarations")
-	jw.Arr()
-	for _, declaration := range declarations {
-		encoded, err := json.Marshal(declaration)
-		if err != nil {
-			return fmt.Errorf("marshal function declaration: %w", err)
-		}
-		jw.RawBytes(encoded)
-	}
-	jw.EndArr()
-	jw.EndObj()
-	jw.EndArr()
 	return nil
 }
 
@@ -1122,8 +1007,8 @@ var geminiSupportedFormats = map[string]struct{}{
 	"int64":     {},
 }
 
-func sanitizeSchemaForGemini(v any) (any, error) {
-	inlined, err := inlineGeminiSchemaRefs(v)
+func sanitizeSchemaForGeminiWithBudget(v any, budget *schemaInlineBudget) (any, error) {
+	inlined, err := inlineGeminiSchemaRefs(v, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -1858,66 +1743,6 @@ func valueInEnum(value, enum any) bool {
 		}
 	}
 	return false
-}
-
-func inlineGeminiSchemaRefs(v any) (any, error) {
-	root, ok := v.(map[string]any)
-	if !ok {
-		return v, nil
-	}
-	defs := make(map[string]any)
-	for _, key := range []string{"$defs", "definitions"} {
-		if definitions, ok := root[key].(map[string]any); ok {
-			for name, value := range definitions {
-				defs[key+"/"+name] = value
-			}
-		}
-	}
-	return resolveGeminiSchemaRefs(v, defs, map[string]struct{}{}, "$")
-}
-
-func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]struct{}, path string) (any, error) {
-	switch node := v.(type) {
-	case map[string]any:
-		if ref, ok := node["$ref"].(string); ok {
-			name := strings.TrimPrefix(ref, "#/")
-			target, exists := defs[name]
-			if !exists {
-				return nil, fmt.Errorf("%w at %s: unresolved reference %q", ErrGeminiSchemaIncompatible, path, ref)
-			}
-			if _, cycle := visiting[name]; cycle {
-				return nil, fmt.Errorf("%w at %s: cyclic reference %q", ErrGeminiSchemaIncompatible, path, ref)
-			}
-			visiting[name] = struct{}{}
-			resolved, err := resolveGeminiSchemaRefs(deepCopyJSON(target), defs, visiting, path)
-			delete(visiting, name)
-			return resolved, err
-		}
-		out := make(map[string]any, len(node))
-		for key, child := range node {
-			if key == "$defs" || key == "definitions" {
-				continue
-			}
-			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, path+"."+key)
-			if err != nil {
-				return nil, err
-			}
-			out[key] = resolved
-		}
-		return out, nil
-	case []any:
-		out := make([]any, len(node))
-		for i, child := range node {
-			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, fmt.Sprintf("%s[%d]", path, i))
-			if err != nil {
-				return nil, err
-			}
-			out[i] = resolved
-		}
-		return out, nil
-	default:
-		return deepCopyJSON(v), nil
-	}
 }
 
 func semanticJSONEqual(left, right any) bool {
