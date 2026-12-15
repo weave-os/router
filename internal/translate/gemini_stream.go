@@ -3,6 +3,7 @@ package translate
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -139,6 +140,9 @@ func (t *GeminiToOpenAISSETranslator) Finalize() error {
 	recordOutputLimit(t.usageSink, gjson.GetBytes(body, "candidates.0.finishReason").Str == "MAX_TOKENS")
 
 	translated, err := geminiToOpenAIResponse(body, t.model, t.UsageFacts())
+	if errors.Is(err, providers.ErrUpstreamEmptyCompletion) {
+		return err
+	}
 	if err != nil {
 		t.inner.Header().Set("Content-Type", "application/json")
 		t.inner.WriteHeader(http.StatusBadGateway)
@@ -230,8 +234,7 @@ func (t *GeminiToOpenAISSETranslator) translateEvent(raw []byte) error {
 	finishReason := candidate.Get("finishReason").String()
 	if finishReason != "" {
 		recordOutputLimit(t.usageSink, finishReason == "MAX_TOKENS")
-		mapped := mapGeminiFinishReason(finishReason, t.toolIdx > 0)
-		if err := t.emitFinalChunk(mapped, facts); err != nil {
+		if err := t.emitTerminal(finishReason, facts); err != nil {
 			return err
 		}
 		t.finished = true
@@ -284,6 +287,13 @@ func (t *GeminiToOpenAISSETranslator) emitToolCallChunk(idx int, callID, name, a
 	return t.flushEvent()
 }
 
+func (t *GeminiToOpenAISSETranslator) emitTerminal(finishReason string, facts usage.Facts) error {
+	if !t.lifecycle.OutputStarted() && geminiFinishReasonIsFailure(finishReason) {
+		return emptyCompletionOpenAIError()
+	}
+	return t.emitFinalChunk(mapGeminiFinishReason(finishReason, t.toolIdx > 0), facts)
+}
+
 func (t *GeminiToOpenAISSETranslator) emitFinalChunk(finishReason string, facts usage.Facts) error {
 	if err := t.ensureStarted(); err != nil {
 		return err
@@ -304,6 +314,9 @@ func (t *GeminiToOpenAISSETranslator) emitFinalChunk(finishReason string, facts 
 }
 
 func (t *GeminiToOpenAISSETranslator) emitUsageOnlyChunk(facts usage.Facts) error {
+	if !t.lifecycle.OutputStarted() {
+		return nil
+	}
 	t.writeChunkHeader()
 	t.bw.WriteString(`"choices":[]`)
 	t.writeUsageJSON(facts)
