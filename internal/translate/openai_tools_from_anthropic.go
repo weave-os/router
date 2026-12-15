@@ -6,20 +6,26 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-func writeOpenAIToolsFromAnthropic(jw *jsonWriter, body []byte) {
+func writeOpenAIToolsFromAnthropic(jw *jsonWriter, body []byte) error {
 	tools := gjson.GetBytes(body, "tools")
 	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
-		return
+		return nil
 	}
-	fragment, _ := cachedToolsFragment("anthropic-openai", tools.Raw, buildOpenAIToolsFromAnthropic)
+	fragment, err := cachedToolsFragment("anthropic-openai", tools.Raw, buildOpenAIToolsFromAnthropic)
+	if err != nil {
+		return err
+	}
 	jw.Key("tools")
 	jw.RawBytes(fragment)
+	return nil
 }
 
 func buildOpenAIToolsFromAnthropic(tools gjson.Result) ([]byte, error) {
 	jw := newJSONWriter()
 	jw.Arr()
 	count := 0
+	var buildErr error
+	budget := newRequestSchemaInlineBudget()
 	tools.ForEach(func(_, tool gjson.Result) bool {
 		if count >= openAIMaxTools {
 			return false
@@ -28,7 +34,12 @@ func buildOpenAIToolsFromAnthropic(tools gjson.Result) ([]byte, error) {
 		var params any
 		if schema := tool.Get("input_schema"); schema.Exists() {
 			_ = json.Unmarshal([]byte(schema.Raw), &params)
-			params = inlineSchemaDefs(params)
+			var err error
+			params, err = inlineSchemaDefsWithBudget(params, budget.forTool())
+			if err != nil {
+				buildErr = err
+				return false
+			}
 			sanitizeOpenAIToolSchema(params)
 		}
 		jw.Obj()
@@ -54,6 +65,9 @@ func buildOpenAIToolsFromAnthropic(tools gjson.Result) ([]byte, error) {
 		jw.EndObj()
 		return true
 	})
+	if buildErr != nil {
+		return nil, buildErr
+	}
 	jw.EndArr()
 	return jw.Bytes(), nil
 }

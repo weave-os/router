@@ -123,7 +123,8 @@ func dispatchErrorKindOwner(kind ingress.DispatchErrorKind) turnrecord.FailureOw
 		ingress.DispatchErrorUserSpendLimitReached, ingress.DispatchErrorSpendCapReached, ingress.DispatchErrorNoEligibleProvider,
 		ingress.DispatchErrorAllowlistEmptiesPool, ingress.DispatchErrorGatewayServesNoModel, ingress.DispatchErrorNoRoutableModels,
 		ingress.DispatchErrorProductIneligible, ingress.DispatchErrorSubscriptionClientAppRefused, ingress.DispatchErrorClaudeEnterpriseOnly,
-		ingress.DispatchErrorWeaveCreditsDisabled, ingress.DispatchErrorSubscriptionUnavailableForTurn, ingress.DispatchErrorGeminiGenerationConfigAmbiguous:
+		ingress.DispatchErrorWeaveCreditsDisabled, ingress.DispatchErrorSubscriptionUnavailableForTurn,
+		ingress.DispatchErrorToolSchemaTooLarge, ingress.DispatchErrorGeminiGenerationConfigAmbiguous:
 		return turnrecord.FailureOwnerClient
 	default:
 		return turnrecord.FailureOwnerUnknown

@@ -13,15 +13,15 @@ import (
 )
 
 func TestValidateJSONObjectRootFromFirstNonWhitespaceByte(t *testing.T) {
-	require.NoError(t, validateJSONObject([]byte("{\n\t\"a\":1}")), "object with leading whitespace is accepted")
-	require.NoError(t, validateJSONObject([]byte("{\"a\":1}")))
+	require.NoError(t, ValidateJSONObject([]byte("{\n\t\"a\":1}")), "object with leading whitespace is accepted")
+	require.NoError(t, ValidateJSONObject([]byte("{\"a\":1}")))
 
 	for _, body := range []string{"[1,2]", `"text"`, "12", "true", "null", "  [1]"} {
-		err := validateJSONObject([]byte(body))
+		err := ValidateJSONObject([]byte(body))
 		require.ErrorIs(t, err, ErrNotJSONObject, "non-object root %s must be rejected", body)
 	}
-	require.ErrorIs(t, validateJSONObject([]byte("{")), ErrNotJSONObject, "invalid JSON is rejected")
-	require.ErrorIs(t, validateJSONObject([]byte("   ")), ErrNotJSONObject, "whitespace-only body is rejected")
+	require.ErrorIs(t, ValidateJSONObject([]byte("{")), ErrNotJSONObject, "invalid JSON is rejected")
+	require.ErrorIs(t, ValidateJSONObject([]byte("   ")), ErrNotJSONObject, "whitespace-only body is rejected")
 }
 
 func TestBodyStatsInvalidatedOnMutation(t *testing.T) {

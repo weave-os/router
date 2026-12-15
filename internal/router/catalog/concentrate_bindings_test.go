@@ -30,3 +30,39 @@ func TestConcentrateServesGemini4OnlyOnForcedTurns(t *testing.T) {
 		require.Equal(t, model, forced[0].UpstreamID, model)
 	}
 }
+
+func TestConcentrateRoutesOpenModelsAutomatically(t *testing.T) {
+	concentrate := map[string]struct{}{providers.ProviderConcentrate: {}}
+	cases := []struct {
+		model      string
+		upstreamID string
+	}{
+		{ModelMiMoV26Pro, "mimo-v2.6-pro"},
+		{"qwen/qwen3.8-flash", "qwen3.8-flash"},
+		{"inclusionai/ling-3.2-flash", "ling-3.2-flash"},
+		{"deepseek/deepseek-v4.1-flash-1017", "deepseek-v4-1-flash-1017"},
+		{"moonshotai/kimi-k3.1", "kimi-k3-1-pro"},
+	}
+	for _, tc := range cases {
+		m, ok := ByID(tc.model)
+		require.True(t, ok, tc.model)
+		require.False(t, m.ForceModelOnly, tc.model)
+		binding, ok := ResolveBinding(tc.model, concentrate)
+		require.True(t, ok, tc.model)
+		require.Equal(t, providers.ProviderConcentrate, binding.Provider, tc.model)
+		require.Equal(t, tc.upstreamID, binding.UpstreamID, tc.model)
+	}
+}
+
+func TestConcentrateHaiku55HasLongContextPricing(t *testing.T) {
+	for _, provider := range []string{providers.ProviderConcentrateAnthropic, providers.ProviderConcentrate} {
+		binding, ok := BindingFor("claude-haiku-5-5", provider)
+		require.True(t, ok, provider)
+		require.InDelta(t, 0.10, binding.Price.InputUSDPer1M, 1e-9, provider)
+		require.InDelta(t, 0.50, binding.Price.OutputUSDPer1M, 1e-9, provider)
+		require.NotNil(t, binding.Price.LongContext, provider)
+		require.Equal(t, 100_000, binding.Price.LongContext.ThresholdTokens, provider)
+		require.InDelta(t, 0.50, binding.Price.LongContext.InputUSDPer1M, 1e-9, provider)
+		require.InDelta(t, 2.50, binding.Price.LongContext.OutputUSDPer1M, 1e-9, provider)
+	}
+}

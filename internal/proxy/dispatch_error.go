@@ -28,9 +28,7 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 	var passthroughUnknown *PassthroughModelUnknownError
 	var forcedClusterStrategy *ForcedClusterUnsupportedStrategyError
 	var forcedClusterUnservable *policy.ForcedClusterUnservableError
-	var resolution *policy.ResolutionError
 	var compactionUnservable *CompactionUnservableError
-	translationClass, translationError := classifyTranslationDispatchError(err)
 	switch {
 	case errors.Is(err, auth.ErrAnthropicFederationUnavailable):
 		return ingress.DispatchErrorClass{Kind: ingress.DispatchErrorAnthropicFederationUnavailable, Status: http.StatusServiceUnavailable, Message: "Anthropic workload federation is unavailable.", RetryAfter: true}, true
@@ -169,8 +167,55 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 			LogLevel:   "warn",
 			LogMessage: "Rejected request: invalid Anthropic cache_control",
 		}, true
-	case translationError:
-		return translationClass, true
+	case errors.Is(err, ErrTranslationIntrinsicallyIncompatible):
+		return ingress.DispatchErrorClass{
+			Kind:       ingress.DispatchErrorTranslationIntrinsicallyIncompatible,
+			Status:     http.StatusBadRequest,
+			Message:    "This request requires a native compatibility path that the router does not support.",
+			LogLevel:   "warn",
+			LogMessage: "Translation requirements are intrinsically incompatible",
+		}, true
+	case errors.Is(err, ErrTranslationCompatibleProviderUnavailable):
+		return ingress.DispatchErrorClass{
+			Kind:       ingress.DispatchErrorTranslationProviderUnavailable,
+			Status:     http.StatusServiceUnavailable,
+			Message:    "No compatible provider is currently available for this request.",
+			RetryAfter: true,
+			LogLevel:   "warn",
+			LogMessage: "Compatible translation provider unavailable",
+		}, true
+	default:
+		return classifyRoutingDispatchError(err)
+	}
+}
+
+func classifyRoutingDispatchError(err error) (ingress.DispatchErrorClass, bool) {
+	var resolution *policy.ResolutionError
+	switch {
+	case errors.Is(err, translate.ErrGeminiGenerationConfigAmbiguous):
+		return ingress.DispatchErrorClass{
+			Kind:       ingress.DispatchErrorGeminiGenerationConfigAmbiguous,
+			Status:     http.StatusBadRequest,
+			Message:    "Send one Gemini generationConfig object with a single value for each setting.",
+			LogLevel:   "warn",
+			LogMessage: "Rejected ambiguous Gemini generation config",
+		}, true
+	case errors.Is(err, translate.ErrSchemaInlineBudgetExceeded):
+		return ingress.DispatchErrorClass{
+			Kind:       ingress.DispatchErrorToolSchemaTooLarge,
+			Status:     http.StatusBadRequest,
+			Message:    "Tool schema is too large after $ref expansion.",
+			LogLevel:   "warn",
+			LogMessage: "Rejected request: tool schema $ref expansion exceeded budget",
+		}, true
+	case translate.IsIntrinsicallyIncompatible(err):
+		return ingress.DispatchErrorClass{
+			Kind:       ingress.DispatchErrorRoutedModelIncompatible,
+			Status:     http.StatusBadGateway,
+			Message:    "The routed model cannot serve this request's shape (tool schema, reasoning intent, or tool history). Please retry.",
+			LogLevel:   "warn",
+			LogMessage: "Routed model cannot serve this request shape; no failover was available",
+		}, true
 	case errors.Is(err, router.ErrAllowlistEmptiesPool):
 		return ingress.DispatchErrorClass{
 			Kind:       ingress.DispatchErrorAllowlistEmptiesPool,
@@ -233,46 +278,6 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 		return classifyResolutionError(resolution), true
 	default:
 		return classifyPolicyDispatchError(err)
-	}
-}
-
-func classifyTranslationDispatchError(err error) (ingress.DispatchErrorClass, bool) {
-	switch {
-	case errors.Is(err, ErrTranslationIntrinsicallyIncompatible):
-		return ingress.DispatchErrorClass{
-			Kind:       ingress.DispatchErrorTranslationIntrinsicallyIncompatible,
-			Status:     http.StatusBadRequest,
-			Message:    "This request requires a native compatibility path that the router does not support.",
-			LogLevel:   "warn",
-			LogMessage: "Translation requirements are intrinsically incompatible",
-		}, true
-	case errors.Is(err, ErrTranslationCompatibleProviderUnavailable):
-		return ingress.DispatchErrorClass{
-			Kind:       ingress.DispatchErrorTranslationProviderUnavailable,
-			Status:     http.StatusServiceUnavailable,
-			Message:    "No compatible provider is currently available for this request.",
-			RetryAfter: true,
-			LogLevel:   "warn",
-			LogMessage: "Compatible translation provider unavailable",
-		}, true
-	case errors.Is(err, translate.ErrGeminiGenerationConfigAmbiguous):
-		return ingress.DispatchErrorClass{
-			Kind:       ingress.DispatchErrorGeminiGenerationConfigAmbiguous,
-			Status:     http.StatusBadRequest,
-			Message:    "Send one Gemini generationConfig object with a single value for each setting.",
-			LogLevel:   "warn",
-			LogMessage: "Rejected ambiguous Gemini generation config",
-		}, true
-	case translate.IsIntrinsicallyIncompatible(err):
-		return ingress.DispatchErrorClass{
-			Kind:       ingress.DispatchErrorRoutedModelIncompatible,
-			Status:     http.StatusBadGateway,
-			Message:    "The routed model cannot serve this request's shape (tool schema, reasoning intent, or tool history). Please retry.",
-			LogLevel:   "warn",
-			LogMessage: "Routed model cannot serve this request shape; no failover was available",
-		}, true
-	default:
-		return ingress.DispatchErrorClass{}, false
 	}
 }
 
