@@ -68,6 +68,9 @@ func (t *ResponsesToOpenAIChatWriter) emitRefusalDelta(oi int, text string) erro
 
 func (t *ResponsesToOpenAIChatWriter) emitTerminalOutput(resp gjson.Result) error {
 	for oi, item := range resp.Get("output").Array() {
+		if _, streamed := t.streamedItems[oi]; streamed {
+			continue
+		}
 		var err error
 		switch responsesItemType(item.Get("type").String()) {
 		case responsesMessageItem:
