@@ -43,17 +43,12 @@ func (e *RequestEnvelope) StripHistoricalCommands() (int, error) {
 	var skillExec skillExecTracker
 	keptUser, droppedUser := false, false
 	for i, msg := range messages {
-		if dropAttachment {
-			if isSkillAttachment(messages, i) {
-				dropAttachment = false
-				skillExec.path = skillEmitPath(msg.Get("content"))
-				changed++
-				continue
-			}
-			dropAttachment = isInstructionMessage(msg)
+		if skillExec.consumePendingAttachment(messages, i, &dropAttachment) {
+			changed++
+			continue
 		}
 		role := msg.Get("role").String()
-		if role == "user" && !isSkillAttachment(messages, i) && classifyLastMessageGJSON(role, msg.Get("content")) == "user_prompt" {
+		if role == "user" && !isTrailingSkillMetadata(messages, i) && classifyLastMessageGJSON(role, msg.Get("content")) == "user_prompt" {
 			skillExec.path = ""
 		}
 		raw, edited, keep, err := stripHistoricalSkillToolMessage(msg, &skillExec)
@@ -71,7 +66,7 @@ func (e *RequestEnvelope) StripHistoricalCommands() (int, error) {
 			changed++
 			continue
 		}
-		if role != "user" || i == lastUserIdx || isSkillAttachment(messages, i) {
+		if role != "user" || i == lastUserIdx || isTrailingSkillMetadata(messages, i) {
 			keptUser = keptUser || role == "user"
 			rebuilt = append(rebuilt, msg.Raw)
 			continue
@@ -102,7 +97,7 @@ func (e *RequestEnvelope) StripHistoricalCommands() (int, error) {
 
 func trailingUserTurnIndex(messages []gjson.Result, isUser func(gjson.Result) bool) int {
 	for i := len(messages) - 1; i >= 0; i-- {
-		if !isUser(messages[i]) || isSkillAttachment(messages, i) {
+		if !isUser(messages[i]) || isTrailingSkillMetadata(messages, i) {
 			continue
 		}
 		return i
@@ -143,6 +138,19 @@ func skillEmitPath(content gjson.Result) string {
 type skillExecTracker struct {
 	path           string
 	droppedCallIDs map[string]struct{}
+}
+
+func (tracker *skillExecTracker) consumePendingAttachment(msgs []gjson.Result, i int, pending *bool) bool {
+	if !*pending {
+		return false
+	}
+	if isSkillAttachment(msgs, i) {
+		*pending = false
+		tracker.path = skillEmitPath(msgs[i].Get("content"))
+		return true
+	}
+	*pending = isInstructionMessage(msgs[i]) || isTrailingSkillMetadata(msgs, i)
+	return false
 }
 
 func (tracker *skillExecTracker) dropCall(id, name, code string) bool {
@@ -293,16 +301,11 @@ func StripHistoricalCommandsFromResponsesInput(body []byte) ([]byte, error) {
 	dropAttachment := false
 	var skillExec skillExecTracker
 	for i, item := range items {
-		if dropAttachment {
-			if isSkillAttachment(items, i) {
-				dropAttachment = false
-				skillExec.path = skillEmitPath(item.Get("content"))
-				changed = true
-				continue
-			}
-			dropAttachment = isInstructionMessage(item)
+		if skillExec.consumePendingAttachment(items, i, &dropAttachment) {
+			changed = true
+			continue
 		}
-		if responsesUserMessage(item) && !isSkillAttachment(items, i) {
+		if responsesUserMessage(item) && !isTrailingSkillMetadata(items, i) {
 			skillExec.path = ""
 		}
 		itemType := item.Get("type").Str
@@ -318,7 +321,7 @@ func StripHistoricalCommandsFromResponsesInput(body []byte) ([]byte, error) {
 				continue
 			}
 		}
-		if !responsesUserMessage(item) || i == lastUserIdx || isSkillAttachment(items, i) {
+		if !responsesUserMessage(item) || i == lastUserIdx || isTrailingSkillMetadata(items, i) {
 			rebuilt = append(rebuilt, item.Raw)
 			continue
 		}

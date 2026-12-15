@@ -91,11 +91,11 @@
             "gpt-6.1-terra",
             "gpt-6.2-astra",
             "gpt-6.2-sol",
+            "gpt-6.3-astra",
             "grok-4.20",
             "grok-4.5",
             "grok-4.6",
             "grok-4.7",
-            "inclusionai/ling-3.0-flash",
             "inclusionai/ling-3.2-flash",
             "meta/muse-glimmer-30b",
             "meta/muse-spark-open",
@@ -125,6 +125,7 @@
             "qwen/qwen3.8-flash",
             "qwen/qwen3.8-max",
             "qwen/qwen4-max",
+            "tencent/hy4-flash",
             "xiaomi/mimo-v2.5-pro",
             "xiaomi/mimo-v2.6-flash",
             "xiaomi/mimo-v2.6-pro",
@@ -262,7 +263,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "gpt-5.6-sol",
@@ -280,7 +281,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "claude-haiku-4-5",
@@ -350,7 +351,7 @@
             "event": "response.output_text.delta",
             "data": {
               "content_index": 0,
-              "delta": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+              "delta": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 3,
@@ -364,7 +365,7 @@
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 4,
-              "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+              "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
               "type": "response.output_text.done"
             }
           },
@@ -376,7 +377,7 @@
               "output_index": 0,
               "part": {
                 "annotations": [],
-                "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+                "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
                 "type": "output_text"
               },
               "sequence_number": 5,
@@ -390,7 +391,7 @@
                 "content": [
                   {
                     "annotations": [],
-                    "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+                    "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
                     "type": "output_text"
                   }
                 ],
@@ -438,7 +439,7 @@
             "event": "response.output_text.delta",
             "data": {
               "content_index": 0,
-              "delta": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · switched after gpt-5.6-sol hit the Codex usage limit (resets in 1h 29m) · funded by Claude subscription\n\n",
+              "delta": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · switched after gpt-5.6-sol hit the Codex usage limit (resets in 1h 29m)\n\n",
               "item_id": "msg_\u003cid\u003e",
               "output_index": 1,
               "sequence_number": 9,
@@ -452,7 +453,7 @@
               "item_id": "msg_\u003cid\u003e",
               "output_index": 1,
               "sequence_number": 10,
-              "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · switched after gpt-5.6-sol hit the Codex usage limit (resets in 1h 29m) · funded by Claude subscription\n\n",
+              "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · switched after gpt-5.6-sol hit the Codex usage limit (resets in 1h 29m)\n\n",
               "type": "response.output_text.done"
             }
           },
@@ -464,7 +465,7 @@
               "output_index": 1,
               "part": {
                 "annotations": [],
-                "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · switched after gpt-5.6-sol hit the Codex usage limit (resets in 1h 29m) · funded by Claude subscription\n\n",
+                "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · switched after gpt-5.6-sol hit the Codex usage limit (resets in 1h 29m)\n\n",
                 "type": "output_text"
               },
               "sequence_number": 11,
@@ -478,7 +479,7 @@
                 "content": [
                   {
                     "annotations": [],
-                    "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · switched after gpt-5.6-sol hit the Codex usage limit (resets in 1h 29m) · funded by Claude subscription\n\n",
+                    "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · switched after gpt-5.6-sol hit the Codex usage limit (resets in 1h 29m)\n\n",
                     "type": "output_text"
                   }
                 ],
@@ -592,7 +593,7 @@
                     "content": [
                       {
                         "annotations": [],
-                        "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
+                        "text": "⁣⁠⁣⁠✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
                         "type": "output_text"
                       }
                     ],
@@ -605,7 +606,7 @@
                     "content": [
                       {
                         "annotations": [],
-                        "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · switched after gpt-5.6-sol hit the Codex usage limit (resets in 1h 29m) · funded by Claude subscription\n\n",
+                        "text": "⁣⁠⁣⁠✦ **Weave Router** → claude-haiku-4-5 · switched after gpt-5.6-sol hit the Codex usage limit (resets in 1h 29m)\n\n",
                         "type": "output_text"
                       }
                     ],

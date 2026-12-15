@@ -86,7 +86,6 @@
             "grok-4.5",
             "grok-4.6",
             "grok-4.7",
-            "inclusionai/ling-3.0-flash",
             "inclusionai/ling-3.2-flash",
             "meta/muse-glimmer-30b",
             "meta/muse-spark-open",
@@ -116,6 +115,7 @@
             "qwen/qwen3.8-flash",
             "qwen/qwen3.8-max",
             "qwen/qwen4-max",
+            "tencent/hy4-flash",
             "xiaomi/mimo-v2.5-pro",
             "xiaomi/mimo-v2.6-flash",
             "xiaomi/mimo-v2.6-pro",
@@ -185,7 +185,6 @@
             "grok-4.5",
             "grok-4.6",
             "grok-4.7",
-            "inclusionai/ling-3.0-flash",
             "inclusionai/ling-3.2-flash",
             "meta/muse-glimmer-30b",
             "meta/muse-spark-open",
@@ -215,6 +214,7 @@
             "qwen/qwen3.8-flash",
             "qwen/qwen3.8-max",
             "qwen/qwen4-max",
+            "tencent/hy4-flash",
             "xiaomi/mimo-v2.5-pro",
             "xiaomi/mimo-v2.6-flash",
             "xiaomi/mimo-v2.6-pro",
@@ -285,7 +285,6 @@
             "grok-4.5",
             "grok-4.6",
             "grok-4.7",
-            "inclusionai/ling-3.0-flash",
             "inclusionai/ling-3.2-flash",
             "meta/muse-glimmer-30b",
             "meta/muse-spark-open",
@@ -315,6 +314,7 @@
             "qwen/qwen3.8-flash",
             "qwen/qwen3.8-max",
             "qwen/qwen4-max",
+            "tencent/hy4-flash",
             "xiaomi/mimo-v2.5-pro",
             "xiaomi/mimo-v2.6-flash",
             "xiaomi/mimo-v2.6-pro",
@@ -411,7 +411,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "gpt-5.6-sol",
@@ -431,7 +431,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "claude-haiku-4-5",
@@ -450,7 +450,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "gpt-6-sol",
@@ -468,7 +468,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "gpt-5.6-sol",
@@ -1027,11 +1027,11 @@
             "gpt-6.1-terra",
             "gpt-6.2-astra",
             "gpt-6.2-sol",
+            "gpt-6.3-astra",
             "grok-4.20",
             "grok-4.5",
             "grok-4.6",
             "grok-4.7",
-            "inclusionai/ling-3.0-flash",
             "inclusionai/ling-3.2-flash",
             "meta/muse-glimmer-30b",
             "meta/muse-spark-open",
@@ -1061,6 +1061,7 @@
             "qwen/qwen3.8-flash",
             "qwen/qwen3.8-max",
             "qwen/qwen4-max",
+            "tencent/hy4-flash",
             "xiaomi/mimo-v2.5-pro",
             "xiaomi/mimo-v2.6-flash",
             "xiaomi/mimo-v2.6-pro",
@@ -1135,11 +1136,11 @@
             "gpt-6.1-terra",
             "gpt-6.2-astra",
             "gpt-6.2-sol",
+            "gpt-6.3-astra",
             "grok-4.20",
             "grok-4.5",
             "grok-4.6",
             "grok-4.7",
-            "inclusionai/ling-3.0-flash",
             "inclusionai/ling-3.2-flash",
             "meta/muse-glimmer-30b",
             "meta/muse-spark-open",
@@ -1169,6 +1170,7 @@
             "qwen/qwen3.8-flash",
             "qwen/qwen3.8-max",
             "qwen/qwen4-max",
+            "tencent/hy4-flash",
             "xiaomi/mimo-v2.5-pro",
             "xiaomi/mimo-v2.6-flash",
             "xiaomi/mimo-v2.6-pro",
@@ -1218,7 +1220,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "claude-haiku-4-5",
@@ -1235,7 +1237,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "gpt-5.6-sol",

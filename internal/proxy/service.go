@@ -128,17 +128,6 @@ type policyOutcomeResponse struct {
 	Truncated bool
 }
 
-func suppressMarkerIfRequested(ctx context.Context, h http.Header, marker string) string {
-	if hideTerminalSurfacesForRequest(ctx) {
-		return ""
-	}
-	switch strings.ToLower(strings.TrimSpace(h.Get(routingMarkerHeader))) {
-	case "off", "false", "0", "none":
-		return ""
-	}
-	return marker
-}
-
 func machineReadTurn(res routingpolicy.TurnRoute) bool {
 	return res.SuggestionMode || res.CallerModelPassthrough || isUnpinnedScoredTurn(res.TurnType) ||
 		res.TurnType == turntype.Probe || res.TurnType == turntype.Compaction
@@ -879,7 +868,7 @@ func (s *Service) anthropicNativeAttempt(
 	return func(actx context.Context, d router.Decision, p dispatch.Upstream) error {
 		requestCacheTTL1h := func() bool { return translate.AnthropicRequestCacheTTL1h(prep.Body) }
 		setStreamCost(d, false, requestCacheTTL1h)
-		attemptSink, noticeErr := preludeState.prepare(actx, sink, preludeBuf, translate.FormatAnthropic, env.Stream(), reconnectNoticeForAttempt(actx, r.Header, notice))
+		attemptSink, noticeErr := preludeState.prepare(actx, sink, preludeBuf, translate.FormatAnthropic, env.Stream(), attemptNotice(actx, r.Header, notice))
 		if noticeErr != nil {
 			return fmt.Errorf("emit Anthropic router notice: %w", noticeErr)
 		}
@@ -1121,7 +1110,7 @@ func (s *Service) emitBilling(ctx context.Context, requestID, externalID, reques
 		Pricing:            actPricing,
 		UsageModifiers:     usageMods,
 		HasOverride:        hasOverride,
-		SubscriptionServed: routeRes.UsageBypass || credentials.ServedOnSubscription(ctx),
+		SubscriptionServed: credentials.ServedOnSubscription(ctx),
 		ByokServed:         credentials.ServedOnBYOK(ctx),
 		APIKeyID:           apiKeyID,
 		RouterUserID:       auth.UserIDFrom(ctx),

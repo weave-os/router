@@ -3,7 +3,9 @@ package proxy
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"weave-os/router/internal/credentials/usage"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/subscriptions"
 	"weave-os/router/internal/translate"
 
 	"github.com/stretchr/testify/assert"
@@ -94,10 +97,10 @@ func TestAddRoutingFundingSource(t *testing.T) {
 			}),
 			provider: providers.ProviderAnthropic,
 			model:    "claude-opus-5",
-			want:     "funded by Claude subscription",
+			absent:   true,
 		},
 		{
-			name: "managed Codex subscription is selected over BYOK",
+			name: "managed Codex subscription withholds its label over BYOK",
 			ctx: context.WithValue(requestcontext.WithCredentials(credentials.WithManagedSubscriptionUsage(context.Background()), &requestcontext.Credentials{
 				Source: requestcontext.SourceBYOK,
 			}), credentials.ManagedSubscriptionProvidersContextKey{}, map[auth.SubscriptionProvider]struct{}{
@@ -105,7 +108,7 @@ func TestAddRoutingFundingSource(t *testing.T) {
 			}),
 			provider: providers.ProviderOpenAI,
 			model:    "gpt-6.1-sol",
-			want:     "funded by Codex subscription",
+			absent:   true,
 		},
 		{
 			name: "customer API key",
@@ -195,7 +198,56 @@ func TestRoutingFundingSourceSkipsObservedSpentManagedSeats(t *testing.T) {
 	credited := addRoutingFundingSource(ctx, seatAdmission{now: time.Now(), observer: observer, codexExtraCredits: true}, providers.ProviderOpenAI, "gpt-6-luna", notice)
 
 	assert.Contains(t, spent.Text, "funded by Weave credits")
-	assert.Contains(t, credited.Text, "funded by Codex subscription", "extra credits keep an observed-spent seat fundable")
+	assert.NotContains(t, credited.Text, "funded by", "extra credits keep an observed-spent seat fundable, so its label waits for the lease")
+}
+
+func TestAttemptNoticeLabelsServingCredential(t *testing.T) {
+	seatCandidates := credentials.WithManagedSubscriptionCandidates(billing.WithOrganizationPrepaid(credentials.WithManagedSubscriptionUsage(context.Background())), []*auth.SubscriptionAccount{
+		{ID: "synthetic-active-codex", Provider: auth.SubscriptionProviderCodex, Enabled: true, State: auth.SubscriptionAccountStateActive},
+	})
+	notice := translate.NewRouterNotice(translate.NoticeModelSelection, "✦ **Weave Router** → gpt-6-luna · best pick for this turn\n\n", "gpt-6-luna", "")
+
+	planned := addRoutingFundingSource(seatCandidates, seatAdmission{now: time.Now()}, providers.ProviderOpenAI, "gpt-6-luna", notice)
+	leased := attemptNotice(requestcontext.WithCredentials(seatCandidates, &requestcontext.Credentials{OAuth: true, Source: requestcontext.SourceCodexSubscription}), http.Header{}, planned)
+	paid := attemptNotice(seatCandidates, http.Header{}, planned)
+
+	assert.NotContains(t, planned.Text, "funded by", "a seat that may fund the turn is not claimed before it is leased")
+	assert.Contains(t, leased.Text, "funded by Codex subscription")
+	assert.Contains(t, paid.Text, "funded by Weave credits", "a paid attempt is not labeled with the seat it fell back from")
+
+	rec := httptest.NewRecorder()
+	stream := &requestNoticeStream{now: time.Now}
+	sink, err := stream.prepare(context.Background(), rec, nil, translate.FormatOpenAI, true, leased)
+	require.NoError(t, err)
+	_, err = stream.prepare(context.Background(), rec, nil, translate.FormatOpenAI, true, paid)
+	require.NoError(t, err)
+	_, err = sink.Write([]byte(syntheticOpenAIContentChunk))
+	require.NoError(t, err)
+	assert.Contains(t, rec.Body.String(), "funded by Weave credits", "a same-attempt paid retry still corrects the seat label")
+}
+
+const syntheticOpenAIContentChunk = "data: {\"id\":\"chatcmpl-synthetic\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-6-luna\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"synthetic answer\"}}]}\n\n"
+
+func TestWithheldSelectionClearsFailedAlternativeNotice(t *testing.T) {
+	rec := httptest.NewRecorder()
+	stream := &requestNoticeStream{now: time.Now}
+	planned := translate.NewRouterNotice(translate.NoticeModelSelection, "✦ **Weave Router** → gpt-6-luna · best pick for this turn\n\n", "gpt-6-luna", "")
+	shown := setFundingSource(planned, "Codex subscription")
+	alternative := translate.NewRouterNotice(translate.NoticeModelSelection, "✦ **Weave Router** → gpt-6-terra · switched after gpt-6-luna failed\n\n", "gpt-6-terra", "")
+	_, err := stream.prepare(context.Background(), rec, nil, translate.FormatOpenAI, true, shown)
+	require.NoError(t, err)
+	_, err = stream.prepare(context.Background(), rec, nil, translate.FormatOpenAI, true, alternative)
+	require.NoError(t, err)
+
+	original := translate.NewRouterNotice(translate.NoticeModelSelection, planned.Text, "gpt-6-luna", "")
+	sink, err := stream.prepare(context.Background(), rec, nil, translate.FormatOpenAI, true, stream.withheldSelection(original, nil))
+	require.NoError(t, err)
+	_, err = sink.Write([]byte(syntheticOpenAIContentChunk))
+	require.NoError(t, err)
+
+	assert.Contains(t, rec.Body.String(), "synthetic answer")
+	assert.NotContains(t, rec.Body.String(), "gpt-6-terra", "the failed alternative is not announced over the original model's answer")
+	assert.Equal(t, 1, strings.Count(rec.Body.String(), "gpt-6-luna · best pick"), "the pending selection does not repeat the one already shown")
 }
 
 func TestAddRoutingFundingSourceSkipsSpentManagedPool(t *testing.T) {
@@ -208,4 +260,43 @@ func TestAddRoutingFundingSourceSkipsSpentManagedPool(t *testing.T) {
 	notice := translate.NewRouterNotice(translate.NoticeModelSelection, "✦ **Weave Router** → claude-opus-5 · best pick for this turn\n\n", "claude-opus-5", "")
 	got := addRoutingFundingSource(ctx, seatAdmission{now: now}, providers.ProviderAnthropic, "claude-opus-5", notice)
 	assert.NotContains(t, got.Text, "funded by Claude subscription")
+}
+
+func TestShownRoutingMarkerWaitsForBufferedPrelude(t *testing.T) {
+	rec := httptest.NewRecorder()
+	prelude := newPreludeBuffer(rec)
+	stream := &requestNoticeStream{now: time.Now}
+	notice := setFundingSource(translate.NewRouterNotice(translate.NoticeModelSelection, "✦ **Weave Router** → claude-opus · best pick for this turn\n\n", "claude-opus", ""), "Claude subscription")
+	sink, err := stream.prepare(context.Background(), prelude, prelude, translate.FormatAnthropic, true, notice)
+	require.NoError(t, err)
+	_, err = sink.Write([]byte("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"synthetic answer\"}}\n\n"))
+	require.NoError(t, err)
+	assert.Equal(t, "planned", shownRoutingMarker("planned", stream), "a marker still in an uncommitted prelude was not shown")
+
+	require.NoError(t, prelude.CommitPrelude())
+	assert.Equal(t, notice.Text, shownRoutingMarker("planned", stream))
+}
+
+func TestRoutingFundingSourceWaitsOnlyForKnownEnterpriseSeat(t *testing.T) {
+	now := time.Now()
+	spentSeatReset := now.Add(time.Hour)
+	ctx := credentials.WithManagedSubscriptionCandidates(billing.WithOrganizationPrepaid(credentials.WithManagedSubscriptionUsage(context.Background())), []*auth.SubscriptionAccount{{
+		ID: "synthetic-spent-claude", Provider: auth.SubscriptionProviderClaude, Enabled: true,
+		State: auth.SubscriptionAccountStateExhausted, CooldownUntil: &spentSeatReset,
+	}})
+	notice := translate.NewRouterNotice(translate.NoticeModelSelection, "✦ **Weave Router** → claude-opus-5 · best pick for this turn\n\n", "claude-opus-5", "")
+	label := func(plan providers.SubscriptionPlan, seatModels *credentials.SubscriptionModelAccess) string {
+		plans := subscriptions.NewPlanResolver(subscriptionPlanReaderFunc(func(context.Context, []byte) (providers.SubscriptionPlan, error) {
+			return plan, nil
+		}), func() time.Time { return now })
+		plans.ResolveSeat(ctx, "synthetic-spent-claude", []byte("synthetic-token"))
+		return addRoutingFundingSource(ctx, seatAdmission{now: now, claudePlans: plans, seatModels: seatModels}, providers.ProviderAnthropic, "claude-opus-5", notice).Text
+	}
+	deniedModel := &credentials.SubscriptionModelAccess{}
+	deniedModel.DenyManaged("account:synthetic-spent-claude", "synthetic-spent-claude", providers.ProviderAnthropic, "claude-opus-5", now.Add(time.Minute))
+
+	assert.NotContains(t, label(providers.SubscriptionPlanEnterprise, nil), "funded by", "a spent Enterprise seat may still serve overage, so the label waits for the lease")
+	assert.Contains(t, label(providers.SubscriptionPlanEnterprise, deniedModel), "funded by Weave credits", "an Enterprise seat denied this model cannot serve it")
+	assert.Contains(t, label(providers.SubscriptionPlanMax, nil), "funded by Weave credits")
+	assert.Contains(t, label(providers.SubscriptionPlanUnknown, nil), "funded by Weave credits")
 }

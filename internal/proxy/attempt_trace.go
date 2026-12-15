@@ -29,7 +29,7 @@ func withAttemptTrace(ctx context.Context, inbound []byte, h http.Header) contex
 	if attemptTraceFromContext(ctx) != nil {
 		return ctx
 	}
-	return context.WithValue(ctx, attemptTraceContextKey{}, dispatch.NewAttemptTrace(inbound, suppressMarkerIfRequested(ctx, h, "x") == ""))
+	return context.WithValue(ctx, attemptTraceContextKey{}, dispatch.NewAttemptTrace(inbound, routingMarkerOptedOut(ctx, h)))
 }
 
 func attemptTraceFromContext(ctx context.Context) *dispatch.AttemptTrace {

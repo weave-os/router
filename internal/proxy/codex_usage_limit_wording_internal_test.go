@@ -106,3 +106,15 @@ func TestTerminalLeaseFailureAfterAPIKeyQuotaKeepsError(t *testing.T) {
 	trace, leaseFailure := tracedCodexQuotaThenLeaseFailure(t, &requestcontext.Credentials{APIKey: []byte("k"), Source: requestcontext.SourceClient})
 	assert.Equal(t, leaseFailure, attributeCodexUsageLimitAbort(trace, leaseFailure))
 }
+
+func TestSpentModelQuotaIsNotCalledOverloaded(t *testing.T) {
+	t.Parallel()
+	modelQuota := &providers.UpstreamErrorResponse{Status: http.StatusServiceUnavailable, Body: []byte(`{"error":{"type":"model_usage_limit_reached"}}`)}
+	a := dispatch.TracedAttempt{
+		Target:       inference.Target{Provider: providers.ProviderOpenAI},
+		Err:          errors.Join(credentials.ErrSubscriptionPoolExhausted, modelQuota),
+		Diagnosis:    inference.AttemptDiagnosis{FailureOwner: string(turnrecord.FailureOwnerProvider)},
+		Subscription: true,
+	}
+	assert.Equal(t, failureWording{"had no included quota left for that model", "included quota for that model exhausted"}, failureWordingFor(a))
+}

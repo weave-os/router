@@ -293,7 +293,7 @@ func TestService_NativeWebSearchSubTurnPassesThroughRequestedModel(t *testing.T)
 			store := newFakePinStore()
 			fr := &fakeRouter{decision: router.Decision{
 				Provider: providers.ProviderAnthropic,
-				Model:    "claude-fable-5-1",
+				Model:    "claude-fable-5-2",
 				Reason:   "hmm_policy",
 			}}
 			svc := newPinSvc(fr, store)
@@ -331,7 +331,7 @@ func TestService_InContextNativeWebSearchKeepsAnthropicPin(t *testing.T) {
 	}
 	fr := &fakeRouter{decision: router.Decision{
 		Provider: providers.ProviderAnthropic,
-		Model:    "claude-fable-5-1",
+		Model:    "claude-fable-5-2",
 		Reason:   "cluster:v0.2",
 	}}
 	svc := newPinSvc(fr, store).WithIngress(scopedSearchFormats())
@@ -1550,6 +1550,7 @@ func TestService_ForceModelHeader_WritesUserForcedPin(t *testing.T) {
 	assert.Equal(t, providers.ProviderAnthropic, forced.Provider)
 	assert.Equal(t, 0, fr.routeCalls, "a valid force bypasses automatic routing")
 	assert.Equal(t, "claude-opus-5-5", rec.Header().Get(requestcontext.HeaderRouterModel))
+	assert.Empty(t, rec.Result().Header.Get("x-router-force-model-skipped"))
 }
 
 // An unrecognized x-weave-force-model value fails the request: routing on
@@ -1700,6 +1701,7 @@ func TestService_SessionPin_ForcedPinDropped_SurfacesInMarker(t *testing.T) {
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
 	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
+	httpReq.Header.Set("User-Agent", "codex_cli_rs/0.1.0")
 	require.NoError(t, svc.ProxyOpenAIChatCompletion(ctx, []byte(body), rec, httpReq))
 
 	assert.Equal(t, 1, fr.routeCalls, "an unservable forced pin must fall through to routing")

@@ -17,4 +17,6 @@ var (
 	ErrUpstreamCredentialUnavailable = errors.New("upstream credential unavailable")
 
 	ErrInstallationNotFound = errors.New("installation not found")
+
+	ErrPreferredProviderExcluded = errors.New("auth: preferred provider is excluded for this installation")
 )

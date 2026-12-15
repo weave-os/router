@@ -20,6 +20,7 @@ type Services struct {
 	Messages                  anthropicapi.MessagesProxy
 	Passthrough               anthropicapi.Passthrough
 	Router                    anthropicapi.AnthropicRouter
+	OpenAIRouter              anthropicapi.OpenAIRouter
 	RoutePreviewer            anthropicapi.RoutePreviewer
 	RouteUsage                anthropicapi.RouteUsageRecorder
 	ChatCompletions           openaiapi.ChatCompletions

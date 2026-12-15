@@ -134,6 +134,17 @@ check "a signed-out Claude Code user is told to /login" has "$out" "Next: Claude
 out="$(install "$work/claude-ready" 200 WEAVE_ROUTER_KEY=rk_ok FAKE_CLIENT_LOGGED_IN=1 -- --claude)"
 check "a signed-in Claude Code user is told to just run claude" has "$out" "Next: run claude; your next prompt goes through Weave Router."
 
+# shellcheck disable=SC1111 # the curly quotes are what chat apps paste.
+for pasted in " ‘rk_pasted’ " "“rk_pasted”" "'rk_pasted'" '"rk_pasted"'; do
+  home="$work/pasted-key-$((pass + fail))"
+  install "$home" 200 WEAVE_ROUTER_KEY="$pasted" -- --claude >/dev/null
+  check "the key is saved without the quotes pasted around it: $pasted" \
+    grep -Fq 'X-Weave-Router-Key: rk_pasted\n' "$home/.claude/settings.json"
+done
+install "$work/quotes-only-key" 200 WEAVE_ROUTER_KEY="'' " -- --claude --non-interactive >/dev/null
+check "a key that is only quotes and spaces fails the install" test $? -ne 0
+check "a key that is only quotes and spaces is not saved" test ! -e "$work/quotes-only-key/.claude/settings.json"
+
 out="$(install "$work/codex-new" 200 WEAVE_ROUTER_KEY=rk_ok -- --codex)"
 check "a signed-out Codex user is told to codex login" has "$out" "Next: Codex isn't signed in yet. Run codex login first"
 check "Codex users are warned about the hook review" has "$out" "Choose Trust all"
@@ -150,6 +161,8 @@ echo "install.sh closing commands and no launch offer"
 
 out="$(install "$work/daily" 200 WEAVE_ROUTER_KEY=rk_daily -- --claude)"
 check "a working install lists how to check routing" has "$out" "Check routing  npx @weave-os/router status --claude"
+check "a working install explains installed Claude commands" has "$out" "Installed commands (run inside Claude Code):"
+check "a working install lists /router-help in onboarding" has "$out" "/router-help"
 check "a working install lists how to turn routing off" has "$out" "Turn off       npx @weave-os/router off --claude"
 check "a working install says how to give feedback" has "$out" "type /rf <what happened> in Claude Code"
 check "a working install folds the uninstall command into the list" lacks "$out" "To uninstall:"
@@ -157,9 +170,12 @@ check "a working install does not offer to start the client" lacks "$out" "now? 
 check "a working install does not start the client" lacks "$out" "FAKE CLAUDE STARTED"
 out="$(install "$work/daily-codex" 200 WEAVE_ROUTER_KEY=rk_daily -- --codex)"
 check "Codex feedback uses its skill syntax" has "$out" "type \$rf <what happened> in Codex"
+check "a working Codex install explains installed skills" has "$out" "Installed skills (run inside Codex):"
+check "a working Codex install lists \$router-help in onboarding" has "$out" "\$router-help"
 out="$(install "$work/daily-bad" 401 WEAVE_ROUTER_KEY=rk_daily -- --claude)"
 check "a failed install still prints the uninstall command" has "$out" "To uninstall:"
 check "a failed install skips the everyday commands" lacks "$out" "Check routing"
+check "a failed install skips the installed commands onboarding" lacks "$out" "Installed commands"
 
 if script --version 2>/dev/null | grep -q util-linux; then
   out="$(pty_install "$work/pty-install" "" -- --claude)"

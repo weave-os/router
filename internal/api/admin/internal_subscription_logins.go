@@ -16,12 +16,13 @@ import (
 )
 
 type SubscriptionLoginFlow interface {
-	StartLogin(context.Context, subscriptions.Provider) (subscriptions.StartedLogin, error)
+	StartLogin(context.Context, subscriptions.Provider, subscriptions.LoginOptions) (subscriptions.StartedLogin, error)
 	CompleteLogin(context.Context, subscriptions.PendingLogin, string) (subscriptions.CompletedLogin, error)
 }
 
 type internalStartSubscriptionLoginRequest struct {
-	Provider auth.SubscriptionProvider `json:"provider" binding:"required"`
+	Provider  auth.SubscriptionProvider `json:"provider" binding:"required"`
+	LongLived bool                      `json:"long_lived"`
 }
 
 type internalStartSubscriptionLoginResponse struct {
@@ -48,8 +49,12 @@ func InternalStartSubscriptionLoginHandler(authSvc *auth.Service, flow Subscript
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_subscription_login"})
 			return
 		}
+		if request.LongLived && request.Provider != auth.SubscriptionProviderClaude {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "long_lived_login_unsupported"})
+			return
+		}
 		log := observability.FromGin(c).With("provider", request.Provider, "subscriber_id", owner.SubscriberID)
-		started, err := flow.StartLogin(c.Request.Context(), subscriptions.Provider(request.Provider))
+		started, err := flow.StartLogin(c.Request.Context(), subscriptions.Provider(request.Provider), subscriptions.LoginOptions{LongLived: request.LongLived})
 		if err != nil {
 			log.Warn("Failed to start subscription login", "err", err)
 			c.AbortWithStatusJSON(http.StatusBadGateway, gin.H{"error": "subscription_login_unavailable"})
@@ -111,30 +116,25 @@ func InternalCompleteSubscriptionLoginHandler(authSvc *auth.Service, flow Subscr
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "subscription_login_rejected"})
 			return
 		}
-		account, err := authSvc.AddSubscriptionAccount(c.Request.Context(), auth.CreateSubscriptionAccountParams{
+		params := auth.CreateSubscriptionAccountParams{
 			Owner:             enrollmentOwner,
 			Provider:          auth.SubscriptionProvider(completed.Provider),
 			ExternalAccountID: completed.ExternalAccountID,
 			DisplayName:       completed.DisplayName,
 			RefreshToken:      []byte(completed.RefreshToken),
 			VerifiedSignIn:    true,
-		})
+		}
+		if completed.AccessToken != "" {
+			params.RefreshToken, params.CredentialKind, params.CredentialExpiresAt = []byte(completed.AccessToken), auth.SubscriptionCredentialAccessToken, &completed.AccessTokenExpiresAt
+		}
+		account, err := authSvc.AddSubscriptionAccount(c.Request.Context(), params)
 		if err != nil {
 			log.Warn("Subscription login enrollment rejected", "err", err)
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "subscription_account_rejected"})
 			return
 		}
-		log.Info("Subscription connected from browser login", "account_id", account.ID)
-		c.JSON(http.StatusCreated, internalSubscriptionAccountResponse{
-			ID:                account.ID,
-			Provider:          account.Provider,
-			ExternalAccountID: account.ExternalAccountID,
-			DisplayName:       account.DisplayName,
-			Enabled:           account.Enabled,
-			State:             account.State,
-			CooldownUntil:     account.CooldownUntil,
-			CreatedAt:         account.CreatedAt,
-		})
+		log.Info("Subscription connected from browser login", "account_id", account.ID, "credential_kind", account.CredentialKind)
+		c.JSON(http.StatusCreated, toInternalSubscriptionAccountResponse(*account))
 	}
 }
 

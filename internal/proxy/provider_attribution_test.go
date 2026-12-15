@@ -246,6 +246,14 @@ func TestSlowStartNotice_SkipsHeadlessClients(t *testing.T) {
 	}
 }
 
+func TestSlowStartNotice_SkipsProgrammaticSDKClients(t *testing.T) {
+	for _, ua := range []string{"OpenAI/JS 6.37.0", "Anthropic/JS 0.39.0", ""} {
+		tracker, now := slowStartAfterBaseline(t)
+		_, shown := slowStartNotice(slowStartCtx("session-1", "key-1", ua), slowStartTrace(now.Add(-41*time.Second), now.Add(-41*time.Second)), tracker, now)
+		assert.False(t, shown, "expected no slow-start notice for %q", ua)
+	}
+}
+
 func TestSlowStartNotice_SessionlessCooldownIsPerAPIKey(t *testing.T) {
 	tracker, now := slowStartAfterBaseline(t)
 	slow := func(ctx context.Context) bool {

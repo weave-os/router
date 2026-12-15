@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"errors"
+	"net/http"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/policyregistry"
 	"weave-os/router/internal/refusal"
@@ -44,6 +45,7 @@ func WithAdminOrAuth(svc *auth.Service, byokRequiresOptIn bool) gin.HandlerFunc 
 }
 
 func WithAdminOnly(svc *auth.Service) gin.HandlerFunc {
+	crossOrigin := http.NewCrossOriginProtection()
 	return func(c *gin.Context) {
 		if !svc.AdminLoginEnabled() {
 			abortRefusal(c, refusal.AdminLoginDisabled, nil)
@@ -52,6 +54,11 @@ func WithAdminOnly(svc *auth.Service) gin.HandlerFunc {
 		principal := tryAdminCookie(c, svc)
 		if principal == nil {
 			abortRefusal(c, refusal.AdminSessionRequired, nil)
+			return
+		}
+		if err := crossOrigin.Check(c.Request); err != nil {
+			observability.FromGin(c).Warn("Admin request rejected by cross-origin protection", "err", err)
+			abortRefusal(c, refusal.AdminCrossOriginRejected, nil)
 			return
 		}
 		c.Set(ctxKeyAdminPrincipal, principal)
@@ -137,41 +144,7 @@ func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAd
 				ctx = context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, installation.ID)
 			}
 			ctx = withInstallationModelLists(ctx, installation)
-			if installation.SubscriptionStateModelsEnabled {
-				ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionStateModelsEnabledContextKey{}, true)
-			}
-			if len(installation.ModelsWhenSubscriptionActive) > 0 {
-				ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenActiveContextKey{}, installation.ModelsWhenSubscriptionActive)
-			}
-			if len(installation.ModelsWhenSubscriptionInactive) > 0 {
-				ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenInactiveContextKey{}, installation.ModelsWhenSubscriptionInactive)
-			}
-			if len(installation.ExcludedProviders) > 0 {
-				ctx = context.WithValue(ctx, requestcontext.InstallationExcludedProvidersContextKey{}, installation.ExcludedProviders)
-			}
-			if len(installation.PreferredModels) > 0 {
-				ctx = context.WithValue(ctx, requestcontext.InstallationPreferredModelsContextKey{}, installation.PreferredModels)
-			}
-			if len(installation.FastModeModels) > 0 {
-				ctx = context.WithValue(ctx, requestcontext.InstallationFastModeModelsContextKey{}, installation.FastModeModels)
-			}
-			if installation.RoutingQualityWeight != nil {
-				ctx = context.WithValue(ctx, requestcontext.InstallationRoutingKnobsContextKey{}, &router.Overrides{
-					QualityBias: installation.RoutingQualityWeight,
-				})
-			}
-			if installation.UsageBypassEnabled {
-				ctx = context.WithValue(ctx, requestcontext.InstallationUsageBypassContextKey{}, requestcontext.UsageBypassConfig{
-					Enabled:   true,
-					Threshold: installation.UsageBypassThreshold,
-				})
-			}
-			if installation.SubscriptionRoutingDisabled {
-				ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionRoutingDisabledContextKey{}, true)
-			}
-			if installation.PickedModelCreditFallbackEnabled {
-				ctx = context.WithValue(ctx, requestcontext.InstallationPickedModelCreditFallbackContextKey{}, true)
-			}
+			ctx = withInstallationRoutingControls(ctx, installation)
 			ctx = withInstallationDisplaySettings(ctx, installation)
 			if installation.TrialCaptureEnabled {
 				ctx = context.WithValue(ctx, requestcontext.InstallationTrialCaptureContextKey{}, true)
@@ -213,6 +186,48 @@ func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAd
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	}
+}
+
+func withInstallationRoutingControls(ctx context.Context, installation *auth.Installation) context.Context {
+	if installation.SubscriptionStateModelsEnabled {
+		ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionStateModelsEnabledContextKey{}, true)
+	}
+	if len(installation.ModelsWhenSubscriptionActive) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenActiveContextKey{}, installation.ModelsWhenSubscriptionActive)
+	}
+	if len(installation.ModelsWhenSubscriptionInactive) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenInactiveContextKey{}, installation.ModelsWhenSubscriptionInactive)
+	}
+	if len(installation.ExcludedProviders) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationExcludedProvidersContextKey{}, installation.ExcludedProviders)
+	}
+	if installation.PreferredProvider != "" {
+		ctx = requestcontext.WithInstallationPreferredProvider(ctx, installation.PreferredProvider)
+	}
+	if len(installation.PreferredModels) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationPreferredModelsContextKey{}, installation.PreferredModels)
+	}
+	if len(installation.FastModeModels) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationFastModeModelsContextKey{}, installation.FastModeModels)
+	}
+	if installation.RoutingQualityWeight != nil {
+		ctx = context.WithValue(ctx, requestcontext.InstallationRoutingKnobsContextKey{}, &router.Overrides{
+			QualityBias: installation.RoutingQualityWeight,
+		})
+	}
+	if installation.UsageBypassEnabled {
+		ctx = context.WithValue(ctx, requestcontext.InstallationUsageBypassContextKey{}, requestcontext.UsageBypassConfig{
+			Enabled:   true,
+			Threshold: installation.UsageBypassThreshold,
+		})
+	}
+	if installation.SubscriptionRoutingDisabled {
+		ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionRoutingDisabledContextKey{}, true)
+	}
+	if installation.PickedModelCreditFallbackEnabled {
+		ctx = context.WithValue(ctx, requestcontext.InstallationPickedModelCreditFallbackContextKey{}, true)
+	}
+	return ctx
 }
 
 func withInstallationModelLists(ctx context.Context, installation *auth.Installation) context.Context {

@@ -19,7 +19,12 @@
             "max_tokens": 131072,
             "messages": [
               {
-                "content": "Say hi",
+                "content": [
+                  {
+                    "text": "Say hi",
+                    "type": "text"
+                  }
+                ],
                 "role": "user"
               }
             ],
@@ -38,7 +43,12 @@
             "max_tokens": 131072,
             "messages": [
               {
-                "content": "Say hi",
+                "content": [
+                  {
+                    "text": "Say hi",
+                    "type": "text"
+                  }
+                ],
                 "role": "user"
               }
             ],
@@ -73,7 +83,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "deepseek/deepseek-v4-pro",
@@ -91,7 +101,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "BindingIndex": 1,
@@ -106,7 +116,7 @@
         "headers": {
           "Content-Type": "text/event-stream",
           "X-Router-Context-Estimate-Kind": "approximate",
-          "X-Router-Context-Estimate-Tokens": "29",
+          "X-Router-Context-Estimate-Tokens": "36",
           "X-Router-Context-Output-Reserve-Tokens": "8000",
           "X-Router-Context-Version": "1",
           "X-Router-Context-Window": "1048576",
@@ -414,10 +424,11 @@
           "ActualInputCostUSD": 0.00000522,
           "ActualOutputCostUSD": 0.00000609,
           "CaptureMode": "off",
+          "ClientApp": "codex",
           "ContextSnapshot": {
             "context_window": 1048576,
             "estimate_kind": "approximate",
-            "estimate_tokens": 29,
+            "estimate_tokens": 36,
             "output_reserve_tokens": 8000,
             "request_id": "\u003cuuid\u003e",
             "requested_model": "gpt-5",

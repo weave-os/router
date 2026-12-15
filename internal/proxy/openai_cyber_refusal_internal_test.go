@@ -252,8 +252,8 @@ func outcomeOf(gate *cyberRefusalGate, rec *httptest.ResponseRecorder) cyberGate
 }
 
 // Resetting before each write emulates stateless framing while retaining the
-// same write boundaries. After release, refusal matching deliberately remains
-// per-write, so splitting that text can change its observed flag.
+// same write boundaries. After release, refusal matching frames events on its
+// own scanner, so the reset leaves its observed flag alone.
 func TestCyberRefusalGate_FragmentationMatchesStatelessFraming(t *testing.T) {
 	fixtures := []struct {
 		name string

@@ -74,6 +74,24 @@ func TestRouteUsageHandler_NormalizesUnavailableInferenceGeo(t *testing.T) {
 	assert.Empty(t, recorder.report.InferenceGeo)
 }
 
+func TestRouteUsageHandler_ReadsServedBy(t *testing.T) {
+	for name, tc := range map[string]struct{ servedBy, want string }{
+		"string":     {servedBy: `" anthropic_gateway "`, want: "anthropic_gateway"},
+		"not string": {servedBy: `7`, want: ""},
+		"null":       {servedBy: `null`, want: ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			recorder := &fakeRouteUsageRecorder{applied: true}
+			body := `{"model":"claude-sonnet-5-5","served_by":` + tc.servedBy + `,"usage":{"input_tokens":10,"output_tokens":5}}`
+
+			rec := postRouteUsage(t, recorder, "signed-token", body)
+
+			require.Equal(t, http.StatusAccepted, rec.Code)
+			assert.Equal(t, tc.want, recorder.report.ServedBy)
+		})
+	}
+}
+
 func TestRouteUsageHandler_Errors(t *testing.T) {
 	valid := `{"model":"claude-sonnet-5-5","usage":{"input_tokens":1}}`
 	cases := []struct {

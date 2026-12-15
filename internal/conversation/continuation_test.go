@@ -92,3 +92,12 @@ func TestPostCommandContinuationConsumeAndInvalidateUseContinuationRole(t *testi
 	role := conversation.CommandContinuationRole(sessionpin.DefaultRole)
 	assert.Equal(t, []string{role, role}, pins.consumed)
 }
+
+func TestPostCommandContinuationConsumeServesARetiredPinOnItsSuccessor(t *testing.T) {
+	pins := &fakeContinuationPins{consumePin: sessionpin.Pin{Model: "claude-fable-5-1", Provider: "anthropic"}, consumeOK: true}
+
+	pin, found := continuationFor(pins).Consume(context.Background(), [sessionpin.SessionKeyLen]byte{1}, sessionpin.DefaultRole)
+
+	require.True(t, found)
+	assert.Equal(t, "claude-fable-5-2", pin.Model)
+}

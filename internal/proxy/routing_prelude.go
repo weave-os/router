@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"github.com/google/uuid"
 	"net/http"
 	"strings"
 	"time"
@@ -9,7 +10,6 @@ import (
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/requestcontext"
-	"weave-os/router/internal/subscriptions"
 	"weave-os/router/internal/subscriptions/entitlement"
 	"weave-os/router/internal/translate"
 )
@@ -19,11 +19,16 @@ type requestNoticeStream struct {
 	delivery   *translate.NoticeDelivery
 	lastNotice translate.RouterNotice
 	modelShown bool
+	prelude    *preludeBuffer
 }
 
 func (s *requestNoticeStream) prepare(ctx context.Context, sink http.ResponseWriter, prelude *preludeBuffer, format translate.Format, streaming bool, notice translate.RouterNotice) (http.ResponseWriter, error) {
 	if s.delivery == nil {
-		capabilities := translate.NoticeCapabilities{Format: format, Streaming: streaming, Presentation: translate.NoticeText, Eager: streaming && (format == translate.FormatOpenAI || format == translate.FormatOpenAIResponses)}
+		eager := streaming && (format == translate.FormatOpenAI || format == translate.FormatOpenAIResponses)
+		if format == translate.FormatOpenAIResponses && subscriptionStateModelsEnabled(ctx) && !requestcontext.SupportsResponsesTerminalSurfaces(requestcontext.ClientIdentityFrom(ctx).ClientApp) {
+			eager = false
+		}
+		capabilities := translate.NoticeCapabilities{Format: format, Streaming: streaming, Presentation: translate.NoticeText, Eager: eager}
 		s.delivery = translate.NewNoticeDelivery(ctx, translate.NewProtocolNoticeSink(sink, capabilities), capabilities)
 	}
 	if trace := attemptTraceFromContext(ctx); trace != nil && streaming {
@@ -32,6 +37,7 @@ func (s *requestNoticeStream) prepare(ctx context.Context, sink http.ResponseWri
 		})
 	}
 	retainNotices := prelude == nil || prelude.PreludeSent()
+	s.prelude = prelude
 	s.delivery.ResetAttempt(retainNotices)
 	if !retainNotices {
 		s.lastNotice = translate.RouterNotice{}
@@ -53,6 +59,42 @@ func (s *requestNoticeStream) selectModel(model string) {
 	if s != nil && s.delivery != nil {
 		s.delivery.SetRoutedModel(model)
 	}
+}
+
+func (s *requestNoticeStream) discardUncommitted() {
+	if s == nil || s.delivery == nil || (s.prelude != nil && s.prelude.PreludeSent()) {
+		return
+	}
+	s.delivery.ResetAttempt(false)
+	s.lastNotice = translate.RouterNotice{}
+	s.modelShown = false
+}
+
+func (s *requestNoticeStream) shownMarker() string {
+	if s == nil || s.delivery == nil || s.prelude != nil && !s.prelude.PreludeSent() && !s.prelude.Committed() {
+		return ""
+	}
+	return s.delivery.ShownModelSelection()
+}
+
+func shownRoutingMarker(planned string, streams ...*requestNoticeStream) string {
+	for _, stream := range streams {
+		if shown := stream.shownMarker(); shown != "" {
+			return shown
+		}
+	}
+	return planned
+}
+
+func (s *requestNoticeStream) showsSelection(notice translate.RouterNotice) bool {
+	return s.modelShown && s.lastNotice.Kind == notice.Kind && setFundingSource(s.lastNotice, "").Text == setFundingSource(notice, "").Text
+}
+
+func (s *requestNoticeStream) withheldSelection(notice translate.RouterNotice, prelude *preludeBuffer) translate.RouterNotice {
+	if s.showsSelection(notice) && (prelude == nil || prelude.PreludeSent()) {
+		return s.lastNotice
+	}
+	return notice
 }
 
 func (s *requestNoticeStream) suppressed(notice translate.RouterNotice) bool {
@@ -78,51 +120,75 @@ func addRoutingFundingSource(ctx context.Context, seats seatAdmission, provider,
 	if notice.Kind != translate.NoticeModelSelection || notice.Text == "" {
 		return notice
 	}
+	if fundingPending(ctx, seats, provider, model) {
+		return setFundingSource(notice, "")
+	}
+	return addServedFundingSource(ctx, notice)
+}
+
+func fundingPending(ctx context.Context, seats seatAdmission, provider, model string) bool {
+	seats.verifiedPlanOnly = true
+	return seats.mayAdmit(ctx, provider, model)
+}
+
+func addServedFundingSource(ctx context.Context, notice translate.RouterNotice) translate.RouterNotice {
+	if notice.Kind != translate.NoticeModelSelection || notice.Text == "" {
+		return notice
+	}
 	credentialSource := ""
 	if creds := credentials.CredentialsFromContext(ctx); creds != nil {
 		credentialSource = creds.Source
 	}
-	seats.verifiedPlanOnly = true
-	if seats.mayAdmit(ctx, provider, model) {
-		if source, eligible := credentials.ManagedSubscriptionProviderFromUpstream(provider, model); eligible {
-			switch source {
-			case subscriptions.ProviderClaude:
-				return setFundingSource(notice, "Claude subscription")
-			case subscriptions.ProviderCodex:
-				return setFundingSource(notice, "Codex subscription")
-			}
-		}
-	}
+	return setFundingSource(notice, credentialFundingSource(ctx, credentialSource))
+}
 
+func attemptNotice(ctx context.Context, headers http.Header, notice translate.RouterNotice) translate.RouterNotice {
+	labeled := addServedFundingSource(ctx, notice)
+	if labeled.Kind == translate.NoticeModelSelection {
+		labeled.ID = uuid.NewString()
+	}
+	return reconnectNoticeForAttempt(ctx, headers, labeled)
+}
+
+func credentialFundingSource(ctx context.Context, credentialSource string) string {
 	switch credentialSource {
 	case requestcontext.SourceSubscription:
-		return setFundingSource(notice, "Claude subscription")
+		return "Claude subscription"
 	case requestcontext.SourceSubscriptionOverage:
-		return setFundingSource(notice, "Claude subscription overage")
+		return "Claude subscription overage"
 	case requestcontext.SourceCodexSubscription:
-		return setFundingSource(notice, "Codex subscription")
+		return "Codex subscription"
 	case requestcontext.SourceGoogleSubscription:
-		return setFundingSource(notice, "Google subscription")
+		return "Google subscription"
 	case requestcontext.SourceBYOK, requestcontext.SourceClient:
-		return setFundingSource(notice, "your provider API key")
+		return "your provider API key"
 	}
 
 	switch telemetryCapacitySource(ctx, credentialSource) {
 	case entitlement.CapacitySourcePrepaid:
-		return setFundingSource(notice, "Weave credits")
+		return "Weave credits"
 	case entitlement.CapacitySourceIncludedRouter:
-		return setFundingSource(notice, "Weave Router allowance")
+		return "Weave Router allowance"
 	case entitlement.CapacitySourceBillingOverride:
-		return setFundingSource(notice, "Weave-managed billing")
+		return "Weave-managed billing"
 	case entitlement.CapacitySourceLinkedClaude, entitlement.CapacitySourceLinkedCodex:
 	}
 	if billing.OrganizationPrepaidFromContext(ctx) {
-		return setFundingSource(notice, "Weave credits")
+		return "Weave credits"
 	}
-	return setFundingSource(notice, "")
+	return ""
 }
 
 func setFundingSource(notice translate.RouterNotice, source string) translate.RouterNotice {
+	prefix := ""
+	if strings.HasPrefix(notice.Text, translate.FirstRoutedPromptPrefix) {
+		prefix = translate.FirstRoutedPromptPrefix
+		notice.Text = strings.TrimPrefix(notice.Text, translate.FirstRoutedPromptPrefix)
+		if notice.Text == "" {
+			notice.Text = prefix
+			return notice
+		}
+	}
 	lineEnd := strings.IndexByte(notice.Text, '\n')
 	firstLine := notice.Text
 	if lineEnd >= 0 {
@@ -135,9 +201,9 @@ func setFundingSource(notice translate.RouterNotice, source string) translate.Ro
 		firstLine += " · funded by " + source
 	}
 	if lineEnd < 0 {
-		notice.Text = firstLine
+		notice.Text = prefix + firstLine
 		return notice
 	}
-	notice.Text = firstLine + notice.Text[lineEnd:]
+	notice.Text = prefix + firstLine + notice.Text[lineEnd:]
 	return notice
 }

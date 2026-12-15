@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/translate"
 )
@@ -95,6 +96,7 @@ func (fp ForceModelPins) Load(
 	if pin.ForcedThreadKey != "" && (isSubagent || pin.ForcedThreadKey != threadKeyHex) {
 		return pin, false, true
 	}
+	pin.Model = catalog.CurrentModelID(pin.Model)
 	return pin, true, false
 }
 

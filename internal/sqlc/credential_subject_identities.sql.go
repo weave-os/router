@@ -56,3 +56,48 @@ func (q *Queries) GetCredentialSubjectForRequestEmail(ctx context.Context, arg G
 	err := row.Scan(&subject_id)
 	return subject_id, err
 }
+
+const getRequestEmailForCredentialSubject = `-- name: GetRequestEmailForCredentialSubject :one
+SELECT identity.email
+FROM router.credential_subject_identities identity
+JOIN router.credential_subject_installations access
+    ON access.subject_id = identity.subject_id
+    AND access.installation_id = identity.installation_id
+    AND access.access_enabled
+JOIN router.credential_subjects subject
+    ON subject.id = identity.subject_id
+    AND subject.revoked_at IS NULL
+    AND subject.projection_complete
+WHERE identity.installation_id = $1::uuid
+  AND identity.subject_id = $2::uuid
+  AND identity.revoked_at IS NULL
+`
+
+type GetRequestEmailForCredentialSubjectParams struct {
+	InstallationID uuid.UUID
+	SubjectID      uuid.UUID
+}
+
+// Resolves the verified email for a personal API key's credential subject
+// within the authenticated installation so requests that omit
+// X-Weave-User-Email still attribute to the owner's email-keyed router user.
+//
+//	SELECT identity.email
+//	FROM router.credential_subject_identities identity
+//	JOIN router.credential_subject_installations access
+//	    ON access.subject_id = identity.subject_id
+//	    AND access.installation_id = identity.installation_id
+//	    AND access.access_enabled
+//	JOIN router.credential_subjects subject
+//	    ON subject.id = identity.subject_id
+//	    AND subject.revoked_at IS NULL
+//	    AND subject.projection_complete
+//	WHERE identity.installation_id = $1::uuid
+//	  AND identity.subject_id = $2::uuid
+//	  AND identity.revoked_at IS NULL
+func (q *Queries) GetRequestEmailForCredentialSubject(ctx context.Context, arg GetRequestEmailForCredentialSubjectParams) (string, error) {
+	row := q.db.QueryRow(ctx, getRequestEmailForCredentialSubject, arg.InstallationID, arg.SubjectID)
+	var email string
+	err := row.Scan(&email)
+	return email, err
+}

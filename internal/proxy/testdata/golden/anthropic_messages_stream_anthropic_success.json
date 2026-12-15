@@ -47,7 +47,7 @@
             "PolicyID": "main-anthropic-messages",
             "PolicyRevision": "3",
             "Purpose": "anthropic_messages",
-            "RegistryRevision": "sha256:2199d449ea260bc0d55bb53f0ef7966576bbe75dfa1a5fcac2d9e333b35e0843"
+            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
           },
           "Target": {
             "CatalogID": "claude-haiku-4-5",
@@ -79,11 +79,10 @@
                 "model": "claude-haiku-4-5",
                 "role": "assistant",
                 "stop_reason": null,
-                "stop_sequence": null,
                 "type": "message",
                 "usage": {
-                  "input_tokens": 0,
-                  "output_tokens": 0
+                  "input_tokens": 12,
+                  "output_tokens": 1
                 }
               },
               "type": "message_start"
@@ -104,46 +103,17 @@
             "event": "content_block_delta",
             "data": {
               "delta": {
-                "text": "✦ **Weave Router** → claude-haiku-4-5 · best pick for this turn\n\n",
-                "type": "text_delta"
-              },
-              "index": 0,
-              "type": "content_block_delta"
-            }
-          },
-          {
-            "event": "content_block_stop",
-            "data": {
-              "index": 0,
-              "type": "content_block_stop"
-            }
-          },
-          {
-            "event": "content_block_start",
-            "data": {
-              "content_block": {
-                "text": "",
-                "type": "text"
-              },
-              "index": 1,
-              "type": "content_block_start"
-            }
-          },
-          {
-            "event": "content_block_delta",
-            "data": {
-              "delta": {
                 "text": "hi",
                 "type": "text_delta"
               },
-              "index": 1,
+              "index": 0,
               "type": "content_block_delta"
             }
           },
           {
             "event": "content_block_stop",
             "data": {
-              "index": 1,
+              "index": 0,
               "type": "content_block_stop"
             }
           },
@@ -155,7 +125,6 @@
               },
               "type": "message_delta",
               "usage": {
-                "input_tokens": 12,
                 "output_tokens": 7,
                 "weave_cost": {
                   "cache_creation_tokens": 0,

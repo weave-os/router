@@ -72,6 +72,7 @@ type chatTurnDispatch struct {
 	isResponses          bool
 	responseSwitch       *responseProtocolSwitch
 	responsesNotices     *requestNoticeStream
+	openAINotices        *requestNoticeStream
 	responsesPreludeBuf  *preludeBuffer
 	preludeBuf           *preludeBuffer
 	sink                 http.ResponseWriter
@@ -94,6 +95,8 @@ type chatTurnDispatch struct {
 	winnerIdx            int
 	finalProvider        string
 	fastServed           bool
+	firstRouted          bool
+	firstRoutedDecorator *translate.NonStreamingTextDecorationWriter
 }
 
 func dispatchChatTurn(ctx, credentialCtx context.Context, t *chatTurnDispatch) (context.Context, error) {
@@ -103,6 +106,7 @@ func dispatchChatTurn(ctx, credentialCtx context.Context, t *chatTurnDispatch) (
 	}
 	fundingCtx, err := t.prepareSinks(ctx, credentialCtx)
 	if err != nil {
+		releaseUndeliveredFirstRoutedPrompt(ctx, t.s, t.log, t.facts.APIKeyID, t.firstRouted, false)
 		return ctx, err
 	}
 	t.proxyStart = t.s.clock.Now()
@@ -110,6 +114,11 @@ func dispatchChatTurn(ctx, credentialCtx context.Context, t *chatTurnDispatch) (
 	ctx, t.inferenceSpan = spans.StartInferenceSpan(ctx, t.decision, clientSessionIDForRequest(ctx, t.env))
 	defer t.inferenceSpan.End()
 	ctx, err = t.dispatchAttempts(ctx, fundingCtx)
+	if t.isResponses && err == nil && t.proxyErr == nil {
+		t.proxyErr = t.responsesWriter.ValidateBufferedTranslatedCompletion()
+	}
+	t.proxyErr = finalizeFirstRoutedDecorator(t.proxyErr, t.firstRoutedDecorator)
+	releaseUndeliveredFirstRoutedPrompt(ctx, t.s, t.log, t.facts.APIKeyID, t.firstRouted, firstRoutedDelivered(t.env.Stream(), t.proxyErr, t.preludeBuf, t.firstRoutedDecorator))
 	if err != nil {
 		return ctx, err
 	}
@@ -136,11 +145,11 @@ func (t *chatTurnDispatch) bindAndGate(ctx context.Context) (context.Context, er
 }
 
 func (t *chatTurnDispatch) prepareSinks(ctx, credentialCtx context.Context) (context.Context, error) {
+	t.firstRouted = claimFirstRoutedPrompt(ctx, t.s, t.log, t.facts.APIKeyID, t.routeRes.TurnType, t.env.StructuredJSONOutput())
 	clientSink := t.w
-	if _, isResponses := t.w.(*translate.ResponsesWriter); t.env.Stream() && !isResponses {
-		if footer := t.s.feedbackFooter(ctx, requestcontext.ClientIdentityFrom(ctx).ClientApp, t.routeRes.TurnType, t.footerEchoed); footer != "" {
-			clientSink = translate.NewOpenAIRoutingFooterWriter(t.w, footer)
-		}
+	_, isResponses := t.w.(*translate.ResponsesWriter)
+	if !isResponses {
+		clientSink, t.firstRoutedDecorator = wrapFirstRoutedResponseSink(t.w, translate.FormatOpenAI, t.env.Stream(), t.firstRouted, t.s.feedbackFooter(ctx, requestcontext.ClientIdentityFrom(ctx).ClientApp, t.routeRes.TurnType, t.footerEchoed))
 	}
 	clientSink, *t.escalationCapture = t.s.captureEscalationResponse(clientSink, t.routeRes)
 	t.contentSink, t.contentCap = t.s.maybeCaptureResponse(ctx, clientSink)
@@ -158,17 +167,19 @@ func (t *chatTurnDispatch) prepareSinks(ctx, credentialCtx context.Context) (con
 	notice := routerNoticeForDecision(ctx, t.r.Header, t.decision, t.marker)
 	notice = addRoutingFundingSource(fundingCtx, seatAdmissionOf(t.s), t.decision.Provider, t.decision.Model, notice)
 	t.marker = notice.Text
+	notice = withFirstRoutedPromptPrefix(notice, t.firstRouted, t.env.Stream(), isResponses)
 
 	prelude, err := prepareChatResponsesPrelude(ctx, chatResponsesPreludeDeps{
 		svc: t.s, responseWriter: t.w, contentSink: t.contentSink, responsesBody: t.responsesBody, openAIResponsesEndpoint: t.openAIResponsesEndpoint,
 		handoverInvoked: t.routeRes.Handover.Invoked, turnType: t.routeRes.TurnType, decision: t.decision, facts: t.facts, footerEchoed: t.footerEchoed,
-		bindingCount: len(t.bindings), marker: t.marker, notice: notice, stream: t.env.Stream(), log: t.log,
+		bindingCount: len(t.bindings), marker: t.marker, notice: notice, stream: t.env.Stream(), firstRouted: t.firstRouted, log: t.log,
 	})
 	if err != nil {
 		return nil, err
 	}
 	t.responsesBody, t.responsesWriter, t.isResponses, t.responseSwitch = prelude.responsesBody, prelude.responsesWriter, prelude.isResponses, prelude.responseSwitch
 	t.responsesNotices, t.responsesPreludeBuf, t.preludeBuf, t.sink, t.makeMarkerSink = prelude.responsesNotices, prelude.responsesPreludeBuf, prelude.preludeBuf, prelude.sink, prelude.makeMarkerSink
+	t.openAINotices = prelude.openAINotices
 
 	t.toolValidator = t.env.ToolValidator()
 	return fundingCtx, nil
@@ -202,8 +213,10 @@ func (t *chatTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context) (co
 		cyberRefusalSeen:     &t.cyberRefusalSeen,
 		responsesEndpointKey: t.responsesEndpointKey,
 		crossFormat:          &t.crossFormat,
+		firstRouted:          t.firstRouted,
 	}
 	buildProviderAttempt := func(target router.Decision, targetOpts translate.EmitOptions, targetMarker string, fundingCtx context.Context) (dispatch.UpstreamAttempt, error) {
+		targetOpts.StripThinkingHistory = targetOpts.StripThinkingHistory || targetOpts.ModelSwitched
 		return buildChatAttempt(ctx, attemptDeps, target, routingpolicy.WithForcedTurnPlaceholderSignatures(targetOpts, t.routeRes), targetMarker, fundingCtx)
 	}
 
@@ -221,7 +234,7 @@ func (t *chatTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context) (co
 	}
 	t.rescue = &dispatch.ChatRescue{
 		RescueChain: &dispatch.RescueChain{
-			RescuePorts: rescuePortsFor(t.s), Markers: rescueMarkers{t.s.strategyPorts, t.r.Header, t.routeRes, t.s.credentials.UsageObserver},
+			RescuePorts: rescuePortsFor(t.s), Markers: rescueMarkers{t.s.strategyPorts, t.r.Header, announcementTurnFor(t.routeRes, t.replayedModel), t.s.credentials.UsageObserver, sessionLeftPlanOf(t.s)},
 			HTTPRequest:      t.r,
 			Log:              t.log,
 			Env:              t.env,
@@ -289,7 +302,7 @@ func (t *chatTurnDispatch) finish(ctx context.Context) (context.Context, error) 
 		promptText: t.promptText, embedInput: t.embedInput, strategy: t.strategy, taskArm: t.taskArm, inboundLastUser: t.inboundLastUser,
 		inboundUserPromptOpenAI: t.inboundUserPromptOpenAI, routeRequest: t.routeRequest, routeRes: t.routeRes, routeMs: t.routeMs, decision: t.decision,
 		tt: t.tt, stickyHit: t.stickyHit, pinTier: t.pinTier, pinAgeSec: t.pinAgeSec, reqPricing: t.reqPricing, actPricing: t.actPricing,
-		effortServed: t.effortServed, fastServed: t.fastServed, contentCap: t.contentCap, marker: t.marker, responsesPreludeBuf: t.responsesPreludeBuf,
+		effortServed: t.effortServed, fastServed: t.fastServed, contentCap: t.contentCap, marker: shownRoutingMarker(t.marker, t.openAINotices, t.responsesNotices), responsesPreludeBuf: t.responsesPreludeBuf,
 		preludeBuf: t.preludeBuf, proxyStart: t.proxyStart, proxyErr: t.proxyErr, crossFormat: t.crossFormat, extractor: t.extractor,
 		respSummary: t.respSummary, nativeRespSummary: t.nativeRespSummary, cyberRefusalSeen: t.cyberRefusalSeen, rescue: t.rescue, winnerIdx: t.winnerIdx,
 		finalProvider: t.finalProvider, proxyMs: proxyMs,

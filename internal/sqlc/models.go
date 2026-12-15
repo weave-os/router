@@ -405,6 +405,7 @@ type RouterModelRouterAPIKey struct {
 	// Ed25519 public key (RFC 8037 OKP JWK: kty, crv, x) of a session_issuer row; NULL for every other scope
 	PublicJwk                  []byte
 	RetiredCredentialSubjectID pgtype.UUID
+	FirstRoutedPromptAt        pgtype.Timestamptz
 }
 
 // Customer-owned provider API keys for BYOK routing
@@ -549,6 +550,7 @@ type RouterModelRouterInstallation struct {
 	RouteDecisionModelAliases []byte
 	// POST /v1/route requests per minute across every router replica and serving channel; NULL uses the router default (ROUTER_ROUTE_DEFAULT_REQUESTS_PER_MINUTE)
 	RouteRequestsPerMinute *int32
+	PreferredProvider      string
 }
 
 type RouterModelRouterRequestTelemetry struct {
@@ -798,6 +800,7 @@ type RouterModelRouterRequestTelemetry struct {
 	ClassifierReleaseID             *string
 	ClassifierEnabledVariants       *string
 	FlagOverridesSha256             *string
+	OrdinalTailShadow               []byte
 }
 
 type RouterModelRouterSubscriptionAccount struct {
@@ -825,6 +828,8 @@ type RouterModelRouterSubscriptionAccount struct {
 	CredentialLastRejectionReason *string
 	TokenRefreshedAt              pgtype.Timestamptz
 	QuotaReactivatedAt            pgtype.Timestamptz
+	CredentialKind                string
+	CredentialExpiresAt           pgtype.Timestamp
 }
 
 type RouterModelRouterSubscriptionAccountInstallation struct {
@@ -1099,6 +1104,14 @@ type RouterRouteDecision struct {
 	ConsumedAt          pgtype.Timestamptz
 	CompletedAt         pgtype.Timestamptz
 	ExpiresAt           pgtype.Timestamptz
+	ResponseScope       []byte
+}
+
+type RouterRouteResponseSession struct {
+	InstallationID uuid.UUID
+	ResponseDigest []byte
+	SessionKey     []byte
+	ExpiresAt      pgtype.Timestamptz
 }
 
 // User-submitted /router-feedback about routing decisions or model performance

@@ -15,6 +15,8 @@ import "./escalation.test.js";
 import "./classifier-thread.test.js";
 import "./routed-model.test.js";
 import "./lsp.test.js";
+import "./identity.test.js";
+import "./dispatch.test.js";
 
 // Pi 0.74 also requires an extension-shaped default export before evaluating
 // the module. Test registration itself happens through the side-effect imports.

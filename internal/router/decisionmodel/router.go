@@ -57,8 +57,9 @@ func (r *Router) Route(ctx context.Context, req router.Request) (router.Decision
 	}
 	session := r.load(sessionID)
 	_, subscribed := req.SubscriptionProviders[lineup.SubscriptionProvider]
+	task := session.taskComplexity
 	if subscribed {
-		session.taskComplexity = ChoiceHigh
+		task = ChoiceHigh
 	}
 	callIndex := AgentCallIndex(req.ConversationMessages)
 	checkpoint := callIndex > 1 && (callIndex-1)%EscalationCadence == 0
@@ -66,7 +67,7 @@ func (r *Router) Route(ctx context.Context, req router.Request) (router.Decision
 	if !session.escalated {
 		questions = append(questions, QuestionCallComplexity)
 	}
-	if session.taskComplexity == "" {
+	if task == "" && !session.escalated {
 		questions = append(questions, QuestionTaskComplexity)
 	}
 	if checkpoint && !session.escalated {
@@ -82,8 +83,9 @@ func (r *Router) Route(ctx context.Context, req router.Request) (router.Decision
 	}
 	if answer, found := answers[QuestionTaskComplexity]; found {
 		session.taskComplexity = answer.Choice
+		task = answer.Choice
 	}
-	escalationEligible := session.taskComplexity == ChoiceLow || session.fastSinceCheckpoint
+	escalationEligible := task == ChoiceLow || session.fastSinceCheckpoint
 	if answer, found := answers[QuestionEscalate]; found && escalationEligible && answer.Choice == ChoiceYes {
 		session.escalated = true
 	}
@@ -91,7 +93,7 @@ func (r *Router) Route(ctx context.Context, req router.Request) (router.Decision
 		session.fastSinceCheckpoint = false
 	}
 	callComplexity := answers[QuestionCallComplexity].Choice
-	decision, err := resolve(req, pickModel(lineup, session, callComplexity), lineup)
+	decision, err := resolve(req, pickModel(lineup, session.escalated, task, callComplexity), lineup)
 	if err != nil {
 		return router.Decision{}, err
 	}
@@ -99,17 +101,17 @@ func (r *Router) Route(ctx context.Context, req router.Request) (router.Decision
 		session.fastSinceCheckpoint = true
 	}
 	r.store(sessionID, session)
-	decision.Reason = fmt.Sprintf("decision_model task=%s call=%s escalated=%t subscription=%t call_index=%d", session.taskComplexity, callComplexity, session.escalated, subscribed, callIndex)
+	decision.Reason = fmt.Sprintf("decision_model task=%s call=%s escalated=%t subscription=%t call_index=%d", task, callComplexity, session.escalated, subscribed, callIndex)
 	return decision, nil
 }
 
-func pickModel(lineup Lineup, session sessionState, callComplexity Choice) string {
+func pickModel(lineup Lineup, escalated bool, task, callComplexity Choice) string {
 	switch {
-	case session.escalated:
+	case escalated:
 		return lineup.Top
 	case callComplexity == ChoiceLow:
 		return lineup.Fast
-	case session.taskComplexity == ChoiceHigh:
+	case task == ChoiceHigh:
 		return lineup.Top
 	default:
 		return lineup.LowTaskJudgment
@@ -127,6 +129,9 @@ func resolve(req router.Request, model string, lineup Lineup) (router.Decision, 
 			}
 		}
 	}
+	if req.Candidates.AllowedModels != nil && len(req.Candidates.AllowedModels) == 0 {
+		return router.Decision{}, router.ErrAllowlistEmptiesPool
+	}
 	return router.Decision{}, fmt.Errorf("%w: no lineup model is dispatchable", ErrUnavailable)
 }
 
@@ -136,13 +141,13 @@ func dispatchProvider(req router.Request, model string) (string, bool) {
 			return "", false
 		}
 	}
-	if _, allowed := req.Candidates.AllowedModels[model]; len(req.Candidates.AllowedModels) > 0 && !allowed {
+	if _, allowed := req.Candidates.AllowedModels[model]; req.Candidates.AllowedModels != nil && !allowed {
 		return "", false
 	}
 	if _, textOnly := catalog.ImageUnsupportedSet()[model]; req.HasImages && textOnly {
 		return "", false
 	}
-	bindings := catalog.EnumerateBindingsWithCustom(model, availableProviders(req, model), req.CustomBindings)
+	bindings := catalog.EnumerateBindingsWithCustomPreferring(model, availableProviders(req, model), req.CustomBindings, catalog.PreferredProviderFor(model, req.PreferredProvider, req.PlanProviders))
 	if len(bindings) == 0 {
 		return "", false
 	}

@@ -84,6 +84,8 @@ func newGatewayAuthHarness(t *testing.T, surfaces ...auth.UpstreamGatewaySurface
 	}
 	h.engine.POST("/v1/route", probe)
 	h.engine.POST("/v1/route/usage", probe)
+	h.engine.POST("/v1/route/chat/completions", probe)
+	h.engine.POST("/v1/route/responses", probe)
 	h.engine.POST("/v1/messages", probe)
 	h.engine.POST("/v1/messages/count_tokens", probe)
 	h.engine.POST("/v1/chat/completions", probe)
@@ -206,6 +208,10 @@ func TestWithAuth_UpstreamGatewayDefaultsToDecisionOnlyRoute(t *testing.T) {
 
 	rr = h.serve(t, "/v1/route/usage", nil)
 	require.Equal(t, http.StatusOK, rr.Code, "the route surface also covers its usage callback: %s", rr.Body.String())
+	for _, path := range []string{"/v1/route/chat/completions", "/v1/route/responses"} {
+		rr = h.serve(t, path, nil)
+		require.Equal(t, http.StatusOK, rr.Code, "the route surface also covers OpenAI route input on %s: %s", path, rr.Body.String())
+	}
 
 	for _, path := range []string{"/v1/messages", "/v1/messages/count_tokens", "/v1/chat/completions"} {
 		rr = h.serve(t, path, nil)

@@ -18,7 +18,7 @@ const (
 	subscriptionSkipClientAppDenied  subscriptionAccountSkipReason = "client_app_denied"
 	subscriptionSkipOverloadCooldown subscriptionAccountSkipReason = "overload_cooldown"
 	subscriptionSkipModelDenied      subscriptionAccountSkipReason = "model_denied"
-	subscriptionSkipPlanIneligible   subscriptionAccountSkipReason = "plan_ineligible"
+	subscriptionSkipSpentUntilReset  subscriptionAccountSkipReason = "spent_until_reset"
 	subscriptionSkipPaidOverage      subscriptionAccountSkipReason = "paid_overage"
 	subscriptionSkipQuotaExhausted   subscriptionAccountSkipReason = "quota_exhausted"
 )

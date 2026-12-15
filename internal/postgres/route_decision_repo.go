@@ -23,7 +23,7 @@ func (r *SessionPinRepo) InsertRouteDecision(ctx context.Context, routeDecision 
 		DecidedModel: routeDecision.DecidedModel, DecidedProvider: routeDecision.DecidedProvider, DecidedAt: pgtype.Timestamptz{Time: routeDecision.DecidedAt.UTC(), Valid: true},
 		PriorServedModel: routeDecision.PriorServedModel, SessionEverSwitched: routeDecision.SessionEverSwitched,
 		MessageCount: int32(min(routeDecision.MessageCount, math.MaxInt32)), CacheWriteTtlMs: routeDecision.CacheWriteTTL.Milliseconds(),
-		Telemetry: routeDecision.Telemetry, TtlSeconds: ttl.Seconds(),
+		Telemetry: routeDecision.Telemetry, ResponseScope: routeDecision.ResponseScope, TtlSeconds: ttl.Seconds(),
 	})
 }
 
@@ -64,6 +64,7 @@ func routeDecisionFromRow(row sqlc.RouterRouteDecision) sessionpin.RouteDecision
 		PriorServedModel:    row.PriorServedModel,
 		SessionEverSwitched: row.SessionEverSwitched, MessageCount: int(row.MessageCount),
 		CacheWriteTTL: time.Duration(row.CacheWriteTtlMs) * time.Millisecond, Telemetry: row.Telemetry,
+		ResponseScope: row.ResponseScope,
 	}
 	copy(routeDecision.SessionKey[:], row.SessionKey)
 	return routeDecision

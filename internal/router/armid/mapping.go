@@ -67,8 +67,20 @@ func EffortArm(baseID, effort string) string {
 	return baseID + ":" + effort
 }
 
+func retiredArmSuccessor(baseID string) (string, bool) {
+	for retired, successor := range catalog.RetiredModels {
+		if model, ok := catalog.PricedModel(retired); ok && ForModel(model) == baseID {
+			return successor, true
+		}
+	}
+	return "", false
+}
+
 func CatalogIDForRoster(rosterID string) string {
 	baseID, _ := SplitEffort(rosterID)
+	if successor, retired := retiredArmSuccessor(baseID); retired {
+		return successor
+	}
 	for _, m := range catalog.Models {
 		if ForModel(m) == baseID {
 			return m.ID

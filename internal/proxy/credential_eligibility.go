@@ -2,11 +2,27 @@ package proxy
 
 import (
 	"context"
+	"maps"
 	"net/http"
 
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 )
+
+func preferredProviderForRequest(ctx context.Context) string {
+	if planHasDedicatedServingPolicy(ctx) {
+		return ""
+	}
+	out, _ := ctx.Value(requestcontext.InstallationPreferredProviderContextKey{}).(string)
+	return out
+}
+
+func planProvidersForRequest(ctx context.Context, s *Service, headers http.Header) map[string]struct{} {
+	plans := s.credentials.PlanProviders(ctx, headers, s.excludedProvidersForRequest(ctx))
+	maps.DeleteFunc(plans, func(provider string, _ struct{}) bool { return !s.supportsSubscriptionTransport(provider) })
+	return plans
+}
 
 func requestEligibility(ctx context.Context, s *Service, surface string, headers http.Header) (credentials.Eligibility, error) {
 	enabled := s.enabledProvidersForRequest(ctx, surface, headers)
@@ -18,9 +34,11 @@ func requestEligibility(ctx context.Context, s *Service, surface string, headers
 		return credentials.Eligibility{}, err
 	}
 	return credentials.Eligibility{
-		EnabledProviders: enabled,
-		CustomBindings:   s.customBindingsForRequest(ctx),
-		GatewayProviders: s.gatewayProvidersForRequest(ctx),
+		EnabledProviders:  enabled,
+		CustomBindings:    s.customBindingsForRequest(ctx),
+		GatewayProviders:  s.gatewayProvidersForRequest(ctx),
+		PreferredProvider: preferredProviderForRequest(ctx),
+		PlanProviders:     planProvidersForRequest(ctx, s, headers),
 	}, nil
 }
 

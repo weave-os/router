@@ -22,7 +22,6 @@ type SelectionInput struct {
 	ClassOrder            []string
 	ClassProbabilities    map[string]float64
 	ForcedGroup           string
-	LeadGroup             string
 	CandidateRosterIDs    []string
 	QualityBias           *float64
 	PreferredModels       []string
@@ -51,6 +50,7 @@ func selectionInputFor(strategy router.Strategy, executionMode string, req route
 	for _, candidate := range resolved.Candidates {
 		candidateRosterIDs = append(candidateRosterIDs, candidate.RosterID)
 	}
+	candidateRosterIDs = append(candidateRosterIDs, resolved.retiredRosterIDs...)
 	input := SelectionInput{
 		TaskDomain:         res.TaskDomain,
 		Strategy:           strategy,

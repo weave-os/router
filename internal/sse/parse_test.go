@@ -213,6 +213,16 @@ func TestParseEvent_MultiLineDataReturnsOnlyFirstLine(t *testing.T) {
 	assert.Equal(t, "first-line", string(data))
 }
 
+func TestParseEventWithMultilineDataJoinsFieldsWithoutChangingEvent(t *testing.T) {
+	const raw = "event: usage\r\ndata: first\r\ndata:\r\n: comment\r\ndata:  last "
+	event := []byte(raw)
+	eventType, data := sse.ParseEventWithMultilineData(event)
+
+	assert.Equal(t, "usage", string(eventType))
+	assert.Equal(t, "first\n\n last ", string(data))
+	assert.Equal(t, raw, string(event))
+}
+
 func TestParseEvent_IgnoresCarriageReturnAtLineEnd(t *testing.T) {
 	eventType, data := sse.ParseEvent([]byte("event: message\r\ndata: {}\r"))
 

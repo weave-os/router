@@ -2,6 +2,8 @@ package proxy
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"testing"
 
 	"weave-os/router/internal/dispatch"
@@ -212,6 +214,26 @@ func TestTranslationPlan_NativeSearchAlwaysFiltersToSourceProvider(t *testing.T)
 			requireExclusion(t, plan, "citations_or_search_native_required", providers.ProviderOpenAI, true)
 		})
 	}
+}
+
+func TestTranslationPlan_DecisionOnlyKeepsEveryEnabledProvider(t *testing.T) {
+	enabled := map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenAI: {}}
+	req := router.Request{
+		EnabledProviders: enabled,
+		TranslationRequirements: router.TranslationRequirements{
+			SourceFormat:      router.WireFormatAnthropic,
+			Endpoint:          router.EndpointAnthropicMessages,
+			CitationsOrSearch: true,
+			CustomTools:       true,
+		},
+	}
+	req.DecisionOnly = true
+
+	plan := compatibilityService(TranslationCompatibilityEnforce).planTranslation(req)
+
+	assert.Equal(t, enabled, plan.EnabledProviders)
+	assert.False(t, plan.Unavailable)
+	assert.Subset(t, slices.Collect(maps.Keys(plan.ExcludedModels)), slices.Collect(maps.Keys(catalog.CustomToolUnsupportedSet())))
 }
 
 func TestApplyTranslationPlan_CompatibleButUnavailable(t *testing.T) {

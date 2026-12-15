@@ -8,8 +8,14 @@ var concentrateBindings = map[string][]ProviderBinding{
 		{Provider: providers.ProviderConcentrate, UpstreamID: "claude-haiku-4-5", Price: Pricing{InputUSDPer1M: 1.00, OutputUSDPer1M: 5.00, CacheReadMultiplier: 0.10}},
 	},
 	"claude-haiku-5-5": {
-		{Provider: providers.ProviderConcentrateAnthropic, UpstreamID: "claude-haiku-5-5", Price: Pricing{InputUSDPer1M: 0.10, OutputUSDPer1M: 0.50, CacheReadMultiplier: 0.10}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "claude-haiku-5-5", Price: Pricing{InputUSDPer1M: 0.10, OutputUSDPer1M: 0.50, CacheReadMultiplier: 0.10}},
+		{Provider: providers.ProviderConcentrateAnthropic, UpstreamID: "claude-haiku-5-5", Price: Pricing{
+			InputUSDPer1M: 0.10, OutputUSDPer1M: 0.50, CacheReadMultiplier: 0.10,
+			LongContext: &LongContextPricing{ThresholdTokens: 100_000, InputUSDPer1M: 0.50, OutputUSDPer1M: 2.50, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10},
+		}},
+		{Provider: providers.ProviderConcentrate, UpstreamID: "claude-haiku-5-5", Price: Pricing{
+			InputUSDPer1M: 0.10, OutputUSDPer1M: 0.50, CacheReadMultiplier: 0.10,
+			LongContext: &LongContextPricing{ThresholdTokens: 100_000, InputUSDPer1M: 0.50, OutputUSDPer1M: 2.50, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10},
+		}},
 	},
 	"claude-sonnet-4-5": {
 		{Provider: providers.ProviderConcentrateAnthropic, UpstreamID: "claude-sonnet-4-5", Price: Pricing{InputUSDPer1M: 3.00, OutputUSDPer1M: 15.00, CacheReadMultiplier: 0.10}},
@@ -58,10 +64,6 @@ var concentrateBindings = map[string][]ProviderBinding{
 	"claude-fable-5": {
 		{Provider: providers.ProviderConcentrateAnthropic, UpstreamID: "claude-fable-5", Price: Pricing{InputUSDPer1M: 10.00, OutputUSDPer1M: 50.00, CacheReadMultiplier: 0.10}},
 		{Provider: providers.ProviderConcentrate, UpstreamID: "claude-fable-5", Price: Pricing{InputUSDPer1M: 10.00, OutputUSDPer1M: 50.00, CacheReadMultiplier: 0.10}},
-	},
-	"claude-fable-5-1": {
-		{Provider: providers.ProviderConcentrateAnthropic, UpstreamID: "claude-fable-5-1", Price: Pricing{InputUSDPer1M: 10.00, OutputUSDPer1M: 50.00, CacheReadMultiplier: 0.25 / 10.00}},
-		{Provider: providers.ProviderConcentrate, UpstreamID: "claude-fable-5-1", Price: Pricing{InputUSDPer1M: 10.00, OutputUSDPer1M: 50.00, CacheReadMultiplier: 0.25 / 10.00}},
 	},
 	"claude-fable-5-2": {
 		{Provider: providers.ProviderConcentrateAnthropic, UpstreamID: "claude-fable-5-2", Price: Pricing{InputUSDPer1M: 8.00, OutputUSDPer1M: 40.00, CacheReadMultiplier: 0.20 / 8.00}},
@@ -112,6 +114,54 @@ var concentrateBindings = map[string][]ProviderBinding{
 	"gpt-5.6-sol": {
 		{Provider: providers.ProviderConcentrate, UpstreamID: "gpt-5.6-sol", Price: Pricing{InputUSDPer1M: 5.00, OutputUSDPer1M: 30.00, CacheReadMultiplier: 0.10}},
 	},
+	"gpt-6-luna": {
+		{Provider: providers.ProviderConcentrate, UpstreamID: "gpt-6-luna", Price: Pricing{
+			InputUSDPer1M: 0.10, OutputUSDPer1M: 0.50, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10,
+			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 0.20, OutputUSDPer1M: 0.75, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10},
+		}},
+	},
+	"gpt-6-sol": {
+		{Provider: providers.ProviderConcentrate, UpstreamID: "gpt-6-sol", Price: Pricing{
+			InputUSDPer1M: 2.00, OutputUSDPer1M: 10.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10,
+			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 4.00, OutputUSDPer1M: 15.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10},
+		}},
+	},
+	"gpt-6-astra": {
+		{Provider: providers.ProviderConcentrate, UpstreamID: "gpt-6-astra", Price: Pricing{
+			InputUSDPer1M: 10.00, OutputUSDPer1M: 50.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10,
+			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 20.00, OutputUSDPer1M: 75.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.10},
+		}},
+	},
+	"gpt-6.1-terra": {
+		{Provider: providers.ProviderConcentrate, UpstreamID: "gpt-6.1-terra", Price: Pricing{
+			InputUSDPer1M: 1.00, OutputUSDPer1M: 5.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05,
+			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 2.00, OutputUSDPer1M: 7.50, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05},
+		}},
+	},
+	"gpt-6.1-sol": {
+		{Provider: providers.ProviderConcentrate, UpstreamID: "gpt-6.1-sol", Price: Pricing{
+			InputUSDPer1M: 2.00, OutputUSDPer1M: 10.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05,
+			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 4.00, OutputUSDPer1M: 15.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05},
+		}},
+	},
+	"gpt-6.2-sol": {
+		{Provider: providers.ProviderConcentrate, UpstreamID: "gpt-6.2-sol", Price: Pricing{
+			InputUSDPer1M: 2.00, OutputUSDPer1M: 10.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05,
+			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 4.00, OutputUSDPer1M: 15.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05},
+		}},
+	},
+	"gpt-6.2-astra": {
+		{Provider: providers.ProviderConcentrate, UpstreamID: "gpt-6.2-astra", Price: Pricing{
+			InputUSDPer1M: 8.00, OutputUSDPer1M: 40.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05,
+			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 16.00, OutputUSDPer1M: 60.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05},
+		}},
+	},
+	"gpt-6.3-astra": {
+		{Provider: providers.ProviderConcentrate, UpstreamID: "gpt-6.3-astra", Price: Pricing{
+			InputUSDPer1M: 8.00, OutputUSDPer1M: 40.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05,
+			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 16.00, OutputUSDPer1M: 60.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05},
+		}},
+	},
 	"grok-4.5": {
 		{Provider: providers.ProviderConcentrate, UpstreamID: "grok-4.5", Price: Pricing{InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.15}},
 	},
@@ -142,6 +192,18 @@ var concentrateBindings = map[string][]ProviderBinding{
 	"gemini-2.5-pro": {
 		{Provider: providers.ProviderConcentrate, UpstreamID: "gemini-2.5-pro", Price: Pricing{InputUSDPer1M: 1.25, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.10}},
 	},
+	"gemini-4-hydrogen": {
+		{Provider: providers.ProviderConcentrate, UpstreamID: "gemini-4-hydrogen", ForceModelOnly: true, Price: Pricing{InputUSDPer1M: 1.50, OutputUSDPer1M: 7.50, CacheReadMultiplier: 0.05}},
+	},
+	"gemini-4-neon": {
+		{Provider: providers.ProviderConcentrate, UpstreamID: "gemini-4-neon", ForceModelOnly: true, Price: Pricing{InputUSDPer1M: 3.00, OutputUSDPer1M: 15.00, CacheReadMultiplier: 0.05}},
+	},
+	"gemini-4-carbon": {
+		{Provider: providers.ProviderConcentrate, UpstreamID: "gemini-4-carbon", ForceModelOnly: true, Price: Pricing{InputUSDPer1M: 4.00, OutputUSDPer1M: 20.00, CacheReadMultiplier: 0.05}},
+	},
+	"gemini-4-argon": {
+		{Provider: providers.ProviderConcentrate, UpstreamID: "gemini-4-argon", ForceModelOnly: true, Price: Pricing{InputUSDPer1M: 4.00, OutputUSDPer1M: 20.00, CacheReadMultiplier: 0.05}},
+	},
 	"google/gemma-4-26b-a4b-it": {
 		{Provider: providers.ProviderConcentrate, UpstreamID: "gemma-4-26b", Price: Pricing{InputUSDPer1M: 0.10, OutputUSDPer1M: 0.30}},
 	},
@@ -159,6 +221,12 @@ var concentrateBindings = map[string][]ProviderBinding{
 	},
 	"deepseek/deepseek-v4.1-flash": {
 		{Provider: providers.ProviderConcentrate, UpstreamID: "deepseek-v4-1-flash", Price: Pricing{InputUSDPer1M: 0.375, OutputUSDPer1M: 1.50, CacheReadMultiplier: 0.008 / 0.375}},
+	},
+	"deepseek/deepseek-v4.1-flash-1017": {
+		{Provider: providers.ProviderConcentrate, UpstreamID: "deepseek-v4-1-flash-1017", Price: Pricing{InputUSDPer1M: 0.30, OutputUSDPer1M: 1.20, CacheReadMultiplier: 0.006 / 0.30}},
+	},
+	"inclusionai/ling-3.2-flash": {
+		{Provider: providers.ProviderConcentrate, UpstreamID: "ling-3.2-flash", Price: Pricing{InputUSDPer1M: 0.30, OutputUSDPer1M: 0.90, CacheReadMultiplier: 0.20}},
 	},
 	ModelMiMoV26Flash: {
 		{Provider: providers.ProviderConcentrate, UpstreamID: "mimo-v2.6-flash", Price: Pricing{InputUSDPer1M: 0.14, OutputUSDPer1M: 0.28, CacheReadMultiplier: 0.02}},
@@ -222,6 +290,9 @@ var concentrateBindings = map[string][]ProviderBinding{
 	},
 	"qwen/qwen3.8-max": {
 		{Provider: providers.ProviderConcentrate, UpstreamID: "qwen3.8-max", Price: Pricing{InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25 / 2.00}},
+	},
+	"qwen/qwen3.8-flash": {
+		{Provider: providers.ProviderConcentrate, UpstreamID: "qwen3.8-flash", Price: Pricing{InputUSDPer1M: 0.113, OutputUSDPer1M: 0.382, CacheReadMultiplier: 0.014 / 0.113}},
 	},
 }
 

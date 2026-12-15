@@ -20,6 +20,8 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/escalation"
+	"weave-os/router/internal/router/planner"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/translate"
@@ -114,7 +116,7 @@ func TestPiHandoffRevalidatesSessionConfigurationAndEligibility(t *testing.T) {
 	require.NoError(t, err)
 	env, err := translate.ParseAnthropic(clean)
 	require.NoError(t, err)
-	_, _, _, req, err := svc.anthropicRoutingRequest(parsed, clean, nil, "handoff-test")
+	_, _, _, req, err := svc.anthropicRoutingRequest(parsed, router.EndpointAnthropicMessages, clean, nil, "handoff-test")
 	require.NoError(t, err)
 	_, err = svc.resumeHandoff(parsed, router.StrategyFromContext(parsed), env, req, false)
 	require.NoError(t, err)
@@ -238,7 +240,7 @@ func TestForceParentDoesNotRejectChildHandoff(t *testing.T) {
 	require.NoError(t, err)
 	env, err := translate.ParseAnthropic(clean)
 	require.NoError(t, err)
-	_, _, _, req, err := svc.anthropicRoutingRequest(parsed, clean, nil, "handoff-test")
+	_, _, _, req, err := svc.anthropicRoutingRequest(parsed, router.EndpointAnthropicMessages, clean, nil, "handoff-test")
 	require.NoError(t, err)
 	claims := conversation.HandoffFromContext(parsed)
 	apiKeyID, _ := parsed.Value(requestcontext.APIKeyIDContextKey{}).(string)
@@ -250,4 +252,48 @@ func TestForceParentDoesNotRejectChildHandoff(t *testing.T) {
 	require.NoError(t, err, "parent-only force must preserve a child's prepared continuation")
 	_, err = svc.resumeHandoff(parsed, router.StrategyFromContext(parsed), env, req, false)
 	require.ErrorIs(t, err, conversation.ErrHandoffInvalid, "the force still invalidates a parent continuation")
+}
+
+func TestPiHandoffRestoresOrdinalTailShadow(t *testing.T) {
+	svc, _, _, ctx := handoffTestService()
+	prepared := prepareTestHandoff(t, svc, ctx)
+	body, err := sjson.Set(handoffTestBody, conversation.PiHandoffField, prepared.Token)
+	require.NoError(t, err)
+	parsed, clean, err := svc.parseHandoff(ctx, []byte(body))
+	require.NoError(t, err)
+	claims := conversation.HandoffFromContext(parsed)
+	claims.Route.PinModel = "claude-sonnet-4-6"
+	claims.Route.PinPolicyGroup = "medium"
+	claims.Route.PlannerDecision.Reason = "hmm_confident_upgrade"
+	claims.Route.Fresh = router.Decision{
+		Model:  "claude-opus-4-8",
+		Reason: "hmm_policy_upgrade",
+		Metadata: &router.RoutingMetadata{
+			PolicyGroup:              "high",
+			ClassifierPredictedLabel: "high",
+			ClassifierProbabilities:  map[string]float64{"low": 0.05, "medium": 0.25, "high": 0.45, "maximum": 0.25},
+		},
+	}
+	env, err := translate.ParseAnthropic(clean)
+	require.NoError(t, err)
+	_, _, _, req, err := svc.anthropicRoutingRequest(parsed, router.EndpointAnthropicMessages, clean, nil, "handoff-test")
+	require.NoError(t, err)
+	resumed, err := svc.resumeHandoff(parsed, router.StrategyFromContext(parsed), env, req, false)
+	require.NoError(t, err)
+	shadow := resumed.OrdinalTailShadow()
+	require.True(t, shadow.Computed)
+	require.Equal(t, "medium", shadow.PinPolicyGroup)
+	require.Equal(t, "high", shadow.CandidatePolicyGroup)
+	require.InDelta(t, 0.70, shadow.UpperTailProb, 1e-12)
+
+	claims.Route.PlannerDecision.Reason = planner.ReasonNoPin
+	unpinnedResumed, err := svc.resumeHandoff(parsed, router.StrategyFromContext(parsed), env, req, false)
+	require.NoError(t, err)
+	require.False(t, unpinnedResumed.OrdinalTailShadow().Computed)
+
+	claims.Route.PlannerDecision.Reason = "hmm_confident_upgrade"
+	claims.Route.Fresh.Metadata.Escalation = &escalation.Decision{Constrained: true}
+	floorResumed, err := svc.resumeHandoff(parsed, router.StrategyFromContext(parsed), env, req, false)
+	require.NoError(t, err)
+	require.False(t, floorResumed.OrdinalTailShadow().Computed)
 }

@@ -134,9 +134,15 @@ async def load_policies(
 @asynccontextmanager
 async def lifespan(application: FastAPI):
     configure_logging()
+    embedders: list[Embedder] = []
     try:
         registry = resolve_artifact_registry()
         policies, similarity = await load_policies(registry)
+        embedders = [
+            policy.embedder
+            for policy in policies.values()
+            if isinstance(policy, FrozenPolicy)
+        ]
         application.state.artifacts = registry.default
         application.state.registry = registry
         application.state.policy = policies[registry.default.package_sha256]
@@ -167,7 +173,11 @@ async def lifespan(application: FastAPI):
         local_classifier_resolver.resolver = None
         application.state.classifier_release_id = None
         application.state.classifier_selection_id = None
-    yield
+    try:
+        yield
+    finally:
+        for embedder in embedders:
+            await embedder.aclose()
 
 
 app = FastAPI(title="WorkWeave frozen HMM sidecar", lifespan=lifespan)

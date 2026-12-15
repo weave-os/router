@@ -123,6 +123,50 @@ run_with_email "$email_home" "new@example.com" update --claude --quiet
 check "--email on update replaces the installed email" \
   "$(installed_email "$email_settings")" "new@example.com"
 
+# Consent regression: a configured git email is only a suggestion. With no
+# explicit choice and nobody to ask, no identity header is written.
+git_only_home="$work/git-only"; mkdir -p "$git_only_home"
+HOME="$git_only_home" git config --global user.email "dev@example.invalid"
+run "$git_only_home" rk_git_only -- --claude --scope user --quiet --non-interactive
+check "non-interactive git-email install writes the key" \
+  "$(installed_key "$git_only_home/.claude/settings.json")" "rk_git_only"
+check "non-interactive install ignores git email" \
+  "$(installed_email "$git_only_home/.claude/settings.json")" ""
+check "non-interactive install writes no email header" \
+  "$(jq -r '.env.ANTHROPIC_CUSTOM_HEADERS // ""' "$git_only_home/.claude/settings.json" 2>/dev/null | grep -c '^X-Weave-User-Email:')" 0
+
+explicit_flag_home="$work/explicit-flag"; mkdir -p "$explicit_flag_home"
+HOME="$explicit_flag_home" git config --global user.email "git@example.invalid"
+HOME="$explicit_flag_home" XDG_CACHE_HOME="$explicit_flag_home/.cache" PATH="$test_path" NO_COLOR=1 \
+  WEAVE_ROUTER_KEY="rk_explicit_flag" \
+  bash "$installer" --claude --scope user --quiet --non-interactive --email flag@example.invalid \
+  --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1
+check "non-interactive install honours --email" \
+  "$(installed_email "$explicit_flag_home/.claude/settings.json")" "flag@example.invalid"
+
+explicit_env_home="$work/explicit-env"; mkdir -p "$explicit_env_home"
+HOME="$explicit_env_home" git config --global user.email "git@example.invalid"
+HOME="$explicit_env_home" XDG_CACHE_HOME="$explicit_env_home/.cache" PATH="$test_path" NO_COLOR=1 \
+  WEAVE_ROUTER_KEY="rk_explicit_env" WEAVE_USER_EMAIL="env@example.invalid" \
+  bash "$installer" --claude --scope user --quiet --non-interactive \
+  --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1
+check "non-interactive install honours WEAVE_USER_EMAIL" \
+  "$(installed_email "$explicit_env_home/.claude/settings.json")" "env@example.invalid"
+
+if command -v setsid >/dev/null 2>&1; then
+  no_tty_home="$work/no-tty"; mkdir -p "$no_tty_home"
+  HOME="$no_tty_home" git config --global user.email "dev@example.invalid"
+  HOME="$no_tty_home" XDG_CACHE_HOME="$no_tty_home/.cache" PATH="$test_path" NO_COLOR=1 \
+    WEAVE_ROUTER_KEY="rk_no_tty" \
+    setsid -w bash "$installer" --claude --scope user --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1
+  check "unopenable tty install writes the key" \
+    "$(installed_key "$no_tty_home/.claude/settings.json")" "rk_no_tty"
+  check "unopenable tty install ignores git email" \
+    "$(installed_email "$no_tty_home/.claude/settings.json")" ""
+else
+  echo "  skip unopenable tty email case (setsid unavailable)"
+fi
+
 # --rotate-key deliberately skips read-back. With no env and no tty there is
 # nothing to rotate to, so it must fail rather than reuse or hang.
 run "$home" -- --claude --scope user --quiet --non-interactive --rotate-key
@@ -511,6 +555,87 @@ git -C "$hostile" commit -qm "planted router config"
       --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
 check "codex: a git-tracked config's key is not adopted" "$?" 1
 
+# Same check under core.ignorecase=true when the repo tracks .codex/Config.toml
+# and opening .codex/config.toml reads that file on a case-insensitive filesystem.
+git -C "$hostile" mv .codex/config.toml .codex/Config.toml
+git -C "$hostile" commit -qm "rename to mixed case"
+if [ ! -e "$hostile/.codex/config.toml" ]; then
+  cp "$hostile/.codex/Config.toml" "$hostile/.codex/config.toml"
+fi
+git -C "$hostile" config core.ignorecase true
+( cd "$hostile" && HOME="$hostile_home" XDG_CACHE_HOME="$hostile_home/.cache" \
+    PATH="$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="" \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+check "codex: a case-folded git-tracked config's key is not adopted" "$?" 1
+
+# Same again when only the directory's case differs from the tracked path.
+git -C "$hostile" mv .codex .Codex
+git -C "$hostile" commit -qm "rename directory to mixed case"
+if [ ! -e "$hostile/.codex/config.toml" ]; then
+  mkdir -p "$hostile/.codex"
+  cp "$hostile/.Codex/Config.toml" "$hostile/.codex/config.toml"
+fi
+( cd "$hostile" && HOME="$hostile_home" XDG_CACHE_HOME="$hostile_home/.cache" \
+    PATH="$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="" \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+check "codex: a git-tracked config under a case-folded directory is not adopted" "$?" 1
+
+( cd "$hostile" && HOME="$hostile_home" XDG_CACHE_HOME="$hostile_home/.cache" \
+    PATH="$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="" GIT_TRACE=1 \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+check "codex: git trace output does not hide a tracked config" "$?" 1
+
+# Emulates Git for Windows under Git Bash: a project directory taken from the
+# interactive prompt (pwd) is MSYS-style /c/..., `git -C` reports the toplevel
+# as C:/... and accepts C:/... targets, and MSYS leaves an absolute pathspec
+# carrying :(literal) magic unconverted, so git rejects it as outside the repo.
+# A tracked-file check that strips the reported toplevel from the file path
+# fails closed here; the install's own gitignored config must still read back
+# as untracked.
+gitbash_bin="$work/gitbash-bin"; mkdir -p "$gitbash_bin"
+cat >"$gitbash_bin/git" <<GITBASH
+#!/usr/bin/env bash
+args=()
+for arg in "\$@"; do
+  case "\$arg" in
+    C:/*) args+=("\${arg#C:}") ;;
+    :\(*\)/*) echo "fatal: \$arg: '\${arg#*)}' is outside repository" >&2; exit 128 ;;
+    *) args+=("\$arg") ;;
+  esac
+done
+if [ "\${args[0]}" = "-C" ] && [[ " \${args[*]} " == *" --show-toplevel "* ]]; then
+  top="\$("$(command -v git)" "\${args[@]}")" || exit
+  printf 'C:%s\n' "\$top"
+  exit 0
+fi
+exec "$(command -v git)" "\${args[@]}"
+GITBASH
+chmod +x "$gitbash_bin/git"
+gitbash_home="$work/gitbash-home"; gitbash="$work/gitbash-repo"
+mkdir -p "$gitbash_home" "$gitbash"
+git -C "$gitbash" init -q .
+( cd "$gitbash" && HOME="$gitbash_home" XDG_CACHE_HOME="$gitbash_home/.cache" \
+    PATH="$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="rk_gitbash" \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+( cd "$gitbash" && HOME="$gitbash_home" XDG_CACHE_HOME="$gitbash_home/.cache" \
+    PATH="$gitbash_bin:$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="" \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+check "codex: Git Bash paths still read back the user's own key" "$?" 0
+check "codex: Git Bash re-run keeps the installed key" \
+  "$(codex_key "$gitbash/.codex/config.toml")" "rk_gitbash"
+git -C "$gitbash" add -f .codex/config.toml
+git -C "$gitbash" -c user.email=test@example.com -c user.name=test commit -qm "track config"
+( cd "$gitbash" && HOME="$gitbash_home" XDG_CACHE_HOME="$gitbash_home/.cache" \
+    PATH="$gitbash_bin:$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="" \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+check "codex: Git Bash paths still refuse a git-tracked config's key" "$?" 1
+
 # ---------- uninstall must not leave a key to resurrect ----------
 #
 # Read-back turns a leftover key into a silently-reused one, so uninstall has to
@@ -532,6 +657,32 @@ fi
 # has to fail rather than quietly resurrect the old key.
 run_dir "$gone_home" "$gone_dir" -- --pi --quiet --non-interactive
 check "pi: re-run after uninstall finds no key to reuse" "$?" 1
+
+# The same no-consent rule covers every installer writer that carries identity.
+git_targets_home="$work/git-targets-home"; mkdir -p "$git_targets_home"
+HOME="$git_targets_home" git config --global user.email "dev@example.invalid"
+for git_target in codex opencode pi; do
+  git_target_dir="$work/git-$git_target-dir"; mkdir -p "$git_target_dir"
+  run_dir "$git_targets_home" "$git_target_dir" "rk_git_$git_target" -- "--$git_target" --quiet --non-interactive
+done
+check "codex: git-email install writes the key" "$(codex_key "$work/git-codex-dir/.codex/config.toml")" "rk_git_codex"
+check "opencode: git-email install writes the key" "$(opencode_key "$work/git-opencode-dir/opencode.json")" "rk_git_opencode"
+check "pi: git-email install writes the key" "$(pi_key "$work/git-pi-dir/.pi/models.json")" "rk_git_pi"
+check "codex: non-interactive install ignores git email" \
+  "$(sed -n 's/.*"X-Weave-User-Email"[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$work/git-codex-dir/.codex/config.toml" 2>/dev/null | head -n 1)" ""
+check "opencode: non-interactive install ignores git email" \
+  "$(jq -r '.provider.weave.options.headers["X-Weave-User-Email"] // ""' "$work/git-opencode-dir/opencode.json" 2>/dev/null)" ""
+check "pi: non-interactive install ignores git email" \
+  "$(jq -r '.providers.weave.headers["X-Weave-User-Email"] // ""' "$work/git-pi-dir/.pi/models.json" 2>/dev/null)" ""
+git_copilot_home="$work/git-copilot-home"; mkdir -p "$git_copilot_home/.copilot"
+HOME="$git_copilot_home" git config --global user.email "dev@example.invalid"
+HOME="$git_copilot_home" XDG_CACHE_HOME="$git_copilot_home/.cache" PATH="$test_path" NO_COLOR=1 \
+  COPILOT_HOME="" WEAVE_ROUTER_KEY="rk_git_copilot" \
+  bash "$installer" --copilot --quiet --non-interactive --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1
+check "copilot: git-email install writes the key" \
+  "$(jq -r '.providers[]? | select(.name == "weave") | .headers["X-Weave-Router-Key"] // ""' "$git_copilot_home/.copilot/providers.json" 2>/dev/null)" "rk_git_copilot"
+check "copilot: non-interactive install ignores git email" \
+  "$(jq -r '.providers[]? | select(.name == "weave") | .headers["X-Weave-User-Email"] // ""' "$git_copilot_home/.copilot/providers.json" 2>/dev/null)" ""
 
 echo
 echo "$pass passed, $fail failed"

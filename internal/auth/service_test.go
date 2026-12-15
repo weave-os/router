@@ -167,6 +167,8 @@ func (f *fakeExternalAPIKeyRepo) ActiveFundingPriority(ctx context.Context, inst
 }
 
 type fakeInstallationRepository struct {
+	preferredProviderByID           map[string]string
+	preferredProviderExternalByID   map[string]string
 	excludedModelsByID              map[string][]string
 	excludedModelsExternalByID      map[string]string
 	allowedModelsByID               map[string][]string
@@ -277,6 +279,20 @@ func (f *fakeInstallationRepository) UpdateExcludedProviders(ctx context.Context
 	}
 	f.excludedProvidersByID[id] = append([]string{}, providerNames...)
 	f.excludedProvidersExternalByID[id] = externalID
+	return nil
+}
+func (f *fakeInstallationRepository) UpdatePreferredProvider(ctx context.Context, externalID, id string, provider string) error {
+	if f.updateErr != nil {
+		return f.updateErr
+	}
+	if f.preferredProviderByID == nil {
+		f.preferredProviderByID = map[string]string{}
+	}
+	if f.preferredProviderExternalByID == nil {
+		f.preferredProviderExternalByID = map[string]string{}
+	}
+	f.preferredProviderByID[id] = provider
+	f.preferredProviderExternalByID[id] = externalID
 	return nil
 }
 func (f *fakeInstallationRepository) UpdateRoutingPreference(ctx context.Context, externalID, id string, qualityWeight *float64) error {
@@ -1373,4 +1389,31 @@ func TestService_VerifyAPIKey_ExternalKeyFetchErrorSkipsCache(t *testing.T) {
 	require.Len(t, externalKeys, 1,
 		"once the external-key store recovers, the next request must get the installation's BYOK keys")
 	assert.Equal(t, externalKey.ID, externalKeys[0].ID)
+}
+
+func TestService_SetInstallationPreferredProvider(t *testing.T) {
+	installRepo := &fakeInstallationRepository{}
+	svc := auth.NewService(installRepo, &fakeAPIKeyRepository{byHash: map[string]fakeKeyRow{}}, nil, nil, auth.NoOpAPIKeyCache{}, nil, frozenClock())
+
+	allowed := map[string]struct{}{"anthropic": {}, "openrouter": {}}
+
+	t.Run("persists provider scoped by external_id", func(t *testing.T) {
+		err := svc.SetInstallationPreferredProvider(context.Background(), "ext-1", "inst-1", "openrouter", allowed)
+		require.NoError(t, err)
+		assert.Equal(t, "openrouter", installRepo.preferredProviderByID["inst-1"])
+		assert.Equal(t, "ext-1", installRepo.preferredProviderExternalByID["inst-1"],
+			"external_id must be propagated to the repo for cross-tenant scoping")
+	})
+
+	t.Run("rejects unknown provider with ErrUnknownProvider", func(t *testing.T) {
+		err := svc.SetInstallationPreferredProvider(context.Background(), "ext-1", "inst-1", "acme-cloud", allowed)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, auth.ErrUnknownProvider)
+	})
+
+	t.Run("empty provider clears the preference", func(t *testing.T) {
+		err := svc.SetInstallationPreferredProvider(context.Background(), "ext-1", "inst-1", "", allowed)
+		require.NoError(t, err)
+		assert.Empty(t, installRepo.preferredProviderByID["inst-1"])
+	})
 }

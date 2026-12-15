@@ -39,6 +39,8 @@ adopted AS (
   SET subscriber_id = @subscriber_id::uuid,
       provider_user_id = NULLIF(@provider_user_id::text, ''),
       refresh_token_ciphertext = @refresh_token_ciphertext::bytea,
+      credential_kind = COALESCE(NULLIF(@credential_kind::varchar, ''), 'oauth'),
+      credential_expires_at = sqlc.narg('credential_expires_at')::timestamp,
       display_name = COALESCE(sqlc.narg('display_name')::text, display_name),
       enabled = TRUE,
       health_state = 'unknown',
@@ -55,15 +57,16 @@ adopted AS (
       updated_at = CURRENT_TIMESTAMP
   WHERE id = (SELECT id FROM owned)
   RETURNING id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at
+            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at
 ),
 inserted AS (
   INSERT INTO router.model_router_subscription_accounts (
-    subscriber_id, api_key_id, provider, external_account_id, provider_user_id, refresh_token_ciphertext, display_name
+    subscriber_id, api_key_id, provider, external_account_id, provider_user_id, refresh_token_ciphertext, display_name,
+    credential_kind, credential_expires_at
   )
   SELECT @subscriber_id::uuid, sqlc.narg('api_key_id')::uuid, @provider::varchar,
          @external_account_id::varchar, NULLIF(@provider_user_id::text, ''), @refresh_token_ciphertext::bytea,
-         sqlc.narg('display_name')::text
+         sqlc.narg('display_name')::text, COALESCE(NULLIF(@credential_kind::varchar, ''), 'oauth'), sqlc.narg('credential_expires_at')::timestamp
   WHERE (@provider::varchar <> 'codex' OR NULLIF(@provider_user_id::text, '') IS NOT NULL)
     AND NOT EXISTS (SELECT 1 FROM owned)
     AND NOT EXISTS (SELECT 1 FROM router.model_router_subscription_accounts AS physical
@@ -75,7 +78,7 @@ inserted AS (
                 WHERE subject.id = @subscriber_id::uuid AND subject.projection_complete AND subject.revoked_at IS NULL
                   AND access.installation_id = @installation_id::uuid AND access.access_enabled AND installation.deleted_at IS NULL)
   RETURNING id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at,
+            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at,
             TRUE::boolean AS inserted
 ),
 registered AS (
@@ -85,14 +88,14 @@ registered AS (
   ON CONFLICT DO NOTHING
 )
 SELECT id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at,
+       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at,
        FALSE::boolean AS inserted,
        (SELECT subscriber_id IS NULL FROM owned)::boolean AS adopted,
        (SELECT subscriber_id FROM owned)::uuid AS previous_subscriber_id
 FROM adopted
 UNION ALL
 SELECT id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at,
+       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at,
        inserted::boolean,
        FALSE::boolean AS adopted,
        NULL::uuid AS previous_subscriber_id
@@ -116,7 +119,9 @@ SELECT id,
        cooldown_until,
        created_at,
        updated_at,
-       credential_rejection_count
+       credential_rejection_count,
+       credential_kind,
+       credential_expires_at
 FROM router.model_router_subscription_accounts
 WHERE subscriber_id = sqlc.narg(subscriber_id)::uuid
    OR (subscriber_id IS NULL AND api_key_id = sqlc.narg(api_key_id)::uuid)
@@ -234,6 +239,8 @@ FROM updated;
 -- name: UpdateModelRouterSubscriptionRefreshToken :execrows
 UPDATE router.model_router_subscription_accounts
 SET refresh_token_ciphertext = @refresh_token_ciphertext::bytea,
+    credential_kind = 'oauth',
+    credential_expires_at = NULL,
     health_state = 'unknown',
     credential_rejection_count = 0,
     credential_first_rejected_at = NULL,
@@ -329,7 +336,9 @@ SELECT external_account_id,
        token_refresh_lease_id,
        enabled,
        health_state,
-       cooldown_until
+       cooldown_until,
+       credential_kind,
+       credential_expires_at
 FROM router.model_router_subscription_accounts
 WHERE id = @id::uuid
   AND (subscriber_id = sqlc.narg(subscriber_id)::uuid
@@ -557,7 +566,9 @@ SELECT id,
        cooldown_until,
        created_at,
        updated_at,
-       credential_rejection_count
+       credential_rejection_count,
+       credential_kind,
+       credential_expires_at
 FROM router.model_router_subscription_accounts
 WHERE enabled = TRUE
   AND health_state NOT IN ('reconnect_required', 'disabled')
