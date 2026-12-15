@@ -345,7 +345,9 @@ class SmokeRun:
         ]
         return "\n".join(lines) + "\n"
 
-    def run(self) -> None:
+    def run(self, proof: Path | None = None) -> None:
+        if proof and self.mode != ProxyMode.REPLAY:
+            raise ValueError("responses-cut requires replay-only")
         self.prepare()
         if not self.prebuilt:
             started = time.monotonic()
@@ -406,6 +408,12 @@ class SmokeRun:
         if not match:
             raise RuntimeError("seed did not return a router key (output withheld)")
         self.phase_seconds[SmokePhase.SEED] = f"{time.monotonic() - started:.1f}"
+        if proof:
+            from smoke.responses_cut import collect
+
+            report = collect(self, base_url, match.group())
+            proof.write_text(json.dumps(report))
+            return
         test_environment = self.environment | {
             "SMOKE_ROUTER_KEY": match.group(),
             "SMOKE_BASE_URL": base_url,
@@ -528,7 +536,12 @@ def main() -> int:
     signal.signal(signal.SIGTERM, interrupted)
     try:
         smoke = SmokeRun()
-        smoke.run()
+        if len(sys.argv) == 3 and sys.argv[1] == "--responses-cut":
+            smoke.run(Path(sys.argv[2]))
+        elif len(sys.argv) == 1:
+            smoke.run()
+        else:
+            raise ValueError("unexpected smoke runner arguments")
     except (
         ValueError,
         RuntimeError,
