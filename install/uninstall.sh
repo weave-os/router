@@ -540,13 +540,28 @@ uninstall_file_is_own() {
   [ -L "$f" ] && return 1
   [ "$scope" = "project" ] && [ -z "$install_dir" ] || return 0
   command -v git >/dev/null 2>&1 || return 1
-  git -C "$(dirname "$f")" ls-files --error-unmatch -- "$f" >/dev/null 2>&1 && return 1
+  uninstall_file_is_tracked "$f" && return 1
   return 0
 }
 
+# uninstall_file_is_tracked mirrors install.sh's endpoint_file_tracked_by_git:
+# matches case-insensitively when core.ignorecase=true and fails closed on git
+# errors or missing git.
 uninstall_file_is_tracked() {
-  command -v git >/dev/null 2>&1 || return 1
-  git -C "$(dirname "$1")" ls-files --error-unmatch -- "$1" >/dev/null 2>&1
+  local file="$1" dir prefix magic="literal" out
+  command -v git >/dev/null 2>&1 || return 0
+  [ -n "$file" ] || return 0
+  dir="$(dirname "$file")"
+  if ! prefix="$(git -C "$dir" rev-parse --show-prefix 2>/dev/null)"; then
+    case "$(LC_ALL=C git -C "$dir" rev-parse --show-prefix 2>&1)" in
+      *"not a git repository"*) return 1 ;;
+      *) return 0 ;;
+    esac
+  fi
+  [ "$(git -C "$dir" config --bool core.ignorecase 2>/dev/null)" = true ] && magic="literal,icase"
+  out="$(GIT_LITERAL_PATHSPECS=0 GIT_NOGLOB_PATHSPECS=0 GIT_GLOB_PATHSPECS=0 GIT_ICASE_PATHSPECS=0 \
+    git -C "$dir" ls-files -- ":(top,$magic)$prefix$(basename "$file")" 2>/dev/null)" || return 0
+  [ -n "$out" ]
 }
 
 # uninstall_claude_key_from FILE prints the router key header value out of a

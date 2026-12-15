@@ -2,24 +2,44 @@ package translate
 
 import (
 	"encoding/json"
+
 	"weave-os/router/internal/observability"
 
 	"github.com/tidwall/gjson"
 )
 
-func writeCachedResponsesTools(jw *jsonWriter, body []byte, target string, collect func(tools gjson.Result) []responsesFunctionTool) {
+func writeResponsesToolsFromAnthropic(jw *jsonWriter, body []byte) error {
+	return writeCachedResponsesTools(jw, body, "anthropic-responses", func(tools gjson.Result) []responsesFunctionTool {
+		var collected []responsesFunctionTool
+		tools.ForEach(func(_, tool gjson.Result) bool {
+			collected = append(collected, responsesFunctionTool{
+				name:        tool.Get("name").String(),
+				description: tool.Get("description"),
+				schema:      tool.Get("input_schema"),
+			})
+			return true
+		})
+		return collected
+	})
+}
+
+func writeCachedResponsesTools(jw *jsonWriter, body []byte, target string, collect func(tools gjson.Result) []responsesFunctionTool) error {
 	tools := gjson.GetBytes(body, "tools")
 	if !tools.Exists() {
-		return
+		return nil
 	}
-	fragment, _ := cachedToolsFragment(target, tools.Raw, func(tools gjson.Result) ([]byte, error) {
-		return responsesFunctionToolsFragment(collect(tools)), nil
+	fragment, err := cachedToolsFragment(target, tools.Raw, func(tools gjson.Result) ([]byte, error) {
+		return responsesFunctionToolsFragment(collect(tools))
 	})
+	if err != nil {
+		return err
+	}
 	if len(fragment) == 0 {
-		return
+		return nil
 	}
 	jw.Key("tools")
 	jw.RawBytes(fragment)
+	return nil
 }
 
 type responsesFunctionTool struct {
@@ -28,12 +48,13 @@ type responsesFunctionTool struct {
 	schema      gjson.Result
 }
 
-func responsesFunctionToolsFragment(tools []responsesFunctionTool) []byte {
+func responsesFunctionToolsFragment(tools []responsesFunctionTool) ([]byte, error) {
 	if len(tools) == 0 {
-		return nil
+		return nil, nil
 	}
 	jw := newJSONWriter()
 	jw.Arr()
+	budget := newRequestSchemaInlineBudget()
 	for i, tool := range tools {
 		if i >= openAIMaxTools {
 			break
@@ -42,7 +63,11 @@ func responsesFunctionToolsFragment(tools []responsesFunctionTool) []byte {
 		strict := false
 		if tool.schema.Exists() {
 			_ = json.Unmarshal([]byte(tool.schema.Raw), &params)
-			params = inlineSchemaDefs(params)
+			var err error
+			params, err = inlineSchemaDefsWithBudget(params, budget.forTool())
+			if err != nil {
+				return nil, err
+			}
 			sanitizeOpenAIToolSchema(params)
 			if strictParams, ok := strictifyOpenAISchema(params); ok {
 				params = strictParams
@@ -79,5 +104,5 @@ func responsesFunctionToolsFragment(tools []responsesFunctionTool) []byte {
 		jw.EndObj()
 	}
 	jw.EndArr()
-	return jw.Bytes()
+	return jw.Bytes(), nil
 }

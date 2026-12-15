@@ -48,7 +48,9 @@ func (e *RequestEnvelope) buildResponsesFromOpenAI(opts EmitOptions) ([]byte, er
 		}
 	}
 
-	writeResponsesToolsFromOpenAI(jw, body)
+	if err := writeResponsesToolsFromOpenAI(jw, body); err != nil {
+		return nil, err
+	}
 	writeResponsesToolChoiceFromOpenAI(jw, body)
 	if p := gjson.GetBytes(body, "parallel_tool_calls"); isJSONBool(p) {
 		jw.Key("parallel_tool_calls")
@@ -245,8 +247,8 @@ func buildResponsesFilePartFromOpenAI(part gjson.Result) string {
 	return string(jw.Bytes())
 }
 
-func writeResponsesToolsFromOpenAI(jw *jsonWriter, body []byte) {
-	writeCachedResponsesTools(jw, body, "openai-responses", func(tools gjson.Result) []responsesFunctionTool {
+func writeResponsesToolsFromOpenAI(jw *jsonWriter, body []byte) error {
+	return writeCachedResponsesTools(jw, body, "openai-responses", func(tools gjson.Result) []responsesFunctionTool {
 		var collected []responsesFunctionTool
 		tools.ForEach(func(_, tool gjson.Result) bool {
 			if t := tool.Get("type").String(); t != "function" && t != "" {

@@ -406,3 +406,17 @@ func TestCreateAccountRejectsAmbiguousOrIncompleteCredentials(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateAccountRejectsClaudeRefreshTokenEnrollment(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	var params auth.CreateSubscriptionAccountParams
+	response := postAccount(t, paramsRecordingRepo{params: &params}, now, gin.H{
+		"provider": auth.SubscriptionProviderClaude, "external_account_id": "11111111-1111-4111-8111-111111111111:22222222-2222-4222-8222-222222222222",
+		"refresh_token": "attacker-refresh",
+	})
+
+	require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+	require.JSONEq(t, `{"error":"subscription_account_rejected"}`, response.Body.String())
+	require.Empty(t, params.ExternalAccountID, "an unverified Claude identity never reaches persistence")
+	require.Empty(t, params.RefreshToken)
+}
