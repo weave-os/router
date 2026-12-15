@@ -70,7 +70,8 @@ func PinEligible(pin sessionpin.Pin, req router.Request) bool {
 }
 
 func AutomaticPinEligible(pin sessionpin.Pin, req router.Request) bool {
-	return PinEligible(pin, req) && !AutomaticallyDisabled(req, pin.Model)
+	model, _ := catalog.ByID(pin.Model)
+	return !model.ExceedsInputLimit(req.EstimatedInputTokens) && PinEligible(pin, req) && !AutomaticallyDisabled(req, pin.Model)
 }
 
 func ForcedPinEligible(pin sessionpin.Pin, req router.Request) bool {
