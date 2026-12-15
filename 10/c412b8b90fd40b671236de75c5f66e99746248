@@ -1,0 +1,51 @@
+install/install.sh
+  s_28245fdc47b8c1::t_d5d4544da549e8 9764-9765,9885-9886,10006-10007
+internal/dispatch/bindings_for_dispatch.go
+  s_28245fdc47b8c1::t_d5d4544da549e8 22,70,73-92
+docs/HMM_GO_SELECTION.md
+  s_28245fdc47b8c1::t_d5d4544da549e8 66-70
+internal/providers/README.md
+  s_28245fdc47b8c1::t_d5d4544da549e8 32,42
+docs/FAILOVER.md
+  s_28245fdc47b8c1::t_d5d4544da549e8 50-51
+internal/dispatch/engine.go
+  s_28245fdc47b8c1::t_d5d4544da549e8 27
+export/model_catalog.json
+  s_28245fdc47b8c1::t_d5d4544da549e8 2,579,583-587,594,598-602
+internal/dispatch/binding_cooldown.go
+  s_28245fdc47b8c1::t_d5d4544da549e8 1-125
+install/cc-statusline.sh
+  s_28245fdc47b8c1::t_d5d4544da549e8 857-858,978-979,1099-1100
+internal/proxy/fallback_ports.go
+  s_28245fdc47b8c1::t_d5d4544da549e8 15-24
+internal/router/catalog/README.md
+  s_28245fdc47b8c1::t_d5d4544da549e8 82
+internal/proxy/fallback.go
+  s_28245fdc47b8c1::t_d5d4544da549e8 63
+internal/dispatch/binding_cooldown_test.go
+  s_28245fdc47b8c1::t_d5d4544da549e8 1-108
+internal/dispatch/bindings_for_dispatch_test.go
+  s_28245fdc47b8c1::t_d5d4544da549e8 16
+internal/router/catalog/deepseek_v4_pro_bindings_test.go
+  s_28245fdc47b8c1::t_d5d4544da549e8 1-32
+internal/dispatch/fallback.go
+  s_28245fdc47b8c1::t_d5d4544da549e8 13,65-69,71-80,234-242
+docs/PROXY_TURN_LOOP.md
+  s_28245fdc47b8c1::t_d5d4544da549e8 82-85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "10c412b8b90fd40b671236de75c5f66e99746248",
+  "prompts": {},
+  "sessions": {
+    "s_28245fdc47b8c1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a274c1-5ea4-7980-bd61-dc38ac512f64",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Drew Bailey <drew@workweave.ai>"
+    }
+  }
+}
