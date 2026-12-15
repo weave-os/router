@@ -146,23 +146,27 @@ func rewriteSSEModel(events []byte, model string) []byte {
 		return events
 	}
 	out := make([]byte, 0, len(events))
-	for len(events) > 0 {
-		event, n := sse.SplitNext(events)
-		if n == 0 {
-			event = events
-			n = len(events)
+	eventBytes := 0
+	for line := range bytes.Lines(events) {
+		if !bytes.Equal(line, []byte("\n")) && !bytes.Equal(line, []byte("\r\n")) {
+			eventBytes += len(line)
+			continue
 		}
-		_, payload := sse.ParseJSONEvent(event)
-		rewritten := rewriteJSONModel(payload, model)
-		delimiter := events[len(event):n]
-		if !bytes.Equal(rewritten, payload) {
-			event = sse.ReplaceJSONData(event, rewritten)
-		}
-		out = append(out, event...)
-		out = append(out, delimiter...)
-		events = events[n:]
+		out = append(out, rewriteBlindEvent(events[:eventBytes], model)...)
+		out = append(out, line...)
+		events = events[eventBytes+len(line):]
+		eventBytes = 0
 	}
-	return out
+	return append(out, rewriteBlindEvent(events, model)...)
+}
+
+func rewriteBlindEvent(event []byte, model string) []byte {
+	_, payload := sse.ParseJSONEvent(event)
+	rewritten := rewriteJSONModel(payload, model)
+	if bytes.Equal(rewritten, payload) {
+		return event
+	}
+	return sse.ReplaceJSONData(event, rewritten)
 }
 
 func rewriteJSONModel(doc []byte, model string) []byte {
