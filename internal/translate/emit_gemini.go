@@ -317,17 +317,7 @@ func openAIUserPartsGJSON(content gjson.Result) []string {
 				if mime == "" {
 					mime = "image/jpeg"
 				}
-				pw := newJSONWriter()
-				pw.Obj()
-				pw.Key("inlineData")
-				pw.Obj()
-				pw.Key("mimeType")
-				pw.Str(mime)
-				pw.Key("data")
-				pw.Str(data)
-				pw.EndObj()
-				pw.EndObj()
-				parts = append(parts, string(pw.Bytes()))
+				parts = append(parts, geminiInlineDataPart(mime, data))
 			}
 			return true
 		})
@@ -532,7 +522,7 @@ func writeGeminiFromAnthropic(jw *jsonWriter, body []byte, opts EmitOptions) err
 		calls.beginMessage(role)
 		switch role {
 		case "user":
-			parts := anthropicUserPartsGJSON(msg.Get("content"), &calls)
+			parts := anthropicUserPartsGJSON(msg.Get("content"), &calls, usesGemini3Contract(opts.TargetModel))
 			if len(parts) == 0 {
 				return true
 			}
@@ -648,7 +638,7 @@ func geminiEmitsValidatedToolMode(body []byte, model string, format Format) bool
 	return kind == toolChoiceAbsent || kind == toolChoiceAuto
 }
 
-func anthropicUserPartsGJSON(content gjson.Result, calls *anthropicCalls) []string {
+func anthropicUserPartsGJSON(content gjson.Result, calls *anthropicCalls, nestToolImages bool) []string {
 	switch content.Type {
 	case gjson.String:
 		s := content.String()
@@ -657,7 +647,8 @@ func anthropicUserPartsGJSON(content gjson.Result, calls *anthropicCalls) []stri
 		}
 		return []string{geminiTextPart(s)}
 	case gjson.JSON:
-		var parts []string
+		var parts, toolImages []string
+		afterResponses := 0
 		content.ForEach(func(_, block gjson.Result) bool {
 			switch block.Get("type").String() {
 			case "text":
@@ -676,28 +667,21 @@ func anthropicUserPartsGJSON(content gjson.Result, calls *anthropicCalls) []stri
 				if mime == "" {
 					mime = "image/jpeg"
 				}
-				pw := newJSONWriter()
-				pw.Obj()
-				pw.Key("inlineData")
-				pw.Obj()
-				pw.Key("mimeType")
-				pw.Str(mime)
-				pw.Key("data")
-				pw.Str(data)
-				pw.EndObj()
-				pw.EndObj()
-				parts = append(parts, string(pw.Bytes()))
+				parts = append(parts, geminiInlineDataPart(mime, data))
 			case "tool_result":
 				id := block.Get("tool_use_id").String()
 				name := calls.consume(id).name
 				if name == "" {
 					return true
 				}
-				parts = append(parts, geminiFunctionResponsePart(name, toolResultContentGJSON(block.Get("content")), block.Get("is_error").Bool()))
+				response, images := geminiToolResultParts(name, block, nestToolImages)
+				parts = append(parts, response)
+				afterResponses = len(parts)
+				toolImages = append(toolImages, images...)
 			}
 			return true
 		})
-		return parts
+		return insertGeminiParts(parts, afterResponses, toolImages)
 	default:
 	}
 	return nil
