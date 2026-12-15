@@ -72,18 +72,13 @@ func withTrustedRouterBindings(models []Model) []Model {
 		if len(extra) == 0 {
 			continue
 		}
-		at := afterOpenRouterBinding(models[i].Providers)
+		at := afterLastRoutableBinding(models[i].Providers)
 		models[i].Providers = slices.Insert(slices.Clone(models[i].Providers), at, extra...)
 	}
 	return models
 }
 
-func afterOpenRouterBinding(bindings []ProviderBinding) int {
-	for i, b := range bindings {
-		if b.Provider == providers.ProviderOpenRouter {
-			return i + 1
-		}
-	}
+func afterLastRoutableBinding(bindings []ProviderBinding) int {
 	at := len(bindings)
 	for at > 0 && bindings[at-1].SubscriptionOverflowOnly {
 		at--
