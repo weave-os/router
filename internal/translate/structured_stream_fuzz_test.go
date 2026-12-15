@@ -408,11 +408,18 @@ func TestResponsesToAnthropicWriter_NoOrphanBlockStopAfterCompleted(t *testing.T
 	if err := w.Prelude(true); err != nil {
 		t.Fatal(err)
 	}
-	_, _ = w.Write(stream)
+	if _, err := w.Write(stream); err == nil {
+		t.Fatal("expected error when function_call arrives after response.completed")
+	}
 	w.Flush()
-	_ = w.Finalize()
+	if err := w.Finalize(); err != nil {
+		t.Fatal(err)
+	}
 	assertEmittedSSEValidJSON(t, "ResponsesToAnthropicWriter", rec.Body.Bytes())
 	assertAnthropicLifecycleValid(t, "ResponsesToAnthropicWriter", rec.Body.Bytes(), stream)
+	if !bytes.Contains(rec.Body.Bytes(), []byte("event: message_stop")) {
+		t.Fatalf("expected message_stop in finalized stream:\n%s", rec.Body.String())
+	}
 }
 
 func assertResponsesLifecycleValid(t *testing.T, name string, emitted, input []byte) {
