@@ -535,7 +535,7 @@ def prove_responses_cut(root: Path) -> int:
 
     with tempfile.TemporaryDirectory() as directory:
         receipt = Path(directory) / "responses-cut.json"
-        result = run_command(
+        proof_run = run_command(
             [sys.executable, "scripts/smoke/runner.py", "--responses-cut", str(receipt)],
             cwd=root,
             env=validation_environment(SuiteID.SMOKE),
@@ -543,7 +543,7 @@ def prove_responses_cut(root: Path) -> int:
             timeout=None,
             cleanup_owner=True,
         )
-        if result.returncode:
+        if proof_run.returncode:
             return 1
         try:
             report = json.loads(receipt.read_text())
