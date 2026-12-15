@@ -27,7 +27,6 @@ func TestGeminiCandidateCount_PreservesNativeRequestAndGuardsTranslation(t *test
 		{"both-configs", `"generationConfig":{"temperature":0.2},"generation_config":{"candidateCount":2}`, true},
 		{"conflicting-aliases", `"generationConfig":{"candidateCount":1,"candidate_count":2}`, true},
 		{"repeated-field", `"generationConfig":{"candidateCount":1,"candidateCount":2}`, true},
-		{"repeated-config", `"generationConfig":{"candidateCount":1},"generationConfig":{"candidateCount":2}`, true},
 		{"numeric-exponent", `"generationConfig":{"candidateCount":2e0}`, true},
 		{"zero", `"generationConfig":{"candidateCount":0}`, true},
 		{"null", `"generationConfig":{"candidateCount":null}`, true},
@@ -93,7 +92,6 @@ func TestGeminiCandidateCount_RejectsAmbiguousConfigWhenForcingEffort(t *testing
 		`"generationConfig":{"candidateCount":1},"generation_config":{"candidate_count":2}`,
 		`"generationConfig":{"candidateCount":1},"generation_config":{"candidateCount":2}`,
 		`"generationConfig":{},"generation_config":{"candidateCount":1,"candidate_count":2}`,
-		`"generationConfig":{"candidateCount":1},"generationConfig":{"candidateCount":2},"generation_config":{}`,
 		`"generationConfig":{"candidateCount":2,"maxOutputTokens":256},"generation_config":{"max_output_tokens":512}`,
 		`"generationConfig":{"responseJsonSchema":{"const":9007199254740992}},"generation_config":{"response_json_schema":{"const":9007199254740993}}`,
 	} {
@@ -130,4 +128,15 @@ func TestGeminiCandidateCountAndCachedContentBothRequireNative(t *testing.T) {
 	require.True(t, requirements.GeminiCandidateCountRequiresNative)
 	_, err = env.PrepareOpenAI(http.Header{}, EmitOptions{TargetModel: "gpt-5.5", TargetProvider: providers.ProviderOpenAI})
 	require.Error(t, err)
+}
+
+func TestGeminiCandidateCount_RejectsRepeatedConfigAtParse(t *testing.T) {
+	for _, config := range []string{
+		`"generationConfig":{"candidateCount":1},"generationConfig":{"candidateCount":2}`,
+		`"generationConfig":{"candidateCount":1},"generationConfig":{"candidateCount":2},"generation_config":{}`,
+	} {
+		_, err := ParseGemini([]byte(`{"contents":[],` + config + `}`))
+		require.ErrorIs(t, err, ErrNotJSONObject)
+		require.ErrorContains(t, err, `duplicate top-level key "generationConfig"`)
+	}
 }
