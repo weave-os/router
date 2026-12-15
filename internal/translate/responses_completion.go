@@ -74,6 +74,33 @@ func (t *ResponsesWriter) ValidateBufferedTranslatedCompletion() error {
 	return nil
 }
 
+func (t *ResponsesWriter) finalizeBufferedTranslatedCompletion() error {
+	body := t.buf.Bytes()
+	completion := t.bufferedTranslatedCompletion()
+	if completion == nil {
+		t.inner.Header().Set("Content-Type", "application/json")
+		t.inner.WriteHeader(t.statusCode)
+		_, err := t.inner.Write(body)
+		return err
+	}
+
+	t.observeUsage(gjson.GetBytes(body, "usage"), usage.ParseOpenAI, nil)
+	translated, err := completion.toResponse(t.responseID, t.model, t.createdAt, t.toolMappings, t.computeBadgeText(), t.footerText, t.UsageFacts())
+	if err != nil {
+		t.inner.Header().Set("Content-Type", "application/json")
+		t.inner.WriteHeader(http.StatusBadGateway)
+		_, _ = t.inner.Write([]byte(`{"error":{"message":"translation failed","type":"api_error"}}`))
+		return err
+	}
+	if completion.emptyErr != nil {
+		return completion.emptyErr
+	}
+	t.inner.Header().Set("Content-Type", "application/json")
+	t.inner.WriteHeader(t.statusCode)
+	_, err = t.inner.Write(translated)
+	return err
+}
+
 func (c *bufferedChatCompletion) toResponse(responseID, model string, createdAt int64, mappings map[string]ResponsesToolMapping, badge, footer string, facts usage.Facts) ([]byte, error) {
 	if c.parseErr != nil {
 		return nil, c.parseErr
