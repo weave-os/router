@@ -95,3 +95,30 @@ func TestService_ForceModelWithoutPromptOnlyAcknowledges(t *testing.T) {
 	assert.Equal(t, "claude-opus-5-5", store.upserts[0].Model)
 	assert.Contains(t, rec.Body.String(), "force-model applied: claude-opus-5-5")
 }
+
+// A rejected model name still answers with the rejection and stops the turn,
+// rather than sending the prompt to automatic routing without telling the user.
+func TestService_ForceModelRejectedWithPromptStopsTurn(t *testing.T) {
+	upstream := anthropicStreamProvider()
+	svc, fr, store := forceModelPromptSvc(upstream)
+
+	body := `{"model":"claude-opus-4-7",` + forceModelPromptTools + `,"messages":[{"role":"user","content":"/force-model opsu\nfix the test"}]}`
+	rec := sendMessages(t, svc, body)
+
+	assert.Empty(t, store.upserts)
+	assert.Zero(t, fr.routeCalls)
+	assert.Empty(t, upstream.proxyBodies)
+	assert.Contains(t, rec.Body.String(), "isn't a recognized model")
+}
+
+// /unforce-model keeps its acknowledgement even with text after it.
+func TestService_UnforceModelWithPromptOnlyAcknowledges(t *testing.T) {
+	upstream := anthropicStreamProvider()
+	svc, _, _ := forceModelPromptSvc(upstream)
+
+	body := `{"model":"claude-opus-4-7",` + forceModelPromptTools + `,"messages":[{"role":"user","content":"/unforce-model\nfix the test"}]}`
+	rec := sendMessages(t, svc, body)
+
+	assert.Empty(t, upstream.proxyBodies)
+	assert.Contains(t, rec.Body.String(), "force-model cleared")
+}

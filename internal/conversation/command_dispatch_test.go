@@ -47,8 +47,8 @@ func (r *recordingCommandHandlers) record(name string) error {
 	return r.err
 }
 
-func (r *recordingCommandHandlers) ApplyForceModel(context.Context, translate.ForceModelResult) (string, error) {
-	return "agent-model", r.record("apply-force-model")
+func (r *recordingCommandHandlers) ApplyForceModel(context.Context, translate.ForceModelResult) (string, bool, error) {
+	return "agent-model", false, r.record("apply-force-model")
 }
 
 func (r *recordingCommandHandlers) AcknowledgeForceModel(context.Context, translate.ForceModelResult) error {

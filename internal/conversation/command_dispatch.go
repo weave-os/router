@@ -16,7 +16,7 @@ type CommandSource interface {
 }
 
 type CommandHandlers interface {
-	ApplyForceModel(ctx context.Context, cmd translate.ForceModelResult) (string, error)
+	ApplyForceModel(ctx context.Context, cmd translate.ForceModelResult) (agentForceModel string, answered bool, err error)
 	AcknowledgeForceModel(ctx context.Context, cmd translate.ForceModelResult) error
 	RecordRouterFeedback(ctx context.Context, cmd translate.RouterFeedbackResult, synthetic bool) error
 	RouterSession(ctx context.Context) error
@@ -60,11 +60,16 @@ func (d CommandDispatch) Run(ctx context.Context) (CommandOutcome, error) {
 func (d CommandDispatch) forceModel(ctx context.Context, cmd translate.ForceModelResult, out *CommandOutcome) error {
 	observability.FromContext(ctx).Info(d.Protocol+" force-model command", "force_model_cmd", cmd)
 	if d.ForceModelContinuesTurn(cmd) {
-		agentForceModel, err := d.Handlers.ApplyForceModel(ctx, cmd)
+		agentForceModel, answered, err := d.Handlers.ApplyForceModel(ctx, cmd)
 		if err != nil {
 			return err
 		}
-		out.AgentForceModel, out.BodyChanged = agentForceModel, true
+		if !answered {
+			out.AgentForceModel, out.BodyChanged = agentForceModel, true
+			return nil
+		}
+		d.Handlers.GrantContinuation(ctx)
+		out.Handled = true
 		return nil
 	}
 	if err := d.Handlers.AcknowledgeForceModel(ctx, cmd); err != nil {
