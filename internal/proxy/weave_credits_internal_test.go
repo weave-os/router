@@ -132,8 +132,14 @@ func TestReachableForcedBinding_PreservesSpentAllowanceFundingError(t *testing.T
 			ctx = entitlement.WithSpentWindow(ctx, window)
 			ctx = credentials.WithWeaveCreditsFunding(ctx, http.Header{})
 
-			_, refusal := forceModelResolver{s: svc, surface: providers.ProviderOpenAI, headers: http.Header{}}.reachableForcedBinding(ctx, "gpt-5.4", providers.ProviderOpenAI)
+			resolver := forceModelResolver{s: svc, surface: providers.ProviderOpenAI, headers: http.Header{}}
+			_, refusal := resolver.reachableForcedBinding(ctx, "gpt-5.4", providers.ProviderOpenAI)
 			require.NotNil(t, refusal)
+			assert.Equal(t, credentials.ForcedModelUnfundedReason, refusal.Reason)
+			binding, reason, excluded := resolver.Binding(ctx, "gpt-5.4", providers.ProviderOpenAI)
+			assert.Empty(t, binding)
+			assert.Equal(t, credentials.ForcedModelUnfundedReason, reason)
+			assert.True(t, excluded)
 
 			req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", nil)
 			require.NoError(t, reqErr)
