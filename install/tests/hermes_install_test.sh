@@ -45,8 +45,9 @@ fi
 cfg="\$dir/config.yaml"
 [ -s "\$cfg" ] || printf '{}\\n' >"\$cfg"
 path_of() { jq -cn --arg k "\$1" '\$k | split(".")'; }
+if [ "\${FAKE_HERMES_FAIL:-}" = "\$2 \${3:-}" ]; then exit 1; fi
 case "\$2" in
-  path) printf '%s\\n' "\$cfg" ;;
+  path) printf '%s\\n' "\${FAKE_HERMES_PIN_CONFIG:-\$cfg}" ;;
   env-path) printf '%s\\n' "\${FAKE_HERMES_PIN_ENV:-\$dir/.env}" ;;
   get)
     value="\$(jq -r --argjson p "\$(path_of "\$3")" 'getpath(\$p) // empty | if type == "object" then tojson else . end' "\$cfg")"
@@ -59,6 +60,9 @@ case "\$2" in
     jq --argjson p "\$(path_of "\$3")" --argjson v "\$v" 'setpath(\$p; \$v)' "\$cfg" >"\$cfg.tmp" && mv "\$cfg.tmp" "\$cfg"
     ;;
   unset)
+    if ! jq -e --argjson p "\$(path_of "\$3")" 'getpath(\$p) != null' "\$cfg" >/dev/null; then
+      echo "Config key not set: \$3" >&2; exit 1
+    fi
     jq --argjson p "\$(path_of "\$3")" 'delpaths([\$p])' "\$cfg" >"\$cfg.tmp" && mv "\$cfg.tmp" "\$cfg"
     ;;
   *) exit 64 ;;
@@ -108,7 +112,49 @@ seed_profile() {
   printf '%s\n' 'NVIDIA_API_KEY=nv-keep' 'export OTHER=1' >"$1/.env"
 }
 
+# --dir confines both Hermes-reported paths after resolving parent directories.
+path_box="$work/path-box"
+path_home="$path_box/.hermes"
+seed_profile "$path_home"
+mkdir -p "$path_box/other"
+ln -s "$path_box/other" "$path_home/linked"
+for other_dir in "$path_home/linked" "$path_home/../other"; do
+  for reported_path in "FAKE_HERMES_PIN_CONFIG=$other_dir/config.yaml" "FAKE_HERMES_PIN_ENV=$other_dir/.env"; do
+    for script in "$installer" "$uninstaller"; do
+      flags=(--hermes --dir "$path_box")
+      if [ "$script" = "$installer" ]; then
+        flags+=(--quiet --non-interactive --base-url http://127.0.0.1:9)
+      fi
+      run env "$reported_path" WEAVE_ROUTER_KEY=rk_test bash "$script" "${flags[@]}" >"$work/path.out" 2>&1 \
+        && fail "${script##*/} accepted out-of-profile $reported_path"
+      grep -q 'outside the --dir sandbox' "$work/path.out" || fail "missing path refusal: $(cat "$work/path.out")"
+    done
+  done
+done
+
 seed_profile "$hh"
+
+# A failure on either config write must leave enough state to retry the pair.
+for operation in set unset; do
+  for field in model.default model.provider; do
+    retry_dir="$hh/profiles/retry"
+    seed_profile "$retry_dir"
+    if [ "$operation" = unset ]; then
+      printf '{}\n' >"$retry_dir/config.yaml"
+    fi
+    install_with_key rk_retry --profile retry >/dev/null 2>&1 || fail "retry fixture install failed"
+    run env FAKE_HERMES_FAIL="$operation $field" bash "$uninstaller" --hermes --profile retry >/dev/null 2>&1 \
+      && fail "uninstall ignored a failed $operation $field"
+    [ -f "$retry_dir/.weave-router-parked" ] || fail "lost parked model after failed $operation $field"
+    run bash "$uninstaller" --hermes --profile retry >/dev/null 2>&1 || fail "uninstall retry failed"
+    if [ "$operation" = set ]; then
+      [ "$(get "$retry_dir/config.yaml" '.model | [.provider,.default] | join(" ")')" = "nvidia z-ai/glm-5.3-flash" ] || fail "retry lost the saved model after failed $operation $field"
+    else
+      [ "$(get "$retry_dir/config.yaml" '.model | has("provider") or has("default")')" = false ] || fail "retry left a router model after failed $operation $field"
+    fi
+    [ ! -f "$retry_dir/.weave-router-parked" ] || fail "retry left the parked model"
+  done
+done
 
 # --- install ---
 install_with_key rk_hermes_one >/dev/null 2>&1 || fail "install failed"
@@ -237,6 +283,9 @@ if [ "$status" = "0" ] || [ "$status" = "3" ]; then
 fi
 
 # --- uninstall restores the parked model ---
+run env FAKE_HERMES_FAIL="get model.provider" bash "$uninstaller" --hermes >/dev/null 2>&1 \
+  && fail "uninstall discarded state when it could not read model.provider"
+[ -f "$parked" ] || fail "uninstall discarded the saved model on a read failure"
 run bash "$uninstaller" --hermes >/dev/null 2>&1 || fail "uninstall failed"
 [ "$(get "$cfg" .model.provider)" = "nvidia" ] || fail "uninstall did not restore model.provider: $(cat "$cfg")"
 [ "$(get "$cfg" .model.default)" = "z-ai/glm-5.3-flash" ] || fail "uninstall did not restore model.default"
@@ -283,12 +332,13 @@ grep -q '^WEAVE_ROUTER_API_KEY=' "$hh/profiles/aftermath/.env" && fail "uninstal
 
 # --- a hand-written weave provider is left alone ---
 seed_profile "$hh/profiles/handwritten"
-jq '.providers.weave = {"api":"https://own.invalid/v1"}' "$hh/profiles/handwritten/config.yaml" >"$work/hw.json"
+jq '.providers.weave = {"api":"https://own.invalid/v1"} | .model = {"provider":"custom:weave","default":"mine"}' "$hh/profiles/handwritten/config.yaml" >"$work/hw.json"
 mv "$work/hw.json" "$hh/profiles/handwritten/config.yaml"
 run bash "$uninstaller" --hermes --profile handwritten >"$work/hw.out" 2>&1 || fail "uninstall over a hand-written provider failed"
 grep -q "wasn't written by the installer" "$work/hw.out" || fail "no ownership warning: $(cat "$work/hw.out")"
 [ "$(get "$hh/profiles/handwritten/config.yaml" .providers.weave.api)" = "https://own.invalid/v1" ] || fail "uninstall deleted a hand-written provider"
-[ "$(get "$hh/profiles/handwritten/config.yaml" .model.provider)" = "nvidia" ] || fail "uninstall changed a hand-written profile's model"
+[ "$(get "$hh/profiles/handwritten/config.yaml" .model.provider)" = "custom:weave" ] || fail "uninstall changed a hand-written profile's provider"
+[ "$(get "$hh/profiles/handwritten/config.yaml" .model.default)" = "mine" ] || fail "uninstall changed a hand-written profile's model"
 run env WEAVE_UNINSTALL_ALL_CHILD=1 bash "$uninstaller" --hermes --profile handwritten >/dev/null 2>&1 && status=0 || status=$?
 [ "$status" = "3" ] || fail "a bare uninstall treated a hand-written provider as its own (exit $status)"
 

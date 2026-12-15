@@ -1331,37 +1331,64 @@ if [ "$target" = "hermes" ]; then
   # requested Hermes home. Anything outside it belongs to a real user profile
   # and is never edited.
   if [ -n "$install_dir" ]; then
+    # Either file may be new. Resolve its existing parent physically, then
+    # check the leaf separately for symlinks before using the reported path.
+    hermes_root="$(cd -P -- "$hermes_home" && pwd -P)" || exit 1
     for hermes_path in "$hermes_config_file" "$hermes_env_file"; do
       case "$hermes_path" in
-        "$hermes_home"/*) ;;
-        *) err "hermes ignored HERMES_HOME=$hermes_home and reports $hermes_path. Refusing to edit outside the --dir sandbox."; exit 1 ;;
+        /*)
+          if [ -n "${hermes_path##*/}" ] && [ ! -d "$hermes_path" ] &&
+            hermes_parent="$(cd -P -- "$(dirname "$hermes_path")" 2>/dev/null && pwd -P)"; then
+            case "$hermes_parent" in "$hermes_root"|"$hermes_root"/*) continue ;; esac
+          fi
+          ;;
       esac
+      err "Hermes reports $hermes_path outside the --dir sandbox or its parent could not be resolved."
+      exit 1
     done
   fi
   hermes_parked_file="$(dirname "$hermes_config_file")/.weave-router-parked"
   for path in "$hermes_config_file" "$hermes_env_file" "$hermes_parked_file"; do
     refuse_if_symlink "$path"
   done
-  hermes_weave_api="$(hermes_cli config get providers.weave.api 2>/dev/null)" || hermes_weave_api=""
+  # Both get and unset exit nonzero for a missing key. Only that diagnostic
+  # is safe to ignore; any other failure must leave recovery state intact.
+  hermes_optional_config() {
+    local action="$1" key="$2" result
+    if ! result="$(hermes_cli config "$action" "$key" 2>&1)"; then
+      [ "$result" = "Config key not set: $key" ] && return 0
+      err "Could not $action $key in $hermes_config_file."
+      return 1
+    fi
+    if [ "$action" = get ]; then
+      # Provider IDs and endpoints are single lines. Stop on ambiguity if
+      # Hermes also printed a warning, before making an ownership decision.
+      if [[ "$result" == *$'\n'* ]]; then
+        err "Ambiguous Hermes value for $key."
+        return 1
+      fi
+      printf '%s' "$result"
+    fi
+  }
+  hermes_weave_api="$(hermes_optional_config get providers.weave.api)"
   hermes_has_key="false"
   grep -q '^WEAVE_ROUTER_API_KEY=' "$hermes_env_file" 2>/dev/null && hermes_has_key="true"
   # Ownership: the installer's marks are the parked model sidecar and the
   # router key line it wrote. Anything else found here is hand-written and
   # must survive an uninstall.
-  hermes_owned="false"
-  if [ -e "$hermes_parked_file" ] || [ "$hermes_has_key" = "true" ]; then
-    hermes_owned="true"
-  fi
-  if [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] \
-    && [ "$hermes_has_key" = "false" ] && [ ! -e "$hermes_parked_file" ]; then
-    exit 3
+  if [ ! -f "$hermes_parked_file" ] && [ "$hermes_has_key" = "false" ]; then
+    [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && exit 3
+    if [ -n "$hermes_weave_api" ]; then
+      info "The weave provider in $hermes_config_file wasn't written by the installer; leaving it alone."
+    else
+      info "No installer-owned Hermes configuration in $hermes_config_file."
+    fi
+    exit 0
   fi
 
-  # Uninstall telemetry is best-effort, and the key must never leave for an
-  # endpoint the installer didn't write: only report for an installer-owned
-  # profile whose provider still points at a hosted router endpoint.
+  # Only report to the hosted router after checking installer ownership.
   hermes_event_endpoint="${hermes_weave_api%/v1}"
-  if [ "$hermes_owned" = "true" ] \
+  if [ "$hermes_has_key" = "true" ] \
     && { [ "$hermes_event_endpoint" = "${HOSTED_BASE_URL%/}" ] || [ "$hermes_event_endpoint" = "${LEGACY_HOSTED_BASE_URL%/}" ]; }; then
     hermes_key_for_event="$(sed -n 's/^WEAVE_ROUTER_API_KEY=//p' "$hermes_env_file" 2>/dev/null | tail -n 1 | tr -d "\"'\r")"
     report_uninstall_event hermes "$hermes_event_endpoint" "$hermes_key_for_event" || true
@@ -1372,42 +1399,40 @@ if [ "$target" = "hermes" ]; then
   # but only while the profile still points at the router. After `off`, or a
   # provider picked by hand, the parked model is stale and overwriting the
   # current choice would clobber it; the sidecar is removed instead.
-  hermes_current_provider="$(hermes_cli config get model.provider 2>/dev/null)" || hermes_current_provider=""
-  if [ -f "$hermes_parked_file" ]; then
-    if [ "$hermes_current_provider" = "custom:weave" ]; then
+  hermes_current_provider="$(hermes_optional_config get model.provider)"
+  if [ "$hermes_current_provider" = "custom:weave" ]; then
+    parked_provider=""
+    parked_default=""
+    if [ -f "$hermes_parked_file" ]; then
       parked_provider="$(sed -n 's/^model\.provider=//p' "$hermes_parked_file" | head -n 1)"
       parked_default="$(sed -n 's/^model\.default=//p' "$hermes_parked_file" | head -n 1)"
-      for pair in "model.provider=$parked_provider" "model.default=$parked_default"; do
-        if [ -n "${pair#*=}" ]; then
-          hermes_cli config set "${pair%%=*}" "${pair#*=}" >/dev/null \
-            || { err "Could not restore ${pair%%=*} to ${pair#*=}; leaving the router configured."; exit 1; }
-        else
-          hermes_cli config unset "${pair%%=*}" >/dev/null 2>&1 || true
-        fi
-      done
-      rm -f "$hermes_parked_file"
+    fi
+    # Change the provider last. While it is custom:weave a retry will
+    # restore both fields; once it changes, the model is fully restored.
+    for pair in "model.default=$parked_default" "model.provider=$parked_provider"; do
+      if [ -n "${pair#*=}" ]; then
+        hermes_cli config set "${pair%%=*}" "${pair#*=}" >/dev/null
+      else
+        hermes_optional_config unset "${pair%%=*}"
+      fi || { err "Could not restore ${pair%%=*}. Re-run uninstall to retry."; exit 1; }
+    done
+    if [ -f "$hermes_parked_file" ]; then
       ok "Restored the Hermes model you had before: ${parked_provider:-default provider}${parked_default:+ / $parked_default}"
     else
-      rm -f "$hermes_parked_file"
-      info "Hermes is not on custom:weave (model.provider is ${hermes_current_provider:-unset}); leaving the current model alone and removing the parked marker."
+      warn "No saved pre-install model; unset model.provider so Hermes falls back to its default. Pick one with: hermes model"
     fi
-  elif [ "$hermes_current_provider" = "custom:weave" ]; then
-    hermes_cli config unset model.provider >/dev/null 2>&1 || true
-    hermes_cli config unset model.default >/dev/null 2>&1 || true
-    warn "No saved pre-install model; unset model.provider so Hermes falls back to its default. Pick one with: hermes model"
+  elif [ -f "$hermes_parked_file" ]; then
+    info "Hermes is on ${hermes_current_provider:-its default provider}; leaving the current model alone."
   fi
 
   if [ -n "$hermes_weave_api" ]; then
-    if [ "$hermes_owned" = "true" ]; then
-      hermes_cli config unset providers.weave >/dev/null \
-        || { err "Could not remove providers.weave from $hermes_config_file."; exit 1; }
-      ok "Removed the weave provider from $hermes_config_file"
-    else
-      info "The weave provider in $hermes_config_file wasn't written by the installer; leaving it alone."
-    fi
+    hermes_cli config unset providers.weave >/dev/null \
+      || { err "Could not remove providers.weave from $hermes_config_file."; exit 1; }
+    ok "Removed the weave provider from $hermes_config_file"
   else
     info "No weave provider in $hermes_config_file (already removed?)"
   fi
+  rm -f "$hermes_parked_file"
 
   if [ "$hermes_has_key" = "true" ]; then
     # The key line is the installer's own marker (it is what makes the profile
@@ -1415,8 +1440,14 @@ if [ "$target" = "hermes" ]; then
     # mid-removal.
     hermes_tmp="$(mktemp "$(dirname "$hermes_env_file")/.env.weave.XXXXXX")"
     chmod 600 "$hermes_tmp"
-    grep -v '^WEAVE_ROUTER_API_KEY=' "$hermes_env_file" >"$hermes_tmp" || true
-    mv "$hermes_tmp" "$hermes_env_file"
+    rc=0
+    grep -v '^WEAVE_ROUTER_API_KEY=' "$hermes_env_file" >"$hermes_tmp" 2>/dev/null || rc=$?
+    if [ "$rc" -gt 1 ]; then
+      rm -f "$hermes_tmp"
+      err "Could not read $hermes_env_file; leaving it untouched. Remove the WEAVE_ROUTER_API_KEY line by hand."
+      exit 1
+    fi
+    mv "$hermes_tmp" "$hermes_env_file" || { rm -f "$hermes_tmp"; err "Could not rewrite $hermes_env_file."; exit 1; }
     ok "Removed WEAVE_ROUTER_API_KEY from $hermes_env_file"
   fi
   exit 0
