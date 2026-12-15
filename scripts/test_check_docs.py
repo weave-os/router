@@ -17,8 +17,12 @@ class CheckDocsTests(unittest.TestCase):
         self.assertEqual(list(check_docs.markdown_targets(text)), [(text.index("[real]"), "missing.md")])
 
     def test_list_fence_with_indented_closer_preserves_later_links(self) -> None:
-        text = "1. Example\n\n   ~~~\n   [sample](example.md)\n    ~~~\n\n[real](missing.md)\n"
-        self.assertEqual(list(check_docs.markdown_targets(text)), [(text.index("[real]"), "missing.md")])
+        for item in ("1. Example", "- Example\n  continuation"):
+            with self.subTest(item=item):
+                text = f"{item}\n\n   ~~~\n   [sample](example.md)\n    ~~~\n\n[real](missing.md)\n"
+                self.assertEqual(
+                    list(check_docs.markdown_targets(text)), [(text.index("[real]"), "missing.md")]
+                )
 
     def test_inline_backticks_do_not_hide_paths_before_a_fence(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

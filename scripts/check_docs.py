@@ -44,14 +44,15 @@ def tracked(root: Path, pattern: str) -> list[Path]:
 
 def fence_list_indent(text: str, opening: re.Match[str]) -> int:
     """Find the list item owning an indented fence, across blank and continuation lines."""
-    indent = opening["indent"]
-    if indent:
-        for line in reversed(text[:opening.start()].splitlines()):
-            if not line.strip() or line.startswith(indent):
-                continue
-            item = LIST_ITEM_RE.match(line)
-            if item and item.end() <= len(indent):
-                return item.end()
+    indent = len(opening["indent"])
+    for line in reversed(text[:opening.start()].splitlines()):
+        if not line.strip():
+            continue
+        item = LIST_ITEM_RE.match(line)
+        if item and item.end() <= indent:
+            return item.end()
+        indent = min(indent, len(line) - len(line.lstrip(" ")))
+        if not indent:
             break
     return 0
 
@@ -71,7 +72,10 @@ def without_fences(text: str) -> str:
         elif (
             match["marker"].startswith(opening["marker"])
             and not match["info"].strip()
-            and len(match["indent"]) <= 3 + fence_list_indent(text, opening)
+            and (
+                len(match["indent"]) <= 3
+                or len(match["indent"]) <= 3 + fence_list_indent(text, opening)
+            )
         ):
             start, end = opening.start(), match.end()
             masked[start:end] = re.sub(r"[^\n]", " ", text[start:end])
