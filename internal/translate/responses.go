@@ -830,11 +830,7 @@ func (t *ResponsesWriter) Finalize() error {
 			if !t.hasUpstreamOutput {
 				return emptyCompletionOpenAIError()
 			}
-			if err := t.lifecycle.Terminal(); err != nil {
-				return err
-			}
-			t.completedEmitted = true
-			if err := t.emitCompleted(); err != nil {
+			if err := t.emitTerminalCompleted(); err != nil {
 				return err
 			}
 		}
@@ -1642,9 +1638,6 @@ func (t *ResponsesWriter) processFinalSSETail() error {
 }
 
 func (t *ResponsesWriter) translateChunk(raw []byte) error {
-	if t.completedEmitted {
-		return nil
-	}
 	_, data := sse.ParseEvent(raw)
 	if len(data) == 0 {
 		return nil
@@ -1661,7 +1654,7 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 		t.model = strings.Clone(m)
 	}
 	t.observeUsage(root.Get("usage"), usage.ParseOpenAI, nil)
-	if t.finishReason != "" {
+	if t.completedEmitted || t.finishReason != "" {
 		return nil
 	}
 

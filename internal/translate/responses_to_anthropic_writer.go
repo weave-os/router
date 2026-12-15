@@ -331,12 +331,12 @@ func (t *ResponsesToAnthropicWriter) handleOutputItemAdded(data []byte) error {
 			return nil
 		}
 		index := t.blockIdx
-		t.blockIdx++
-		t.toolUseCount++
-		t.itemBlocks[oi], t.itemKind[oi] = index, "tool_use"
 		if err := t.lifecycle.Output(index); err != nil {
 			return err
 		}
+		t.blockIdx++
+		t.toolUseCount++
+		t.itemBlocks[oi], t.itemKind[oi] = index, "tool_use"
 		return t.emitContentBlockStartTool(index, t.toolLedger.ProjectID(oi, sanitizeToolUseID), entry.Name)
 	case responsesReasoningItem:
 		t.captureReasoningSignature(oi, item)

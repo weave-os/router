@@ -19,6 +19,7 @@ func FuzzStructuredAnthropicStream(f *testing.F) {
 	f.Add([]byte{0, 1, 6, 7, 3, 4, 5}, uint8(1))
 	f.Add([]byte{0, 8, 9, 3, 1, 2, 3, 4, 5}, uint8(2))
 	f.Add([]byte{0, 1, 2, 4, 5, 1, 2}, uint8(1))
+	f.Add([]byte{0, 0, 6, 0, 5, 0, 3, 0}, uint8(0))
 
 	chunkSizes := [...]int{0, 1, 7, 31}
 
@@ -35,8 +36,10 @@ func FuzzStructuredAnthropicStream(f *testing.F) {
 		w.WriteHeader(http.StatusOK)
 		writeChunked(w, stream, step)
 		w.Flush()
+		finErr := w.Finalize()
 		assertEmittedSSEValidJSON(t, "SSETranslator", rec.Body.Bytes())
-		assertOpenAIChatLifecycleValid(t, "SSETranslator", rec.Body.Bytes(), stream)
+		requireDone := finErr == nil && bytes.Contains(stream, []byte("event: message_stop"))
+		assertOpenAIChatLifecycleValid(t, "SSETranslator", rec.Body.Bytes(), stream, requireDone)
 	})
 }
 
@@ -60,8 +63,10 @@ func FuzzStructuredGeminiStream(f *testing.F) {
 		w.WriteHeader(http.StatusOK)
 		writeChunked(w, stream, step)
 		w.Flush()
+		finErr := w.Finalize()
 		assertEmittedSSEValidJSON(t, "GeminiToOpenAISSETranslator", rec.Body.Bytes())
-		assertOpenAIChatLifecycleValid(t, "GeminiToOpenAISSETranslator", rec.Body.Bytes(), stream)
+		requireDone := finErr == nil && bytes.Contains(stream, []byte(`"finishReason"`))
+		assertOpenAIChatLifecycleValid(t, "GeminiToOpenAISSETranslator", rec.Body.Bytes(), stream, requireDone)
 	})
 }
 
@@ -144,7 +149,7 @@ func buildStructuredGeminiSSE(ops []byte) []byte {
 	return []byte(sb.String())
 }
 
-func assertOpenAIChatLifecycleValid(t *testing.T, name string, emitted, input []byte) {
+func assertOpenAIChatLifecycleValid(t *testing.T, name string, emitted, input []byte, requireDone bool) {
 	t.Helper()
 	sawDone := false
 	finishCount := 0
@@ -173,5 +178,8 @@ func assertOpenAIChatLifecycleValid(t *testing.T, name string, emitted, input []
 				t.Fatalf("%s emitted duplicate finish_reason (%d)\ninput:\n%s\nemitted:\n%s", name, finishCount, input, emitted)
 			}
 		}
+	}
+	if requireDone && !sawDone {
+		t.Fatalf("%s did not emit [DONE] on completed stream\ninput:\n%s\nemitted:\n%s", name, input, emitted)
 	}
 }

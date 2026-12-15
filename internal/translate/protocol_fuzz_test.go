@@ -67,11 +67,18 @@ func FuzzStreamTranslators(f *testing.F) {
 		for _, target := range targets {
 			rec := httptest.NewRecorder()
 			w := target.make(rec)
-			w.Header().Set("Content-Type", "text/event-stream")
-			w.WriteHeader(http.StatusOK)
+			if p, ok := w.(interface{ Prelude(bool) error }); ok {
+				_ = p.Prelude(true)
+			} else {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+			}
 			writeChunked(w, payload, step)
 			if flusher, ok := w.(http.Flusher); ok {
 				flusher.Flush()
+			}
+			if fin, ok := w.(interface{ Finalize() error }); ok {
+				_ = fin.Finalize()
 			}
 			assertEmittedSSEValidJSON(t, target.name, rec.Body.Bytes())
 		}
@@ -140,6 +147,9 @@ func FuzzCrossFormatRequestTranslation(f *testing.F) {
 			checkPreparedValidJSON(t, "OpenAI->Gemini", env.PrepareGemini, geminiOpts)
 		}
 		if env, err := translate.ParseGemini(body); err == nil {
+			checkPreparedValidJSON(t, "Gemini->Anthropic", env.PrepareAnthropic, anthropicOpts)
+			checkPreparedValidJSON(t, "Gemini->OpenAI", env.PrepareOpenAI, openaiOpts)
+			checkPreparedValidJSON(t, "Gemini->Responses", env.PrepareOpenAIResponses, responsesOpts)
 			checkPreparedValidJSON(t, "Gemini->Gemini", env.PrepareGemini, geminiOpts)
 		}
 		if conv, err := translate.ConvertResponsesToChatCompletionsWithOptions(body, translate.ResponsesConversionOptions{PortableCodex: true}); err == nil && len(conv.Body) > 0 {

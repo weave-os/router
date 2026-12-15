@@ -239,6 +239,9 @@ func (t *SSETranslator) handleMessageStart(data []byte) error {
 }
 
 func (t *SSETranslator) handleContentBlockStart(data []byte) error {
+	if !streamTerminal(t.lifecycle) && t.pendingFinishReason != "" {
+		return nil
+	}
 	bType := gjson.GetBytes(data, "content_block.type").Str
 	t.currentIsTool = bType == "tool_use"
 	if !t.currentIsTool {
@@ -266,6 +269,9 @@ func (t *SSETranslator) handleContentBlockStart(data []byte) error {
 }
 
 func (t *SSETranslator) handleContentBlockDelta(data []byte) error {
+	if !streamTerminal(t.lifecycle) && t.pendingFinishReason != "" {
+		return nil
+	}
 	deltaType := gjson.GetBytes(data, "delta.type").Str
 
 	switch deltaType {
@@ -308,7 +314,7 @@ func (t *SSETranslator) handleContentBlockDelta(data []byte) error {
 }
 
 func (t *SSETranslator) handleMessageDelta(data []byte) error {
-	if streamTerminal(t.lifecycle) || t.pendingFinishReason != "" {
+	if streamTerminal(t.lifecycle) || t.pendingFinishReason != "" || gjson.GetBytes(data, "delta.stop_reason").Str == "" {
 		t.observeLateAnthropicUsage(gjson.GetBytes(data, "usage"))
 		return nil
 	}
