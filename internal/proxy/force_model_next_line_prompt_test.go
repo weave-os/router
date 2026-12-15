@@ -1,0 +1,97 @@
+package proxy_test
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+
+	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/providers"
+	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/hmm"
+	"weave-os/router/internal/routingpolicy"
+)
+
+const forceModelPromptTools = `"stream":true,"tools":[{"name":"Bash","input_schema":{"type":"object"}}],"max_tokens":4096`
+
+func anthropicStreamProvider() *fakeProvider {
+	return &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-5-5\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":5,\"output_tokens\":1}}}\n\n"))
+		_, _ = w.Write([]byte("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n"))
+		_, _ = w.Write([]byte("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"))
+	}}
+}
+
+func forceModelPromptSvc(upstream *fakeProvider) (*proxy.Service, *fakeRouter, *fakePinStore) {
+	store := newFakePinStore()
+	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-haiku-4-5", Reason: "cluster"}}
+	svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: upstream}), nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts())
+	return svc, fr, store
+}
+
+func sendMessages(t *testing.T, svc *proxy.Service, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	ctx := authedCtx(uuid.New().String())
+	ctx = requestcontext.WithClientIdentity(ctx, requestcontext.ClientIdentity{
+		ClientApp: requestcontext.ClientAppClaudeCode, SessionID: "ses-force-model-next-line",
+	})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", strings.NewReader(""))
+	require.NoError(t, svc.ProxyMessages(ctx, []byte(body), rec, req))
+	return rec
+}
+
+// docs/CONFIGURATION.md promises that a prompt on the line after /force-model is
+// served in the same turn. The parser strips the command and keeps the prompt,
+// so the turn must continue on the newly pinned model instead of ending on the
+// synthetic acknowledgment and silently dropping the prompt.
+func TestService_ForceModelNextLinePromptContinuesOnPinnedModel(t *testing.T) {
+	upstream := anthropicStreamProvider()
+	svc, fr, store := forceModelPromptSvc(upstream)
+
+	body := `{"model":"claude-opus-4-7",` + forceModelPromptTools + `,"messages":[{"role":"user","content":"/force-model opus\nnow fix the failing test"}]}`
+	rec := sendMessages(t, svc, body)
+
+	assert.Equal(t, 0, fr.routeCalls, "the forced pin serves the turn, not the scorer")
+	require.Len(t, upstream.proxyBodies, 1, "the prompt must reach the upstream exactly once")
+	assert.Equal(t, "claude-opus-5-5", rec.Header().Get(requestcontext.HeaderRouterModel))
+	assert.Equal(t, "claude-opus-5-5", gjson.GetBytes(upstream.proxyBodies[0], "model").String(),
+		"the prompt is served on the model the command pinned")
+	assert.Equal(t, "now fix the failing test", gjson.GetBytes(upstream.proxyBodies[0], "messages.0.content.0.text").String())
+	assert.NotContains(t, string(upstream.proxyBodies[0]), "/force-model", "the command line never reaches the model")
+
+	require.NotEmpty(t, store.upserts)
+	forced := store.upserts[0]
+	assert.Equal(t, routingpolicy.ForceModelSessionRole, forced.Role)
+	assert.Equal(t, "claude-opus-5-5", forced.Model)
+	assert.Equal(t, providers.ProviderAnthropic, forced.Provider)
+	assert.Contains(t, rec.Body.String(), "pinned by force-model",
+		"the ack surfaces as a routing notice, not a standalone reply")
+	assert.NotContains(t, rec.Body.String(), "force-model applied",
+		"a continuing turn is answered by the model, not by a synthetic ack")
+}
+
+// A command with nothing after it has no turn to continue: the pin is written
+// and the user gets the synthetic acknowledgment, still with zero upstream calls.
+func TestService_ForceModelWithoutPromptOnlyAcknowledges(t *testing.T) {
+	upstream := anthropicStreamProvider()
+	svc, _, store := forceModelPromptSvc(upstream)
+
+	body := `{"model":"claude-opus-4-7",` + forceModelPromptTools + `,"messages":[{"role":"user","content":"/force-model opus"}]}`
+	rec := sendMessages(t, svc, body)
+
+	assert.Empty(t, upstream.proxyBodies, "a bare command must not call the upstream")
+	require.Len(t, store.upserts, 1)
+	assert.Equal(t, "claude-opus-5-5", store.upserts[0].Model)
+	assert.Contains(t, rec.Body.String(), "force-model applied: claude-opus-5-5")
+}
