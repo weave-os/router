@@ -93,6 +93,7 @@ def validate(cases: list[dict]) -> None:
         if (
             not kinds
             or kinds[0] != "response.created"
+            or "response.created" in kinds[1:]
             or kinds[-1] != terminal
             or terminals.intersection(kinds[:-1])
             or not any(

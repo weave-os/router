@@ -32,6 +32,7 @@ class ResponsesCutTest(unittest.TestCase):
             (0, "attempts", [call]),
             (1, "attempts", [call, call]),
             (1, "attempts", ["POST api.openai.com/v1/chat/completions"]),
+            (0, "events", [{"type": "response.created"}] + cases[0]["events"]),
             (0, "events", cases[0]["events"] + [{"type": "response.failed"}]),
             (1, "events", cases[1]["events"][:-1]),
             (1, "events", cases[1]["events"][::2]),
