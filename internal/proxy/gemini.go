@@ -230,9 +230,6 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 	spans.FinishInferenceSpan(inferenceSpan, decision, finalProvider, winnerIdx, proxyErr)
 	ctx = spans.RestoreParentSpan(ctx, inferenceParentCtx)
 	decision.Provider = finalProvider
-	if actBindingPricing, ok := servedPricing(finalProvider, decision.Model, false); ok {
-		actPricing = actBindingPricing
-	}
 
 	return finishGeminiTurn(ctx, s, &geminiFinishedTurn{
 		w: w, body: body, rateLimit: rateLimit, log: log, requestStart: requestStart, facts: facts, inboundLastUser: inboundLastUser,

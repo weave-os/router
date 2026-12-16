@@ -25,7 +25,10 @@ const (
 
 type Speed string
 
-const SpeedFast Speed = "fast"
+const (
+	SpeedFast     Speed = "fast"
+	SpeedStandard Speed = "standard"
+)
 
 type InferenceGeo string
 
@@ -44,6 +47,9 @@ type Facts struct {
 }
 
 func (f *Facts) Merge(update Facts) {
+	if update.SpeedReported {
+		f.Speed, f.SpeedReported = update.Speed, true
+	}
 	if !update.Present {
 		return
 	}
@@ -65,9 +71,6 @@ func (f *Facts) Merge(update Facts) {
 	}
 	if update.OutputBasis != OutputUnknown {
 		f.OutputBasis = update.OutputBasis
-	}
-	if update.SpeedReported {
-		f.Speed, f.SpeedReported = update.Speed, true
 	}
 	if update.InferenceGeoReported {
 		f.InferenceGeo, f.InferenceGeoReported = update.InferenceGeo, true

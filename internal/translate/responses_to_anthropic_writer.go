@@ -11,7 +11,6 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/translate/toolcheck"
-	"weave-os/router/internal/usage"
 
 	"github.com/tidwall/gjson"
 )
@@ -503,7 +502,7 @@ func (t *ResponsesToAnthropicWriter) captureFinalResponse(data []byte) {
 	default:
 		t.finalStopReason = "end_turn"
 	}
-	t.recordOpenAIUsage(resp.Get("usage"))
+	t.recordOpenAIUsage(resp)
 }
 
 func (t *ResponsesToAnthropicWriter) finishStream() error {
@@ -591,7 +590,7 @@ func (t *ResponsesToAnthropicWriter) finalizeBuffered() error {
 		)
 		return t.finalizeError()
 	}
-	t.recordOpenAIUsage(resp.Get("usage"))
+	t.recordOpenAIUsage(resp)
 	anthropic, issues, err := responsesToAnthropicResponse(finalResp, t.requestModel, t.reasoningScope, t.toolValidator, t.UsageFacts(), t.clientInputTokenScale())
 	t.toolCallIssues = append(t.toolCallIssues, issues...)
 	if err != nil {
@@ -621,11 +620,8 @@ func (t *ResponsesToAnthropicWriter) finalizeBuffered() error {
 	return err
 }
 
-func (t *ResponsesToAnthropicWriter) recordOpenAIUsage(object gjson.Result) {
-	if !object.IsObject() {
-		return
-	}
-	facts := t.observeUsage(object, usage.ParseOpenAI, t.usageSink)
+func (t *ResponsesToAnthropicWriter) recordOpenAIUsage(resp gjson.Result) {
+	facts := t.observeOpenAIUsage(resp.Get("usage"), resp.Get("service_tier"), t.usageSink)
 	t.hasUsage = facts.Present
 }
 

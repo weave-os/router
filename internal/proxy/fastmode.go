@@ -14,6 +14,7 @@ import (
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/translate"
+	"weave-os/router/internal/usage"
 )
 
 type anthropicTierAttempt struct {
@@ -115,6 +116,13 @@ func fastModeForAttempt(ctx context.Context, model, provider string) bool {
 		return false
 	}
 	return !credentials.ServedOnSubscription(ctx)
+}
+
+func servedFastMode(provider string, requested bool, speed catalog.Speed) bool {
+	if provider == providers.ProviderOpenAI && speed == usage.SpeedStandard {
+		return false
+	}
+	return requested || speed == catalog.SpeedFast
 }
 
 func servedPricing(provider, model string, fast bool) (catalog.Pricing, bool) {

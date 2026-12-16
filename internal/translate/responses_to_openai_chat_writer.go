@@ -12,7 +12,6 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/translate/toolcheck"
-	"weave-os/router/internal/usage"
 
 	"github.com/tidwall/gjson"
 )
@@ -373,14 +372,11 @@ func (t *ResponsesToOpenAIChatWriter) captureFinalResponse(resp gjson.Result) {
 	t.outputLimitReached = responsesOutputLimitReached(resp)
 	t.finalFinishReason = responsesFinishReason(resp)
 	t.upstreamFinishReason = t.finalFinishReason
-	t.recordUsage(resp.Get("usage"))
+	t.recordUsage(resp)
 }
 
-func (t *ResponsesToOpenAIChatWriter) recordUsage(object gjson.Result) {
-	if !object.IsObject() {
-		return
-	}
-	facts := t.observeUsage(object, usage.ParseOpenAI, t.usageSink)
+func (t *ResponsesToOpenAIChatWriter) recordUsage(resp gjson.Result) {
+	facts := t.observeOpenAIUsage(resp.Get("usage"), resp.Get("service_tier"), t.usageSink)
 	t.hasUsage = facts.Present
 }
 
@@ -463,7 +459,7 @@ func (t *ResponsesToOpenAIChatWriter) finalizeBuffered() error {
 			"upstream_error_message", errMsg)
 		return t.finalizeError()
 	}
-	t.recordUsage(resp.Get("usage"))
+	t.recordUsage(resp)
 	chat, issues, err := responsesToOpenAIChatResponse(finalResp, t.requestModel, t.toolValidator, t.UsageFacts())
 	t.toolCallIssues = append(t.toolCallIssues, issues...)
 	if err != nil {

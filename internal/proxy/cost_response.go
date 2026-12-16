@@ -79,8 +79,8 @@ func routerCostCalculatorFor(model, provider string, fast bool) routerCostCalcul
 	}
 	return func(inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens int, speed catalog.Speed, mods catalog.UsageModifiers) routerResponseCost {
 		served := pricing
-		if speed == catalog.SpeedFast && !fast {
-			served, _ = servedPricing(provider, model, true)
+		if actualFast := servedFastMode(provider, fast, speed); actualFast != fast {
+			served, _ = servedPricing(provider, model, actualFast)
 		}
 		return routerResponseCostFromPricing(served, provider, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, mods)
 	}

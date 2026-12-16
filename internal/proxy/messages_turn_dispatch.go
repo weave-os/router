@@ -327,9 +327,7 @@ func (t *messagesTurnDispatch) settle(ctx context.Context) context.Context {
 	}
 	ctx = credentials.ResolveAndInjectCredentials(ctx, t.finalProvider, t.decision.Model, t.r.Header)
 
-	if t.extractor.Speed() == catalog.SpeedFast {
-		t.fastServed = true
-	}
+	t.fastServed = servedFastMode(t.finalProvider, t.fastServed, t.extractor.Speed())
 	if actBindingPricing, ok := servedPricing(t.finalProvider, t.decision.Model, t.fastServed); ok {
 		t.actPricing = actBindingPricing
 	}

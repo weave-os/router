@@ -28,6 +28,17 @@ func ParseAnthropic(object gjson.Result) Facts {
 	}
 }
 
+func ParseOpenAIWithTier(object, tier gjson.Result) Facts {
+	f := ParseOpenAI(object)
+	switch tier.Str {
+	case "default":
+		f.Speed, f.SpeedReported = SpeedStandard, true
+	case "priority", "fast":
+		f.Speed, f.SpeedReported = SpeedFast, true
+	}
+	return f
+}
+
 func ParseOpenAI(object gjson.Result) Facts {
 	if !object.IsObject() {
 		return Facts{}

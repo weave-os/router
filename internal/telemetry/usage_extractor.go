@@ -68,6 +68,9 @@ func (u *UsageExtractor) RecordProviderUsage(facts usage.Facts) {
 	if u == nil {
 		return
 	}
+	if facts.SpeedReported && u.provider != providers.ProviderOpenAI && providers.FamilyFor(u.provider) != providers.FamilyAnthropic {
+		facts.Speed, facts.SpeedReported = "", false
+	}
 	if providers.OutputExcludesReasoning(u.provider) {
 		facts.OutputBasis = usage.OutputExcludesReasoning
 	}
@@ -332,6 +335,13 @@ func (u *UsageExtractor) parseUsage(body []byte) usage.Facts {
 		object := gjson.GetBytes(body, "usage")
 		if !object.IsObject() {
 			object = gjson.GetBytes(body, "response.usage")
+		}
+		if u.provider == providers.ProviderOpenAI {
+			tier := gjson.GetBytes(body, "service_tier")
+			if !tier.Exists() {
+				tier = gjson.GetBytes(body, "response.service_tier")
+			}
+			return usage.ParseOpenAIWithTier(object, tier)
 		}
 		return usage.ParseOpenAI(object)
 	}

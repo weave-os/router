@@ -105,6 +105,12 @@ func (s *providerUsageState) UsageFacts() usage.Facts {
 	return s.facts
 }
 
+func (s *providerUsageState) observeOpenAIUsage(object, tier gjson.Result, sink UsageSink) usage.Facts {
+	return s.observeUsage(object, func(object gjson.Result) usage.Facts {
+		return usage.ParseOpenAIWithTier(object, tier)
+	}, sink)
+}
+
 func (s *providerUsageState) observeUsage(object gjson.Result, parse func(gjson.Result) usage.Facts, sink UsageSink) usage.Facts {
 	if s.source != nil {
 		s.facts = s.source()
@@ -115,7 +121,7 @@ func (s *providerUsageState) observeUsage(object gjson.Result, parse func(gjson.
 		update.OutputBasis = s.outputBasis
 	}
 	s.facts.Merge(update)
-	if sink != nil && update.Present {
+	if sink != nil && (update.Present || update.SpeedReported) {
 		sink.RecordProviderUsage(update)
 	}
 	return s.facts

@@ -709,7 +709,7 @@ func (t *AnthropicSSETranslator) Finalize() error {
 		return err
 	}
 
-	t.observeUsage(gjson.GetBytes(body, "usage"), usage.ParseOpenAI, t.usageSink)
+	t.extractAndForwardUsage(body)
 
 	recordOutputLimit(t.usageSink, gjson.GetBytes(body, "choices.0.finish_reason").Str == "length")
 
@@ -818,11 +818,7 @@ func (t *AnthropicSSETranslator) translateOpenAIEvent(raw []byte) error {
 }
 
 func (t *AnthropicSSETranslator) extractAndForwardUsage(data []byte) {
-	object := gjson.GetBytes(data, "usage")
-	if !object.IsObject() {
-		return
-	}
-	facts := t.observeUsage(object, usage.ParseOpenAI, t.usageSink)
+	facts := t.observeOpenAIUsage(gjson.GetBytes(data, "usage"), gjson.GetBytes(data, "service_tier"), t.usageSink)
 	t.hasUsage = facts.Present
 }
 
