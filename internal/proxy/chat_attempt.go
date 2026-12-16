@@ -201,18 +201,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 			if nativeTerminal != nil && nativeTerminal.Observed() && errors.Is(err, context.Canceled) {
 				err = nil
 			}
-			if seedToolCalls != nil {
-				err = finalizeAfterProxy(err, seedToolCalls.Finalize)
-				if n := seedToolCalls.ConvertedToolCalls(); n > 0 {
-					deps.log.Warn("Recovered tool calls from Seed text markup",
-						"model", d.Model,
-						"provider", d.Provider,
-						"tool_calls", n)
-				}
-			}
-			if err == nil && chatTerminal != nil {
-				err = chatTerminal.StreamErr()
-			}
+			err = finalizeChatStream(err, chatTerminal, seedToolCalls, deps.log, d)
 			if err != nil && surface != surfaceResponsesNative && deps.env.Stream() && deps.preludeBuf.Committed() {
 				_ = emitOpenAISSEErrorEvent(deps.sink, attributeStreamError(actx, d.Provider, err))
 			}
@@ -247,6 +236,9 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 			}
 			if releaseErr := refusalGate.finalizeAttempt(err); releaseErr != nil && (err == nil || providers.IsUpstreamCyberPolicyRefusal(releaseErr)) {
 				err = releaseErr
+			}
+			if delivery, ok := noticeSink.(*translate.NoticeDelivery); ok && err == nil && chatTerminal != nil {
+				err = delivery.FinalizeNativeJSON(deps.preludeBuf.PrepareNativeJSON)
 			}
 			if err != nil && refusalGate.holdFailure && refusalGate.releaseEvent != "" {
 				deps.log.Warn("Held Responses stream released before upstream failure",
@@ -409,4 +401,20 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 	default:
 		return nil, fmt.Errorf("%w: %s (no translation path defined)", ErrProviderNotConfigured, target.Provider)
 	}
+}
+
+func finalizeChatStream(err error, chatTerminal *dispatch.StreamTerminalObserver, seedToolCalls *translate.SeedToolCallChatWriter, log *slog.Logger, d router.Decision) error {
+	if err == nil && chatTerminal != nil {
+		err = chatTerminal.Finalize()
+	}
+	if seedToolCalls != nil {
+		err = finalizeAfterProxy(err, seedToolCalls.Finalize)
+		if n := seedToolCalls.ConvertedToolCalls(); n > 0 {
+			log.Warn("Recovered tool calls from Seed text markup",
+				"model", d.Model,
+				"provider", d.Provider,
+				"tool_calls", n)
+		}
+	}
+	return err
 }

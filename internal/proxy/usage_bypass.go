@@ -269,11 +269,10 @@ func (s *Service) bypassToAnthropic(
 	decision, proxyErr := proxyClassifierWithRefusalRescue(ctx, func(d router.Decision, prep providers.PreparedRequest, out http.ResponseWriter) error {
 		return p.Proxy(ctx, d, prep, out, r)
 	}, decision, prep, newClassifierRefusalRescue(ctx, newClassifierRescuePolicy(ctx, s), turnType, decision, env, r.Header, opts), toolNames)
-	proxyErr = finalizeFirstRoutedDecorator(finalizeAfterProxy(proxyErr, toolNames.Finalize), firstRoutedDec)
+	proxyErr, deliveryErr := finalizeNativeMessages(finalizeAfterProxy(proxyErr, toolNames.Finalize), terminal, notices)
+	proxyErr = finalizeFirstRoutedDecorator(proxyErr, firstRoutedDec)
 	releaseUndeliveredFirstRoutedPrompt(ctx, s, log, bypassAPIKeyID, firstRouted, firstRoutedDelivered(env.Stream(), proxyErr, preludeBuf, firstRoutedDec))
-	if proxyErr == nil && terminal != nil {
-		proxyErr = terminal.StreamErr()
-	}
+
 	spans.FinishInferenceSpan(inferenceSpan, decision, decision.Provider, 0, proxyErr)
 	ctx = spans.RestoreParentSpan(ctx, inferenceParentCtx)
 	var upstreamErr *providers.UpstreamErrorResponse
@@ -376,9 +375,17 @@ func (s *Service) bypassToAnthropic(
 		"proxy_ms", s.clock.Now().Sub(proxyStart).Milliseconds(),
 		"total_ms", s.clock.Now().Sub(requestStart).Milliseconds(),
 		"proxy_err", proxyErr,
+		"stream_tail_delivery_err", deliveryErr,
 		"resp_stop_reason", stopReason, "resp_refusal", passiveRefusal.Scan.Refused, "resp_refusal_category", passiveRefusal.Scan.Category,
 		"credential_source", servedCredentialSource,
 		"subscription_tier", servedSubscriptionTier,
 	)
+	return bypassDeliveryResult(proxyErr, deliveryErr)
+}
+
+func bypassDeliveryResult(proxyErr, deliveryErr error) error {
+	if deliveryErr != nil {
+		return fmt.Errorf("deliver native stream tail: %w", deliveryErr)
+	}
 	return proxyErr
 }

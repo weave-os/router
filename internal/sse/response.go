@@ -1,6 +1,7 @@
 package sse
 
 import (
+	"bytes"
 	"html"
 	"io"
 	"net/http"
@@ -16,6 +17,11 @@ var htmlToJSONEscapes = strings.NewReplacer(
 	"\u2028", `\u2028`,
 	"\u2029", `\u2029`,
 )
+
+func StartsJSONBody(data []byte) bool {
+	data = bytes.TrimLeft(data, " \t\r\n")
+	return len(data) > 0 && (data[0] == '{' || data[0] == '[')
+}
 
 func PrepareJSONResponse(w http.ResponseWriter) {
 	if strings.Contains(w.Header().Get("Content-Type"), "text/event-stream") {

@@ -885,13 +885,13 @@ func (s *Service) anthropicNativeAttempt(
 		}
 		toolNames := translate.NewAnthropicToolNameWriter(proxyWriter, prep.ResponseToolNames)
 		err := p.Proxy(actx, d, prep, streamCut.Attach(toolNames), r)
-		err = finalizeAfterProxy(err, toolNames.Finalize)
-		if err == nil && terminal != nil {
-			err = terminal.StreamErr()
+		err, deliveryErr := finalizeNativeMessages(finalizeAfterProxy(err, toolNames.Finalize), terminal, preludeState)
+		if deliveryErr != nil {
+			return deliveryErr
 		}
 		if err != nil && env.Stream() && preludeBuf.Committed() {
 			streamCut.NoteCut(err)
-			err = emitAnthropicSSEErrorEvent(sink, attributeStreamError(actx, d.Provider, err))
+			return emitAnthropicSSEErrorEvent(sink, attributeStreamError(actx, d.Provider, err))
 		}
 		return err
 	}

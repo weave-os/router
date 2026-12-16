@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"math"
 	"net/http"
 	"strconv"
@@ -146,11 +147,8 @@ func (w *streamCostWriter) SetCostCalculator(calculator routerCostCalculator, in
 }
 
 func (w *streamCostWriter) Write(p []byte) (int, error) {
-	if w.pending.Len() == 0 {
-		trimmed := bytes.TrimSpace(p)
-		if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
-			return sse.WriteJSONChunk(w.inner, p)
-		}
+	if w.pending.Len() == 0 && sse.StartsJSONBody(p) {
+		return sse.WriteJSONChunk(w.inner, p)
 	}
 	w.pending.Write(p)
 	for {
@@ -159,8 +157,13 @@ func (w *streamCostWriter) Write(p []byte) (int, error) {
 			break
 		}
 		event = w.annotateEvent(event)
-		if _, err := w.inner.Write(append(event, '\n', '\n')); err != nil {
+		frame := append(event, '\n', '\n')
+		n, err := w.inner.Write(frame)
+		if err != nil {
 			return 0, err
+		}
+		if n != len(frame) {
+			return 0, io.ErrShortWrite
 		}
 		w.pending.Next(consumed)
 	}
