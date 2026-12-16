@@ -48,12 +48,13 @@ const MaxByokFeeRate = 1.0
 const MinBalanceMicros int64 = 0
 
 type Service struct {
-	repo           Repo
-	autopay        AutopayNotifier
-	byokFeeRate    *big.Rat
-	allowances     SubscriberAllowanceSettler
-	prepaid        *PrepaidBooks
-	delegatedSpend DelegatedSpendReader
+	captureRouterService bool
+	repo                 Repo
+	autopay              AutopayNotifier
+	byokFeeRate          *big.Rat
+	allowances           SubscriberAllowanceSettler
+	prepaid              *PrepaidBooks
+	delegatedSpend       DelegatedSpendReader
 }
 
 func NewService(repo Repo) *Service {
@@ -187,6 +188,7 @@ func (s *Service) CheckOrgMonthlySpend(ctx context.Context, organizationID strin
 }
 
 type DebitInferenceParams struct {
+	Selection          *ServiceSelection
 	OrganizationID     string
 	RouterRequestID    string
 	Model              string
@@ -254,6 +256,7 @@ func (s *Service) DebitForInference(ctx context.Context, p DebitInferenceParams)
 	}
 	balanceAfter, err := s.DebitPrepaid(ctx, PrepaidDebit{
 		Owner:              OrganizationOwner(p.OrganizationID),
+		Settlement:         s.serviceSettlement(ctx, p, delta, fee, allowanceSettled),
 		DeltaUsdMicros:     delta,
 		NotionalCostMicros: notional,
 		EntryType:          EntryTypeInference,

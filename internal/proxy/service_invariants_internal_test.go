@@ -22,7 +22,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
-	"weave-os/router/internal/router/catalog"
+
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/telemetry/turnrecord"
 )
@@ -378,9 +378,11 @@ func TestEmitBilling_HandoverSummaryDebitedOnceAlongsideTurn(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			s, repo, _ := auxTestService(t)
-			s.emitBilling(auxTestContext(uuid.New()), auxTestRequestID, auxTestOrgID, auxTestModel,
-				router.Decision{Provider: "anthropic", Model: auxTestModel}, catalog.Pricing{}, routingpolicy.TurnRoute{Handover: c.handover},
-				4000, 700, 0, 0, catalog.UsageModifiers{})
+			s.emitBilling(auxTestContext(uuid.New()), settlementBillingFacts{
+				requestID: auxTestRequestID, externalID: auxTestOrgID, requestedModel: auxTestModel,
+				decision: router.Decision{Provider: "anthropic", Model: auxTestModel}, routeRes: routingpolicy.TurnRoute{Handover: c.handover},
+				usage: settlementTurnUsage{in: 4000, out: 700},
+			})
 			var got []string
 			for _, d := range repo.snapshot() {
 				got = append(got, d.RouterRequestID)

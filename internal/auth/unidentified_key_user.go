@@ -7,12 +7,26 @@ import (
 )
 
 func (s *Service) ResolveAndStashUnidentifiedKeyUser(ctx context.Context, installationID, sharedKeyID string) context.Context {
-	return s.resolveAndStashScopedUser(ctx, installationID, "unidentified-key:"+sharedKeyID, func() (*User, error) {
+	resolved := s.resolveAndStashScopedUser(ctx, installationID, "unidentified-key:"+sharedKeyID, func() (*User, error) {
 		return s.users.UpsertByUnidentifiedKey(ctx, UpsertUserByUnidentifiedKeyParams{
 			InstallationID: installationID,
 			SharedKeyID:    sharedKeyID,
 		})
 	})
+	if UserIDFrom(ctx) != "" || UserIDFrom(resolved) == "" {
+		return resolved
+	}
+	return context.WithValue(resolved, unidentifiedKeyBinding{}, unidentifiedKeyBinding{keyID: sharedKeyID, userID: UserIDFrom(resolved)})
+}
+
+type unidentifiedKeyBinding struct {
+	keyID  string
+	userID string
+}
+
+func UnidentifiedKeyUser(ctx context.Context, keyID string) bool {
+	binding, ok := ctx.Value(unidentifiedKeyBinding{}).(unidentifiedKeyBinding)
+	return ok && keyID != "" && binding.keyID == keyID && binding.userID == UserIDFrom(ctx)
 }
 
 func (s *Service) resolveAndStashScopedUser(ctx context.Context, installationID, cacheKey string, upsert func() (*User, error)) context.Context {

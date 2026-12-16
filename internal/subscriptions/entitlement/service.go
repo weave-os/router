@@ -33,12 +33,15 @@ type Coverage struct {
 }
 
 type Admission struct {
-	Outcome         AdmissionOutcome
-	Plan            Plan
-	Coverage        Coverage
-	ExhaustedPeriod PeriodKind
-	ResetsAt        time.Time
-	Usage           Usage
+	ProjectionUncertain bool
+	AdmittedAt          time.Time
+	EntitlementVersion  int64
+	Outcome             AdmissionOutcome
+	Plan                Plan
+	Coverage            Coverage
+	ExhaustedPeriod     PeriodKind
+	ResetsAt            time.Time
+	Usage               Usage
 }
 
 type Service struct {
@@ -69,12 +72,18 @@ func (s *Service) Admit(ctx context.Context, subscriberID SubscriberID) (Admissi
 	if err != nil {
 		return Admission{}, err
 	}
-	if !found {
-		return Admission{Outcome: AdmissionNotSubscribed}, nil
-	}
 	at := s.now().UTC()
+	if !found {
+		return Admission{Outcome: AdmissionNotSubscribed, AdmittedAt: at}, nil
+	}
 	if current.Status != StatusActive || !current.BillingPeriod.Covers(at) {
-		return Admission{Outcome: AdmissionNotSubscribed, Plan: current.Plan}, nil
+		return Admission{
+			Outcome:             AdmissionNotSubscribed,
+			Plan:                current.Plan,
+			AdmittedAt:          at,
+			EntitlementVersion:  current.Version,
+			ProjectionUncertain: current.Status == StatusPastDue || current.Status == StatusActive || !current.Status.Valid(),
+		}, nil
 	}
 
 	sixHour := SixHourWindowAt(at)
@@ -99,12 +108,22 @@ func (s *Service) Admit(ctx context.Context, subscriberID SubscriberID) (Admissi
 				resetsAt = window.end
 			}
 		}
-		return Admission{Outcome: AdmissionExhausted, Plan: current.Plan, ExhaustedPeriod: kind, ResetsAt: resetsAt, Usage: usage}, nil
+		return Admission{
+			AdmittedAt:         at,
+			EntitlementVersion: current.Version,
+			Outcome:            AdmissionExhausted,
+			Plan:               current.Plan,
+			ExhaustedPeriod:    kind,
+			ResetsAt:           resetsAt,
+			Usage:              usage,
+		}, nil
 	}
 	return Admission{
-		Outcome: AdmissionCovered,
-		Plan:    current.Plan,
-		Usage:   usage,
+		AdmittedAt:         at,
+		EntitlementVersion: current.Version,
+		Outcome:            AdmissionCovered,
+		Plan:               current.Plan,
+		Usage:              usage,
 		Coverage: Coverage{
 			SubscriberID:          subscriberID,
 			AdmittedAt:            at,

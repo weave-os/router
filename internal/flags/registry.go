@@ -1,8 +1,9 @@
 package flags
 
-const RegistryVersion = 42
+const RegistryVersion = 43
 
 var Registry = []Definition{
+	{Key: KeyRouterServiceCapture, Kind: KindBool, EnvVar: "ROUTER_SERVICE_CAPTURE_ENABLED", Description: "Release flag owned by billing until full rollout. Capture immutable Router service facts with managed inference debits. Off by default."},
 	{Key: KeyEscalationActiveClassifier, Kind: KindString, Description: "Active escalation classifier: none, xgb, switchyard_llm_v1, or llm_escalation. Absent preserves legacy XGB flags.", OrgOverridable: true},
 	{Key: KeyEscalationShadowClassifier, Kind: KindString, Description: "Independent shadow escalation classifier: none, xgb, switchyard_llm_v1, or llm_escalation.", OrgOverridable: true},
 	{Key: KeyEscalationCadence, Kind: KindInt, Description: "Completed turns between LLM checkpoints: 3, 4, or 5. Default 3.", OrgOverridable: true},

@@ -7,6 +7,7 @@ import (
 
 func withRoutingSwitchDefaults(defaults map[flags.Key]string, hardPinExplore, ccOrchToolsCrossVendor, escapeNormalize bool, plannerCfg planner.EVConfig) map[flags.Key]string {
 	for key, on := range map[flags.Key]bool{
+		flags.KeyRouterServiceCapture:      routerServiceCaptureEnabled(),
 		flags.KeySessionPinEnabled:         true,
 		flags.KeyHardPinExplore:            hardPinExplore,
 		flags.KeyCCOrchToolsCrossVendor:    ccOrchToolsCrossVendor,

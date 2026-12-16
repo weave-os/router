@@ -33,6 +33,7 @@ func WithSubscriberAllowance(svc *entitlement.Service, coverage credentials.Subs
 			return
 		}
 
+		c.Request = c.Request.WithContext(entitlement.WithAdmission(c.Request.Context(), subscriberID, admission))
 		if admission.Plan != "" {
 			c.Request = c.Request.WithContext(entitlement.WithProductScope(c.Request.Context(), admission.Plan))
 		}
