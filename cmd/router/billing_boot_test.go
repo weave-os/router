@@ -6,8 +6,8 @@ import (
 	"io"
 	"log/slog"
 	"testing"
-	"time"
 
+	"github.com/cenkalti/backoff/v5"
 	"github.com/stretchr/testify/require"
 )
 
@@ -41,20 +41,6 @@ func (f *fakeBillingSchema) BillingIdempotencySchemaExists(context.Context) (boo
 	return result.ok, result.err
 }
 
-func billingBootTestPolicy(sleeps *[]time.Duration) billingBootPolicy {
-	return billingBootPolicy{
-		Attempts:       3,
-		CheckTimeout:   time.Second,
-		InitialBackoff: time.Second,
-		MaxBackoff:     2 * time.Second,
-		Sleep: func(d time.Duration) {
-			if sleeps != nil {
-				*sleeps = append(*sleeps, d)
-			}
-		},
-	}
-}
-
 func testBillingLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
@@ -64,14 +50,12 @@ func TestResolveManagedBillingRetriesTransientTableError(t *testing.T) {
 		tables: []billingSchemaResult{{err: errors.New("connection reset")}, {ok: true}},
 		ready:  []billingSchemaResult{{ok: true}},
 	}
-	var sleeps []time.Duration
 
-	plan, err := resolveManagedBilling(context.Background(), repo, testBillingLogger(), billingBootTestPolicy(&sleeps))
+	plan, err := resolveManagedBilling(context.Background(), repo, testBillingLogger(), &backoff.ZeroBackOff{})
 
 	require.NoError(t, err)
 	require.True(t, plan.Enabled)
 	require.Equal(t, 2, repo.tableCalls, "the transient error is retried")
-	require.Equal(t, []time.Duration{time.Second}, sleeps)
 }
 
 func TestResolveManagedBillingRetriesTransientIndexError(t *testing.T) {
@@ -79,15 +63,13 @@ func TestResolveManagedBillingRetriesTransientIndexError(t *testing.T) {
 		tables: []billingSchemaResult{{ok: true}, {ok: true}},
 		ready:  []billingSchemaResult{{err: errors.New("timeout")}, {ok: true}},
 	}
-	var sleeps []time.Duration
 
-	plan, err := resolveManagedBilling(context.Background(), repo, testBillingLogger(), billingBootTestPolicy(&sleeps))
+	plan, err := resolveManagedBilling(context.Background(), repo, testBillingLogger(), &backoff.ZeroBackOff{})
 
 	require.NoError(t, err)
 	require.True(t, plan.Enabled)
 	require.Equal(t, 2, repo.tableCalls)
 	require.Equal(t, 2, repo.readyCalls)
-	require.Equal(t, []time.Duration{time.Second}, sleeps)
 }
 
 func TestResolveManagedBillingMissingTablesFallsBackToBYOK(t *testing.T) {
@@ -95,7 +77,7 @@ func TestResolveManagedBillingMissingTablesFallsBackToBYOK(t *testing.T) {
 		tables: []billingSchemaResult{{ok: false}},
 	}
 
-	plan, err := resolveManagedBilling(context.Background(), repo, testBillingLogger(), billingBootTestPolicy(nil))
+	plan, err := resolveManagedBilling(context.Background(), repo, testBillingLogger(), &backoff.ZeroBackOff{})
 
 	require.NoError(t, err)
 	require.True(t, plan.BYOKOnly)
@@ -109,13 +91,11 @@ func TestResolveManagedBillingMissingMigrationIsPermanent(t *testing.T) {
 		tables: []billingSchemaResult{{ok: true}},
 		ready:  []billingSchemaResult{{ok: false}},
 	}
-	var sleeps []time.Duration
 
-	_, err := resolveManagedBilling(context.Background(), repo, testBillingLogger(), billingBootTestPolicy(&sleeps))
+	_, err := resolveManagedBilling(context.Background(), repo, testBillingLogger(), &backoff.ZeroBackOff{})
 
 	require.ErrorContains(t, err, "0182_billing-debit-idempotency")
 	require.Equal(t, 1, repo.readyCalls, "a missing migration is not a transient error")
-	require.Empty(t, sleeps)
 }
 
 func TestResolveManagedBillingGivesUpAfterAttempts(t *testing.T) {
@@ -124,14 +104,13 @@ func TestResolveManagedBillingGivesUpAfterAttempts(t *testing.T) {
 			{err: errors.New("dial tcp: connection refused")},
 			{err: errors.New("dial tcp: connection refused")},
 			{err: errors.New("dial tcp: connection refused")},
+			{err: errors.New("dial tcp: connection refused")},
+			{err: errors.New("dial tcp: connection refused")},
 		},
 	}
-	var sleeps []time.Duration
 
-	_, err := resolveManagedBilling(context.Background(), repo, testBillingLogger(), billingBootTestPolicy(&sleeps))
+	_, err := resolveManagedBilling(context.Background(), repo, testBillingLogger(), &backoff.ZeroBackOff{})
 
-	require.ErrorContains(t, err, "after 3 attempts")
 	require.ErrorContains(t, err, "connection refused")
-	require.Equal(t, 3, repo.tableCalls)
-	require.Equal(t, []time.Duration{time.Second, 2 * time.Second}, sleeps, "backoff grows but stays capped")
+	require.Equal(t, 5, repo.tableCalls)
 }

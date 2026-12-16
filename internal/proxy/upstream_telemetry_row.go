@@ -35,11 +35,11 @@ func applyTelemetrySettlement(tel *turnrecord.InsertTelemetryParams, billable bo
 	applyBillingAccountingOutcome(tel, settlement.billing)
 }
 
-func applyBillingAccountingOutcome(tel *turnrecord.InsertTelemetryParams, debit billingDebitResult) {
-	if !debit.attempted || debit.billed {
+func applyBillingAccountingOutcome(tel *turnrecord.InsertTelemetryParams, debitResult billingDebitResult) {
+	if !debitResult.attempted || debitResult.billed {
 		return
 	}
-	if debit.allowanceSettled {
+	if debitResult.allowanceSettled {
 		tel.AccountingOutcome = inference.AccountingOutcomeAllowanceSettled
 		return
 	}

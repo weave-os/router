@@ -66,7 +66,7 @@ func (r *BillingRepo) debit(ctx context.Context, p billing.DebitParams) (int64, 
 	if p.FeeUsdMicros == 0 {
 		feeEntryType = p.EntryType
 	}
-	balanceAfter, err := q.DebitOrgCredits(ctx, sqlc.DebitOrgCreditsParams{
+	admission, err := q.DebitOrgCredits(ctx, sqlc.DebitOrgCreditsParams{
 		OrganizationID:     p.OrganizationID,
 		ServedAt:           pgtype.Timestamptz{Time: p.ServedAt, Valid: true},
 		ChargedUsdMicros:   p.DeltaUsdMicros + p.FeeUsdMicros,
@@ -89,11 +89,11 @@ func (r *BillingRepo) debit(ctx context.Context, p billing.DebitParams) (int64, 
 		}
 		return 0, err
 	}
-	if !balanceAfter.BalanceExists {
+	if !admission.BalanceExists {
 		return 0, billing.ErrBalanceRowMissing
 	}
-	if balanceAfter.Debited {
-		return balanceAfter.UpdatedBalance, nil
+	if admission.Debited {
+		return admission.UpdatedBalance, nil
 	}
 	balance, err := r.GetBalance(ctx, p.OrganizationID)
 	if err != nil {

@@ -1097,7 +1097,7 @@ func (s *Service) emitBilling(ctx context.Context, requestID, externalID, reques
 	}
 	hasOverride := billing.HasOverrideFromContext(ctx)
 	apiKeyID, _ := ctx.Value(requestcontext.APIKeyIDContextKey{}).(string)
-	debit := s.fireBilling(ctx, billing.DebitInferenceParams{
+	debitResult := s.fireBilling(ctx, billing.DebitInferenceParams{
 		OrganizationID:     externalID,
 		RouterRequestID:    requestID,
 		Model:              decision.Model,
@@ -1116,7 +1116,7 @@ func (s *Service) emitBilling(ctx context.Context, requestID, externalID, reques
 		RouterUserID:       auth.UserIDFrom(ctx),
 	})
 	settlement := captureSubscriberSettlementState(ctx)
-	settlement.billing = debit
+	settlement.billing = debitResult
 
 	if routeRes.Handover.Invoked && !routeRes.Handover.FallbackToFullHistory {
 		s.billAuxiliaryInference(ctx, requestID, auxSuffixHandoverSummary, externalID, routeRes.Handover.SummaryUsage)

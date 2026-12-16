@@ -37,7 +37,7 @@ func (s *Service) billAuxiliaryInference(ctx context.Context, requestID, request
 
 	byokServed := credentials.ByokServedForProvider(ctx, usage.Provider)
 
-	debit := s.fireBilling(ctx, billing.DebitInferenceParams{
+	debitResult := s.fireBilling(ctx, billing.DebitInferenceParams{
 		OrganizationID:  externalID,
 		RouterRequestID: auxRequestID,
 		Model:           usage.Model,
@@ -87,7 +87,7 @@ func (s *Service) billAuxiliaryInference(ctx context.Context, requestID, request
 		ClientApp:              clientID.TelemetryClientApp(),
 		RolloutID:              clientID.RolloutID,
 	}
-	applyBillingAccountingOutcome(&auxTelemetry, debit)
+	applyBillingAccountingOutcome(&auxTelemetry, debitResult)
 	s.fireTelemetry(ctx, auxTelemetry)
 }
 
