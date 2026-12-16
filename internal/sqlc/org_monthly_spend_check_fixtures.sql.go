@@ -7,6 +7,9 @@ package sqlc
 
 import (
 	"context"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const createOrgMonthlySpendCheckCap = `-- name: CreateOrgMonthlySpendCheckCap :exec
@@ -88,4 +91,25 @@ func (q *Queries) GetOrgMonthlySpendCheckReserved(ctx context.Context, organizat
 	var reserved_usd_micros int64
 	err := row.Scan(&reserved_usd_micros)
 	return reserved_usd_micros, err
+}
+
+const markOrgMonthlySpendCheckReservationStale = `-- name: MarkOrgMonthlySpendCheckReservationStale :exec
+UPDATE router.organization_monthly_spend_reservations
+SET claimed_at = NOW() - $1::interval
+WHERE reservation_id = $2::uuid
+`
+
+type MarkOrgMonthlySpendCheckReservationStaleParams struct {
+	Age           pgtype.Interval
+	ReservationID uuid.UUID
+}
+
+// Ages a claim so the sweeper treats it as stranded.
+//
+//	UPDATE router.organization_monthly_spend_reservations
+//	SET claimed_at = NOW() - $1::interval
+//	WHERE reservation_id = $2::uuid
+func (q *Queries) MarkOrgMonthlySpendCheckReservationStale(ctx context.Context, arg MarkOrgMonthlySpendCheckReservationStaleParams) error {
+	_, err := q.db.Exec(ctx, markOrgMonthlySpendCheckReservationStale, arg.Age, arg.ReservationID)
+	return err
 }

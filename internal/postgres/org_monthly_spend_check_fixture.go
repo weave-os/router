@@ -3,10 +3,13 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"weave-os/router/internal/postgres/dbbudget"
 	"weave-os/router/internal/sqlc"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -28,6 +31,13 @@ func (f *OrgMonthlySpendCheckFixture) CreateCap(ctx context.Context, limitMicros
 
 func (f *OrgMonthlySpendCheckFixture) Reserved(ctx context.Context) (int64, error) {
 	return f.queries.GetOrgMonthlySpendCheckReserved(ctx, f.orgID)
+}
+
+func (f *OrgMonthlySpendCheckFixture) AgeReservation(ctx context.Context, reservationID uuid.UUID, age time.Duration) error {
+	return f.queries.MarkOrgMonthlySpendCheckReservationStale(ctx, sqlc.MarkOrgMonthlySpendCheckReservationStaleParams{
+		ReservationID: reservationID,
+		Age:           pgtype.Interval{Microseconds: int64(age / time.Microsecond), Valid: true},
+	})
 }
 
 func (f *OrgMonthlySpendCheckFixture) Cleanup(ctx context.Context) error {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"weave-os/router/cmd/logconfig"
 	"weave-os/router/internal/billing"
@@ -60,10 +61,15 @@ func loopbackHost(host string) bool {
 	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
+type burstClaim struct {
+	id            uuid.UUID
+	claimedMicros int64
+}
+
 type burstResult struct {
 	admitted, refused, reserveErrs int64
 	reserved                       int64
-	claimIDs                       []uuid.UUID
+	claims                         []burstClaim
 }
 
 func check(ctx context.Context, pool *pgxpool.Pool) error {
@@ -92,14 +98,14 @@ func check(ctx context.Context, pool *pgxpool.Pool) error {
 	if err := assertSaturated(ctx, svc, orgID); err != nil {
 		return err
 	}
-	claimIDs, err := assertReleaseReturnsHeadroom(ctx, svc, fixture, orgID, burst.claimIDs)
+	claims, err := assertReleaseReturnsHeadroom(ctx, svc, fixture, orgID, burst.claims)
 	if err != nil {
 		return err
 	}
-	if err := assertReleaseIsIdempotent(ctx, svc, fixture, claimIDs); err != nil {
+	if err := assertReleaseIsIdempotent(ctx, svc, fixture, claims); err != nil {
 		return err
 	}
-	if err := releaseAll(ctx, svc, claimIDs); err != nil {
+	if err := releaseAll(ctx, svc, claims); err != nil {
 		return err
 	}
 	if err := assertSweeperReclaimsStrandedHold(ctx, svc, fixture, pool, orgID); err != nil {
@@ -116,7 +122,7 @@ func check(ctx context.Context, pool *pgxpool.Pool) error {
 func burstClaims(ctx context.Context, svc *billing.Service, fixture *postgres.OrgMonthlySpendCheckFixture, orgID string) (burstResult, error) {
 	var admitted, refused, reserveErrs atomic.Int64
 	var mu sync.Mutex
-	var claimIDs []uuid.UUID
+	var claims []burstClaim
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 	for i := 0; i < concurrentCalls; i++ {
@@ -132,7 +138,7 @@ func burstClaims(ctx context.Context, svc *billing.Service, fixture *postgres.Or
 			if res.Reserved {
 				admitted.Add(1)
 				mu.Lock()
-				claimIDs = append(claimIDs, res.ReservationID)
+				claims = append(claims, burstClaim{id: res.ReservationID, claimedMicros: res.ClaimedMicros})
 				mu.Unlock()
 			} else {
 				refused.Add(1)
@@ -151,7 +157,7 @@ func burstClaims(ctx context.Context, svc *billing.Service, fixture *postgres.Or
 		refused:     refused.Load(),
 		reserveErrs: reserveErrs.Load(),
 		reserved:    reserved,
-		claimIDs:    claimIDs,
+		claims:      claims,
 	}, nil
 }
 
@@ -193,23 +199,24 @@ func assertSaturated(ctx context.Context, svc *billing.Service, orgID string) er
 	return nil
 }
 
-func assertReleaseReturnsHeadroom(ctx context.Context, svc *billing.Service, fixture *postgres.OrgMonthlySpendCheckFixture, orgID string, claimIDs []uuid.UUID) ([]uuid.UUID, error) {
-	if len(claimIDs) < 2 {
-		return nil, fmt.Errorf("the burst admitted %d claims; need at least 2 to release one and check the rest", len(claimIDs))
+func assertReleaseReturnsHeadroom(ctx context.Context, svc *billing.Service, fixture *postgres.OrgMonthlySpendCheckFixture, orgID string, claims []burstClaim) ([]burstClaim, error) {
+	if len(claims) < 2 {
+		return nil, fmt.Errorf("the burst admitted %d claims; need at least 2 to release one and check the rest", len(claims))
 	}
 	reservedBefore, err := fixture.Reserved(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read reserved before release: %w", err)
 	}
-	if err := svc.ReleaseOrgMonthlySpend(ctx, claimIDs[0]); err != nil {
+	if err := svc.ReleaseOrgMonthlySpend(ctx, claims[0].id); err != nil {
 		return nil, fmt.Errorf("release: %w", err)
 	}
 	reservedAfter, err := fixture.Reserved(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read reserved after release: %w", err)
 	}
-	if reservedAfter >= reservedBefore {
-		return nil, fmt.Errorf("reserved %d micros after the release, want less than %d", reservedAfter, reservedBefore)
+	want := reservedBefore - claims[0].claimedMicros
+	if reservedAfter != want {
+		return nil, fmt.Errorf("reserved %d micros after the release, want %d (the release must free exactly the claim's %d micros)", reservedAfter, want, claims[0].claimedMicros)
 	}
 	afterRelease, err := svc.ReserveOrgMonthlySpend(ctx, orgID, boundMicros)
 	if err != nil {
@@ -219,18 +226,18 @@ func assertReleaseReturnsHeadroom(ctx context.Context, svc *billing.Service, fix
 		return nil, fmt.Errorf("a claim after releasing a bound was refused; the release did not return headroom")
 	}
 	fmt.Println("release returns headroom: ok")
-	return append(claimIDs, afterRelease.ReservationID), nil
+	return append(claims, burstClaim{id: afterRelease.ReservationID, claimedMicros: afterRelease.ClaimedMicros}), nil
 }
 
-func assertReleaseIsIdempotent(ctx context.Context, svc *billing.Service, fixture *postgres.OrgMonthlySpendCheckFixture, claimIDs []uuid.UUID) error {
-	if len(claimIDs) < 2 {
-		return fmt.Errorf("the burst admitted %d claims; need at least 2 to check a duplicate release", len(claimIDs))
+func assertReleaseIsIdempotent(ctx context.Context, svc *billing.Service, fixture *postgres.OrgMonthlySpendCheckFixture, claims []burstClaim) error {
+	if len(claims) < 2 {
+		return fmt.Errorf("the burst admitted %d claims; need at least 2 to check a duplicate release", len(claims))
 	}
 	reservedBefore, err := fixture.Reserved(ctx)
 	if err != nil {
 		return fmt.Errorf("read reserved before the duplicate release: %w", err)
 	}
-	if err := svc.ReleaseOrgMonthlySpend(ctx, claimIDs[0]); err != nil {
+	if err := svc.ReleaseOrgMonthlySpend(ctx, claims[0].id); err != nil {
 		return fmt.Errorf("release the same claim twice: %w", err)
 	}
 	reservedAfter, err := fixture.Reserved(ctx)
@@ -244,10 +251,10 @@ func assertReleaseIsIdempotent(ctx context.Context, svc *billing.Service, fixtur
 	return nil
 }
 
-func releaseAll(ctx context.Context, svc *billing.Service, claimIDs []uuid.UUID) error {
-	for _, claimID := range claimIDs {
-		if err := svc.ReleaseOrgMonthlySpend(ctx, claimID); err != nil {
-			return fmt.Errorf("release %s: %w", claimID, err)
+func releaseAll(ctx context.Context, svc *billing.Service, claims []burstClaim) error {
+	for _, claim := range claims {
+		if err := svc.ReleaseOrgMonthlySpend(ctx, claim.id); err != nil {
+			return fmt.Errorf("release %s: %w", claim.id, err)
 		}
 	}
 	return nil
@@ -261,7 +268,7 @@ func assertSweeperReclaimsStrandedHold(ctx context.Context, svc *billing.Service
 	if !claim.Reserved {
 		return fmt.Errorf("a claim before the sweep was refused; nothing to reclaim")
 	}
-	if _, err := pool.Exec(ctx, "UPDATE router.organization_monthly_spend_reservations SET claimed_at = NOW() - interval '3 hours' WHERE reservation_id = $1", claim.ReservationID); err != nil {
+	if err := fixture.AgeReservation(ctx, claim.ReservationID, 3*time.Hour); err != nil {
 		return fmt.Errorf("age the claim: %w", err)
 	}
 	reclaimed, err := postgres.NewOrgMonthlySpendReservationSweeper(pool).SweepExpired(ctx)

@@ -54,6 +54,27 @@ func (q *Queries) CreateOrgMonthlySpendRowIfMissing(ctx context.Context, organiz
 	return err
 }
 
+const deleteReleasedOrgMonthlySpendReservations = `-- name: DeleteReleasedOrgMonthlySpendReservations :execrows
+DELETE FROM router.organization_monthly_spend_reservations
+WHERE released_at IS NOT NULL
+  AND released_at < NOW() - $1::interval
+`
+
+// Removes released ledger rows older than the retention window. A release
+// keyed by a pruned reservation id matches no row and is already a no-op, so
+// pruning cannot free another turn's hold.
+//
+//	DELETE FROM router.organization_monthly_spend_reservations
+//	WHERE released_at IS NOT NULL
+//	  AND released_at < NOW() - $1::interval
+func (q *Queries) DeleteReleasedOrgMonthlySpendReservations(ctx context.Context, retention pgtype.Interval) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteReleasedOrgMonthlySpendReservations, retention)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getOrgMonthlyLimitValue = `-- name: GetOrgMonthlyLimitValue :one
 SELECT org_monthly_limit_usd_micros
 FROM router.organization_spend_limits
@@ -320,7 +341,7 @@ func (q *Queries) ReleaseOrgMonthlySpendReservation(ctx context.Context, reserva
 	return amount_usd_micros, err
 }
 
-const sweepStaleOrgMonthlySpendReservations = `-- name: SweepStaleOrgMonthlySpendReservations :execrows
+const sweepStaleOrgMonthlySpendReservations = `-- name: SweepStaleOrgMonthlySpendReservations :one
 WITH stale AS (
     SELECT reservation_id, organization_id, month, amount_usd_micros
     FROM router.organization_monthly_spend_reservations
@@ -341,13 +362,17 @@ totals AS (
     SELECT organization_id, month, SUM(amount_usd_micros)::bigint AS amount_usd_micros
     FROM marked
     GROUP BY organization_id, month
+),
+reclaimed AS (
+    UPDATE router.organization_monthly_spend spend
+    SET reserved_usd_micros = GREATEST(spend.reserved_usd_micros - totals.amount_usd_micros, 0),
+        updated_at = NOW()
+    FROM totals
+    WHERE spend.organization_id = totals.organization_id
+      AND spend.month = totals.month
+    RETURNING 1
 )
-UPDATE router.organization_monthly_spend spend
-SET reserved_usd_micros = GREATEST(spend.reserved_usd_micros - totals.amount_usd_micros, 0),
-    updated_at = NOW()
-FROM totals
-WHERE spend.organization_id = totals.organization_id
-  AND spend.month = totals.month
+SELECT COUNT(*)::bigint AS reclaimed_count FROM marked
 `
 
 type SweepStaleOrgMonthlySpendReservationsParams struct {
@@ -356,10 +381,12 @@ type SweepStaleOrgMonthlySpendReservationsParams struct {
 }
 
 // Reclaims holds whose claim was never released, for example because the
-// process died before the deferred release ran. Only claims older than the
-// lease are reclaimed, so a claim that is still in flight is left alone. The
-// amounts come from the ledger rows and are summed per org and month, so the
-// counter and the ledger cannot drift apart.
+// process died before the deferred release ran. A claim is reclaimed once it
+// is older than the lease, which the caller sets above the longest turn the
+// router serves: a turn that outlives the lease loses its hold early, so the
+// lease has to exceed the turn timeout. The amounts come from the ledger
+// rows and are summed per org and month, so the counter and the ledger cannot
+// drift apart. Returns the number of holds reclaimed.
 //
 //	WITH stale AS (
 //	    SELECT reservation_id, organization_id, month, amount_usd_micros
@@ -381,17 +408,20 @@ type SweepStaleOrgMonthlySpendReservationsParams struct {
 //	    SELECT organization_id, month, SUM(amount_usd_micros)::bigint AS amount_usd_micros
 //	    FROM marked
 //	    GROUP BY organization_id, month
+//	),
+//	reclaimed AS (
+//	    UPDATE router.organization_monthly_spend spend
+//	    SET reserved_usd_micros = GREATEST(spend.reserved_usd_micros - totals.amount_usd_micros, 0),
+//	        updated_at = NOW()
+//	    FROM totals
+//	    WHERE spend.organization_id = totals.organization_id
+//	      AND spend.month = totals.month
+//	    RETURNING 1
 //	)
-//	UPDATE router.organization_monthly_spend spend
-//	SET reserved_usd_micros = GREATEST(spend.reserved_usd_micros - totals.amount_usd_micros, 0),
-//	    updated_at = NOW()
-//	FROM totals
-//	WHERE spend.organization_id = totals.organization_id
-//	  AND spend.month = totals.month
+//	SELECT COUNT(*)::bigint AS reclaimed_count FROM marked
 func (q *Queries) SweepStaleOrgMonthlySpendReservations(ctx context.Context, arg SweepStaleOrgMonthlySpendReservationsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, sweepStaleOrgMonthlySpendReservations, arg.Lease, arg.BatchSize)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	row := q.db.QueryRow(ctx, sweepStaleOrgMonthlySpendReservations, arg.Lease, arg.BatchSize)
+	var reclaimed_count int64
+	err := row.Scan(&reclaimed_count)
+	return reclaimed_count, err
 }

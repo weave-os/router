@@ -24,3 +24,9 @@ DELETE FROM router.organization_monthly_spend WHERE organization_id = @organizat
 -- Removes the check's own reservation ledger rows.
 -- name: DeleteOrgMonthlySpendCheckReservations :exec
 DELETE FROM router.organization_monthly_spend_reservations WHERE organization_id = @organization_id::varchar;
+
+-- Ages a claim so the sweeper treats it as stranded.
+-- name: MarkOrgMonthlySpendCheckReservationStale :exec
+UPDATE router.organization_monthly_spend_reservations
+SET claimed_at = NOW() - @age::interval
+WHERE reservation_id = @reservation_id::uuid;

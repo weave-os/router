@@ -46,17 +46,20 @@ func requestCostBoundInputs(body []byte) (model string, maxTokens int) {
 }
 
 func largestRequestedOutputTokens(body []byte) int {
-	largest := 0
+	largest := int64(0)
 	for _, path := range []string{
 		"max_tokens",
 		"max_completion_tokens",
 		"max_output_tokens",
 		"generationConfig.maxOutputTokens",
 	} {
-		requested := int(gjson.GetBytes(body, path).Int())
+		requested := gjson.GetBytes(body, path).Int()
 		if requested > largest {
 			largest = requested
 		}
 	}
-	return largest
+	if largest > int64(billing.MaxOutputTokenBound) {
+		largest = int64(billing.MaxOutputTokenBound)
+	}
+	return int(largest)
 }

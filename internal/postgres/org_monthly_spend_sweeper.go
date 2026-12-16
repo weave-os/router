@@ -13,8 +13,9 @@ import (
 )
 
 const (
-	orgMonthlySpendReservationLease = 2 * time.Hour
-	orgMonthlySpendSweepBatchSize   = 256
+	orgMonthlySpendReservationLease     = 2 * time.Hour
+	orgMonthlySpendReservationRetention = 7 * 24 * time.Hour
+	orgMonthlySpendSweepBatchSize       = 256
 )
 
 type OrgMonthlySpendReservationSweeper struct {
@@ -26,12 +27,19 @@ func NewOrgMonthlySpendReservationSweeper(pool *pgxpool.Pool) *OrgMonthlySpendRe
 }
 
 func (s *OrgMonthlySpendReservationSweeper) SweepExpired(ctx context.Context) (int64, error) {
-	reclaimed, err := dbbudget.Queries(s.pool).SweepStaleOrgMonthlySpendReservations(ctx, sqlc.SweepStaleOrgMonthlySpendReservationsParams{
+	queries := dbbudget.Queries(s.pool)
+	reclaimed, err := queries.SweepStaleOrgMonthlySpendReservations(ctx, sqlc.SweepStaleOrgMonthlySpendReservationsParams{
 		Lease:     pgtype.Interval{Microseconds: int64(orgMonthlySpendReservationLease / time.Microsecond), Valid: true},
 		BatchSize: orgMonthlySpendSweepBatchSize,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("sweep stale org monthly spend reservations: %w", err)
+	}
+	if _, err := queries.DeleteReleasedOrgMonthlySpendReservations(ctx, pgtype.Interval{
+		Microseconds: int64(orgMonthlySpendReservationRetention / time.Microsecond),
+		Valid:        true,
+	}); err != nil {
+		return reclaimed, fmt.Errorf("prune released org monthly spend reservations: %w", err)
 	}
 	return reclaimed, nil
 }

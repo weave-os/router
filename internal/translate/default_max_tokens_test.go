@@ -294,7 +294,7 @@ func TestAnthropicSameFormat_ExplicitMaxTokensClampsToHaiku55Ceiling(t *testing.
 	assert.InDelta(t, float64(128000), out["max_tokens"], 1e-9)
 }
 
-// Regression: an explicit max_tokens is clamped to modelMaxOutputTokens, whose
+// Regression: an explicit max_tokens is clamped to catalog.outputTokenCaps, whose
 // absent-key zero value falls back to the global 8192. Kimi K3 really accepts
 // 131072 output tokens, so without an entry a large request was silently
 // truncated 16x.
@@ -308,7 +308,7 @@ func TestOpenAISameFormat_ExplicitMaxTokensClampsToKimiK3Ceiling(t *testing.T) {
 	assert.InDelta(t, float64(32000), out["max_tokens"], 1e-9)
 }
 
-// Regression: qwen/qwen3.8-max was absent from modelMaxOutputTokens, so
+// Regression: qwen/qwen3.8-max was absent from catalog.outputTokenCaps, so
 // explicit max_tokens was clamped to the 8192 fallback instead of 64000.
 func TestOpenAISameFormat_ExplicitMaxTokensNotClampedTo8192ForQwen38Max(t *testing.T) {
 	body := []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}],"max_tokens":32000}`)
@@ -344,7 +344,7 @@ func TestOpenAISameFormat_ExplicitMaxTokensNotClampedTo8192ForGPT61Sol(t *testin
 	assert.NotContains(t, out, "max_tokens")
 }
 
-// Regression: both GLM-5.3 arms missing from modelMaxOutputTokens; max_tokens was
+// Regression: both GLM-5.3 arms missing from catalog.outputTokenCaps; max_tokens was
 // clamped to 8192 — always-on reasoning exhausts that budget before answering.
 func TestOpenAISameFormat_ExplicitMaxTokensNotClampedTo8192ForGLM53(t *testing.T) {
 	for _, model := range []string{"z-ai/glm-5.3", "z-ai/glm-5.3-flash"} {

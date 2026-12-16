@@ -36,10 +36,10 @@ func outputTokenBound(model string, clientMaxTokens int) int {
 
 func pricingForBound(model string) (inputPer1M, outputPer1M float64) {
 	if in, out, ok := catalog.WorstCasePricingFor(model); ok {
-		return in * catalog.DefaultCacheWriteMultiplier, out
+		return in * catalog.AnthropicCacheWrite1hMultiplier, out
 	}
 	worstInput, worstOutput := catalog.WorstCasePricing()
-	return worstInput * catalog.DefaultCacheWriteMultiplier, worstOutput
+	return worstInput * catalog.AnthropicCacheWrite1hMultiplier, worstOutput
 }
 
 func EstimateOrgMonthlySpendBoundMicros(model string, clientMaxTokens, inputTokens int) int64 {

@@ -40,11 +40,12 @@ func TestEstimateOrgMonthlySpendBoundMicros_AbsurdMaxTokensIsClampedNotWrapped(t
 }
 
 // Regression: the same overflow wrapped to a negative int64 on amd64 while it
-// saturated on arm64, so the bound was platform-dependent. It must be the same
-// everywhere and must never exceed the largest representable reservation.
+// saturated on arm64, so the bound was platform-dependent. The clamped bound
+// must be the same everywhere and must stay inside what the clamps allow.
 func TestEstimateOrgMonthlySpendBoundMicros_OverflowIsBounded(t *testing.T) {
 	bound := billing.EstimateOrgMonthlySpendBoundMicros("unknown-model", math.MaxInt64, math.MaxInt32)
-	assert.LessOrEqual(t, bound, int64(math.MaxInt64))
+	clamped := billing.EstimateOrgMonthlySpendBoundMicros("unknown-model", billing.MaxOutputTokenBound, math.MaxInt32)
+	assert.Equal(t, clamped, bound)
 	assert.Positive(t, bound)
 }
 

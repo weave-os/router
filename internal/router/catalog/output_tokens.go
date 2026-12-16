@@ -79,8 +79,9 @@ func WorstCasePricing() (inputPer1M, outputPer1M float64) {
 	worstInput, worstOutput := 0.0, 0.0
 	for _, m := range Models {
 		for _, binding := range m.Providers {
-			worstInput = max(worstInput, binding.Price.InputUSDPer1M, binding.FastPrice.InputUSDPer1M)
-			worstOutput = max(worstOutput, binding.Price.OutputUSDPer1M, binding.FastPrice.OutputUSDPer1M)
+			input, output := worstRates(binding.Price)
+			worstInput = max(worstInput, input)
+			worstOutput = max(worstOutput, output)
 		}
 	}
 	return worstInput, worstOutput
@@ -93,11 +94,22 @@ func WorstCasePricingFor(model string) (inputPer1M, outputPer1M float64, ok bool
 	}
 	worstInput, worstOutput := 0.0, 0.0
 	for _, binding := range m.Providers {
-		worstInput = max(worstInput, binding.Price.InputUSDPer1M, binding.FastPrice.InputUSDPer1M)
-		worstOutput = max(worstOutput, binding.Price.OutputUSDPer1M, binding.FastPrice.OutputUSDPer1M)
+		input, output := worstRates(binding.Price)
+		worstInput = max(worstInput, input)
+		worstOutput = max(worstOutput, output)
 	}
 	if worstInput == 0 && worstOutput == 0 {
 		return 0, 0, false
 	}
 	return worstInput, worstOutput, true
+}
+
+func worstRates(p Pricing) (inputPer1M, outputPer1M float64) {
+	worstInput, worstOutput := p.InputUSDPer1M, p.OutputUSDPer1M
+	for tier := p.LongContext; tier != nil; tier = tier.Above {
+		worstInput = max(worstInput, tier.InputUSDPer1M)
+		worstOutput = max(worstOutput, tier.OutputUSDPer1M)
+	}
+	geo := p.EffectiveUSInferenceGeoMultiplier()
+	return worstInput * geo, worstOutput * geo
 }
