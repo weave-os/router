@@ -110,11 +110,12 @@ func (e *RequestEnvelope) coalesceAnthropicToolResults() int {
 	blockKeys := make([][]toolResultKey, len(all))
 	groups := make(map[toolResultKey][]anthropicToolResult)
 	var markers []anthropicCacheMarker
-	calls := make(map[string]int)
+	var calls anthropicCalls
 	duplicated := false
 	pos := 0
 	for i, m := range all {
 		role := m.Get("role").String()
+		calls.beginMessage(role)
 		content := m.Get("content")
 		if !content.IsArray() {
 			continue
@@ -125,12 +126,10 @@ func (e *RequestEnvelope) coalesceAnthropicToolResults() int {
 			var k toolResultKey
 			switch {
 			case role == "assistant" && block.Get("type").String() == "tool_use":
-				if id := block.Get("id").String(); id != "" {
-					calls[id]++
-				}
+				calls.add(block)
 			case role == "user" && block.Get("type").String() == "tool_result":
 				if id := block.Get("tool_use_id").String(); id != "" {
-					k = toolResultKey{id: id, call: calls[id]}
+					k = toolResultKey{id: id, call: calls.next(id).position}
 					groups[k] = append(groups[k], anthropicToolResult{
 						content:      block.Get("content"),
 						isError:      block.Get("is_error").Bool(),

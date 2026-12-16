@@ -100,6 +100,7 @@ func TestAnthropicToolResultOrderForSplitTurnsAndRepeatedIDs(t *testing.T) {
 			env, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-5-5","max_tokens":100,"messages":` + messages + `}`))
 			require.NoError(t, err)
 
+			env.CoalesceDuplicateToolResults()
 			prepared, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{TargetModel: "gpt-4.1-mini"})
 			require.NoError(t, err)
 
@@ -110,4 +111,50 @@ func TestAnthropicToolResultOrderForSplitTurnsAndRepeatedIDs(t *testing.T) {
 			assert.Equal(t, []string{"1", "2", "3"}, got)
 		})
 	}
+}
+
+func TestAnthropicRepeatedCallNamesFollowTheirResults(t *testing.T) {
+	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-5-5","max_tokens":100,"messages":[
+		{"role":"user","content":"go"},
+		{"role":"assistant","content":[
+			{"type":"tool_use","id":"a","name":"first","input":{}},
+			{"type":"tool_use","id":"b","name":"second","input":{}}]},
+		{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"third","input":{}}]},
+		{"role":"user","content":[
+			{"type":"tool_result","tool_use_id":"b","content":"2"},
+			{"type":"tool_result","tool_use_id":"a","content":"1"},
+			{"type":"tool_result","tool_use_id":"a","content":"3"},
+			{"type":"tool_result","tool_use_id":"a","content":"more"}]},
+		{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"fourth","input":{}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"4"}]}]}`))
+	require.NoError(t, err)
+	assert.Equal(t, 1, env.CoalesceDuplicateToolResults())
+	assert.Zero(t, env.SanitizeOrphanedToolCalls())
+	prepared, err := env.PrepareGemini(http.Header{}, translate.EmitOptions{TargetModel: "gemini-2.5-flash"})
+	require.NoError(t, err)
+	var got []string
+	for _, part := range gjson.GetBytes(prepared.Body, "contents.#.parts.#.functionResponse|@flatten").Array() {
+		got = append(got, part.Get("name").String()+"="+part.Get("response.result").String())
+	}
+	assert.Equal(t, []string{"first=1", "second=2", "third=3\n\nmore", "fourth=4"}, got)
+}
+
+func TestAnthropicToolResultOrderAcrossUserMessages(t *testing.T) {
+	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-5-5","max_tokens":100,"messages":[
+		{"role":"user","content":"go"},
+		{"role":"assistant","content":[
+			{"type":"tool_use","id":"a","name":"first","input":{}},
+			{"type":"tool_use","id":"b","name":"second","input":{}}]},
+		{"role":"user","content":[
+			{"type":"tool_result","tool_use_id":"z","content":"unknown 1"},
+			{"type":"tool_result","tool_use_id":"b","content":"2"}]},
+		{"role":"user","content":[
+			{"type":"tool_result","tool_use_id":"y","content":"unknown 2"},
+			{"type":"tool_result","tool_use_id":"a","content":"1"},
+			{"type":"text","text":"next"}]}]}`))
+	require.NoError(t, err)
+	prepared, err := env.PrepareOpenAIResponses(http.Header{}, translate.EmitOptions{TargetModel: "gpt-5.5"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `["1","2","unknown 1","unknown 2"]`, gjson.GetBytes(prepared.Body, `input.#(type=="function_call_output")#.output`).Raw)
+	assert.Contains(t, string(prepared.Body), "next")
 }

@@ -6,8 +6,53 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
+
+type anthropicCall struct {
+	position int
+	name     string
+}
+
+type anthropicCalls struct {
+	byID           map[string][]anthropicCall
+	count          int
+	turnStart      int
+	inAssistantRun bool
+}
+
+func (calls *anthropicCalls) beginMessage(role string) {
+	if role == "assistant" && !calls.inAssistantRun {
+		calls.turnStart = calls.count + 1
+	}
+	calls.inAssistantRun = role == "assistant"
+}
+
+func (calls *anthropicCalls) add(block gjson.Result) {
+	id := block.Get("id").String()
+	if id == "" {
+		return
+	}
+	if calls.byID == nil {
+		calls.byID = make(map[string][]anthropicCall)
+	}
+	queue := calls.byID[id]
+	if len(queue) > 0 && queue[0].position < calls.turnStart {
+		queue = nil
+	}
+	calls.count++
+	calls.byID[id] = append(queue, anthropicCall{position: calls.count, name: block.Get("name").String()})
+}
+
+func (calls *anthropicCalls) next(id string) anthropicCall {
+	queue := calls.byID[id]
+	if len(queue) == 0 {
+		return anthropicCall{}
+	}
+	if len(queue) > 1 {
+		calls.byID[id] = queue[1:]
+	}
+	return queue[0]
+}
 
 type positionedResult struct {
 	block    gjson.Result
@@ -19,76 +64,53 @@ func anthropicMessagesInCallOrder(body []byte) gjson.Result {
 	if !messages.IsArray() {
 		return messages
 	}
-	calls := make(map[string][]int)
-	var raws []string
-	callCount := 0
-	changed, inAssistantRun := false, false
-	for _, msg := range messages.Array() {
-		raw := msg.Raw
-		if msg.Get("role").String() == "assistant" {
-			if !inAssistantRun {
-				clear(calls)
-				callCount = 0
-			}
-			inAssistantRun = true
-			for _, block := range msg.Get("content").Array() {
-				if block.Get("type").String() == "tool_use" {
-					id := block.Get("id").String()
-					calls[id] = append(calls[id], callCount)
-					callCount++
-				}
-			}
-		} else {
-			inAssistantRun = false
-			if content, ok := toolResultsInCallOrder(msg.Get("content"), calls, callCount); ok {
-				if updated, err := sjson.SetRaw(raw, "content", content); err == nil {
-					raw, changed = updated, true
-				}
-			}
+	var calls anthropicCalls
+	var ordered strings.Builder
+	var results []positionedResult
+	offset := messages.Index
+	messages.ForEach(func(_, msg gjson.Result) bool {
+		role := msg.Get("role").String()
+		if role == "assistant" && len(results) > 0 {
+			offset = writeOrderedResults(&ordered, body, offset, results)
+			results = results[:0]
 		}
-		raws = append(raws, raw)
-	}
-	if !changed {
+		calls.beginMessage(role)
+		msg.Get("content").ForEach(func(_, block gjson.Result) bool {
+			switch {
+			case role == "assistant" && block.Get("type").String() == "tool_use":
+				calls.add(block)
+			case role == "user" && block.Get("type").String() == "tool_result":
+				position := calls.next(block.Get("tool_use_id").String()).position
+				if position == 0 || position < calls.turnStart {
+					position = calls.count + 1
+				}
+				results = append(results, positionedResult{block: block, position: position})
+			}
+			return true
+		})
+		return true
+	})
+	offset = writeOrderedResults(&ordered, body, offset, results)
+	if ordered.Len() == 0 {
 		return messages
 	}
-	return gjson.Parse("[" + strings.Join(raws, ",") + "]")
+	ordered.Write(body[offset : messages.Index+len(messages.Raw)])
+	return gjson.Parse(ordered.String())
 }
 
-func toolResultsInCallOrder(content gjson.Result, calls map[string][]int, callCount int) (string, bool) {
-	if !content.IsArray() {
-		return "", false
-	}
-	blocks := content.Array()
-	var slots []int
-	var results []positionedResult
-	seen := make(map[string]int)
-	for i, block := range blocks {
-		if block.Get("type").String() != "tool_result" {
-			continue
-		}
-		id := block.Get("tool_use_id").String()
-		position := callCount
-		// The nth result for a repeated id answers the nth call with that id.
-		if n := seen[id]; n < len(calls[id]) {
-			position = calls[id][n]
-		}
-		seen[id]++
-		slots = append(slots, i)
-		results = append(results, positionedResult{block: block, position: position})
-	}
+func writeOrderedResults(out *strings.Builder, body []byte, offset int, results []positionedResult) int {
 	byCall := func(a, b positionedResult) int {
 		return cmp.Compare(a.position, b.position)
 	}
 	if slices.IsSortedFunc(results, byCall) {
-		return "", false
+		return offset
 	}
-	slices.SortStableFunc(results, byCall)
-	for i, slot := range slots {
-		blocks[slot] = results[i].block
+	sorted := slices.Clone(results)
+	slices.SortStableFunc(sorted, byCall)
+	for i, slot := range results {
+		out.Write(body[offset:slot.block.Index])
+		out.WriteString(sorted[i].block.Raw)
+		offset = slot.block.Index + len(slot.block.Raw)
 	}
-	raws := make([]string, len(blocks))
-	for i, block := range blocks {
-		raws[i] = block.Raw
-	}
-	return "[" + strings.Join(raws, ",") + "]", true
+	return offset
 }
