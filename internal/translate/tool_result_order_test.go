@@ -94,6 +94,18 @@ func TestAnthropicToolResultOrderForSplitTurnsAndRepeatedIDs(t *testing.T) {
 				{"type":"tool_result","tool_use_id":"toolu_b","content":"2"},
 				{"type":"tool_result","tool_use_id":"toolu_a","content":"1"},
 				{"type":"tool_result","tool_use_id":"toolu_a","content":"3"}]}]`,
+		"system message between calls with a repeated id": `[
+			{"role":"user","content":"go"},
+			{"role":"assistant","content":[
+				{"type":"tool_use","id":"toolu_a","name":"lookup","input":{}},
+				{"type":"tool_use","id":"toolu_b","name":"lookup","input":{}}]},
+			{"role":"system","content":"context"},
+			{"role":"assistant","content":[
+				{"type":"tool_use","id":"toolu_a","name":"lookup","input":{}}]},
+			{"role":"user","content":[
+				{"type":"tool_result","tool_use_id":"toolu_b","content":"2"},
+				{"type":"tool_result","tool_use_id":"toolu_a","content":"1"},
+				{"type":"tool_result","tool_use_id":"toolu_a","content":"3"}]}]`,
 	}
 	for name, messages := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -157,4 +169,21 @@ func TestAnthropicToolResultOrderAcrossUserMessages(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `["1","2","unknown 1","unknown 2"]`, gjson.GetBytes(prepared.Body, `input.#(type=="function_call_output")#.output`).Raw)
 	assert.Contains(t, string(prepared.Body), "next")
+}
+
+func TestAnthropicSplitResultsKeepChatToolBatchTogether(t *testing.T) {
+	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-5-5","max_tokens":100,"messages":[
+		{"role":"user","content":"go"},
+		{"role":"assistant","content":[
+			{"type":"tool_use","id":"a","name":"screenshot","input":{}},
+			{"type":"tool_use","id":"b","name":"lookup","input":{}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"b","content":"2"}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":[
+			{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}]}]}`))
+	require.NoError(t, err)
+	prepared, err := env.PrepareOpenAI(http.Header{}, translate.EmitOptions{TargetModel: "gpt-4.1-mini"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `["user","assistant","tool","tool","user"]`, gjson.GetBytes(prepared.Body, "messages.#.role").Raw)
+	assert.JSONEq(t, `["a","b"]`, gjson.GetBytes(prepared.Body, "messages.#.tool_call_id").Raw)
+	assert.Contains(t, gjson.GetBytes(prepared.Body, "messages.4.content").Raw, "iVBORw0KGgo=")
 }

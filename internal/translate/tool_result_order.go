@@ -21,6 +21,9 @@ type anthropicCalls struct {
 }
 
 func (calls *anthropicCalls) beginMessage(role string) {
+	if role == "system" {
+		return
+	}
 	if role == "assistant" && !calls.inAssistantRun {
 		calls.turnStart = calls.count + 1
 	}
