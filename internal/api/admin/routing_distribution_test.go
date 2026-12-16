@@ -106,7 +106,7 @@ func TestRoutingDistributionHandler_ExclusionsNarrowThePool(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, []string{"grok-4.6"}, distributionModels(t, rec), "trimmed CSV exclusions must reach the projection")
 
-	rec = getDistribution(t.Context(), engine, "?grid=2&excluded_providers=openai")
+	rec = getDistribution(t.Context(), engine, "?grid=2&excluded_providers=openai,concentrate")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, []string{"grok-4.6"}, distributionModels(t, rec), "provider exclusions must reach the projection")
 

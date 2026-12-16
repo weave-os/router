@@ -63,8 +63,8 @@ Claude Code keep using the user's logged-in plan.
 | `WEAVE_CODEX_OAUTH_ISSUER` | `https://auth.openai.com` | Optional Codex OAuth issuer override for self-hosted testing. |
 | `WEAVE_ANTHROPIC_OAUTH_AUTHORIZE` | `https://claude.ai/oauth/authorize` | Optional Claude OAuth authorization endpoint override used by the enrollment CLI. |
 | `WEAVE_ANTHROPIC_OAUTH_TOKEN` | `https://console.anthropic.com/v1/oauth/token` | Optional Claude OAuth token endpoint override used by enrollment and server-side refresh. |
-| `GOOGLE_API_KEY`      | *(none)*                                                  | Enables Gemini via its OpenAI-compatible endpoint. |
-| `GOOGLE_BASE_URL`     | `https://generativelanguage.googleapis.com/v1beta/openai` | Override for Gemini. |
+| `GOOGLE_API_KEY`      | *(none)*                                                  | Enables Gemini via its native API. |
+| `GOOGLE_BASE_URL`     | `https://generativelanguage.googleapis.com`               | Override for the Gemini API; `/v1beta/models/<model>:<method>` is appended to it. |
 | `ANTHROPIC_GATEWAY_BASE_URL` | *(none)*                                           | Base URL of an Anthropic-compatible gateway; `/v1/messages` is appended to it. |
 | `ANTHROPIC_GATEWAY_TOKEN`    | *(none)*                                           | Token for that gateway, sent as `Authorization: Bearer`. Only used when `ANTHROPIC_GATEWAY_BASE_URL` is also set. |
 | `OPENAI_GATEWAY_BASE_URL`    | *(none)*                                           | Base URL of an OpenAI-compatible gateway; `/chat/completions` is appended to it. |
@@ -748,6 +748,7 @@ Set `DATABASE_URL` directly, or compose it from the individual vars:
 - Inference routes accept a router key (`rk_` as a bearer token, `x-api-key` or the router key header) or a delegated session token, never the admin cookie. The deprecated `/v1/analytics/*` routes take only `ra_` analytics keys, and public discovery routes such as `/v1/version` need no key.
 - Read-only `/admin/v1/*` routes accept the admin cookie or a router key. A missing, stale or tampered cookie falls through to router-key auth.
 - Control-plane mutations (minting or rotating keys, provider credentials) require the admin cookie; a leaked router key is rejected.
+- State-changing admin routes guarded by the admin cookie enforce cross-origin protection (`Sec-Fetch-Site` / `Origin` matching the request host); cross-origin or same-site mutations from another origin are rejected with `403` (`admin_cross_origin_rejected`).
 - Login is throttled per immediate TCP peer, not `X-Forwarded-For`, so rotating that header cannot bypass the failure limit.
 - Router-key routes scope every lookup to the key's installation; an ID from another installation answers `404`, the same as an unknown ID.
 
@@ -896,7 +897,7 @@ sweep backstops any lost signal.
 | `ROUTER_ESCALATION_JUDGE_ENABLED` | `false` | Enables the optional Weave-funded Switchyard LLM judge and requires `FIREWORKS_API_KEY`. The judge uses only the Fireworks binding for `z-ai/glm-5.3-flash`. |
 | `ROUTER_ESCALATION_SHADOW_CLASSIFIER_DEFAULT` | `none` | Shadow classifier (`llm_escalation` or `switchyard_llm_v1`) for installations with no escalation selection and no active classifier. `switchyard_llm_v1` requires `ROUTER_ESCALATION_JUDGE_ENABLED=true`; `llm_escalation` requires `ROUTER_LLM_ESCALATION_URL` and `ROUTER_LLM_ESCALATION_API_KEY`; startup fails otherwise. Shadow judging uses its own pool of 8 slots per instance. Each successful verdict is written to the judge's auxiliary telemetry row (`classifier_predicted_label`); failed judgments keep their cost row with no label. |
 | `ROUTER_ESCALATION_JUDGE_ACTIVE_ENABLED` | `false` | Allows `switchyard_llm_v1` to be selected as the active classifier. Keep false during shadow evaluation; requires `ROUTER_ESCALATION_JUDGE_ENABLED=true`. |
-| `ROUTER_PROVIDER_OVERLOADED`      | `true`                       | Per-model 529 circuit breaker. Provider-direct overloaded responses from every organization feed one shared circuit per model (3 overloaded operations within 2 minutes open it); once it opens, the model leaves automatic selection only for organizations that have each observed 2 overloads themselves. Traffic through an organization's own gateway gets a circuit of its own that no other organization feeds or sees. `/force-model` still reaches the model, and one request probes it after 30s, doubling to a 10-minute cap on each failed probe. Retries on the same binding count as one overloaded operation, and a claimed probe holds the slot for up to 15 minutes (a long streamed turn) before another request may claim it. Thresholds are fixed in `internal/router/breaker/thresholds.go` rather than configurable, because every replica pools organizations' evidence about the same provider and a per-deployment knob would only let replicas disagree; change them there, with a test, when production evidence says so. Org-overridable as `provider_overloaded`. |
+| `ROUTER_PROVIDER_OVERLOADED`      | `true`                       | Per-model 529 circuit breaker. Provider-direct overloaded responses from every organization feed one shared circuit per model (3 overloaded operations within 2 minutes open it); once it opens, the model leaves automatic selection only for organizations that have each observed 2 overloads themselves. Traffic through an organization's own gateway gets a circuit of its own that no other organization feeds or sees, and is held back and probed by that circuit only, never by the shared one. `/force-model` still reaches the model, and one request probes it after 30s, doubling to a 10-minute cap on each failed probe. Retries on the same binding count as one overloaded operation, and a claimed probe holds the slot for up to 15 minutes (a long streamed turn) before another request may claim it. Thresholds are fixed in `internal/router/breaker/thresholds.go` rather than configurable, because every replica pools organizations' evidence about the same provider and a per-deployment knob would only let replicas disagree; change them there, with a test, when production evidence says so. Org-overridable as `provider_overloaded`. |
 
 If the routing policy can't decide (sidecar unavailable, invalid decision,
 etc.), the router returns HTTP 503 — it does *not* silently fall back to a
@@ -1248,16 +1249,18 @@ because the subset is not part of the cache key.
 pin applies to parent and child agent threads that share the same client-session
 identity, regardless of their first prompt or active routing strategy. Clients
 that send no session identity can only be pinned at the current thread scope.
-Codex handles its own `/model` locally and never sends the command itself; on
-an opted-in install (`X-Weave-Codex-Native-Model-Pin: 1`) the router instead
-keys off the `<model_switch>` developer fragment Codex records when the user
-switches models mid-session, and pins the request's model from then on. An
-install that also loads the router catalog (`X-Weave-Codex-Model-Catalog: 1`)
-gets the same pin from the `<model_instructions>` fragment Codex records
-instead; other installs ignore that fragment, since Codex also emits it when
-base instructions change without a switch. The
-model a session launched with is a baseline and routes automatically. The
-installed `$force-model` / `$fm` skill remains the persistent-pin path.
+Codex handles its own `/model` locally and never sends the command itself;
+installs that carry `X-Weave-Model-Passthrough: 1` or the router catalog
+header (`X-Weave-Codex-Model-Catalog: 1`) pass through any named model that is
+not a routing model and not prefixed by `codex-auto-` or `gpt-daybreak-`,
+including the model a session launched with. Catalog-header installs that also
+send `X-Weave-Codex-Native-Model-Pin: 1` still record explicit selection from
+`<model_switch>` and `<model_instructions>` developer fragments as well (other
+installs ignore `<model_instructions>`, since Codex also emits it when base
+instructions change without a switch). Older installs without the passthrough or
+catalog headers that opt into `X-Weave-Codex-Native-Model-Pin: 1` keep routing
+their launch model and only pin on `<model_switch>`. The installed
+`$force-model` / `$fm` skill remains the persistent-pin path.
 An explicit force-model choice also takes precedence over an installation's
 passthrough policy, including users without an assignment in assigned mode.
 Those policies disable automatic model selection, not the caller's explicit

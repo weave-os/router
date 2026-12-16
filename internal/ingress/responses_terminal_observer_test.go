@@ -280,3 +280,16 @@ func TestNativeIncompleteTerminalDoesNotFinishTruncatedJSON(t *testing.T) {
 	require.ErrorIs(t, o.Err(), translate.ErrStreamIncomplete)
 	require.Equal(t, created+truncated, out.Body.String())
 }
+
+func TestNativeIncompleteMultilineAtCleanEOF(t *testing.T) {
+	const first = "event: response.incomplete\r\ndata: " + `{"type":"response.incomplete",` + "\r\n"
+	const last = "data: " + `"response":{"status":"incomplete","incomplete_details":{"reason":"content_filter"}}}`
+	out := httptest.NewRecorder()
+	o := ingress.NewResponsesTerminalObserver(out)
+	for _, chunk := range []string{first, last} {
+		_, err := o.Write([]byte(chunk))
+		require.NoError(t, err)
+	}
+	require.ErrorIs(t, o.FinalizeStream(), translate.ErrResponsesContentFiltered)
+	require.Equal(t, first+last+"\n\n", out.Body.String())
+}

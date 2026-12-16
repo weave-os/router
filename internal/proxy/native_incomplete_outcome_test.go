@@ -59,7 +59,7 @@ func TestNativeIncompleteResponseDeliveryAndAccounting(t *testing.T) {
 					frame, n := sse.SplitNext(body)
 					require.Positive(t, n, "unterminated client event")
 					body = body[n:]
-					event, data := sse.ParseEvent(frame)
+					event, data := sse.ParseJSONEvent(frame)
 					switch string(event) {
 					case "response.incomplete":
 						terminals = append(terminals, gjson.GetBytes(data, "response.incomplete_details.reason").Str)

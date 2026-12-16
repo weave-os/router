@@ -138,6 +138,8 @@ var ForceModelAliases = unversionedAliasesFollowLatestFamilyRelease(map[string]s
 	"qwen/qwen-3.8-max":        "qwen/qwen3.8-max",
 	"qwen-3.8-max":             "qwen/qwen3.8-max",
 	"qwen-3.8":                 "qwen/qwen3.8-max",
+	"qwen/qwen-3.8-flash":      "qwen/qwen3.8-flash",
+	"qwen-3.8-flash":           "qwen/qwen3.8-flash",
 	"kimi":                     "moonshotai/kimi-k3",
 	"kimi-k3.1":                "moonshotai/kimi-k3.1",
 	"kimi-k3.1-pro":            "moonshotai/kimi-k3.1",

@@ -61,22 +61,21 @@ func (e *RequestEnvelope) geminiRoutingFeatures() RoutingFeatures {
 }
 
 func classifyLastMessageGemini(msg gjson.Result) string {
-	if msg.Get("role").String() == "model" {
-		return "assistant"
-	}
 	parts := msg.Get("parts")
+	role := msg.Get("role").String()
 	if !parts.IsArray() {
+		if role == "model" {
+			return "assistant"
+		}
 		return "user_prompt"
 	}
-	hasToolResult := false
-	parts.ForEach(func(_, part gjson.Result) bool {
-		if part.Get("functionResponse").Exists() {
-			hasToolResult = true
-			return false
+	if role == "model" {
+		if geminiToolResultTurn(parts) {
+			return "tool_result"
 		}
-		return true
-	})
-	if hasToolResult {
+		return "assistant"
+	}
+	if geminiPartsHaveToolResult(parts) {
 		return "tool_result"
 	}
 	return "user_prompt"
@@ -147,9 +146,15 @@ func geminiLastUserMessage(body []byte) LastUserMessageInfo {
 		return LastUserMessageInfo{}
 	}
 	var lastUser gjson.Result
+	lastUserIsToolResult := false
 	contents.ForEach(func(_, msg gjson.Result) bool {
-		if msg.Get("role").String() == "user" {
+		switch {
+		case msg.Get("role").String() == "user":
 			lastUser = msg
+			lastUserIsToolResult = false
+		case geminiToolResultTurn(msg.Get("parts")):
+			lastUser = msg
+			lastUserIsToolResult = true
 		}
 		return true
 	})
@@ -163,10 +168,13 @@ func geminiLastUserMessage(body []byte) LastUserMessageInfo {
 	info := LastUserMessageInfo{}
 	var b strings.Builder
 	parts.ForEach(func(_, part gjson.Result) bool {
-		if part.Get("functionResponse").Exists() {
+		if response, ok := geminiResponsePart(part); ok {
 			info.HasToolResult = true
 			info.ToolResultCount++
-			info.ToolResultBytes += len(part.Get("functionResponse").Raw)
+			info.ToolResultBytes += len(response.Raw)
+			return true
+		}
+		if lastUserIsToolResult && part.Get("thought").Bool() {
 			return true
 		}
 		text := part.Get("text").String()

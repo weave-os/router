@@ -510,6 +510,17 @@ func TestClassifyDispatchError_ResponsesChatCompletionsBodyIs400ClientError(t *t
 	assert.True(t, cls.Kind.IsClientError(), "the caller sent the wrong wire format; not an upstream failure")
 }
 
+func TestClassifyDispatchError_ToolSchemaTooLargeIs400ClientError(t *testing.T) {
+	err := fmt.Errorf("tool %q schema: %w", "bomb", translate.ErrSchemaInlineBudgetExceeded)
+
+	cls, ok := proxy.ClassifyDispatchError(err)
+
+	require.True(t, ok)
+	assert.Equal(t, ingress.DispatchErrorToolSchemaTooLarge, cls.Kind)
+	assert.Equal(t, http.StatusBadRequest, cls.Status)
+	assert.True(t, cls.Kind.IsClientError())
+}
+
 func TestClassifyDispatchError_QwenWarmingIsActionable(t *testing.T) {
 	classification, found := proxy.ClassifyDispatchError(fmt.Errorf("route: %w: %w", policy.ErrClassifierWarming, hmm.ErrHMMUnavailable))
 	require.True(t, found)

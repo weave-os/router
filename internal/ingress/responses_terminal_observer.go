@@ -107,7 +107,7 @@ func (o *ResponsesTerminalObserver) FinalizeStream() error {
 }
 
 func (o *ResponsesTerminalObserver) observeEvent(event []byte) bool {
-	eventType, payload := sse.ParseEvent(event)
+	eventType, payload := sse.ParseJSONEvent(event)
 	framed := len(payload) > 0
 	o.state.NoteFrame(event, eventType, payload)
 	if len(payload) == 0 {

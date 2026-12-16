@@ -3,8 +3,10 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/big"
 	"strconv"
+	"time"
 
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/router/catalog"
@@ -203,6 +205,8 @@ type DebitInferenceParams struct {
 	DelegatedTaskID    string
 	RouterUserID       string
 	RequestedModel     string
+	IdempotencyKey     string
+	ServedAt           time.Time
 }
 
 func (p DebitInferenceParams) requestedModel() string {
@@ -223,6 +227,7 @@ func (s *Service) DebitForInference(ctx context.Context, p DebitInferenceParams)
 
 	delta := -notional
 	var fee int64
+	allowanceSettled := false
 	switch {
 	case p.HasOverride, p.SubscriptionServed:
 		delta = 0
@@ -236,11 +241,15 @@ func (s *Service) DebitForInference(ctx context.Context, p DebitInferenceParams)
 	case subscriberCovered:
 		held, err := s.meterSubscriberAllowance(ctx, p, coverage, notional)
 		if err != nil {
+			if held {
+				return 0, fmt.Errorf("%w: %w", ErrAllowanceHoldStands, err)
+			}
 			return 0, err
 		}
 		if !held {
 			return 0, errors.New("subscriber allowance settlement recorded no hold")
 		}
+		allowanceSettled = true
 		delta = 0
 	}
 	balanceAfter, err := s.DebitPrepaid(ctx, PrepaidDebit{
@@ -256,9 +265,18 @@ func (s *Service) DebitForInference(ctx context.Context, p DebitInferenceParams)
 		RouterUserID:       p.RouterUserID,
 		DelegatedSessionID: p.DelegatedSessionID,
 		DelegatedTaskID:    p.DelegatedTaskID,
+		IdempotencyKey:     p.IdempotencyKey,
+		ServedAt:           p.ServedAt,
 	})
+	if errors.Is(err, ErrDebitReplayed) {
+		return balanceAfter, nil
+	}
 	if err != nil {
-		return balanceAfter, err
+		wrapped := fmt.Errorf("%w: %w", ErrPrepaidDebitFailed, err)
+		if allowanceSettled {
+			wrapped = fmt.Errorf("%w: %w", wrapped, ErrAllowanceSettledBeforeDebit)
+		}
+		return balanceAfter, wrapped
 	}
 	s.maybeSignalRecharge(ctx, OrganizationOwner(p.OrganizationID), delta+fee, balanceAfter)
 	return balanceAfter, nil

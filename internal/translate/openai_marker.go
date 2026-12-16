@@ -62,7 +62,7 @@ func (w *OpenAIRoutingMarkerWriter) scanOutputProgress(data []byte) {
 		if n == 0 {
 			break
 		}
-		_, payload := sse.ParseEvent(event)
+		_, payload := sse.ParseJSONEvent(event)
 		buf = buf[n:]
 		if len(payload) == 0 {
 			continue

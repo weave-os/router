@@ -111,6 +111,7 @@ func (s *Service) resumeHandoff(ctx context.Context, strategy router.Strategy, e
 	}
 	route := claims.Route
 	route.SetCacheShape(turnCacheShape(ctx, env, env.RoutingFeatures()))
+	route.RestoreOrdinalTailShadow(s.strategyPorts)
 	return route, nil
 }
 

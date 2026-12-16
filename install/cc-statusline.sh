@@ -220,8 +220,9 @@ fi
 # A pricing-table miss also triggers a refresh off-schedule — see
 # weave_refresh_on_price_miss below.
 #
-# Opt out entirely with `export WEAVE_STATUSLINE_UPDATE=0`. Override the
-# source with `WEAVE_STATUSLINE_URL=...`, e.g. for self-hosters who fork.
+# Disabled by default; update explicitly with `npx @weave-os/router update`, or
+# opt into background self-refresh with `export WEAVE_STATUSLINE_UPDATE=1`.
+# Override the source with `WEAVE_STATUSLINE_URL=...`, e.g. for self-hosters who fork.
 #
 # $1 is an optional stamp suffix, so a caller refreshing for a reason other than
 # "the interval elapsed" rate-limits on its own clock rather than sharing the
@@ -232,7 +233,7 @@ weave_self_refresh() {
   local stamp_suffix="${1:-}"
   local retry_on_fail="${2:-0}"
 
-  [ "${WEAVE_STATUSLINE_UPDATE:-1}" = "0" ] && return 0
+  [ "${WEAVE_STATUSLINE_UPDATE:-0}" != "1" ] && return 0
   command -v curl >/dev/null 2>&1 || return 0
 
   local self="${BASH_SOURCE[0]:-$0}"
@@ -286,7 +287,8 @@ weave_self_refresh() {
     if curl -fsSL --max-time 15 "$url" -o "$tmp" 2>/dev/null \
        && [ -s "$tmp" ] \
        && head -n 1 "$tmp" | grep -q '^#!.*bash' \
-       && [ "$(wc -c < "$tmp")" -ge 1024 ]; then
+       && [ "$(wc -c < "$tmp")" -ge 1024 ] \
+       && bash -n "$tmp" 2>/dev/null; then
       # No-op when the download matches what's already on disk — keeps git
       # status clean for project-scope teammates during a routine refresh.
       if cmp -s "$tmp" "$self"; then
@@ -332,9 +334,9 @@ weave_self_refresh 2>/dev/null || true
 # surface as unexplained dirty files (and could ride along in someone's commit).
 # Only the installer changes tracked files, and only when a human runs it.
 #
-# Opt out with WEAVE_COMMANDS_UPDATE=0 (WEAVE_STATUSLINE_UPDATE=0 disables this
-# too, along with every other network path here). Override the source with
-# WEAVE_COMMANDS_URL_BASE=..., e.g. for self-hosters who fork.
+# Disabled by default; opt in with WEAVE_STATUSLINE_UPDATE=1 and
+# WEAVE_COMMANDS_UPDATE=1. Override the source with WEAVE_COMMANDS_URL_BASE=...,
+# e.g. for self-hosters who fork.
 
 # weave_command_tracked_by_git returns 0 when $1 is a file git tracks. Used to
 # leave repo-committed wrappers alone; no git (or no repo) means untracked.
@@ -370,8 +372,8 @@ weave_render_command() {
 }
 
 weave_sync_commands() {
-  [ "${WEAVE_STATUSLINE_UPDATE:-1}" = "0" ] && return 0
-  [ "${WEAVE_COMMANDS_UPDATE:-1}" = "0" ] && return 0
+  [ "${WEAVE_STATUSLINE_UPDATE:-0}" = "1" ] || return 0
+  [ "${WEAVE_COMMANDS_UPDATE:-0}" = "1" ] || return 0
   command -v curl >/dev/null 2>&1 || return 0
 
   local self="${BASH_SOURCE[0]:-$0}" self_dir cmd_dir install_base
@@ -1457,7 +1459,7 @@ weave_refresh_on_price_miss() {
   local candidates="" m
   for m in "$@"; do
     case "$m" in
-      "" | "?" | failure | weave-router | "<synthetic>") continue ;;
+      "" | "?" | failure | weave-router | weave-auto | "weave-auto[1m]" | "<synthetic>") continue ;;
     esac
     candidates="${candidates}${m}"$'\n'
   done
