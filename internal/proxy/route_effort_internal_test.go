@@ -8,6 +8,22 @@ import (
 	"weave-os/router/internal/router"
 )
 
+func TestRouteDecisionEffort_ReadsGeminiThinking(t *testing.T) {
+	caps := router.Lookup("gemini-3-pro-preview")
+
+	level := []byte(`{"model":"weave-auto","generationConfig":{"thinkingConfig":{"thinkingLevel":"high"}},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
+	assert.Equal(t, "high", routeDecisionEffort(router.EndpointGeminiGenerate, level, caps, ""))
+
+	off := []byte(`{"model":"weave-auto","generationConfig":{"thinkingConfig":{"thinkingBudget":0}},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
+	assert.Empty(t, routeDecisionEffort(router.EndpointGeminiGenerate, off, caps, ""))
+
+	absent := []byte(`{"model":"weave-auto","contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
+	assert.Empty(t, routeDecisionEffort(router.EndpointGeminiGenerate, absent, caps, ""))
+
+	resolved := []byte(`{"model":"weave-auto","contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
+	assert.Equal(t, "low", routeDecisionEffort(router.EndpointGeminiGenerate, resolved, caps, "low"))
+}
+
 func TestMessagesWireEffort_DropsEffortOnlyForBudgetThinkingModels(t *testing.T) {
 	budgetOnly := router.Lookup("claude-haiku-4-5")
 	assert.False(t, budgetOnly.Supports(router.CapAdaptiveThinking))

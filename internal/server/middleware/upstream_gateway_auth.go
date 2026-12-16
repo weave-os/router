@@ -16,6 +16,7 @@ var upstreamGatewayRouteSurfaces = map[string]auth.UpstreamGatewaySurface{
 	"/v1/route":                  auth.UpstreamGatewaySurfaceRoute,
 	"/v1/route/chat/completions": auth.UpstreamGatewaySurfaceRoute,
 	"/v1/route/responses":        auth.UpstreamGatewaySurfaceRoute,
+	"/v1/route/gemini":           auth.UpstreamGatewaySurfaceRoute,
 	"/v1/route/usage":            auth.UpstreamGatewaySurfaceRoute,
 	"/v1/messages":               auth.UpstreamGatewaySurfaceMessages,
 	"/v1/messages/count_tokens":  auth.UpstreamGatewaySurfaceMessages,

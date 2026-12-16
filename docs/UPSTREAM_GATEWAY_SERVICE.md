@@ -95,16 +95,18 @@ mode.
 
 - **Surface.** The issuer's `surfaces` decide where the credential is
   accepted. `route` (the default) is `POST /v1/route`,
-  `POST /v1/route/chat/completions`, `POST /v1/route/responses` and their
+  `POST /v1/route/chat/completions`, `POST /v1/route/responses`,
+  `POST /v1/route/gemini` and their
   usage callback `POST /v1/route/usage`. `messages` is
   `POST /v1/messages` and `POST /v1/messages/count_tokens` (Claude Code counts
   tokens before a turn; the router answers it with a local estimate and never
   calls upstream). Anything else returns `upstream_gateway_surface_rejected`.
 - **Decision.** `/v1/route` takes the Anthropic Messages body the client sent
   and returns a decision. `/v1/route/chat/completions` takes an OpenAI Chat
-  Completions body and `/v1/route/responses` an OpenAI Responses body
-  (`input` as a string or item list, plus optional `instructions`); both
-  route exactly like `/v1/route` and return the same decision shapes, so a
+  Completions body, `/v1/route/responses` an OpenAI Responses body
+  (`input` as a string or item list, plus optional `instructions`) and
+  `/v1/route/gemini` a Gemini `generateContent` body (`contents` with `parts`);
+  all route exactly like `/v1/route` and return the same decision shapes, so a
   gateway can send the body in whichever format its client used. The
   requested effort is read from `output_config.effort`, `reasoning_effort` or
   `reasoning.effort` respectively, and `reasoning_effort: "none"` (or
