@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,6 +15,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/timing"
 )
 
 type commitTrackingResponseWriter struct {
@@ -81,6 +83,7 @@ func TestProxyCloudCode_NonStreamingMissingResponseObjectDoesNotCommitHeaders(t 
 			err := client.Proxy(ctx, router.Decision{Provider: providers.ProviderGoogle, Model: "gemini-3.8-flash"}, prep, w, inbound)
 			require.Error(t, err)
 			assert.False(t, w.headerWritten, "response headers must not be committed before the envelope is validated")
+			assert.Empty(t, w.Header().Values("X-Upstream-Trace"))
 			assert.Empty(t, w.body)
 		})
 	}
@@ -105,8 +108,26 @@ func TestProxyCloudCode_NonStreamingTruncatedBodyDoesNotCommitHeaders(t *testing
 	w := newCommitTrackingResponseWriter()
 
 	err := client.Proxy(ctx, router.Decision{Provider: providers.ProviderGoogle, Model: "gemini-3.8-flash"}, prep, w, inbound)
-	require.Error(t, err)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	assert.False(t, w.headerWritten, "response headers must not be committed when reading the upstream body fails")
+	assert.Empty(t, w.body)
+}
+
+func TestWriteCloudCodeNonStreamingResponse_OverCapBodyRejectedBeforeCommit(t *testing.T) {
+	validPrefix := `{"response":{"candidates":[]}}`
+	padded := validPrefix + strings.Repeat(" ", 16)
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"X-Upstream-Trace": []string{"trace-over-cap"}},
+		Body:       io.NopCloser(strings.NewReader(padded)),
+	}
+	w := newCommitTrackingResponseWriter()
+
+	err := writeCloudCodeNonStreamingResponseWithLimit(w, resp, timing.TimingFrom(context.Background()), int64(len(validPrefix)))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "exceeds")
+	assert.False(t, w.headerWritten, "over-cap response must not commit headers")
+	assert.Empty(t, w.Header().Values("X-Upstream-Trace"))
 	assert.Empty(t, w.body)
 }
 

@@ -101,12 +101,19 @@ func (c *NativeClient) proxyCloudCode(ctx context.Context, cancel context.Cancel
 }
 
 func writeCloudCodeNonStreamingResponse(w http.ResponseWriter, resp *http.Response, t *timing.Timing) error {
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, requestcontext.MaxRequestBodyBytes))
+	return writeCloudCodeNonStreamingResponseWithLimit(w, resp, t, requestcontext.MaxRequestBodyBytes)
+}
+
+func writeCloudCodeNonStreamingResponseWithLimit(w http.ResponseWriter, resp *http.Response, t *timing.Timing, maxBytes int64) error {
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
 		return fmt.Errorf("read cloud code response: %w", err)
 	}
 	if len(raw) > 0 {
 		t.StampUpstreamFirstByte()
+	}
+	if int64(len(raw)) > maxBytes {
+		return fmt.Errorf("cloud code response exceeds %d bytes", maxBytes)
 	}
 	t.StampUpstreamEOF()
 	if !gjson.ValidBytes(raw) {
