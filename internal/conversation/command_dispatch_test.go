@@ -91,7 +91,7 @@ func TestCommandDispatchToolResultCommandsContinueTheTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := conversation.CommandOutcome{Handled: true, AgentForceModel: "agent-model", BodyChanged: true}
+	want := conversation.CommandOutcome{Handled: true, AgentForceModel: "agent-model", BodyChanged: true, ForceModelContinued: true}
 	if out != want {
 		t.Fatalf("outcome = %+v, want %+v", out, want)
 	}

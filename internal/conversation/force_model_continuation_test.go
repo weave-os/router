@@ -21,8 +21,8 @@ func TestForceModelContinuesTurnOnNextLinePrompt(t *testing.T) {
 		{name: "tool result continues the turn", cmd: translate.ForceModelResult{Model: "gpt-5", FromToolResult: true}, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := conversation.ForceModelContinuesTurn(tc.cmd); got != tc.want {
-				t.Fatalf("ForceModelContinuesTurn(%+v) = %v, want %v", tc.cmd, got, tc.want)
+			if got := conversation.AgentForceModelContinuesTurn(context.Background(), tc.cmd); got != tc.want {
+				t.Fatalf("AgentForceModelContinuesTurn(%+v) = %v, want %v", tc.cmd, got, tc.want)
 			}
 		})
 	}

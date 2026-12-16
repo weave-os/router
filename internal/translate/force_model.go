@@ -385,7 +385,7 @@ func parseForceModelCommandFromSource(text string, fromToolResult bool) (res For
 	remaining = append(remaining, lines[cmdIdx+1:]...)
 	bodyStripped := strings.Join(remaining, "\n")
 	stripped = strings.TrimSpace(prefix + bodyStripped)
-	res.HasPrompt = promptFollowsCommand(res, stripped)
+	res.HasPrompt = promptFollowsCommand(res, bodyStripped)
 	return res, true, stripped
 }
 

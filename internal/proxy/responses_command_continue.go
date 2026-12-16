@@ -9,8 +9,8 @@ import (
 )
 
 func continueAfterCommand(ctx context.Context, outcome conversation.CommandOutcome) (context.Context, string, bool) {
-	if !outcome.BodyChanged {
-		return ctx, outcome.AgentForceModel, false
+	if !outcome.ForceModelContinued {
+		return ctx, outcome.AgentForceModel, outcome.BodyChanged
 	}
 	if native, ok := stripNativeResponsesCommand(ctx, ctx.Value(nativeResponsesBodyContextKey{})); ok {
 		ctx = context.WithValue(ctx, nativeResponsesBodyContextKey{}, native)
