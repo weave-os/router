@@ -171,3 +171,30 @@ func TestResponsesWriter_SurvivingToolCallOnLengthStaysCompleted(t *testing.T) {
 		assert.Equal(t, `{"path":"a.go"}`, root.Get("output.0.arguments").String())
 	})
 }
+
+func TestResponsesWriter_HiddenReasoningCap(t *testing.T) {
+	t.Run("implicit status", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		w := translate.NewResponsesWriter(rec, "synthetic-model")
+		_, err := w.Write([]byte(`{"choices":[{"message":{"content":null},"finish_reason":"length"}]}`))
+		require.NoError(t, err)
+		require.NoError(t, w.ValidateBufferedTranslatedCompletion())
+		require.NoError(t, w.Finalize())
+		assert.Equal(t, http.StatusOK, rec.Code)
+		resp := gjson.ParseBytes(rec.Body.Bytes())
+		assert.Equal(t, "incomplete", resp.Get("status").Str)
+		assert.Equal(t, "[]", resp.Get("output").Raw)
+	})
+
+	t.Run("stream without output", func(t *testing.T) {
+		rec := driveTranslatedResponsesStream(t, "",
+			`data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}`+"\n\n",
+			"data: [DONE]\n\n",
+		)
+		events := parseSSEEvents(t, rec.Body.Bytes())
+		terminal := events[len(events)-1]
+		require.Equal(t, "response.incomplete", terminal["type"])
+		resp := mustAs[map[string]any](t, terminal["response"])
+		assert.Empty(t, resp["output"])
+	})
+}
