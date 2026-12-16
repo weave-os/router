@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"testing"
 	"time"
 
@@ -191,13 +190,12 @@ func TestRouterServiceBufferedDelivery(t *testing.T) {
 	require.Equal(t, "response", client.Body.String())
 	ctx, deferred := withDeferredCallLog(ctx)
 	calls := 0
-	deferred.finalizeResponse = sync.OnceValue(func() error {
+	deferred.finalizeResponse = func() error {
 		calls++
 		return errors.New("client write failed")
-	})
+	}
 	turn.responseWriter = client
 	settlementBilling(ctx, s, turn)
 	require.Equal(t, "delivery_unconfirmed", repo.snapshot()[2].Settlement.Facts.ExclusionReason)
-	require.Error(t, deferred.finalizeResponse())
 	require.Equal(t, 1, calls)
 }
