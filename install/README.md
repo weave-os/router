@@ -1041,7 +1041,9 @@ npx @weave-os/router --uninstall --opencode --scope project
 ```
 
 On Windows without Git Bash, the native installer removes one client per run:
-the one you name with a flag, or the one you pick when asked.
+the one you name with `--claude`, `--codex`, `--opencode`, `--pi`, `--copilot`
+or `--antigravity`, or the one you pick when asked. `--claude-desktop` is not
+available there.
 
 Removes only the keys / block this installer added; everything else in
 `settings.json` / `config.toml` is left alone. The beta channel files
