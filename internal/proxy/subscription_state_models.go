@@ -409,8 +409,8 @@ func (s *Service) dispatchSubscriptionStateTarget(ctx context.Context, in dispat
 		in.OnAlternative(target)
 	}
 	winner, err := fallbackFor(s).Dispatch(ctx, in)
-	if err == nil && in.SubscriptionStateWinnerProvider != nil && winner >= 0 && winner < len(resolvedTargetBindings) {
-		*in.SubscriptionStateWinnerProvider = resolvedTargetBindings[winner].Provider
+	if err == nil && in.SubscriptionStateWinnerProvider != nil && winner >= 0 && winner < len(in.Bindings) {
+		*in.SubscriptionStateWinnerProvider = in.Bindings[winner].Provider
 	}
 	return winner, err
 }
