@@ -51,7 +51,10 @@ func configureBilling(mode server.DeploymentMode, logger *slog.Logger, pool *pgx
 }
 
 func routerServiceCaptureEnabled() bool {
-	def, _ := flags.Lookup(flags.KeyRouterServiceCapture)
+	def, ok := flags.Lookup(flags.KeyRouterServiceCapture)
+	if !ok {
+		panic("router service capture flag is not registered")
+	}
 	return config.GetOr(def.EnvVar, "false") == "true"
 }
 

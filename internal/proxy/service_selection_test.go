@@ -105,6 +105,8 @@ func TestRouterServiceEntitlement(t *testing.T) {
 
 func TestRouterServiceExcludesNonAutomaticTurns(t *testing.T) {
 	ctx, turn := serviceTurn()
+	s, _, _ := auxTestService(t)
+	s.billing.WithRouterServiceCapture(true)
 	for _, route := range []routingpolicy.TurnRoute{
 		{TurnType: turntype.MainLoop, UserForced: true},
 		{TurnType: turntype.MainLoop, HardPinned: true},
@@ -112,11 +114,11 @@ func TestRouterServiceExcludesNonAutomaticTurns(t *testing.T) {
 		{TurnType: turntype.Classifier}, {TurnType: turntype.Probe}, {TurnType: turntype.TitleGen},
 	} {
 		turn.routeRes = route
-		require.False(t, automaticSelection(ctx, turn))
+		require.False(t, serviceSelection(ctx, s, turn).Automatic)
 	}
 	turn.routeRes = routingpolicy.TurnRoute{TurnType: turntype.MainLoop}
 	turn.taskArm = taskArmTurn{assigned: true, assignment: taskarm.Assignment{Arm: taskarm.ArmControl}}
-	require.False(t, automaticSelection(ctx, turn))
+	require.False(t, serviceSelection(ctx, s, turn).Automatic)
 }
 
 func TestRouterServiceDelivery(t *testing.T) {
@@ -148,7 +150,7 @@ func TestRouterServiceWinningFunding(t *testing.T) {
 	require.Equal(t, "customer_key", serviceSelection(ctx, s, turn).FundingSource)
 	winner.WinningCredentials = &requestcontext.Credentials{OAuth: true, Source: requestcontext.SourceSubscription, APIKey: []byte("synthetic")}
 	require.Equal(t, "subscription", serviceSelection(ctx, s, turn).FundingSource)
-	require.Equal(t, "unknown", winningFunding(ctx, requestcontext.SourceSubscriptionOverage))
+	require.Equal(t, "unknown", credentials.WinningFunding(ctx, requestcontext.SourceSubscriptionOverage))
 	ctx = credentials.WithUnifiedLimitCapture(ctx)
 	headers := http.Header{}
 	headers.Set("anthropic-ratelimit-unified-representative-claim", "overage")

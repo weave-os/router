@@ -24,7 +24,7 @@ type unidentifiedKeyBinding struct {
 	userID string
 }
 
-func UnidentifiedKeyUser(ctx context.Context, keyID string) bool {
+func IsUnidentifiedKeyUser(ctx context.Context, keyID string) bool {
 	binding, ok := ctx.Value(unidentifiedKeyBinding{}).(unidentifiedKeyBinding)
 	return ok && keyID != "" && binding.keyID == keyID && binding.userID == UserIDFrom(ctx)
 }

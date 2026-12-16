@@ -63,7 +63,7 @@ func (s *Service) WithRouterServiceCapture(enabled bool) *Service {
 }
 
 func (s *Service) CapturesRouterService() bool {
-	return s != nil && s.captureRouterService
+	return s.captureRouterService
 }
 
 func (s *Service) serviceSettlement(ctx context.Context, p DebitInferenceParams, delta, fee int64, allowance bool) *ServiceSettlement {
@@ -131,6 +131,8 @@ func (f *ServiceFacts) recordUsage(u usage.Facts) {
 }
 
 func (f ServiceFacts) exclusion() string {
+	customerFunded := f.FundingSource == "customer_key" || f.FundingSource == "subscription" ||
+		f.FundingSource == "subscription_overage" || f.FundingSource == "enterprise"
 	switch {
 	case f.LegacyFeeEnabled || f.LegacyFeeMicros != 0:
 		return "legacy_fee"
@@ -144,7 +146,7 @@ func (f ServiceFacts) exclusion() string {
 		return "seat"
 	case f.FundingSource == "weave" || f.FundingSource == "allowance":
 		return f.FundingSource
-	case f.InferenceDeltaMicros != 0 || !f.customerFunded():
+	case f.InferenceDeltaMicros != 0 || !customerFunded:
 		return "funding_unverified"
 	case f.EntitlementStatus != entitlement.AdmissionNotSubscribed || f.APIKeyID == "" || (!f.SharedKey && (f.SubscriberID == "" || f.RouterUserID == "")):
 		return "identity_unverified"
@@ -155,8 +157,4 @@ func (f ServiceFacts) exclusion() string {
 	default:
 		return ""
 	}
-}
-
-func (f ServiceFacts) customerFunded() bool {
-	return f.FundingSource == "subscription" || f.FundingSource == "customer_key" || f.FundingSource == "enterprise" || f.FundingSource == "subscription_overage"
 }
