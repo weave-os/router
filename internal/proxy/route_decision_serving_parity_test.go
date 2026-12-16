@@ -62,7 +62,7 @@ func TestRouteGeminiRequest_BuildsTheSameProviderSetsAndExclusionsAsServing(t *t
 			// both paths. The decision-only route must refuse identically.
 			if servedErr != nil {
 				require.Error(t, routedErr, "a refusal to serve must refuse the decision too")
-				assert.ErrorIs(t, routedErr, proxy.ErrTranslationCompatibleProviderUnavailable)
+				require.ErrorIs(t, routedErr, proxy.ErrTranslationCompatibleProviderUnavailable)
 				assert.Nil(t, served.capturedReq)
 				assert.Nil(t, routed.capturedReq)
 				return
