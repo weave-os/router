@@ -68,15 +68,21 @@ type dashboardSeriesResponse struct {
 	Values []dashboardPoint `json:"values"`
 }
 
+// dashboardReportSummaryResponse backs the overview stat cards. TotalTokens is
+// input + output, matching the telemetry queries; cache reads and writes are
+// reported separately so the Tokens card can reconcile with per-person totals,
+// which include them.
 type dashboardReportSummaryResponse struct {
-	RequestCount      int64                        `json:"request_count"`
-	TotalTokens       int64                        `json:"total_tokens"`
-	TotalCostUSD      float64                      `json:"total_cost_usd"`
-	ComparisonModel   string                       `json:"comparison_model"`
-	ComparisonModels  []dashboardComparisonSavings `json:"comparison_models"`
-	ComparisonCostUSD float64                      `json:"comparison_cost_usd"`
-	SavingsUSD        float64                      `json:"savings_usd"`
-	LastRequestAt     *string                      `json:"last_request_at"`
+	RequestCount        int64                        `json:"request_count"`
+	TotalTokens         int64                        `json:"total_tokens"`
+	CacheReadTokens     int64                        `json:"cache_read_tokens"`
+	CacheCreationTokens int64                        `json:"cache_creation_tokens"`
+	TotalCostUSD        float64                      `json:"total_cost_usd"`
+	ComparisonModel     string                       `json:"comparison_model"`
+	ComparisonModels    []dashboardComparisonSavings `json:"comparison_models"`
+	ComparisonCostUSD   float64                      `json:"comparison_cost_usd"`
+	SavingsUSD          float64                      `json:"savings_usd"`
+	LastRequestAt       *string                      `json:"last_request_at"`
 }
 
 type dashboardComparisonSavings struct {
@@ -229,6 +235,8 @@ func reportSummary(facts []turnrecord.TelemetryDashboardFact) dashboardReportSum
 	for _, fact := range facts {
 		summary.RequestCount += fact.RequestCount
 		summary.TotalTokens += fact.InputTokens + fact.OutputTokens
+		summary.CacheReadTokens += fact.CacheReadTokens
+		summary.CacheCreationTokens += fact.CacheCreationTokens
 		summary.TotalCostUSD += billedCost(fact)
 		summary.ComparisonCostUSD += comparisonCost(fact)
 		if fact.Bucket.After(last) {

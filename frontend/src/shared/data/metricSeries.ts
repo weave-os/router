@@ -88,5 +88,8 @@ export interface RouterReportSummary {
   requestCount: number;
   savingsUSD: number;
   totalCostUSD: number;
+  /** Input plus output tokens. Cache reads and writes are counted separately below. */
   totalTokens: number;
+  cacheReadTokens?: number;
+  cacheCreationTokens?: number;
 }
