@@ -388,6 +388,7 @@ type ResponsesWriter struct {
 	passthrough      bool
 	passthroughBadge bool
 	buf              bytes.Buffer
+	completion       *bufferedChatCompletion
 
 	streamScanner           sse.Scanner
 	nativeStreamScanner     sse.Scanner
@@ -560,6 +561,7 @@ func (t *ResponsesWriter) ResetAttempt() {
 		return
 	}
 	t.buf.Reset()
+	t.completion = nil
 	t.resetSSEScanState()
 	t.nativeStreamStarted = false
 	t.nativeResponseID = ""
@@ -661,6 +663,7 @@ func (t *ResponsesWriter) WriteHeader(code int) {
 }
 
 func (t *ResponsesWriter) Write(data []byte) (int, error) {
+	t.completion = nil
 	n := len(data)
 	if t.passthrough {
 		if !t.httpHeadersSent {
@@ -851,29 +854,7 @@ func (t *ResponsesWriter) Finalize() error {
 		return nil
 	}
 
-	body := t.buf.Bytes()
-	if t.statusCode >= 400 {
-		t.inner.Header().Set("Content-Type", "application/json")
-		t.inner.WriteHeader(t.statusCode)
-		_, err := t.inner.Write(body)
-		return err
-	}
-
-	t.observeUsage(gjson.GetBytes(body, "usage"), usage.ParseOpenAI, nil)
-	translated, err := chatCompletionToResponse(body, t.responseID, t.model, t.createdAt, t.toolMappings, t.computeBadgeText(), t.footerText, t.UsageFacts())
-	if err != nil {
-		t.inner.Header().Set("Content-Type", "application/json")
-		t.inner.WriteHeader(http.StatusBadGateway)
-		_, _ = t.inner.Write([]byte(`{"error":{"message":"translation failed","type":"api_error"}}`))
-		return err
-	}
-	if !chatCompletionHasUsableOutput(body) {
-		return emptyCompletionOpenAIError()
-	}
-	t.inner.Header().Set("Content-Type", "application/json")
-	t.inner.WriteHeader(t.statusCode)
-	_, err = t.inner.Write(translated)
-	return err
+	return t.finalizeBufferedTranslatedCompletion()
 }
 
 type nativeResponsesBadgeRef struct {
