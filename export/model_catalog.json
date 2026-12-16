@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:d86b85113504f83e",
+  "pricing_version": "catalog-sha256:ab01605bc61d99be",
   "models": [
     {
       "id": "claude-fable-5",
@@ -2750,7 +2750,7 @@
       "id": "stepfun/step-5",
       "routable": true,
       "tier": "unknown",
-      "provider": "openrouter",
+      "provider": "together",
       "vendor": "stepfun",
       "roster_id": "stepfun/step-5",
       "price": {

@@ -3,10 +3,6 @@ package catalog
 import "weave-os/router/internal/providers"
 
 var qwenModels = []Model{
-	{ID: "qwen/qwen3.8-flash-next", Source: SourceOpenSource, HMMTarget: true, ContextWindow: 262_144, MaxOutputTokens: 32_768, Providers: []ProviderBinding{
-		{Provider: providers.ProviderOpenRouter,
-			Price: Pricing{InputUSDPer1M: 0.15, OutputUSDPer1M: 0.50, CacheReadMultiplier: 0.03 / 0.15}},
-	}},
 	{ID: "qwen/qwen4-35b-a3b", Source: SourceOpenSource, HMMTarget: true, ContextWindow: 1_048_576, MaxOutputTokens: 65_536, Providers: []ProviderBinding{
 		{Provider: providers.ProviderDeepInfra, UpstreamID: "Qwen/Qwen4-35B-A3B",
 			Price: Pricing{InputUSDPer1M: 0.06, OutputUSDPer1M: 0.36, CacheReadMultiplier: 0.003 / 0.06}},

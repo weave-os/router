@@ -39,3 +39,11 @@ func TestRetiredFable51ArmServesFable52(t *testing.T) {
 	assert.Empty(t, ValidateRosterIDs([]string{"anthropic/claude-fable-5.1", "anthropic/claude-fable-5.2"}))
 	assert.Equal(t, "anthropic/claude-fable-5.1", ForModel(catalog.Model{ID: "claude-fable-5-1"}), "historical spend keeps the arm id its usage was recorded under")
 }
+
+func TestManagedRosterProviderCoverage(t *testing.T) {
+	require.Empty(t, ValidateRosterIDs([]string{
+		"deepseek/deepseek-v4.1-flash-1214",
+		"qwen/qwen4-35b-a3b",
+		"stepfun/step-5",
+	}))
+}

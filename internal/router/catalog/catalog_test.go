@@ -733,17 +733,18 @@ func TestRosterModelPrices(t *testing.T) {
 		{"qwen/qwen3.8-flash-next", providers.ProviderOpenRouter, 0.15, 0.50, 0.03},
 		{"z-ai/glm-5.4", providers.ProviderOpenRouter, 1.40, 4.40, 0.26},
 		{"inclusionai/ling-3.2-air", providers.ProviderOpenRouter, 0.50, 1.00, 0.05},
-		{"stepfun/step-5", providers.ProviderOpenRouter, 1.00, 2.70, 0.10},
+		{"stepfun/step-5", providers.ProviderTogether, 1.00, 2.70, 0.10},
 		{"meta/muse-ember-1.1", providers.ProviderOpenRouter, 0.07, 0.35, 0.002},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			model, ok := ByID(tc.id)
 			require.True(t, ok)
-			assert.True(t, model.HMMTarget)
+			assert.Equal(t, tc.provider != providers.ProviderOpenRouter, model.HMMTarget)
+			assert.Equal(t, tc.provider == providers.ProviderOpenRouter, model.ForceModelOnly)
 			price, ok := PriceFor(tc.provider, tc.id)
 			require.True(t, ok)
-			assert.Equal(t, tc.input, price.InputUSDPer1M)
-			assert.Equal(t, tc.output, price.OutputUSDPer1M)
+			assert.InDelta(t, tc.input, price.InputUSDPer1M, 1e-9)
+			assert.InDelta(t, tc.output, price.OutputUSDPer1M, 1e-9)
 			assert.InDelta(t, tc.cached, price.CacheReadMultiplier*price.InputUSDPer1M, 1e-9)
 		})
 	}
