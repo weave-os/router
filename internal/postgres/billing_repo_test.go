@@ -124,18 +124,18 @@ func TestDebitInference_ConcurrentRetriesChargeOneTurnOnce(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx, `SELECT balance_after_micros FROM router.organization_credit_ledger WHERE organization_id = $1`, org).Scan(&balanceAfter))
 	assert.Equal(t, int64(999000), balanceAfter, "the ledger row records the post-debit balance")
 
-	distinct := make(chan error, attempts)
+	distinctErrs := make(chan error, attempts)
 	for range attempts {
 		charge := debit
 		charge.RouterRequestID = uuid.NewString()
 		charge.IdempotencyKey = charge.RouterRequestID
 		go func() {
 			_, err := repo.DebitInference(ctx, charge)
-			distinct <- err
+			distinctErrs <- err
 		}()
 	}
 	for range attempts {
-		require.NoError(t, <-distinct)
+		require.NoError(t, <-distinctErrs)
 	}
 	var balances []int64
 	require.NoError(t, pool.QueryRow(ctx, "SELECT array_agg(balance_after_micros ORDER BY balance_after_micros DESC) FROM router.organization_credit_ledger WHERE organization_id=$1", org).Scan(&balances))
@@ -276,10 +276,10 @@ func TestDebitInference_DeadlineRecoveryAfterRestart(t *testing.T) {
 	// Server-side timeout confirms rollback before releasing the lock.
 	config := pool.Config()
 	config.ConnConfig.RuntimeParams["statement_timeout"] = "100ms"
-	attempts, err := pgxpool.NewWithConfig(ctx, config)
+	timeoutPool, err := pgxpool.NewWithConfig(ctx, config)
 	require.NoError(t, err)
-	defer attempts.Close()
-	repo := postgres.NewBillingRepo(attempts)
+	defer timeoutPool.Close()
+	repo := postgres.NewBillingRepo(timeoutPool)
 	for range 2 {
 		_, err = repo.DebitInference(ctx, debit)
 		var pgErr *pgconn.PgError
