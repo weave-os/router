@@ -13,6 +13,10 @@ import (
 
 const escalationResponseMaxBytes = 2 << 20
 
+func (c *Client) ObservesEscalation(context.Context) bool {
+	return c != nil && !c.escalationUnserved
+}
+
 func (c *Client) ObserveEscalation(ctx context.Context, observation escalation.ObserveRequest) (escalation.ObserveResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
