@@ -337,7 +337,7 @@ func (c *Client) Proxy(callerCtx context.Context, decision router.Decision, prep
 	debug := log.Enabled(ctx, slog.LevelDebug)
 	var opts []httputil.StreamOption
 	var responseFrames []byte
-	var terminalResponseError error
+	var terminalResponseError *providers.UpstreamErrorResponse
 	if prep.Endpoint == providers.EndpointResponses {
 		opts = append(opts, httputil.WithOnChunk(func(chunk []byte, first bool) {
 			if debug && first {

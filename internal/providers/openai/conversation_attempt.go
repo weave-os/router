@@ -50,13 +50,13 @@ func (a *conversationAttempt) headersError(ctx context.Context, err error) error
 	return providers.ConversationOutcomeUnknown(err)
 }
 
-func (a *conversationAttempt) bodyError(ctx context.Context, readErr, err, terminalErr error) error {
+func (a *conversationAttempt) bodyError(ctx context.Context, readErr, err error, terminalErr *providers.UpstreamErrorResponse) error {
 	if a == nil || err == nil || readErr == nil || errors.Is(readErr, io.EOF) || ctx.Err() != nil {
 		return err
 	}
 	if errors.Is(err, readErr) || errors.Is(err, httputil.ErrUpstreamIdleTimeout) ||
 		errors.Is(err, httputil.ErrUpstreamOutputStall) || errors.Is(err, httputil.ErrUpstreamSlowThroughput) {
-		if terminalErr != nil {
+		if terminalErr != nil && gjson.ValidBytes(terminalErr.Body) {
 			return terminalErr
 		}
 		return providers.ConversationOutcomeUnknown(err)

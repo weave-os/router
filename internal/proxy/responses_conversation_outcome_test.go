@@ -21,7 +21,7 @@ import (
 type conversationOutcomeCase struct {
 	name                                          string
 	conversation, accepted, appendFirst, rejected bool
-	committed                                     bool
+	committed, truncatedFailure                   bool
 }
 
 type conversationOutcomeFixture struct {
@@ -73,6 +73,9 @@ func (f *conversationOutcomeFixture) dropConnection(w http.ResponseWriter) {
 		if f.stream {
 			contentType, partial = "text/event-stream", "event: response.completed\ndata: {\"type\":\"response.completed\""
 		}
+		if f.mode.truncatedFailure {
+			partial = `{"status":"failed","error":{"code":"context_len`
+		}
 		if f.mode.committed {
 			partial = "event: response.created\ndata: " + `{"type":"response.created","sequence_number":0,"response":{"id":"resp_fixture","status":"in_progress"}}` + "\n\n" +
 				"event: response.output_text.delta\ndata: " + `{"type":"response.output_text.delta","sequence_number":1,"delta":"partial output"}` + "\n\n" + partial
@@ -109,6 +112,12 @@ func TestResponsesConversation_UnknownOutcome(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestResponsesConversation_TruncatedFailureDoesNotReplay(t *testing.T) {
+	verifyConversationOutcome(t, false, conversationOutcomeCase{
+		conversation: true, accepted: true, appendFirst: true, truncatedFailure: true,
+	})
 }
 
 func TestResponsesConversation_UnknownOutcomeAfterOutput(t *testing.T) {

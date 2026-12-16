@@ -143,21 +143,39 @@ func (f *conversationConnectionFixture) serve(w http.ResponseWriter, r *http.Req
 	_, _ = io.WriteString(w, `{"status":"completed","output":[]}`)
 }
 
-func TestConversationOutcomePreservesExplicitSSETerminalOnReadReset(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.Header().Set("Content-Length", "4096")
-		_, _ = io.WriteString(w, "event: response.failed\ndata: "+`{"type":"response.failed","response":{"status":"failed","error":{"code":"context_length_exceeded"}}}`+"\n\n")
-		if err := http.NewResponseController(w).Flush(); err != nil {
-			t.Errorf("flush explicit terminal: %v", err)
-		}
-		panic(http.ErrAbortHandler)
-	}))
-	defer server.Close()
-	err := proxyStoredConversation(t, t.Context(), NewClient("fixture-only", server.URL))
-	require.NotErrorIs(t, err, providers.ErrConversationOutcomeUnknown)
-	var upstream *providers.UpstreamErrorResponse
-	require.ErrorAs(t, err, &upstream)
-	require.Equal(t, http.StatusBadRequest, upstream.Status)
-	require.Contains(t, string(upstream.Body), "context_length_exceeded")
+func TestConversationOutcomeFailureOnReadReset(t *testing.T) {
+	const failure = `{"status":"failed","error":{"code":"context_length_exceeded"}}`
+	const prefix = "event: response.failed\ndata: "
+	for _, tc := range []struct {
+		name, contentType, body string
+		unknown                 bool
+	}{
+		{"complete_json", "application/json", failure, false},
+		{"complete_sse", "text/event-stream", prefix + `{"type":"response.failed","response":` + failure + "}\n\n", false},
+		{"invalid_sse", "text/event-stream", prefix + `{"type":"response.failed","response":` + "\n\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				w.Header().Set("Content-Length", "4096")
+				_, _ = io.WriteString(w, tc.body)
+				if err := http.NewResponseController(w).Flush(); err != nil {
+					t.Errorf("flush explicit terminal: %v", err)
+				}
+				panic(http.ErrAbortHandler)
+			}))
+			defer server.Close()
+			err := proxyStoredConversation(t, t.Context(), NewClient("fixture-only", server.URL))
+			if tc.unknown {
+				require.ErrorIs(t, err, providers.ErrConversationOutcomeUnknown)
+				require.False(t, providers.IsRetryable(err))
+				return
+			}
+			require.NotErrorIs(t, err, providers.ErrConversationOutcomeUnknown)
+			var upstream *providers.UpstreamErrorResponse
+			require.ErrorAs(t, err, &upstream)
+			require.Equal(t, http.StatusBadRequest, upstream.Status)
+			require.Contains(t, string(upstream.Body), "context_length_exceeded")
+		})
+	}
 }
