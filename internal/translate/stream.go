@@ -773,13 +773,12 @@ func (t *AnthropicSSETranslator) translateOpenAIEvent(raw []byte) error {
 		t.modelFromUpstream = strings.Clone(m.Str)
 	}
 
-	choices := gjson.GetBytes(data, "choices")
-	if !choices.IsArray() {
-		t.extractAndForwardUsage(data)
-		return nil
+	if err := t.failOnOpenAIStreamError(data); err != nil {
+		return err
 	}
+	choices := gjson.GetBytes(data, "choices")
 	firstChoice := gjson.GetBytes(data, "choices.0")
-	if !firstChoice.Exists() {
+	if !choices.IsArray() || !firstChoice.Exists() {
 		t.extractAndForwardUsage(data)
 		return nil
 	}
