@@ -31,14 +31,16 @@ func TestOpenAIReportedTierBilling(t *testing.T) {
 		standard       = 31_200
 		fast           = 62_400
 		chatReply      = `{"choices":[{"index":0,"message":{"role":"assistant","content":"answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10000,"prompt_tokens_details":{"cached_tokens":8000},"completion_tokens":1000}}`
-		response       = `{"id":"resp_1","status":"completed","service_tier":"default","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}],"usage":{"input_tokens":10000,"input_tokens_details":{"cached_tokens":8000},"output_tokens":1000}}`
-		responseStream = "data: " + `{"type":"response.completed","response":` + response + "}\n\n"
-		chatStream     = "data: " + `{"service_tier":"default","choices":[{"index":0,"delta":{"content":"answer"},"finish_reason":"stop"}],"usage":null}` + "\n\n" +
+		responseFields = `"id":"resp_1","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}],"usage":{"input_tokens":10000,"input_tokens_details":{"cached_tokens":8000},"output_tokens":1000}`
+		response       = `{"service_tier":"default",` + responseFields + "}"
+		completedEvent = "data: " + `{"type":"response.completed","response":`
+		responseStream = completedEvent + response + "}\n\n"
+		earlyTier      = "data: " + `{"type":"response.in_progress","response":{"service_tier":"default","status":"in_progress"}}` + "\n\n" +
+			completedEvent + "{" + responseFields + "}}\n\n"
+		chatStream = "data: " + `{"service_tier":"default","choices":[{"index":0,"delta":{"content":"answer"},"finish_reason":"stop"}],"usage":null}` + "\n\n" +
 			"data: " + `{"choices":[],"usage":{"prompt_tokens":10000,"prompt_tokens_details":{"cached_tokens":8000},"completion_tokens":1000}}` + "\n\ndata: [DONE]\n\n"
 	)
 	priority := strings.Replace(chatReply, `"choices"`, `"service_tier":"priority","choices"`, 1)
-	earlyTier := "data: " + `{"type":"response.in_progress","response":{"service_tier":"default","status":"in_progress"}}` + "\n\n" +
-		strings.Replace(responseStream, `"service_tier":"default",`, "", 1)
 	for _, tc := range []struct {
 		name, path, body, reply   string
 		viaResponses, requestFast bool
