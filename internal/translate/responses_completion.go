@@ -10,14 +10,8 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-const chatFinishReasonLength = "length"
-
-func (t *ResponsesWriter) hasOutputOrCap() bool {
-	return t.hasUpstreamOutput || t.finishReason == chatFinishReasonLength
-}
-
 func applyResponsesCompletionStatus(env map[string]any, finishReason string, hasToolCalls bool) string {
-	if finishReason == chatFinishReasonLength && !hasToolCalls {
+	if finishReason == "length" && !hasToolCalls {
 		env["status"] = "incomplete"
 		env["incomplete_details"] = map[string]any{"reason": "max_output_tokens"}
 		return "response.incomplete"
@@ -31,6 +25,14 @@ func shouldAppendResponsesChatFooter(footer, text, finishReason string, hasToolC
 		return false
 	}
 	return !feedbackFooterPattern.MatchString(text)
+}
+
+func (t *ResponsesWriter) hasOutputOrCap() bool {
+	return t.hasUpstreamOutput || t.finishReason == string(chatFinishLength)
+}
+
+func (t *ResponsesWriter) canEmitDoneTerminal() bool {
+	return t.lifecycle.OutputStarted() || t.finishReason == string(chatFinishLength)
 }
 
 func (t *ResponsesWriter) emitCompleted() error {
@@ -58,7 +60,7 @@ func classifyBufferedChatCompletion(body []byte) *bufferedChatCompletion {
 	}
 	completion := &bufferedChatCompletion{root: gjson.ParseBytes(body)}
 	choice := completion.root.Get("choices.0")
-	if choice.Get("finish_reason").Str != chatFinishReasonLength && !chatMessageHasUsableOutput(choice.Get("message")) {
+	if choice.Get("finish_reason").Str != string(chatFinishLength) && !chatMessageHasUsableOutput(choice.Get("message")) {
 		completion.emptyErr = emptyCompletionOpenAIError()
 	}
 	return completion

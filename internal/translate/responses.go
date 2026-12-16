@@ -1610,7 +1610,7 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 		if err := t.closeOpenItems(); err != nil {
 			return err
 		}
-		if !t.lifecycle.OutputStarted() && t.finishReason != chatFinishReasonLength {
+		if !t.canEmitDoneTerminal() {
 			return nil
 		}
 		if t.completedEmitted {
