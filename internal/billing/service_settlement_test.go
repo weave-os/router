@@ -47,10 +47,12 @@ func TestSharedKeyBundledUsageRequiresExplicitAttribution(t *testing.T) {
 	svc := NewService(nil).WithRouterServiceCapture(true)
 	unresolved := svc.serviceSettlement(t.Context(), p, 0, 0, false)
 	require.Equal(t, "identity_unverified", unresolved.Facts.ExclusionReason)
+	p.RequestedModel = "alias\x00name"
 	selection.SharedKey = true
 	shared := svc.serviceSettlement(t.Context(), p, 0, 0, false)
 	require.Empty(t, shared.Facts.ExclusionReason)
 	require.True(t, shared.Facts.SharedKey)
+	require.Equal(t, "alias�name", shared.Facts.RequestedModel)
 	require.Empty(t, shared.Facts.RouterUserID)
 	require.Equal(t, "team", shared.Facts.APIKeyID)
 	require.Equal(t, "subscription", shared.Facts.FundingSource)

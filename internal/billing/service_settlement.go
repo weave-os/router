@@ -2,6 +2,7 @@ package billing
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"weave-os/router/internal/subscriptions/entitlement"
@@ -80,8 +81,8 @@ func (s *Service) serviceSettlement(ctx context.Context, p DebitInferenceParams,
 		RouterUserID: p.RouterUserID, APIKeyID: p.APIKeyID, RequestID: p.RouterRequestID,
 		SubscriberID: string(admission.SubscriberID), EntitlementStatus: admission.Outcome,
 		EntitlementPlan: admission.Plan, EntitlementVersion: admission.EntitlementVersion,
-		Model: p.Model, RequestedModel: p.RequestedModel, Provider: selection.Provider,
-		SelectionReason: selection.Reason, Automatic: selection.Automatic, Delivered: selection.Delivered,
+		Model: p.Model, RequestedModel: strings.ReplaceAll(p.RequestedModel, "\x00", "�"), Provider: selection.Provider,
+		SelectionReason: strings.ReplaceAll(selection.Reason, "\x00", "�"), Automatic: selection.Automatic, Delivered: selection.Delivered,
 		CredentialSource: selection.CredentialSource, FundingSource: selection.FundingSource,
 		HasOverride: p.HasOverride, LegacyFeeEnabled: s.byokFeeRate != nil,
 		InferenceDeltaMicros: delta, LegacyFeeMicros: -fee,
