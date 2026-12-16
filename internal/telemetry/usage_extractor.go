@@ -184,7 +184,7 @@ func (u *UsageExtractor) withPendingSSE() *UsageExtractor {
 		return u
 	}
 	eventType, payload := sse.ParseJSONEvent(u.leftover)
-	if len(payload) == 0 {
+	if !gjson.ValidBytes(payload) {
 		return u
 	}
 	view := *u

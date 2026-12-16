@@ -90,3 +90,16 @@ func BenchmarkUsageExtractorFragmentedSSE(b *testing.B) {
 		})
 	}
 }
+
+func TestUsageExtractorPendingSSEWaitsForCompleteJSON(t *testing.T) {
+	u := NewUsageExtractor(providers.ProviderOpenAI)
+	u.Consume([]byte("data: " + `{"usage":{"completion_tokens":7}}` + "\n\n"))
+	u.Consume([]byte("data: " + `{"usage":{"completion_tokens":1`))
+	if _, out := u.Tokens(); out != 7 {
+		t.Fatalf("incomplete count replaced previous usage: got %d, want 7", out)
+	}
+	u.Consume([]byte("7}}"))
+	if _, out := u.Tokens(); out != 17 {
+		t.Fatalf("complete payload before delimiter: got %d, want 17", out)
+	}
+}
