@@ -7,26 +7,36 @@ import (
 )
 
 type SelectionContext struct {
-	PolicyPin    bool
-	Passthrough  bool
-	TaskAssigned bool
-	TaskArm      taskarm.Arm
+	ForcedCluster bool
+	PolicyPin     bool
+	Passthrough   bool
+	TaskAssigned  bool
+	TaskArm       taskarm.Arm
 }
 
-func (route TurnRoute) AutomaticSelection(decision router.Decision, selection SelectionContext) bool {
-	switch route.TurnType {
+func (r TurnRoute) AutomaticSelection(decision router.Decision, selection SelectionContext) bool {
+	switch r.TurnType {
 	case turntype.MainLoop, turntype.ToolResult, turntype.SubAgentDispatch:
 	default:
 		return false
 	}
-	if route.HardPinned || route.UserForced || decision.UserForcedModel() || selection.PolicyPin {
+	if r.HardPinned || r.UserForced || decision.UserForcedModel() || selection.PolicyPin {
 		return false
 	}
-	if route.UsageBypass || route.CallerModelPassthrough || selection.Passthrough {
+	if r.UsageBypass || r.CallerModelPassthrough || selection.Passthrough {
 		return false
 	}
-	if decision.Metadata != nil && decision.Metadata.PolicyPinHonoured {
-		return false
+	forcedCluster := selection.ForcedCluster
+	if metadata := decision.Metadata; metadata != nil {
+		if metadata.PolicyPinHonoured {
+			return false
+		}
+		if metadata.SelectionTrace != nil && metadata.SelectionTrace.OverrideReason == router.SelectionOverrideForceCluster {
+			forcedCluster = true
+		}
 	}
-	return !selection.TaskAssigned || selection.TaskArm != taskarm.ArmControl
+	if !selection.TaskAssigned {
+		return !forcedCluster
+	}
+	return selection.TaskArm != taskarm.ArmControl
 }

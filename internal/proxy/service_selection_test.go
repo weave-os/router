@@ -119,6 +119,12 @@ func TestRouterServiceExcludesNonAutomaticTurns(t *testing.T) {
 		require.False(t, serviceSelection(ctx, s, turn).Automatic)
 	}
 	turn.routeRes = routingpolicy.TurnRoute{TurnType: turntype.MainLoop}
+	turn.forcedCluster = true
+	require.False(t, serviceSelection(ctx, s, turn).Automatic)
+	turn.forcedCluster = false
+	turn.decision.Metadata = &router.RoutingMetadata{SelectionTrace: &router.SelectionTrace{OverrideReason: router.SelectionOverrideForceCluster}}
+	require.False(t, serviceSelection(ctx, s, turn).Automatic)
+	turn.decision.Metadata = nil
 	turn.taskArm = taskArmTurn{assigned: true, assignment: taskarm.Assignment{Arm: taskarm.ArmControl}}
 	require.False(t, serviceSelection(ctx, s, turn).Automatic)
 }
