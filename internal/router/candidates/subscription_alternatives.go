@@ -84,11 +84,15 @@ func meetsSelectedBar(req router.Request, model string, entry, selectedEntry cat
 		req.ImageCount > 0 && !catalog.AcceptsImageCount(model, req.ImageCount, req.EnabledProviders) {
 		return false
 	}
-	if entry.ContextWindow > 0 && req.EstimatedInputTokens > entry.ContextWindow {
-		_, admitted := req.Candidates.OverflowAdmittedModels[model]
-		return admitted
-	}
 	return true
+}
+
+func windowAllows(req router.Request, model, provider string) bool {
+	if req.EstimatedInputTokens <= catalog.ContextWindowForBinding(model, provider) {
+		return true
+	}
+	_, admitted := req.Candidates.OverflowAdmittedModels[model]
+	return admitted
 }
 
 func subscriptionProvider(req router.Request, model string, entry catalog.Model, servable func(provider, model string) bool) (string, bool) {
@@ -97,6 +101,9 @@ func subscriptionProvider(req router.Request, model string, entry catalog.Model,
 			if _, enabled := req.EnabledProviders[binding.Provider]; !enabled {
 				continue
 			}
+		}
+		if !windowAllows(req, model, binding.Provider) {
+			continue
 		}
 		if servable(binding.Provider, model) {
 			return binding.Provider, true

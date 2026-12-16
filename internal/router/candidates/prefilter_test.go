@@ -15,13 +15,22 @@ import (
 )
 
 // TestContextWindowForRequest_ExtendedContextModelsReport1M is the premise for
-// the overflow filter: a CapExtendedContext model always advertises 1M (the
-// proxy injects the context-1m beta when it dispatches), while a 200K-only
-// model reports its catalog window.
+// the overflow filter: a CapExtendedContext model advertises 1M on routes that
+// relay the context-1m beta (and at the model level), while a binding that
+// never gets the beta stays at its own window.
 func TestContextWindowForRequest_ExtendedContextModelsReport1M(t *testing.T) {
 	assert.Equal(t, 1_000_000, candidates.ContextWindow("claude-opus-4-8"))
 	assert.Equal(t, 1_000_000, candidates.ContextWindow("claude-sonnet-4-6"))
+	assert.Equal(t, 1_000_000, candidates.ContextWindow("claude-sonnet-4-6", providers.ProviderAnthropic))
+	assert.Equal(t, 200_000, candidates.ContextWindow("claude-sonnet-4-6", providers.ProviderOpenRouter))
 	assert.Equal(t, 200_000, candidates.ContextWindow("claude-haiku-4-5"))
+}
+
+func TestMaxContextWindowUsesTheWidestEnabledBinding(t *testing.T) {
+	assert.Equal(t, 200_000, candidates.MaxContextWindow("claude-sonnet-4-6", set(providers.ProviderOpenRouter)),
+		"only an OpenAI-spec route is enabled, so the 200K binding decides")
+	assert.Equal(t, 1_000_000, candidates.MaxContextWindow("claude-sonnet-4-6", set(providers.ProviderAnthropic, providers.ProviderOpenRouter)),
+		"the native route can still serve, so the model stays admissible")
 }
 
 // TestExcludeContextOverflowModels_KeepsExtendedContextModel is the regression
