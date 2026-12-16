@@ -1,6 +1,7 @@
 package translate_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -97,4 +98,38 @@ func TestStripHistoricalCommandsStripsNextLinePromptOnLegacyFunctionTurns(t *tes
 	prepared, err := env.PrepareOpenAI(nil, translate.EmitOptions{TargetModel: "gpt-5"})
 	require.NoError(t, err)
 	assert.Equal(t, "list the files", gjson.GetBytes(prepared.Body, "messages.0.content").String())
+}
+
+// Only text after the command is the user's prompt; an IDE wrapper block before
+// a bare command must not make the turn continue.
+func TestExtractForceModelCommandPromptIgnoresLeadingWrapper(t *testing.T) {
+	cases := map[string]struct {
+		text      string
+		hasPrompt bool
+	}{
+		"wrapper then bare command":   {"<ide_opened_file>The user opened a.go</ide_opened_file>\n/force-model gpt-5", false},
+		"wrapper, command and prompt": {"<ide_opened_file>The user opened a.go</ide_opened_file>\n/force-model gpt-5\nfix the test", true},
+		"bare command":                {"/force-model gpt-5", false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			text, err := json.Marshal(tc.text)
+			require.NoError(t, err)
+			env, err := translate.ParseAnthropic([]byte(`{"model":"x","messages":[{"role":"user","content":` + string(text) + `}]}`))
+			require.NoError(t, err)
+			res, found := env.ExtractForceModelCommand()
+			require.True(t, found)
+			assert.Equal(t, "gpt-5", res.Model)
+			assert.Equal(t, tc.hasPrompt, res.HasPrompt)
+		})
+	}
+}
+
+// A command followed only by text the client injects is a bare command: the
+// trailing message is left for the acknowledgement path.
+func TestStripTrailingCommandFromResponsesInputKeepsInjectedOnlyTurn(t *testing.T) {
+	body := []byte(`{"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"/force-model gpt-5\n<system-reminder>context</system-reminder>"}]}]}`)
+	out, err := translate.StripTrailingCommandFromResponsesInput(body)
+	require.NoError(t, err)
+	assert.Equal(t, string(body), string(out))
 }

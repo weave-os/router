@@ -35,9 +35,10 @@ type CommandDispatch struct {
 }
 
 type CommandOutcome struct {
-	Handled         bool
-	AgentForceModel string
-	BodyChanged     bool
+	Handled             bool
+	AgentForceModel     string
+	BodyChanged         bool
+	ForceModelContinued bool
 }
 
 func (d CommandDispatch) Run(ctx context.Context) (CommandOutcome, error) {
@@ -65,7 +66,7 @@ func (d CommandDispatch) forceModel(ctx context.Context, cmd translate.ForceMode
 			return err
 		}
 		if !answered {
-			out.AgentForceModel, out.BodyChanged = agentForceModel, true
+			out.AgentForceModel, out.BodyChanged, out.ForceModelContinued = agentForceModel, true, true
 			return nil
 		}
 		d.Handlers.GrantContinuation(ctx)

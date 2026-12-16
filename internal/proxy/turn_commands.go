@@ -106,7 +106,7 @@ func (c turnCommands) dispatchMessages(ctx context.Context) (conversation.Comman
 		Handlers:                c,
 		Protocol:                "ProxyMessages",
 		ForceModelEnabled:       c.s.pinStore != nil,
-		ForceModelContinuesTurn: conversation.ForceModelContinuesTurn,
+		ForceModelContinuesTurn: func(cmd translate.ForceModelResult) bool { return conversation.AgentForceModelContinuesTurn(ctx, cmd) },
 		SyntheticFeedback:       func(cmd translate.RouterFeedbackResult) bool { return !cmd.FromToolResult },
 	}.Run(ctx)
 }

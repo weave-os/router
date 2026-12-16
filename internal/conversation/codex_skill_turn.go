@@ -23,7 +23,3 @@ func AgentForceModelContinuesTurn(ctx context.Context, cmd translate.ForceModelR
 	}
 	return cmd.HasPrompt
 }
-
-func ForceModelContinuesTurn(cmd translate.ForceModelResult) bool {
-	return cmd.FromToolResult || cmd.HasPrompt
-}
