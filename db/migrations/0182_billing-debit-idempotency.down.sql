@@ -3,7 +3,8 @@ BEGIN;
 LOCK TABLE router.pending_inference_debits IN ACCESS EXCLUSIVE MODE;
 DO $$
 BEGIN
-    IF EXISTS (SELECT 1 FROM router.pending_inference_debits) THEN
+    PERFORM 1 FROM router.pending_inference_debits LIMIT 1;
+    IF FOUND THEN
         RAISE EXCEPTION 'Drain pending inference debits before reverting migration 0182';
     END IF;
 END $$;
