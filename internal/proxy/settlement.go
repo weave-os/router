@@ -134,6 +134,7 @@ func recordSettlementDeferredCallLog(ctx context.Context, s *Service, f settleme
 }
 
 type settlementBillingFacts struct {
+	responseWriter http.ResponseWriter
 	requestStart   time.Time
 	finalProvider  string
 	extractor      *telemetry.UsageExtractor

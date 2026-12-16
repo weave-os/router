@@ -88,7 +88,8 @@ func finishChatTurn(ctx context.Context, s *Service, t *chatFinishedTurn) error 
 	usage := chatTurnUsageFor(ctx, s, t)
 	openaiObs := recordChatUpstream(ctx, s, t, usage)
 	subscriberSettlement, billable := settlementBilling(ctx, s, settlementBillingFacts{
-		requestStart: t.requestStart, finalProvider: t.finalProvider, extractor: t.extractor, taskArm: t.taskArm,
+		responseWriter: t.w,
+		requestStart:   t.requestStart, finalProvider: t.finalProvider, extractor: t.extractor, taskArm: t.taskArm,
 		requestID: t.facts.RequestID, externalID: t.facts.ExternalID, requestedModel: t.feats.Model,
 		decision: t.decision, actPricing: t.actPricing, routeRes: t.routeRes, usage: usage,
 		proxyErr: t.proxyErr, shadowMode: false,

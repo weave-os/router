@@ -119,7 +119,8 @@ func geminiSubscriberTelemetry(ctx context.Context, s *Service, t *geminiFinishe
 
 func settleGeminiTurn(ctx context.Context, s *Service, t *geminiFinishedTurn, usage settlementTurnUsage, subscriberTelemetry *turnrecord.InsertTelemetryParams) {
 	state, billable := settlementBilling(ctx, s, settlementBillingFacts{
-		requestStart: t.requestStart, finalProvider: t.finalProvider, extractor: t.extractor,
+		responseWriter: t.w,
+		requestStart:   t.requestStart, finalProvider: t.finalProvider, extractor: t.extractor,
 		requestID: t.facts.RequestID, externalID: t.facts.ExternalID, requestedModel: t.feats.Model,
 		decision: t.decision, actPricing: t.actPricing, routeRes: t.routeRes, usage: usage,
 		proxyErr: t.proxyErr, shadowMode: false,

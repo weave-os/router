@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sync"
+
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
@@ -85,6 +87,7 @@ func (s *Service) ProxyOpenAIResponses(ctx context.Context, body []byte, w http.
 	wrapper.SetToolMappings(conversion.ToolMappings)
 	ctx, deferredLog := withDeferredCallLog(ctx)
 	deferredLog.requestBody = body
+	deferredLog.finalizeResponse = sync.OnceValue(wrapper.Finalize)
 	proxyErr := s.ProxyOpenAIChatCompletion(ctx, chatBody, wrapper, r)
 	if proxyErr != nil {
 		if msg := TerminalErrorMessage(proxyErr); msg != upstreamCallFailedMessage {
@@ -105,7 +108,7 @@ func (s *Service) ProxyOpenAIResponses(ctx context.Context, body []byte, w http.
 		deferredLog.run()
 		return proxyErr
 	}
-	finErr := wrapper.Finalize()
+	finErr := deferredLog.finalizeResponse()
 	if deferredLog.escalation != nil {
 		deferredLog.escalation(finErr)
 	}

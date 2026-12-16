@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -159,4 +161,37 @@ func TestRouterServiceWinningFunding(t *testing.T) {
 	require.Equal(t, "subscription_overage", serviceSelection(ctx, s, turn).FundingSource)
 	winner.WinningCredentials.SubscriptionPlan = providers.SubscriptionPlanEnterprise
 	require.Equal(t, "enterprise", serviceSelection(ctx, s, turn).FundingSource)
+}
+
+func TestRouterServiceBufferedDelivery(t *testing.T) {
+	ctx, turn := serviceTurn()
+	s, repo, _ := auxTestService(t)
+	s.billing.WithRouterServiceCapture(true).WithByokFeeRate(0)
+	failed := newResponseCostBuffer(&commandWriteFailure{httptest.NewRecorder()})
+	_, err := failed.Write([]byte("response"))
+	require.NoError(t, err)
+	turn.responseWriter = failed
+	settlementBilling(ctx, s, turn)
+	require.Equal(t, "delivery_unconfirmed", repo.snapshot()[0].Settlement.Facts.ExclusionReason)
+	require.Error(t, failed.FlushToClient())
+	client := httptest.NewRecorder()
+	success := newResponseCostBuffer(client)
+	_, err = success.Write([]byte("response"))
+	require.NoError(t, err)
+	turn.responseWriter = success
+	settlementBilling(ctx, s, turn)
+	require.True(t, repo.snapshot()[1].Settlement.Facts.Delivered)
+	require.NoError(t, success.FlushToClient())
+	require.Equal(t, "response", client.Body.String())
+	ctx, deferred := withDeferredCallLog(ctx)
+	calls := 0
+	deferred.finalizeResponse = sync.OnceValue(func() error {
+		calls++
+		return errors.New("client write failed")
+	})
+	turn.responseWriter = client
+	settlementBilling(ctx, s, turn)
+	require.Equal(t, "delivery_unconfirmed", repo.snapshot()[2].Settlement.Facts.ExclusionReason)
+	require.Error(t, deferred.finalizeResponse())
+	require.Equal(t, 1, calls)
 }
