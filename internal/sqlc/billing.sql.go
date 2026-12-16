@@ -27,7 +27,7 @@ SELECT COALESCE((
         'model_router_user_spend_limits',
         'delegated_token_spend'
       )
-) = 8 AND EXISTS (
+) = 9 AND EXISTS (
     SELECT 1 FROM information_schema.columns
     WHERE table_schema = 'router'
       AND table_name = 'organization_monthly_spend'
@@ -60,7 +60,7 @@ SELECT COALESCE((
 //	        'model_router_user_spend_limits',
 //	        'delegated_token_spend'
 //	      )
-//	) = 8 AND EXISTS (
+//	) = 9 AND EXISTS (
 //	    SELECT 1 FROM information_schema.columns
 //	    WHERE table_schema = 'router'
 //	      AND table_name = 'organization_monthly_spend'

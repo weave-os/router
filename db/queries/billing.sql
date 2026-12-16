@@ -225,7 +225,6 @@ SELECT
     EXISTS (SELECT 1 FROM admitted) AS debited,
     COALESCE((SELECT balance_usd_micros FROM updated), 0)::bigint AS updated_balance;
 
-<<<<<<< HEAD
 -- Returns true if every table the billing path touches exists in the router
 -- schema. Used by the boot-time health check so a missing-migration state falls
 -- back to BYOK-only instead of 500ing on every debit. Includes the
@@ -236,16 +235,6 @@ SELECT
 -- refuses to boot without them rather than serving billed turns it cannot debit.
 -- The org monthly-spend reservation column and ledger are checked by the
 -- reservation-aware boot path.
-=======
--- Returns true if every table the billing debit path touches exists in the
--- router schema, plus the org monthly-spend reservation column and ledger
--- table (migration 0182) that the cap admission query reads. Used by the
--- router boot-time health check so a missing-migration state disables billing
--- rather than 500ing on every request. Includes the monthly-spend counter and
--- limit tables because DebitOrgCredits writes the counters in the same
--- statement as the debit, and the subscriber autopay config because prepaid
--- settlement reads it for the recharge-signal crossing check.
->>>>>>> d37c9b278 (fix(billing): bound the org monthly spend cap by claim identity and worst-case cost)
 -- name: CheckBillingTablesExist :one
 SELECT COALESCE((
     SELECT COUNT(*) FROM information_schema.tables
@@ -261,11 +250,7 @@ SELECT COALESCE((
         'model_router_user_spend_limits',
         'delegated_token_spend'
       )
-<<<<<<< HEAD
-) = 8 AND EXISTS (
-=======
-) = 10 AND EXISTS (
->>>>>>> d37c9b278 (fix(billing): bound the org monthly spend cap by claim identity and worst-case cost)
+) = 9 AND EXISTS (
     SELECT 1 FROM information_schema.columns
     WHERE table_schema = 'router'
       AND table_name = 'organization_monthly_spend'

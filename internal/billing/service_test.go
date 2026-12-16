@@ -61,6 +61,7 @@ type fakeRepo struct {
 	orgMonthSpent    int64
 	orgMonthLimit    *int64
 	orgMonthErr      error
+	orgMonthReserved int64
 	replayDebit      bool
 }
 
