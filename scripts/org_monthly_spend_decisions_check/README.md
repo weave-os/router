@@ -9,7 +9,7 @@ This log is the tuning dataset for the admission gate's per-request cost bound:
 every capped-org admission decision is recorded so an offline job can replay
 them under a candidate bound or estimate equation.
 No-op unless `ROUTER_TEST_DATABASE_URL` is set; run against a disposable local
-database with migrations applied (through 0182).
+database with migrations applied (through 0183).
 
 ```bash
 ROUTER_TEST_DATABASE_URL="postgres://router:router@localhost:5433/router?sslmode=disable&search_path=router" \
