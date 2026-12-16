@@ -22,6 +22,7 @@ SELECT COALESCE((
         'organization_billing_overrides',
         'model_router_user_monthly_spend',
         'organization_monthly_spend',
+        'organization_monthly_spend_reservations',
         'organization_spend_limits',
         'model_router_user_spend_limits',
         'delegated_token_spend'
@@ -54,6 +55,7 @@ SELECT COALESCE((
 //	        'organization_billing_overrides',
 //	        'model_router_user_monthly_spend',
 //	        'organization_monthly_spend',
+//	        'organization_monthly_spend_reservations',
 //	        'organization_spend_limits',
 //	        'model_router_user_spend_limits',
 //	        'delegated_token_spend'

@@ -1,7 +1,7 @@
 package billing
 
 import (
-	"sync"
+	"math"
 
 	"weave-os/router/internal/router/catalog"
 )
@@ -10,63 +10,59 @@ const DefaultOutputTokenBound = 16_384
 
 const minBoundMicros int64 = 1
 
+const MaxOutputTokenBound = 1 << 20
+
+const maxInputTokenBound = 1 << 30
+
 func DefaultOrgMonthlySpendBoundMicros() int64 {
 	return EstimateOrgMonthlySpendBoundMicros("", 0, 0)
 }
 
-var (
-	worstCasePricingOnce sync.Once
-	worstCaseInputPer1M  float64
-	worstCaseOutputPer1M float64
-)
-
-func worstCasePricing() (float64, float64) {
-	worstCasePricingOnce.Do(func() {
-		for _, pricing := range catalog.AllPrimaryPricing() {
-			if pricing.InputUSDPer1M > worstCaseInputPer1M {
-				worstCaseInputPer1M = pricing.InputUSDPer1M
-			}
-			if pricing.OutputUSDPer1M > worstCaseOutputPer1M {
-				worstCaseOutputPer1M = pricing.OutputUSDPer1M
-			}
-		}
-	})
-	return worstCaseInputPer1M, worstCaseOutputPer1M
-}
-
 func outputTokenBound(model string, clientMaxTokens int) int {
-	ceiling := 0
-	if m, ok := catalog.ByID(model); ok {
-		ceiling = m.MaxOutputTokens
-	}
-	switch {
-	case clientMaxTokens <= 0 && ceiling > 0:
-		return ceiling
-	case clientMaxTokens <= 0:
+	if clientMaxTokens <= 0 {
+		if ceiling := catalog.OutputTokenCap(model); ceiling > 0 {
+			return ceiling
+		}
 		return DefaultOutputTokenBound
-	case ceiling > 0 && clientMaxTokens > ceiling:
-		return ceiling
-	default:
-		return clientMaxTokens
 	}
+	if ceiling := catalog.OutputTokenCap(model); ceiling > 0 && clientMaxTokens > ceiling {
+		return ceiling
+	}
+	if clientMaxTokens > MaxOutputTokenBound {
+		return MaxOutputTokenBound
+	}
+	return clientMaxTokens
 }
 
 func pricingForBound(model string) (inputPer1M, outputPer1M float64) {
-	if pricing, ok := catalog.PrimaryPriceFor(model); ok {
-		return pricing.InputUSDPer1M * pricing.EffectiveCacheWriteMultiplier(), pricing.OutputUSDPer1M
+	if in, out, ok := catalog.WorstCasePricingFor(model); ok {
+		return in * catalog.DefaultCacheWriteMultiplier, out
 	}
-	worstInput, worstOutput := worstCasePricing()
-	return worstInput, worstOutput
+	worstInput, worstOutput := catalog.WorstCasePricing()
+	return worstInput * catalog.DefaultCacheWriteMultiplier, worstOutput
 }
 
 func EstimateOrgMonthlySpendBoundMicros(model string, clientMaxTokens, inputTokens int) int64 {
 	if inputTokens < 0 {
 		inputTokens = 0
 	}
+	if inputTokens > maxInputTokenBound {
+		inputTokens = maxInputTokenBound
+	}
 	inPrice, outPrice := pricingForBound(model)
 	outTokens := outputTokenBound(model, clientMaxTokens)
 	usd := (float64(inputTokens)*inPrice + float64(outTokens)*outPrice) / 1_000_000
-	micros := catalog.USDToMicros(usd)
+	return boundedUSDToMicros(usd)
+}
+
+func boundedUSDToMicros(usd float64) int64 {
+	if math.IsNaN(usd) || math.IsInf(usd, 0) || usd <= 0 {
+		return minBoundMicros
+	}
+	if usd >= float64(math.MaxInt64)/1_000_000 {
+		return math.MaxInt64
+	}
+	micros := int64(math.Round(usd * 1_000_000))
 	if micros < minBoundMicros {
 		return minBoundMicros
 	}

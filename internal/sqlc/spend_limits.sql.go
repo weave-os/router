@@ -17,12 +17,13 @@ UPDATE router.organization_monthly_spend
 SET reserved_usd_micros = reserved_usd_micros + $1::bigint,
     updated_at = NOW()
 WHERE organization_id = $2::varchar
-  AND month = DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date
+  AND month = $3::date
 `
 
 type AddOrgMonthlySpendReservationParams struct {
 	AmountMicros   int64
 	OrganizationID string
+	Month          pgtype.Date
 }
 
 // AddOrgMonthlySpendReservation
@@ -31,9 +32,9 @@ type AddOrgMonthlySpendReservationParams struct {
 //	SET reserved_usd_micros = reserved_usd_micros + $1::bigint,
 //	    updated_at = NOW()
 //	WHERE organization_id = $2::varchar
-//	  AND month = DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date
+//	  AND month = $3::date
 func (q *Queries) AddOrgMonthlySpendReservation(ctx context.Context, arg AddOrgMonthlySpendReservationParams) error {
-	_, err := q.db.Exec(ctx, addOrgMonthlySpendReservation, arg.AmountMicros, arg.OrganizationID)
+	_, err := q.db.Exec(ctx, addOrgMonthlySpendReservation, arg.AmountMicros, arg.OrganizationID, arg.Month)
 	return err
 }
 
@@ -111,7 +112,7 @@ func (q *Queries) GetOrgMonthlySpendAndLimit(ctx context.Context, organizationID
 }
 
 const getOrgMonthlySpendForUpdate = `-- name: GetOrgMonthlySpendForUpdate :one
-SELECT spent_usd_micros, reserved_usd_micros
+SELECT spent_usd_micros, reserved_usd_micros, month
 FROM router.organization_monthly_spend
 WHERE organization_id = $1::varchar
   AND month = DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date
@@ -121,11 +122,12 @@ FOR UPDATE
 type GetOrgMonthlySpendForUpdateRow struct {
 	SpentUsdMicros    int64
 	ReservedUsdMicros int64
+	Month             pgtype.Date
 }
 
 // GetOrgMonthlySpendForUpdate
 //
-//	SELECT spent_usd_micros, reserved_usd_micros
+//	SELECT spent_usd_micros, reserved_usd_micros, month
 //	FROM router.organization_monthly_spend
 //	WHERE organization_id = $1::varchar
 //	  AND month = DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date
@@ -133,7 +135,7 @@ type GetOrgMonthlySpendForUpdateRow struct {
 func (q *Queries) GetOrgMonthlySpendForUpdate(ctx context.Context, organizationID string) (GetOrgMonthlySpendForUpdateRow, error) {
 	row := q.db.QueryRow(ctx, getOrgMonthlySpendForUpdate, organizationID)
 	var i GetOrgMonthlySpendForUpdateRow
-	err := row.Scan(&i.SpentUsdMicros, &i.ReservedUsdMicros)
+	err := row.Scan(&i.SpentUsdMicros, &i.ReservedUsdMicros, &i.Month)
 	return i, err
 }
 
@@ -244,35 +246,152 @@ func (q *Queries) GetUserMonthlySpendAndLimit(ctx context.Context, arg GetUserMo
 	return i, err
 }
 
-const releaseOrgMonthlySpendReservation = `-- name: ReleaseOrgMonthlySpendReservation :exec
-UPDATE router.organization_monthly_spend
-SET reserved_usd_micros = GREATEST(reserved_usd_micros - $1::bigint, 0),
-    updated_at = NOW()
-WHERE organization_id = $2::varchar
-  AND month = $3::date
+const insertOrgMonthlySpendReservation = `-- name: InsertOrgMonthlySpendReservation :one
+INSERT INTO router.organization_monthly_spend_reservations (organization_id, month, amount_usd_micros)
+VALUES ($1::varchar, $2::date, $3::bigint)
+RETURNING reservation_id
 `
 
-type ReleaseOrgMonthlySpendReservationParams struct {
-	AmountMicros   int64
+type InsertOrgMonthlySpendReservationParams struct {
 	OrganizationID string
-	Bucket         pgtype.Date
+	Month          pgtype.Date
+	AmountMicros   int64
 }
 
+// Records one open claim in the reservation ledger and returns its id. The
+// ledger row is what makes a release idempotent: the release is keyed by this
+// id, so releasing the same claim twice subtracts once.
+//
+//	INSERT INTO router.organization_monthly_spend_reservations (organization_id, month, amount_usd_micros)
+//	VALUES ($1::varchar, $2::date, $3::bigint)
+//	RETURNING reservation_id
+func (q *Queries) InsertOrgMonthlySpendReservation(ctx context.Context, arg InsertOrgMonthlySpendReservationParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, insertOrgMonthlySpendReservation, arg.OrganizationID, arg.Month, arg.AmountMicros)
+	var reservation_id uuid.UUID
+	err := row.Scan(&reservation_id)
+	return reservation_id, err
+}
+
+const releaseOrgMonthlySpendReservation = `-- name: ReleaseOrgMonthlySpendReservation :one
+WITH released AS (
+    UPDATE router.organization_monthly_spend_reservations
+    SET released_at = NOW()
+    WHERE reservation_id = $1::uuid
+      AND released_at IS NULL
+    RETURNING organization_id, month, amount_usd_micros
+)
+UPDATE router.organization_monthly_spend spend
+SET reserved_usd_micros = GREATEST(spend.reserved_usd_micros - released.amount_usd_micros, 0),
+    updated_at = NOW()
+FROM released
+WHERE spend.organization_id = released.organization_id
+  AND spend.month = released.month
+RETURNING released.amount_usd_micros
+`
+
 // Releases the exact amount claimed by ReserveOrgMonthlySpend, from the month
-// that granted it. Takes the claimed amount and bucket so the release is exact
-// and month-correct: a turn admitted on the last day of a UTC month returns its
-// hold to that month, not the one that rolled over. Not idempotent: each call
-// subtracts @amount_micros, so each claim must be released exactly once. A
-// missing row is a no-op; GREATEST clamps the counter at zero, which keeps the
+// that granted it, and only for the reservation id being released. The id makes
+// the release idempotent: a second release of the same claim matches no row
+// and subtracts nothing, so it cannot free another turn's hold. The month
+// comes from the claim itself, so a turn admitted on the last day of a UTC
+// month returns its hold to that month, not the one that rolled over. GREATEST
+// clamps the counter at zero, which keeps the
 // CHECK (reserved_usd_micros >= 0) from firing if a release ever exceeds what
 // the row holds.
 //
-//	UPDATE router.organization_monthly_spend
-//	SET reserved_usd_micros = GREATEST(reserved_usd_micros - $1::bigint, 0),
+//	WITH released AS (
+//	    UPDATE router.organization_monthly_spend_reservations
+//	    SET released_at = NOW()
+//	    WHERE reservation_id = $1::uuid
+//	      AND released_at IS NULL
+//	    RETURNING organization_id, month, amount_usd_micros
+//	)
+//	UPDATE router.organization_monthly_spend spend
+//	SET reserved_usd_micros = GREATEST(spend.reserved_usd_micros - released.amount_usd_micros, 0),
 //	    updated_at = NOW()
-//	WHERE organization_id = $2::varchar
-//	  AND month = $3::date
-func (q *Queries) ReleaseOrgMonthlySpendReservation(ctx context.Context, arg ReleaseOrgMonthlySpendReservationParams) error {
-	_, err := q.db.Exec(ctx, releaseOrgMonthlySpendReservation, arg.AmountMicros, arg.OrganizationID, arg.Bucket)
-	return err
+//	FROM released
+//	WHERE spend.organization_id = released.organization_id
+//	  AND spend.month = released.month
+//	RETURNING released.amount_usd_micros
+func (q *Queries) ReleaseOrgMonthlySpendReservation(ctx context.Context, reservationID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, releaseOrgMonthlySpendReservation, reservationID)
+	var amount_usd_micros int64
+	err := row.Scan(&amount_usd_micros)
+	return amount_usd_micros, err
+}
+
+const sweepStaleOrgMonthlySpendReservations = `-- name: SweepStaleOrgMonthlySpendReservations :execrows
+WITH stale AS (
+    SELECT reservation_id, organization_id, month, amount_usd_micros
+    FROM router.organization_monthly_spend_reservations
+    WHERE released_at IS NULL
+      AND claimed_at < NOW() - $1::interval
+    FOR UPDATE SKIP LOCKED
+    LIMIT $2::int
+),
+marked AS (
+    UPDATE router.organization_monthly_spend_reservations res
+    SET released_at = NOW()
+    FROM stale
+    WHERE res.reservation_id = stale.reservation_id
+      AND res.released_at IS NULL
+    RETURNING stale.organization_id, stale.month, stale.amount_usd_micros
+),
+totals AS (
+    SELECT organization_id, month, SUM(amount_usd_micros)::bigint AS amount_usd_micros
+    FROM marked
+    GROUP BY organization_id, month
+)
+UPDATE router.organization_monthly_spend spend
+SET reserved_usd_micros = GREATEST(spend.reserved_usd_micros - totals.amount_usd_micros, 0),
+    updated_at = NOW()
+FROM totals
+WHERE spend.organization_id = totals.organization_id
+  AND spend.month = totals.month
+`
+
+type SweepStaleOrgMonthlySpendReservationsParams struct {
+	Lease     pgtype.Interval
+	BatchSize int32
+}
+
+// Reclaims holds whose claim was never released, for example because the
+// process died before the deferred release ran. Only claims older than the
+// lease are reclaimed, so a claim that is still in flight is left alone. The
+// amounts come from the ledger rows and are summed per org and month, so the
+// counter and the ledger cannot drift apart.
+//
+//	WITH stale AS (
+//	    SELECT reservation_id, organization_id, month, amount_usd_micros
+//	    FROM router.organization_monthly_spend_reservations
+//	    WHERE released_at IS NULL
+//	      AND claimed_at < NOW() - $1::interval
+//	    FOR UPDATE SKIP LOCKED
+//	    LIMIT $2::int
+//	),
+//	marked AS (
+//	    UPDATE router.organization_monthly_spend_reservations res
+//	    SET released_at = NOW()
+//	    FROM stale
+//	    WHERE res.reservation_id = stale.reservation_id
+//	      AND res.released_at IS NULL
+//	    RETURNING stale.organization_id, stale.month, stale.amount_usd_micros
+//	),
+//	totals AS (
+//	    SELECT organization_id, month, SUM(amount_usd_micros)::bigint AS amount_usd_micros
+//	    FROM marked
+//	    GROUP BY organization_id, month
+//	)
+//	UPDATE router.organization_monthly_spend spend
+//	SET reserved_usd_micros = GREATEST(spend.reserved_usd_micros - totals.amount_usd_micros, 0),
+//	    updated_at = NOW()
+//	FROM totals
+//	WHERE spend.organization_id = totals.organization_id
+//	  AND spend.month = totals.month
+func (q *Queries) SweepStaleOrgMonthlySpendReservations(ctx context.Context, arg SweepStaleOrgMonthlySpendReservationsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, sweepStaleOrgMonthlySpendReservations, arg.Lease, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

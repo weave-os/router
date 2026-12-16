@@ -20,3 +20,7 @@ DELETE FROM router.organization_spend_limits WHERE organization_id = @organizati
 
 -- name: DeleteOrgMonthlySpendCheckCounter :exec
 DELETE FROM router.organization_monthly_spend WHERE organization_id = @organization_id::varchar;
+
+-- Removes the check's own reservation ledger rows.
+-- name: DeleteOrgMonthlySpendCheckReservations :exec
+DELETE FROM router.organization_monthly_spend_reservations WHERE organization_id = @organization_id::varchar;

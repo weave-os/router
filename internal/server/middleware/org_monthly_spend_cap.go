@@ -80,12 +80,12 @@ func WithOrgMonthlySpendCap(svc *billing.Service, funding credentials.CustomerFu
 			return
 		}
 
-		orgID, amount, bucket := reservation.OrganizationID, reservation.ClaimedMicros, reservation.Bucket
+		orgID, amount, reservationID := reservation.OrganizationID, reservation.ClaimedMicros, reservation.ReservationID
 		defer func() {
 			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), reservationReleaseTimeout)
 			defer cancel()
-			if err := svc.ReleaseOrgMonthlySpend(releaseCtx, orgID, amount, bucket); err != nil {
-				log.Warn("Org monthly spend reservation release failed; amount reclaimed at month rollover",
+			if err := svc.ReleaseOrgMonthlySpend(releaseCtx, reservationID); err != nil {
+				log.Warn("Org monthly spend reservation release failed; the sweeper reclaims the hold",
 					"err", err,
 					"organization_id", orgID,
 					"reserved_usd_micros", amount,

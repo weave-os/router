@@ -967,6 +967,15 @@ type RouterOrganizationMonthlySpend struct {
 	ReservedUsdMicros int64
 }
 
+type RouterOrganizationMonthlySpendReservation struct {
+	ReservationID   uuid.UUID
+	OrganizationID  string
+	Month           pgtype.Date
+	AmountUsdMicros int64
+	ClaimedAt       pgtype.Timestamptz
+	ReleasedAt      pgtype.Timestamptz
+}
+
 type RouterOrganizationSpendLimit struct {
 	OrganizationID            string
 	UserMonthlyLimitUsdMicros *int64

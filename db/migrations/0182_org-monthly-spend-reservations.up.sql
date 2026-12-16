@@ -19,10 +19,13 @@ BEGIN;
 -- spent_usd_micros but does NOT touch reserved_usd_micros. The claim is moved
 -- back out by a separate statement, ReleaseOrgMonthlySpendReservation, run from
 -- the cap middleware after the turn completes; it returns the hold to the month
--- that granted it. There is no sweeper for this column: a request that never
--- releases (a crash that skips the deferred release) leaves its hold on that
--- month's row, which is reclaimed when the UTC month rolls over and the row is
--- no longer read.
+-- that granted it.
+--
+-- The ledger row records one claim so a release can be matched to it. The
+-- release is keyed by reservation_id: a second release of the same claim is a
+-- no-op rather than subtracting another turn's hold. A claim that never
+-- releases (a crash that skips the deferred release) stays in the ledger as an
+-- open hold; the sweeper reclaims open holds older than the lease.
 --
 -- Not a constraint on spent_usd_micros itself: a settled turn may still push
 -- spent over the cap by at most one request's actual cost (the bound limits
@@ -30,5 +33,18 @@ BEGIN;
 -- cap can offer without a pre-dispatch cost oracle.
 ALTER TABLE router.organization_monthly_spend
     ADD COLUMN reserved_usd_micros BIGINT NOT NULL DEFAULT 0 CHECK (reserved_usd_micros >= 0);
+
+CREATE TABLE router.organization_monthly_spend_reservations (
+    reservation_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id VARCHAR(36) NOT NULL,
+    month           DATE NOT NULL,
+    amount_usd_micros BIGINT NOT NULL CHECK (amount_usd_micros > 0),
+    claimed_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    released_at     TIMESTAMPTZ
+);
+
+CREATE INDEX organization_monthly_spend_reservations_open_idx
+    ON router.organization_monthly_spend_reservations (organization_id, month)
+    WHERE released_at IS NULL;
 
 COMMIT;

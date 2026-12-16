@@ -31,6 +31,9 @@ func (f *OrgMonthlySpendCheckFixture) Reserved(ctx context.Context) (int64, erro
 }
 
 func (f *OrgMonthlySpendCheckFixture) Cleanup(ctx context.Context) error {
+	if err := f.queries.DeleteOrgMonthlySpendCheckReservations(ctx, f.orgID); err != nil {
+		return fmt.Errorf("delete org monthly spend reservations: %w", err)
+	}
 	if err := f.queries.DeleteOrgMonthlySpendCheckCounter(ctx, f.orgID); err != nil {
 		return fmt.Errorf("delete org monthly spend counter: %w", err)
 	}

@@ -1,11 +1,12 @@
 package proxy
 
 import (
+	"github.com/google/uuid"
+
 	"context"
 	"errors"
 	"net/http"
 	"testing"
-	"time"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/billing"
@@ -46,7 +47,7 @@ func (r *spendLimitRepo) GetOrgMonthlySpendAndLimit(context.Context, string) (in
 func (r *spendLimitRepo) ReserveOrgMonthlySpend(context.Context, string, int64) (billing.OrgMonthlySpendReservationRow, error) {
 	return billing.OrgMonthlySpendReservationRow{HasCap: false}, nil
 }
-func (r *spendLimitRepo) ReleaseOrgMonthlySpend(context.Context, string, int64, time.Time) error {
+func (r *spendLimitRepo) ReleaseOrgMonthlySpend(context.Context, uuid.UUID) error {
 	return nil
 }
 func (r *spendLimitRepo) GetAutopayConfig(context.Context, billing.Owner) (bool, int64, error) {

@@ -58,6 +58,18 @@ func (q *Queries) DeleteOrgMonthlySpendCheckFixture(ctx context.Context, organiz
 	return err
 }
 
+const deleteOrgMonthlySpendCheckReservations = `-- name: DeleteOrgMonthlySpendCheckReservations :exec
+DELETE FROM router.organization_monthly_spend_reservations WHERE organization_id = $1::varchar
+`
+
+// Removes the check's own reservation ledger rows.
+//
+//	DELETE FROM router.organization_monthly_spend_reservations WHERE organization_id = $1::varchar
+func (q *Queries) DeleteOrgMonthlySpendCheckReservations(ctx context.Context, organizationID string) error {
+	_, err := q.db.Exec(ctx, deleteOrgMonthlySpendCheckReservations, organizationID)
+	return err
+}
+
 const getOrgMonthlySpendCheckReserved = `-- name: GetOrgMonthlySpendCheckReserved :one
 SELECT COALESCE(MAX(reserved_usd_micros), 0)::bigint AS reserved_usd_micros
 FROM router.organization_monthly_spend

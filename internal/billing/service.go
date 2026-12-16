@@ -11,6 +11,8 @@ import (
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/subscriptions/entitlement"
+
+	"github.com/google/uuid"
 )
 
 type hasOverrideContextKeyT struct{}
@@ -194,6 +196,7 @@ type OrgMonthlySpendReservation struct {
 	LimitMicros    int64
 	Bucket         time.Time
 	OrganizationID string
+	ReservationID  uuid.UUID
 }
 
 func (r OrgMonthlySpendReservation) LimitReached() bool {
@@ -212,6 +215,7 @@ func (s *Service) ReserveOrgMonthlySpend(ctx context.Context, organizationID str
 		SpentMicros:    out.SpentMicros,
 		Bucket:         out.Bucket,
 		OrganizationID: organizationID,
+		ReservationID:  out.ReservationID,
 	}
 	if out.LimitUsdMicros != nil {
 		res.LimitMicros = *out.LimitUsdMicros
@@ -219,11 +223,11 @@ func (s *Service) ReserveOrgMonthlySpend(ctx context.Context, organizationID str
 	return res, nil
 }
 
-func (s *Service) ReleaseOrgMonthlySpend(ctx context.Context, organizationID string, amountMicros int64, bucket time.Time) error {
-	if amountMicros <= 0 || bucket.IsZero() {
+func (s *Service) ReleaseOrgMonthlySpend(ctx context.Context, reservationID uuid.UUID) error {
+	if reservationID == uuid.Nil {
 		return nil
 	}
-	return s.repo.ReleaseOrgMonthlySpend(ctx, organizationID, amountMicros, bucket)
+	return s.repo.ReleaseOrgMonthlySpend(ctx, reservationID)
 }
 
 type DebitInferenceParams struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/google/uuid"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -39,6 +40,7 @@ type stubBillingRepo struct {
 	// mu guards orgMonthSpent/orgMonthReserved so concurrent reservations
 	// serialize the way the real single-statement claim does.
 	mu               sync.Mutex
+	orgMonthClaims   map[uuid.UUID]int64
 	orgMonthSpent    int64
 	orgMonthLimit    *int64
 	orgMonthErr      error
@@ -90,12 +92,22 @@ func (r *stubBillingRepo) ReserveOrgMonthlySpend(_ context.Context, _ string, bo
 		claimed = 1
 	}
 	r.orgMonthReserved += claimed
-	return billing.OrgMonthlySpendReservationRow{HasCap: true, Reserved: true, ClaimedMicros: claimed, SpentMicros: r.orgMonthSpent, ReservedMicros: r.orgMonthReserved, LimitUsdMicros: r.orgMonthLimit, Bucket: bucket}, nil
+	reservationID := uuid.New()
+	if r.orgMonthClaims == nil {
+		r.orgMonthClaims = map[uuid.UUID]int64{}
+	}
+	r.orgMonthClaims[reservationID] = claimed
+	return billing.OrgMonthlySpendReservationRow{HasCap: true, Reserved: true, ClaimedMicros: claimed, SpentMicros: r.orgMonthSpent, ReservedMicros: r.orgMonthReserved, LimitUsdMicros: r.orgMonthLimit, Bucket: bucket, ReservationID: reservationID}, nil
 }
 
-func (r *stubBillingRepo) ReleaseOrgMonthlySpend(_ context.Context, _ string, amountMicros int64, _ time.Time) error {
+func (r *stubBillingRepo) ReleaseOrgMonthlySpend(_ context.Context, reservationID uuid.UUID) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	amountMicros, held := r.orgMonthClaims[reservationID]
+	if !held {
+		return nil
+	}
+	delete(r.orgMonthClaims, reservationID)
 	r.orgMonthReserved -= amountMicros
 	if r.orgMonthReserved < 0 {
 		r.orgMonthReserved = 0

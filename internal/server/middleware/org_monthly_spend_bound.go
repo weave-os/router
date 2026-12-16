@@ -41,12 +41,22 @@ func requestCostBoundInputs(body []byte) (model string, maxTokens int) {
 	if router.IsRoutingModel(model) {
 		model = ""
 	}
-	maxTokens = int(gjson.GetBytes(body, "max_tokens").Int())
-	if maxTokens == 0 {
-		maxTokens = int(gjson.GetBytes(body, "max_completion_tokens").Int())
-	}
-	if maxTokens == 0 {
-		maxTokens = int(gjson.GetBytes(body, "generationConfig.maxOutputTokens").Int())
-	}
+	maxTokens = largestRequestedOutputTokens(body)
 	return model, maxTokens
+}
+
+func largestRequestedOutputTokens(body []byte) int {
+	largest := 0
+	for _, path := range []string{
+		"max_tokens",
+		"max_completion_tokens",
+		"max_output_tokens",
+		"generationConfig.maxOutputTokens",
+	} {
+		requested := int(gjson.GetBytes(body, path).Int())
+		if requested > largest {
+			largest = requested
+		}
+	}
+	return largest
 }

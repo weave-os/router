@@ -164,7 +164,7 @@ func (r *auxBillingRepo) ReserveOrgMonthlySpend(context.Context, string, int64) 
 	return billing.OrgMonthlySpendReservationRow{HasCap: false}, nil
 }
 
-func (r *auxBillingRepo) ReleaseOrgMonthlySpend(context.Context, string, int64, time.Time) error {
+func (r *auxBillingRepo) ReleaseOrgMonthlySpend(context.Context, uuid.UUID) error {
 	return nil
 }
 

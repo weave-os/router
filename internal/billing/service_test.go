@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/google/uuid"
 	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 	"weave-os/router/internal/subscriptionlane"
 
 	"weave-os/router/internal/billing"
@@ -41,6 +41,7 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 // hitting Postgres. Atomic fields keep the concurrent-debit test honest.
 type fakeRepo struct {
 	mu               sync.Mutex
+	orgMonthClaims   map[uuid.UUID]int64
 	balanceMicros    int64
 	hasOverride      bool
 	balanceErr       error
@@ -139,12 +140,22 @@ func (r *fakeRepo) ReserveOrgMonthlySpend(_ context.Context, _ string, boundMicr
 		claimed = 1
 	}
 	r.orgMonthReserved += claimed
-	return billing.OrgMonthlySpendReservationRow{HasCap: true, Reserved: true, ClaimedMicros: claimed, SpentMicros: r.orgMonthSpent, LimitUsdMicros: r.orgMonthLimit}, nil
+	reservationID := uuid.New()
+	if r.orgMonthClaims == nil {
+		r.orgMonthClaims = map[uuid.UUID]int64{}
+	}
+	r.orgMonthClaims[reservationID] = claimed
+	return billing.OrgMonthlySpendReservationRow{HasCap: true, Reserved: true, ClaimedMicros: claimed, SpentMicros: r.orgMonthSpent, LimitUsdMicros: r.orgMonthLimit, ReservationID: reservationID}, nil
 }
 
-func (r *fakeRepo) ReleaseOrgMonthlySpend(_ context.Context, _ string, amountMicros int64, _ time.Time) error {
+func (r *fakeRepo) ReleaseOrgMonthlySpend(_ context.Context, reservationID uuid.UUID) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	amountMicros, held := r.orgMonthClaims[reservationID]
+	if !held {
+		return nil
+	}
+	delete(r.orgMonthClaims, reservationID)
 	r.orgMonthReserved -= amountMicros
 	if r.orgMonthReserved < 0 {
 		r.orgMonthReserved = 0

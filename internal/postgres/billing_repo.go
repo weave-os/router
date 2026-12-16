@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type BillingRepo struct {
@@ -165,6 +164,8 @@ func (r *BillingRepo) ReserveOrgMonthlySpend(ctx context.Context, organizationID
 		spent        int64
 		reservedHeld int64
 		reserved     bool
+		bucket       time.Time
+		reservation  uuid.UUID
 	)
 	beginner, ok := r.tx.(interface {
 		Begin(ctx context.Context) (pgx.Tx, error)
@@ -183,6 +184,7 @@ func (r *BillingRepo) ReserveOrgMonthlySpend(ctx context.Context, organizationID
 		}
 		spent = row.SpentUsdMicros
 		reservedHeld = row.ReservedUsdMicros
+		bucket = row.Month.Time
 		remaining := limitMicros - row.SpentUsdMicros - row.ReservedUsdMicros
 		if remaining <= 0 {
 			return nil
@@ -197,9 +199,19 @@ func (r *BillingRepo) ReserveOrgMonthlySpend(ctx context.Context, organizationID
 		if err := q.AddOrgMonthlySpendReservation(ctx, sqlc.AddOrgMonthlySpendReservationParams{
 			OrganizationID: organizationID,
 			AmountMicros:   claimed,
+			Month:          row.Month,
 		}); err != nil {
 			return err
 		}
+		reservationID, err := q.InsertOrgMonthlySpendReservation(ctx, sqlc.InsertOrgMonthlySpendReservationParams{
+			OrganizationID: organizationID,
+			Month:          row.Month,
+			AmountMicros:   claimed,
+		})
+		if err != nil {
+			return err
+		}
+		reservation = reservationID
 		reservedHeld += claimed
 		reserved = true
 		return nil
@@ -214,7 +226,8 @@ func (r *BillingRepo) ReserveOrgMonthlySpend(ctx context.Context, organizationID
 		SpentMicros:    spent,
 		ReservedMicros: reservedHeld,
 		LimitUsdMicros: &limitMicros,
-		Bucket:         orgMonthlyBucket(time.Now()),
+		Bucket:         bucket,
+		ReservationID:  reservation,
 	}, nil
 }
 
@@ -232,17 +245,12 @@ func (r *BillingRepo) orgMonthlyLimit(ctx context.Context, organizationID string
 	return *limit, true, nil
 }
 
-func orgMonthlyBucket(now time.Time) time.Time {
-	y, m, _ := now.UTC().Date()
-	return time.Date(y, m, 1, 0, 0, 0, 0, time.UTC)
-}
-
-func (r *BillingRepo) ReleaseOrgMonthlySpend(ctx context.Context, organizationID string, amountMicros int64, bucket time.Time) error {
-	return dbbudget.Queries(r.tx).ReleaseOrgMonthlySpendReservation(ctx, sqlc.ReleaseOrgMonthlySpendReservationParams{
-		OrganizationID: organizationID,
-		AmountMicros:   amountMicros,
-		Bucket:         pgtype.Date{Time: bucket, Valid: true},
-	})
+func (r *BillingRepo) ReleaseOrgMonthlySpend(ctx context.Context, reservationID uuid.UUID) error {
+	_, err := dbbudget.Queries(r.tx).ReleaseOrgMonthlySpendReservation(ctx, reservationID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	return err
 }
 
 func (r *BillingRepo) GetAutopayConfig(ctx context.Context, owner billing.Owner) (bool, int64, error) {

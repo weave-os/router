@@ -38,11 +38,15 @@ func configureBilling(mode server.DeploymentMode, logger *slog.Logger, pool *pgx
 		logger.Error("Refusing to boot with unverified billing schema", "err", err)
 		panic(err)
 	}
+<<<<<<< HEAD
 	if !plan.Enabled {
 		logger.Warn("Billing tables missing from router schema; staying in BYOK-only mode. Apply billing migrations to enable billing.")
 		return nil
 	}
 	logger.Info("Router billing enabled", "min_balance_usd_micros", billing.MinBalanceMicros, "byok_fee_rate", rate)
+=======
+	startOrgMonthlySpendReservationSweep(logger, pool)
+>>>>>>> d37c9b278 (fix(billing): bound the org monthly spend cap by claim identity and worst-case cost)
 	return billing.NewService(repo).WithByokFeeRate(rate).
 		WithInternalTestPrepaid(servingpostgres.NewInternalTestBook(pool)).
 		WithDelegatedSpend(repo)
