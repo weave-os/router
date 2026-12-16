@@ -112,6 +112,9 @@ func (r *BillingRepo) GetUserMonthlySpendAndLimit(ctx context.Context, organizat
 		OrganizationID: organizationID,
 	})
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil, 0, billing.ErrUserOutsideOrganization
+		}
 		return 0, nil, 0, err
 	}
 	limit := row.OrgDefaultLimitUsdMicros

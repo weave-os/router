@@ -50,6 +50,18 @@ func TestUserMonthlySpendCountsOnlyThisMonthsGrants(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, result.LimitReached(), "over the base cap but under base plus this month's grant")
 
+	_, err = tx.Exec(ctx, `INSERT INTO router.model_router_user_spend_limits (router_user_id, monthly_limit_usd_micros)
+		VALUES ('`+grantUserID+`', 250000)`)
+	require.NoError(t, err)
+
+	_, _, _, err = repo.GetUserMonthlySpendAndLimit(ctx, "another-org", grantUserID)
+	require.ErrorIs(t, err, billing.ErrUserOutsideOrganization,
+		"another org must not read this user's spend, limit or grants")
+
+	_, err = billing.CheckUserMonthlySpendLimit(ctx, billing.NewService(repo), "another-org", grantUserID, func() bool { return false })
+	assert.ErrorIs(t, err, billing.ErrSpendLimitCheckUnavailable,
+		"a foreign user id must fail the per-user gate closed, not report zero spend")
+
 	_, err = tx.Exec(ctx, `INSERT INTO router.model_router_user_spend_grants (router_user_id, month, amount_usd_micros, created_by, idempotency_key)
 		VALUES ('`+grantUserID+`', `+thisMonth+`, 500000, 'test', 'grant-1')`)
 	require.Error(t, err, "a repeated idempotency key is rejected")
