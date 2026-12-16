@@ -391,6 +391,13 @@ func TestDebitInference_MissingBalanceKeepsOnlyOutstandingCharges(t *testing.T) 
 	repo := postgres.NewBillingRepo(tx)
 	debit := billing.DebitParams{OrganizationID: uuid.NewString(), EntryType: billing.EntryTypeInference, NotionalCostMicros: 1000, IdempotencyKey: "subscription"}
 	_, err = repo.DebitInference(ctx, debit)
+	var costs []int64
+	require.NoError(t, tx.QueryRow(ctx, "SELECT array_agg(notional_cost_micros) FROM router.organization_credit_ledger WHERE organization_id=$1", debit.OrganizationID).Scan(&costs))
+	require.Equal(t, []int64{1000}, costs)
+	require.NoError(t, err)
+	_, err = repo.DebitInference(ctx, debit)
+	require.ErrorIs(t, err, billing.ErrDebitReplayed)
+	_, err = repo.GetBalance(ctx, debit.OrganizationID)
 	require.ErrorIs(t, err, billing.ErrBalanceRowMissing)
 	debit.IdempotencyKey = "fee"
 	debit.FeeEntryType = billing.EntryTypeByokFee

@@ -68,7 +68,9 @@ top-up by the backend. Every row records the notional cost as a shadow trail.
 | Everything else | minus the notional cost | none |
 
 Override and subscription outrank BYOK. An override debit returns the unchanged
-balance. Ledger `entry_type` values must stay in the
+balance. Without a prepaid account, a keyed zero-charge inference still records
+notional cost with a zero ledger balance. Any fee or prepaid charge remains
+pending until the account exists. Ledger `entry_type` values must stay in the
 `router.organization_credit_ledger` CHECK constraint
 (`TestLedgerEntryTypesMatchTheLatestCheckConstraint`). A billable turn whose
 model has no catalog pricing logs a warning because it is about to debit zero.

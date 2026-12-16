@@ -54,7 +54,25 @@ SELECT EXISTS (
 -- final SELECT reports balance_exists plus whether this statement admitted a
 -- new debit; a losing retry sees debited=false and reads the committed
 -- balance instead of charging again.
-WITH admitted AS (
+WITH locked_balance AS (
+    SELECT balance_usd_micros
+    FROM router.organization_credit_balance
+    WHERE organization_id = @organization_id::varchar
+    FOR UPDATE
+),
+ledger_balance AS (
+    SELECT balance_usd_micros FROM locked_balance
+    UNION ALL
+    -- Subscription-only organizations may have no prepaid account. Record
+    -- notional cost without creating a balance or admitting a fee.
+    SELECT 0::bigint AS balance_usd_micros
+    WHERE NOT EXISTS (SELECT 1 FROM locked_balance)
+      AND @entry_type::varchar = 'inference'
+      AND sqlc.narg('idempotency_key')::varchar IS NOT NULL
+      AND @delta_usd_micros::bigint = 0
+      AND @fee_usd_micros::bigint = 0
+),
+admitted AS (
     INSERT INTO router.organization_credit_ledger (
         organization_id,
         delta_usd_micros,
@@ -74,9 +92,7 @@ WITH admitted AS (
         sqlc.narg('router_request_id')::varchar,
         sqlc.narg('router_model')::varchar,
         sqlc.narg('idempotency_key')::varchar
-    FROM router.organization_credit_balance balance
-    WHERE balance.organization_id = @organization_id::varchar
-    FOR UPDATE
+    FROM ledger_balance balance
     ON CONFLICT (organization_id, idempotency_key, entry_type)
         WHERE idempotency_key IS NOT NULL
         DO NOTHING
@@ -201,24 +217,12 @@ org_month_spend AS (
     WHERE organization_id = @organization_id::varchar
       AND idempotency_key = sqlc.narg('idempotency_key')::varchar
       AND @entry_type::varchar = 'inference'
-      AND (
-          -- A pass-through with no balance has no prepaid charge to recover.
-          (@delta_usd_micros::bigint = 0 AND @fee_usd_micros::bigint = 0)
-          OR EXISTS (
-              SELECT 1 FROM router.organization_credit_balance
-              WHERE organization_id = @organization_id::varchar
-          )
-      )
+      AND EXISTS (SELECT 1 FROM ledger_balance)
 )
--- balance_exists distinguishes a missing balance row from an idempotent retry.
--- debited is true only when this statement moved the balance; callers read the
--- committed balance for a retry instead of treating it as a new debit.
 SELECT
-    EXISTS (
-        SELECT 1 FROM router.organization_credit_balance
-        WHERE organization_id = @organization_id::varchar
-    ) AS balance_exists,
-    EXISTS (SELECT 1 FROM updated) AS debited,
+    EXISTS (SELECT 1 FROM locked_balance) AS balance_exists,
+    EXISTS (SELECT 1 FROM ledger_balance) AS eligible,
+    EXISTS (SELECT 1 FROM admitted) AS debited,
     COALESCE((SELECT balance_usd_micros FROM updated), 0)::bigint AS updated_balance;
 
 -- Returns true if every table the billing path touches exists in the router

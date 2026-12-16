@@ -60,7 +60,25 @@ func (q *Queries) CheckBillingTablesExist(ctx context.Context) (bool, error) {
 }
 
 const debitOrgCredits = `-- name: DebitOrgCredits :one
-WITH admitted AS (
+WITH locked_balance AS (
+    SELECT balance_usd_micros
+    FROM router.organization_credit_balance
+    WHERE organization_id = $1::varchar
+    FOR UPDATE
+),
+ledger_balance AS (
+    SELECT balance_usd_micros FROM locked_balance
+    UNION ALL
+    -- Subscription-only organizations may have no prepaid account. Record
+    -- notional cost without creating a balance or admitting a fee.
+    SELECT 0::bigint AS balance_usd_micros
+    WHERE NOT EXISTS (SELECT 1 FROM locked_balance)
+      AND $2::varchar = 'inference'
+      AND $3::varchar IS NOT NULL
+      AND $4::bigint = 0
+      AND $5::bigint = 0
+),
+admitted AS (
     INSERT INTO router.organization_credit_ledger (
         organization_id,
         delta_usd_micros,
@@ -73,16 +91,14 @@ WITH admitted AS (
     )
     SELECT
         $1::varchar,
-        $2::bigint,
-        $3::bigint,
-        balance.balance_usd_micros + $2::bigint,
-        $4::varchar,
-        $5::varchar,
-        $6::varchar,
-        $7::varchar
-    FROM router.organization_credit_balance balance
-    WHERE balance.organization_id = $1::varchar
-    FOR UPDATE
+        $4::bigint,
+        $6::bigint,
+        balance.balance_usd_micros + $4::bigint,
+        $2::varchar,
+        $7::varchar,
+        $8::varchar,
+        $3::varchar
+    FROM ledger_balance balance
     ON CONFLICT (organization_id, idempotency_key, entry_type)
         WHERE idempotency_key IS NOT NULL
         DO NOTHING
@@ -90,7 +106,7 @@ WITH admitted AS (
 ),
 updated AS (
     UPDATE router.organization_credit_balance
-    SET balance_usd_micros = balance_usd_micros + $8::bigint,
+    SET balance_usd_micros = balance_usd_micros + $9::bigint,
         updated_at = NOW()
     WHERE organization_id = $1::varchar
       AND EXISTS (SELECT 1 FROM admitted)
@@ -113,15 +129,15 @@ fee_ledger AS (
     )
     SELECT
         $1::varchar,
-        $9::bigint,
+        $5::bigint,
         0,
         updated.balance_usd_micros,
         $10::varchar,
-        $5::varchar,
-        $6::varchar,
-        $7::varchar
+        $7::varchar,
+        $8::varchar,
+        $3::varchar
     FROM updated
-    WHERE $9::bigint <> 0
+    WHERE $5::bigint <> 0
 ),
 key_spend AS (
     -- charged_usd_micros is the signed total the balance moved (delta + fee),
@@ -137,7 +153,7 @@ key_spend AS (
     -- the key's lifetime spend, or a capped key could trip its cap with no
     -- matching ledger debit.
     UPDATE router.model_router_api_keys
-    SET spent_usd_micros = spent_usd_micros - $8::bigint
+    SET spent_usd_micros = spent_usd_micros - $9::bigint
     WHERE id = $11::uuid
       AND EXISTS (SELECT 1 FROM updated)
 ),
@@ -148,7 +164,7 @@ delegated_spend AS (
     -- when the issuer key was deleted mid-request, so its FK cannot roll back
     -- a debit for inference already served.
     INSERT INTO router.delegated_token_spend (issuer_key_id, scope_kind, scope_id, spent_usd_micros, updated_at)
-    SELECT $11::uuid, delegated.scope_kind, delegated.scope_id, -($8::bigint), NOW()
+    SELECT $11::uuid, delegated.scope_kind, delegated.scope_id, -($9::bigint), NOW()
     FROM (
         VALUES
             ('session', $12::varchar),
@@ -176,7 +192,7 @@ user_month_spend AS (
     SELECT
         $14::uuid,
         DATE_TRUNC('month', COALESCE($15::timestamptz, NOW()) AT TIME ZONE 'utc')::date,
-        -($8::bigint),
+        -($9::bigint),
         NOW()
     WHERE $14::uuid IS NOT NULL
       AND EXISTS (SELECT 1 FROM updated)
@@ -194,7 +210,7 @@ org_month_spend AS (
     SELECT
         $1::varchar,
         DATE_TRUNC('month', COALESCE($15::timestamptz, NOW()) AT TIME ZONE 'utc')::date,
-        -($8::bigint),
+        -($9::bigint),
         NOW()
     WHERE EXISTS (SELECT 1 FROM updated)
     ON CONFLICT (organization_id, month) DO UPDATE
@@ -205,36 +221,27 @@ org_month_spend AS (
     -- won the key, its ledger entry also settles this pending retry.
     DELETE FROM router.pending_inference_debits
     WHERE organization_id = $1::varchar
-      AND idempotency_key = $7::varchar
-      AND $4::varchar = 'inference'
-      AND (
-          -- A pass-through with no balance has no prepaid charge to recover.
-          ($2::bigint = 0 AND $9::bigint = 0)
-          OR EXISTS (
-              SELECT 1 FROM router.organization_credit_balance
-              WHERE organization_id = $1::varchar
-          )
-      )
+      AND idempotency_key = $3::varchar
+      AND $2::varchar = 'inference'
+      AND EXISTS (SELECT 1 FROM ledger_balance)
 )
 SELECT
-    EXISTS (
-        SELECT 1 FROM router.organization_credit_balance
-        WHERE organization_id = $1::varchar
-    ) AS balance_exists,
-    EXISTS (SELECT 1 FROM updated) AS debited,
+    EXISTS (SELECT 1 FROM locked_balance) AS balance_exists,
+    EXISTS (SELECT 1 FROM ledger_balance) AS eligible,
+    EXISTS (SELECT 1 FROM admitted) AS debited,
     COALESCE((SELECT balance_usd_micros FROM updated), 0)::bigint AS updated_balance
 `
 
 type DebitOrgCreditsParams struct {
 	OrganizationID     string
-	DeltaUsdMicros     int64
-	NotionalCostMicros int64
 	EntryType          string
+	IdempotencyKey     *string
+	DeltaUsdMicros     int64
+	FeeUsdMicros       int64
+	NotionalCostMicros int64
 	RouterRequestID    *string
 	RouterModel        *string
-	IdempotencyKey     *string
 	ChargedUsdMicros   int64
-	FeeUsdMicros       int64
 	FeeEntryType       string
 	APIKeyID           pgtype.UUID
 	DelegatedSessionID *string
@@ -245,6 +252,7 @@ type DebitOrgCreditsParams struct {
 
 type DebitOrgCreditsRow struct {
 	BalanceExists  bool
+	Eligible       bool
 	Debited        bool
 	UpdatedBalance int64
 }
@@ -282,11 +290,26 @@ type DebitOrgCreditsRow struct {
 // final SELECT reports balance_exists plus whether this statement admitted a
 // new debit; a losing retry sees debited=false and reads the committed
 // balance instead of charging again.
-// balance_exists distinguishes a missing balance row from an idempotent retry.
-// debited is true only when this statement moved the balance; callers read the
-// committed balance for a retry instead of treating it as a new debit.
 //
-//	WITH admitted AS (
+//	WITH locked_balance AS (
+//	    SELECT balance_usd_micros
+//	    FROM router.organization_credit_balance
+//	    WHERE organization_id = $1::varchar
+//	    FOR UPDATE
+//	),
+//	ledger_balance AS (
+//	    SELECT balance_usd_micros FROM locked_balance
+//	    UNION ALL
+//	    -- Subscription-only organizations may have no prepaid account. Record
+//	    -- notional cost without creating a balance or admitting a fee.
+//	    SELECT 0::bigint AS balance_usd_micros
+//	    WHERE NOT EXISTS (SELECT 1 FROM locked_balance)
+//	      AND $2::varchar = 'inference'
+//	      AND $3::varchar IS NOT NULL
+//	      AND $4::bigint = 0
+//	      AND $5::bigint = 0
+//	),
+//	admitted AS (
 //	    INSERT INTO router.organization_credit_ledger (
 //	        organization_id,
 //	        delta_usd_micros,
@@ -299,16 +322,14 @@ type DebitOrgCreditsRow struct {
 //	    )
 //	    SELECT
 //	        $1::varchar,
-//	        $2::bigint,
-//	        $3::bigint,
-//	        balance.balance_usd_micros + $2::bigint,
-//	        $4::varchar,
-//	        $5::varchar,
-//	        $6::varchar,
-//	        $7::varchar
-//	    FROM router.organization_credit_balance balance
-//	    WHERE balance.organization_id = $1::varchar
-//	    FOR UPDATE
+//	        $4::bigint,
+//	        $6::bigint,
+//	        balance.balance_usd_micros + $4::bigint,
+//	        $2::varchar,
+//	        $7::varchar,
+//	        $8::varchar,
+//	        $3::varchar
+//	    FROM ledger_balance balance
 //	    ON CONFLICT (organization_id, idempotency_key, entry_type)
 //	        WHERE idempotency_key IS NOT NULL
 //	        DO NOTHING
@@ -316,7 +337,7 @@ type DebitOrgCreditsRow struct {
 //	),
 //	updated AS (
 //	    UPDATE router.organization_credit_balance
-//	    SET balance_usd_micros = balance_usd_micros + $8::bigint,
+//	    SET balance_usd_micros = balance_usd_micros + $9::bigint,
 //	        updated_at = NOW()
 //	    WHERE organization_id = $1::varchar
 //	      AND EXISTS (SELECT 1 FROM admitted)
@@ -339,15 +360,15 @@ type DebitOrgCreditsRow struct {
 //	    )
 //	    SELECT
 //	        $1::varchar,
-//	        $9::bigint,
+//	        $5::bigint,
 //	        0,
 //	        updated.balance_usd_micros,
 //	        $10::varchar,
-//	        $5::varchar,
-//	        $6::varchar,
-//	        $7::varchar
+//	        $7::varchar,
+//	        $8::varchar,
+//	        $3::varchar
 //	    FROM updated
-//	    WHERE $9::bigint <> 0
+//	    WHERE $5::bigint <> 0
 //	),
 //	key_spend AS (
 //	    -- charged_usd_micros is the signed total the balance moved (delta + fee),
@@ -363,7 +384,7 @@ type DebitOrgCreditsRow struct {
 //	    -- the key's lifetime spend, or a capped key could trip its cap with no
 //	    -- matching ledger debit.
 //	    UPDATE router.model_router_api_keys
-//	    SET spent_usd_micros = spent_usd_micros - $8::bigint
+//	    SET spent_usd_micros = spent_usd_micros - $9::bigint
 //	    WHERE id = $11::uuid
 //	      AND EXISTS (SELECT 1 FROM updated)
 //	),
@@ -374,7 +395,7 @@ type DebitOrgCreditsRow struct {
 //	    -- when the issuer key was deleted mid-request, so its FK cannot roll back
 //	    -- a debit for inference already served.
 //	    INSERT INTO router.delegated_token_spend (issuer_key_id, scope_kind, scope_id, spent_usd_micros, updated_at)
-//	    SELECT $11::uuid, delegated.scope_kind, delegated.scope_id, -($8::bigint), NOW()
+//	    SELECT $11::uuid, delegated.scope_kind, delegated.scope_id, -($9::bigint), NOW()
 //	    FROM (
 //	        VALUES
 //	            ('session', $12::varchar),
@@ -402,7 +423,7 @@ type DebitOrgCreditsRow struct {
 //	    SELECT
 //	        $14::uuid,
 //	        DATE_TRUNC('month', COALESCE($15::timestamptz, NOW()) AT TIME ZONE 'utc')::date,
-//	        -($8::bigint),
+//	        -($9::bigint),
 //	        NOW()
 //	    WHERE $14::uuid IS NOT NULL
 //	      AND EXISTS (SELECT 1 FROM updated)
@@ -420,7 +441,7 @@ type DebitOrgCreditsRow struct {
 //	    SELECT
 //	        $1::varchar,
 //	        DATE_TRUNC('month', COALESCE($15::timestamptz, NOW()) AT TIME ZONE 'utc')::date,
-//	        -($8::bigint),
+//	        -($9::bigint),
 //	        NOW()
 //	    WHERE EXISTS (SELECT 1 FROM updated)
 //	    ON CONFLICT (organization_id, month) DO UPDATE
@@ -431,35 +452,26 @@ type DebitOrgCreditsRow struct {
 //	    -- won the key, its ledger entry also settles this pending retry.
 //	    DELETE FROM router.pending_inference_debits
 //	    WHERE organization_id = $1::varchar
-//	      AND idempotency_key = $7::varchar
-//	      AND $4::varchar = 'inference'
-//	      AND (
-//	          -- A pass-through with no balance has no prepaid charge to recover.
-//	          ($2::bigint = 0 AND $9::bigint = 0)
-//	          OR EXISTS (
-//	              SELECT 1 FROM router.organization_credit_balance
-//	              WHERE organization_id = $1::varchar
-//	          )
-//	      )
+//	      AND idempotency_key = $3::varchar
+//	      AND $2::varchar = 'inference'
+//	      AND EXISTS (SELECT 1 FROM ledger_balance)
 //	)
 //	SELECT
-//	    EXISTS (
-//	        SELECT 1 FROM router.organization_credit_balance
-//	        WHERE organization_id = $1::varchar
-//	    ) AS balance_exists,
-//	    EXISTS (SELECT 1 FROM updated) AS debited,
+//	    EXISTS (SELECT 1 FROM locked_balance) AS balance_exists,
+//	    EXISTS (SELECT 1 FROM ledger_balance) AS eligible,
+//	    EXISTS (SELECT 1 FROM admitted) AS debited,
 //	    COALESCE((SELECT balance_usd_micros FROM updated), 0)::bigint AS updated_balance
 func (q *Queries) DebitOrgCredits(ctx context.Context, arg DebitOrgCreditsParams) (DebitOrgCreditsRow, error) {
 	row := q.db.QueryRow(ctx, debitOrgCredits,
 		arg.OrganizationID,
-		arg.DeltaUsdMicros,
-		arg.NotionalCostMicros,
 		arg.EntryType,
+		arg.IdempotencyKey,
+		arg.DeltaUsdMicros,
+		arg.FeeUsdMicros,
+		arg.NotionalCostMicros,
 		arg.RouterRequestID,
 		arg.RouterModel,
-		arg.IdempotencyKey,
 		arg.ChargedUsdMicros,
-		arg.FeeUsdMicros,
 		arg.FeeEntryType,
 		arg.APIKeyID,
 		arg.DelegatedSessionID,
@@ -468,7 +480,12 @@ func (q *Queries) DebitOrgCredits(ctx context.Context, arg DebitOrgCreditsParams
 		arg.ServedAt,
 	)
 	var i DebitOrgCreditsRow
-	err := row.Scan(&i.BalanceExists, &i.Debited, &i.UpdatedBalance)
+	err := row.Scan(
+		&i.BalanceExists,
+		&i.Eligible,
+		&i.Debited,
+		&i.UpdatedBalance,
+	)
 	return i, err
 }
 

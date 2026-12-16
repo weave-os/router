@@ -82,11 +82,14 @@ func (r *BillingRepo) DebitInference(ctx context.Context, p billing.DebitParams)
 		}
 		return 0, err
 	}
-	if !admission.BalanceExists {
+	if !admission.Eligible {
 		return 0, billing.ErrBalanceRowMissing
 	}
 	if admission.Debited {
 		return admission.UpdatedBalance, nil
+	}
+	if !admission.BalanceExists {
+		return 0, billing.ErrDebitReplayed
 	}
 	balance, err := r.GetBalance(ctx, p.OrganizationID)
 	if err != nil {
