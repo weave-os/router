@@ -40,20 +40,6 @@ func servingPayload(t *testing.T, manifest policyregistry.ServingManifest) []byt
 	return payload
 }
 
-func servingRef(t *testing.T, kind policyregistry.ServingKind, manifest policyregistry.ServingManifest) policyregistry.ObjectRef {
-	t.Helper()
-	payload := servingPayload(t, manifest)
-	_, err := policyregistry.DecodeServingManifest(payload, testRegistryRoot, kind)
-	require.NoError(t, err)
-	return servingStoredRef(t, kind, payload)
-}
-
-func servingStoredRef(t *testing.T, kind policyregistry.ServingKind, payload []byte) policyregistry.ObjectRef {
-	t.Helper()
-	digest := policyregistry.Digest(payload)
-	return policyregistry.ObjectRef{URI: testRegistryRoot + "/router_serving/v1/" + string(kind) + "/sha256/" + digest + ".json", SHA256: digest, Generation: 1}
-}
-
 // driftedPayload re-encodes canonical manifest bytes the way the drifted registry objects
 // were written: a non-Go producer emitted semantically identical JSON with sorted object
 // keys instead of Go struct order, plus a trailing newline.
@@ -66,33 +52,11 @@ func driftedPayload(t *testing.T, canonical []byte) []byte {
 	return append(payload, '\n')
 }
 
-func namespaceRef(kind policyregistry.ServingKind, label string) policyregistry.ObjectRef {
-	digest := policyregistry.Digest([]byte(label))
-	return policyregistry.ObjectRef{URI: testRegistryRoot + "/router_serving/v1/" + string(kind) + "/sha256/" + digest + ".json", SHA256: digest, Generation: 1}
-}
-
-func fixtureSet(label string) policyregistry.SelectionSet {
-	return policyregistry.SelectionSet{SchemaVersion: policyregistry.ServingSelectionSetV1, Target: policyregistry.TargetStable, Default: policyregistry.ServingSelection{Release: namespaceRef(policyregistry.ServingReleases, label), Binding: namespaceRef(policyregistry.ServingBindings, label)}, Profiles: map[string]policyregistry.ServingSelection{}}
-}
-
-// fixtureSetV2 is a self-contained v2 selection set whose candidate is referenced but not stored;
-// it exercises publish/read plumbing, not lane resolution.
-func fixtureSetV2(label string) policyregistry.SelectionSetV2 {
-	image := "sha256:" + strings.Repeat("1", 64)
-	binding := policyregistry.LaneBinding{Project: "test-project", Region: "test-region",
-		Router:      policyregistry.RevisionBinding{Name: "worker-0001", URL: "https://worker-0001.example", Audience: "https://worker.example", ImageDigest: image, Configuration: artifactRef("worker-config")},
-		Classifier:  policyregistry.RevisionBinding{Name: "classifier-0001", URL: "https://classifier-0001.example", Audience: "https://classifier.example", ImageDigest: image, Configuration: artifactRef("classifier-config")},
-		Attestation: artifactRef("binding-attestation")}
-	return policyregistry.SelectionSetV2{SchemaVersion: policyregistry.ServingSelectionSetV2, Target: policyregistry.TargetStable, Default: policyregistry.ServingLane{Candidate: artifactStoredRef([]byte(label)), LaneBinding: binding}, Profiles: map[string]policyregistry.ServingLane{}}
-}
-
-// fixtureProposal proposes the fixture set as a new activation must: the activated selection set
-// is addressed in the artifacts/ layout the floor requires, while the bound incumbent keeps
-// whatever layout the recorded history used. The proposed set is not stored; transition tests
-// never read it.
-func fixtureProposal(t *testing.T, snapshot policyregistry.ServingStateSnapshot, set policyregistry.SelectionSet, now time.Time) policyregistry.DeploymentProposalV2 {
+// fixtureProposal proposes the fixture set; the proposed set is not stored, since transition
+// tests never read it.
+func fixtureProposal(t *testing.T, snapshot policyregistry.ServingStateSnapshot, set policyregistry.SelectionSetV4, now time.Time) policyregistry.DeploymentProposalV2 {
 	t.Helper()
-	proposal := policyregistry.DeploymentProposalV2{SchemaVersion: policyregistry.ServingProposalV2, Target: set.Target, SelectionSet: artifactStoredRef(servingPayload(t, set)), SourceCandidate: set.Default.Release, Scope: policyregistry.ChangeFull, Actor: "test-operator", Reason: "release validation", RequestID: uuid.NewString(), CreatedAt: now, Evidence: []policyregistry.ObjectRef{artifactRef("evidence")}, WithdrawActivations: []string{}}
+	proposal := policyregistry.DeploymentProposalV2{SchemaVersion: policyregistry.ServingProposalV2, Target: set.Target, SelectionSet: selectionSetRef(t, set), SourceCandidate: set.Code.Candidate, Scope: policyregistry.ChangeFull, Actor: "test-operator", Reason: "release validation", RequestID: uuid.NewString(), CreatedAt: now, Evidence: []policyregistry.ObjectRef{artifactRef("evidence")}, WithdrawActivations: []string{}}
 	if snapshot.Generation > 0 {
 		previous := snapshot.State.Activations[snapshot.State.CurrentActivationID].SelectionSet
 		proposal.PreviousSelectionSet = &previous
@@ -106,7 +70,7 @@ func proposalRef(t *testing.T, proposal policyregistry.DeploymentProposalV2) pol
 	return artifactStoredRef(servingPayload(t, proposal))
 }
 
-func activateFixture(t *testing.T, snapshot policyregistry.ServingStateSnapshot, set policyregistry.SelectionSet, now time.Time, withdraw ...string) (policyregistry.ServingStateSnapshot, policyregistry.DeploymentProposalV2) {
+func activateFixture(t *testing.T, snapshot policyregistry.ServingStateSnapshot, set policyregistry.SelectionSetV4, now time.Time, withdraw ...string) (policyregistry.ServingStateSnapshot, policyregistry.DeploymentProposalV2) {
 	t.Helper()
 	proposal := fixtureProposal(t, snapshot, set, now)
 	proposal.WithdrawActivations = withdraw
@@ -116,50 +80,28 @@ func activateFixture(t *testing.T, snapshot policyregistry.ServingStateSnapshot,
 	return activated.Snapshot, proposal
 }
 
-// storedProposal folds the fixture set into the artifacts/ layout, publishes the v2 objects a new
-// activation must name, and proposes them for the given incumbent snapshot.
-func storedProposal(t *testing.T, store *servingMemoryStore, snapshot policyregistry.ServingStateSnapshot, set policyregistry.SelectionSet, now time.Time) policyregistry.DeploymentProposalV2 {
+// storedProposal publishes the set into artifacts/, which the activation layout floor requires.
+func storedProposal(t *testing.T, store *servingMemoryStore, snapshot policyregistry.ServingStateSnapshot, set policyregistry.SelectionSetV4, now time.Time) policyregistry.DeploymentProposalV2 {
 	t.Helper()
 	proposal := fixtureProposal(t, snapshot, set, now)
-	_, setRef := foldSelectionSet(t, store, set)
-	proposal.SelectionSet = setRef
-	proposal.SourceCandidate = foldCandidate(t, store, set.Default.Release)
+	proposal.SelectionSet = store.publishArtifact(t, policyregistry.ServingSelectionSet, set)
 	return proposal
 }
 
-// variantSet publishes a successor set that differs from its predecessor only in the shared Router
+// variantSet is a successor set that differs from its predecessor only in the shared Router
 // revision, so consecutive activations bind distinct selection sets.
-func variantSet(t *testing.T, store *servingMemoryStore, set policyregistry.SelectionSet, name string) policyregistry.SelectionSet {
+func variantSet(t *testing.T, store *servingMemoryStore, set policyregistry.SelectionSetV4, name string) policyregistry.SelectionSetV4 {
 	t.Helper()
-	binding := *mustAs[*policyregistry.DeploymentBinding](t, store.object(t, policyregistry.ServingBindings, set.Default.Binding))
-	router := binding.Router
-	router.Name = name
-	router.URL = "https://" + name + ".example"
 	next := set
-	next.Profiles = make(map[string]policyregistry.ServingSelection, len(set.Profiles))
-	next.Default = publishSelection(t, store, set.Default, *mustAs[*policyregistry.ServingRelease](t, store.object(t, policyregistry.ServingReleases, set.Default.Release)), router, binding.Classifier, set.Default.Profile)
-	for key, lane := range set.Profiles {
-		laneBinding := *mustAs[*policyregistry.DeploymentBinding](t, store.object(t, policyregistry.ServingBindings, lane.Binding))
-		next.Profiles[key] = publishSelection(t, store, lane, *mustAs[*policyregistry.ServingRelease](t, store.object(t, policyregistry.ServingReleases, lane.Release)), router, laneBinding.Classifier, lane.Profile)
-	}
+	next.Code.Router.Name = name
+	next.Code.Router.URL = "https://" + name + ".example"
+	store.publishArtifact(t, policyregistry.ServingSelectionSet, next)
 	return next
-}
-
-// v1Proposal builds the historical v1 proposal shape, which validation still accepts for
-// pre-floor history even though new activations must name an artifacts/ selection set.
-func v1Proposal(t *testing.T, snapshot policyregistry.ServingStateSnapshot, set policyregistry.SelectionSet, now time.Time) policyregistry.DeploymentProposal {
-	t.Helper()
-	proposal := policyregistry.DeploymentProposal{SchemaVersion: policyregistry.ServingProposalV1, Target: set.Target, ExpectedGeneration: snapshot.Generation, SelectionSet: servingRef(t, policyregistry.ServingSelectionSets, set), SourceRelease: set.Default.Release, Scope: policyregistry.ChangeFull, Actor: "test-operator", Reason: "release validation", RequestID: uuid.NewString(), CreatedAt: now, Evidence: []policyregistry.ObjectRef{artifactRef("evidence")}, WithdrawActivations: []string{}}
-	if snapshot.Generation > 0 {
-		previous := snapshot.State.Activations[snapshot.State.CurrentActivationID].SelectionSet
-		proposal.PreviousSelectionSet = &previous
-	}
-	return proposal
 }
 
 // storedActivateFixture records an activation whose objects the controller can read back, which
 // history validation and admission both need.
-func storedActivateFixture(t *testing.T, store *servingMemoryStore, snapshot policyregistry.ServingStateSnapshot, set policyregistry.SelectionSet, now time.Time) policyregistry.ServingStateSnapshot {
+func storedActivateFixture(t *testing.T, store *servingMemoryStore, snapshot policyregistry.ServingStateSnapshot, set policyregistry.SelectionSetV4, now time.Time) policyregistry.ServingStateSnapshot {
 	t.Helper()
 	proposal := storedProposal(t, store, snapshot, set, now)
 	activated, err := policyregistry.NextServingActivation(snapshot, servingPayload(t, proposal), store.publishArtifact(t, policyregistry.ServingProposal, proposal), testRegistryRoot, "test-workflow", now)
@@ -168,12 +110,12 @@ func storedActivateFixture(t *testing.T, store *servingMemoryStore, snapshot pol
 	return activated.Snapshot
 }
 
-// storedViews projects stored v2 selection sets for admission, keyed as activations declare them.
+// storedViews projects stored selection sets for admission, keyed as activations declare them.
 func storedViews(t *testing.T, store *servingMemoryStore, refs ...policyregistry.ObjectRef) map[string]policyregistry.SelectionSetView {
 	t.Helper()
 	views := make(map[string]policyregistry.SelectionSetView, len(refs))
 	for _, ref := range refs {
-		set := mustAs[*policyregistry.SelectionSetV2](t, store.object(t, policyregistry.ServingSelectionSet, ref))
+		set := mustAs[*policyregistry.SelectionSetV4](t, store.object(t, policyregistry.ServingSelectionSet, ref))
 		views[ref.SHA256] = set.View(ref)
 	}
 	return views
@@ -189,19 +131,21 @@ func TestServingContractsRejectMutableTargetsAndReferences(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, environment, actual)
 	}
-	ref := namespaceRef(policyregistry.ServingReleases, "release")
-	require.NoError(t, policyregistry.ValidateServingRef(ref, testRegistryRoot, policyregistry.ServingReleases))
-	require.Error(t, policyregistry.ValidateServingRef(ref, testRegistryRoot, policyregistry.ServingBindings))
+	ref := artifactStoredRef([]byte("candidate"))
+	require.NoError(t, policyregistry.ValidateServingRef(ref, testRegistryRoot, policyregistry.ServingCandidate))
+	retired := ref
+	retired.URI = testRegistryRoot + "/router_serving/v1/releases/sha256/" + ref.SHA256 + ".json"
+	require.Error(t, policyregistry.ValidateServingRef(retired, testRegistryRoot, policyregistry.ServingCandidate))
 	ref.Generation = 0
-	assert.Error(t, policyregistry.ValidateServingRef(ref, testRegistryRoot, policyregistry.ServingReleases))
+	assert.Error(t, policyregistry.ValidateServingRef(ref, testRegistryRoot, policyregistry.ServingCandidate))
 }
 
 func TestServingDecoderRejectsUnknownFieldsSchemaAndTrailingValues(t *testing.T) {
 	set := fixtureSet("one")
 	payload, err := policyregistry.CanonicalBytes(set)
 	require.NoError(t, err)
-	for _, invalid := range [][]byte{[]byte(strings.Replace(string(payload), `"schema_version":`, `"unknown":true,"schema_version":`, 1)), []byte(strings.Replace(string(payload), string(policyregistry.ServingSelectionSetV1), "future_v2", 1)), append(append([]byte(nil), payload...), []byte(`{}`)...)} {
-		_, err := policyregistry.DecodeServingManifest(invalid, testRegistryRoot, policyregistry.ServingSelectionSets)
+	for _, invalid := range [][]byte{[]byte(strings.Replace(string(payload), `"schema_version":`, `"unknown":true,"schema_version":`, 1)), []byte(strings.Replace(string(payload), string(policyregistry.ServingSelectionSetV4), "future_v2", 1)), append(append([]byte(nil), payload...), []byte(`{}`)...)} {
+		_, err := policyregistry.DecodeServingManifest(invalid, testRegistryRoot, policyregistry.ServingSelectionSet)
 		require.Error(t, err)
 	}
 	set.Profiles = nil
@@ -215,17 +159,17 @@ func TestServingDecoderAcceptsAnyValidEncodingButNotSemanticDrift(t *testing.T) 
 	require.NotEqual(t, canonical, drifted)
 
 	for _, payload := range [][]byte{canonical, drifted, append([]byte("  \n"), canonical...)} {
-		manifest, err := policyregistry.DecodeServingManifest(payload, testRegistryRoot, policyregistry.ServingSelectionSets)
+		manifest, err := policyregistry.DecodeServingManifest(payload, testRegistryRoot, policyregistry.ServingSelectionSet)
 		require.NoError(t, err)
 		require.Equal(t, &set, manifest)
 	}
 
-	invalid := bytes.Replace(drifted, []byte(string(policyregistry.ServingSelectionSetV1)), []byte("future_v2"), 1)
-	_, err := policyregistry.DecodeServingManifest(invalid, testRegistryRoot, policyregistry.ServingSelectionSets)
+	invalid := bytes.Replace(drifted, []byte(string(policyregistry.ServingSelectionSetV4)), []byte("future_v2"), 1)
+	_, err := policyregistry.DecodeServingManifest(invalid, testRegistryRoot, policyregistry.ServingSelectionSet)
 	require.Error(t, err, "encoding freedom does not extend to schema")
 
 	invalid = bytes.Replace(drifted, []byte(`"schema_version":`), []byte(`"unknown":true,"schema_version":`), 1)
-	_, err = policyregistry.DecodeServingManifest(invalid, testRegistryRoot, policyregistry.ServingSelectionSets)
+	_, err = policyregistry.DecodeServingManifest(invalid, testRegistryRoot, policyregistry.ServingSelectionSet)
 	require.Error(t, err)
 }
 
@@ -249,7 +193,7 @@ func TestActivationBindsStoredProposalPayloadDigest(t *testing.T) {
 func TestNextServingActivationFloorsSelectionSetsOutsideTheArtifactsLayout(t *testing.T) {
 	set := fixtureSet("one")
 	proposal := fixtureProposal(t, policyregistry.ServingStateSnapshot{}, set, servingEpoch)
-	proposal.SelectionSet = servingStoredRef(t, policyregistry.ServingSelectionSets, servingPayload(t, set))
+	proposal.SelectionSet = policyregistry.ObjectRef{URI: testRegistryRoot + "/router_serving/v1/selection_sets/sha256/" + proposal.SelectionSet.SHA256 + ".json", SHA256: proposal.SelectionSet.SHA256, Generation: 1}
 	_, err := policyregistry.NextServingActivation(policyregistry.ServingStateSnapshot{}, servingPayload(t, proposal), proposalRef(t, proposal), testRegistryRoot, "workflow", servingEpoch)
 	require.ErrorIs(t, err, policyregistry.ErrSelectionSetLayoutFloor)
 	require.ErrorContains(t, err, proposal.SelectionSet.SHA256)
@@ -263,8 +207,7 @@ func TestNextServingActivationFloorsSelectionSetsOutsideTheArtifactsLayout(t *te
 func TestServingStoreReadsDriftedObjectsThroughControllerPaths(t *testing.T) {
 	ctx := context.Background()
 	store, _, initialSet := controllerFixture(t)
-	foldedSet, _ := foldSelectionSet(t, store, initialSet)
-	driftedSet := driftedPayload(t, servingPayload(t, foldedSet))
+	driftedSet := driftedPayload(t, servingPayload(t, initialSet))
 	setRef := artifactStoredRef(driftedSet)
 	store.putRaw(setRef, driftedSet)
 
@@ -295,9 +238,8 @@ func TestControllerVerifiesOnlyTheProposalDigestOnRead(t *testing.T) {
 	require.ErrorContains(t, err, "digest")
 	require.Empty(t, store.states)
 
-	foldedSet, _ := foldSelectionSet(t, store, set)
 	relabeledSet := artifactStoredRef([]byte("relabeled"))
-	store.putRaw(relabeledSet, servingPayload(t, foldedSet))
+	store.putRaw(relabeledSet, servingPayload(t, set))
 	proposal.SelectionSet = relabeledSet
 	ref := store.publishArtifact(t, policyregistry.ServingProposal, proposal)
 	preparation, err := controller.Prepare(ctx, ref)
@@ -385,7 +327,7 @@ func TestSessionReleaseIdleBoundary(t *testing.T) {
 	firstSet, secondSet := fixtureSet("one"), fixtureSet("two")
 	first, _ := activateFixture(t, policyregistry.ServingStateSnapshot{}, firstSet, servingEpoch)
 	second, _ := activateFixture(t, first, secondSet, servingEpoch.Add(time.Minute))
-	sets := map[string]policyregistry.SelectionSetView{servingRef(t, policyregistry.ServingSelectionSets, firstSet).SHA256: firstSet.View(), servingRef(t, policyregistry.ServingSelectionSets, secondSet).SHA256: secondSet.View()}
+	sets := map[string]policyregistry.SelectionSetView{selectionSetRef(t, firstSet).SHA256: selectionSetView(t, firstSet), selectionSetRef(t, secondSet).SHA256: selectionSetView(t, secondSet)}
 	projection := policyregistry.AdmissionProjection{Target: policyregistry.TargetStable}
 	initial, err := policyregistry.SelectSessionRelease(nil, projection, first, sets, testRegistryRoot, servingEpoch)
 	require.NoError(t, err)
@@ -422,7 +364,7 @@ func TestSessionReleaseIdleBoundary(t *testing.T) {
 func TestEmergencyWithdrawalRebindsNextAdmissionButDoesNotMutateInFlight(t *testing.T) {
 	set := fixtureSet("one")
 	first, _ := activateFixture(t, policyregistry.ServingStateSnapshot{}, set, servingEpoch)
-	sets := map[string]policyregistry.SelectionSetView{servingRef(t, policyregistry.ServingSelectionSets, set).SHA256: set.View()}
+	sets := map[string]policyregistry.SelectionSetView{selectionSetRef(t, set).SHA256: selectionSetView(t, set)}
 	projection := policyregistry.AdmissionProjection{Target: policyregistry.TargetStable}
 	inFlight, err := policyregistry.SelectSessionRelease(nil, projection, first, sets, testRegistryRoot, servingEpoch)
 	require.NoError(t, err)
@@ -448,14 +390,13 @@ func TestEmergencyWithdrawalPreservesSubscriberPlanAndProfile(t *testing.T) {
 		t.Run(string(tc.plan), func(t *testing.T) {
 			previousSet, replacementSet := fixtureSet("old-worker"), fixtureSet("ready-worker")
 			if tc.profileKey != "" {
-				profileRef := namespaceRef(policyregistry.ServingProfiles, "unchanged-profile")
-				previousSet.Profiles[tc.profileKey] = policyregistry.ServingSelection{Release: namespaceRef(policyregistry.ServingReleases, "old-profile-worker"), Binding: namespaceRef(policyregistry.ServingBindings, "old-profile-worker"), Profile: &profileRef}
-				replacementSet.Profiles[tc.profileKey] = policyregistry.ServingSelection{Release: namespaceRef(policyregistry.ServingReleases, "ready-profile-worker"), Binding: namespaceRef(policyregistry.ServingBindings, "ready-profile-worker"), Profile: &profileRef}
+				previousSet.Profiles[tc.profileKey] = fixturePolicy("old-profile-worker")
+				replacementSet.Profiles[tc.profileKey] = fixturePolicy("ready-profile-worker")
 			}
 			first, _ := activateFixture(t, policyregistry.ServingStateSnapshot{}, previousSet, servingEpoch)
 			sets := map[string]policyregistry.SelectionSetView{
-				servingRef(t, policyregistry.ServingSelectionSets, previousSet).SHA256:    previousSet.View(),
-				servingRef(t, policyregistry.ServingSelectionSets, replacementSet).SHA256: replacementSet.View(),
+				selectionSetRef(t, previousSet).SHA256:    selectionSetView(t, previousSet),
+				selectionSetRef(t, replacementSet).SHA256: selectionSetView(t, replacementSet),
 			}
 			projection := policyregistry.AdmissionProjection{Target: policyregistry.TargetStable, ProfileKey: tc.profileKey, ProfileName: tc.profileName, Plan: tc.plan, EntitlementVersion: 3, EnrollmentGeneration: 2, AssignmentGeneration: 4}
 			inFlight, err := policyregistry.SelectSessionRelease(nil, projection, first, sets, testRegistryRoot, servingEpoch)
@@ -464,11 +405,11 @@ func TestEmergencyWithdrawalPreservesSubscriberPlanAndProfile(t *testing.T) {
 			next, err := policyregistry.SelectSessionRelease(&inFlight, projection, replacement, sets, testRegistryRoot, servingEpoch.Add(2*time.Minute))
 			require.NoError(t, err)
 			assert.Equal(t, first.State.CurrentActivationID, inFlight.ActivationID)
-			previousSelection := previousSet.Default
-			replacementSelection := replacementSet.Default
+			previousSelection := selectionSetView(t, previousSet).Default
+			replacementSelection := selectionSetView(t, replacementSet).Default
 			if tc.profileKey != "" {
-				previousSelection = previousSet.Profiles[tc.profileKey]
-				replacementSelection = replacementSet.Profiles[tc.profileKey]
+				previousSelection = selectionSetView(t, previousSet).Profiles[tc.profileKey]
+				replacementSelection = selectionSetView(t, replacementSet).Profiles[tc.profileKey]
 			}
 			assert.Equal(t, previousSelection, inFlight.Selection)
 			assert.Equal(t, replacement.State.CurrentActivationID, next.ActivationID)
@@ -487,14 +428,13 @@ func TestEmergencyWithdrawalPreservesSubscriberPlanAndProfile(t *testing.T) {
 
 func TestProfileAssignmentsDoNotFallBackAndGenerationChangesRebind(t *testing.T) {
 	set := fixtureSet("one")
-	profile := namespaceRef(policyregistry.ServingProfiles, "profile")
-	set.Profiles[profileKeyOne] = policyregistry.ServingSelection{Release: namespaceRef(policyregistry.ServingReleases, "custom"), Binding: namespaceRef(policyregistry.ServingBindings, "custom"), Profile: &profile}
+	set.Profiles[profileKeyOne] = fixturePolicy("custom")
 	first, _ := activateFixture(t, policyregistry.ServingStateSnapshot{}, set, servingEpoch)
-	sets := map[string]policyregistry.SelectionSetView{servingRef(t, policyregistry.ServingSelectionSets, set).SHA256: set.View()}
+	sets := map[string]policyregistry.SelectionSetView{selectionSetRef(t, set).SHA256: selectionSetView(t, set)}
 	projection := policyregistry.AdmissionProjection{Target: policyregistry.TargetStable, ProfileKey: profileKeyOne, AssignmentGeneration: 1}
 	initial, err := policyregistry.SelectSessionRelease(nil, projection, first, sets, testRegistryRoot, servingEpoch)
 	require.NoError(t, err)
-	assert.Equal(t, set.Profiles[profileKeyOne], initial.Selection)
+	assert.Equal(t, selectionSetView(t, set).Profiles[profileKeyOne], initial.Selection)
 	projection.AssignmentGeneration++
 	next, err := policyregistry.SelectSessionRelease(&initial, projection, first, sets, testRegistryRoot, servingEpoch.Add(time.Minute))
 	require.NoError(t, err)
@@ -510,22 +450,17 @@ func TestProfileAssignmentsDoNotFallBackAndGenerationChangesRebind(t *testing.T)
 
 func TestLegacyBoostSessionRebindsToDefaultPolicy(t *testing.T) {
 	oldSet := fixtureSet("old-boost-policy")
-	oldProfile := namespaceRef(policyregistry.ServingProfiles, "historical-boost-policy")
-	oldSet.Profiles[entitlement.LegacyBoostProfileKey] = policyregistry.ServingSelection{
-		Release: namespaceRef(policyregistry.ServingReleases, "historical-boost-release"),
-		Binding: namespaceRef(policyregistry.ServingBindings, "historical-boost-binding"),
-		Profile: &oldProfile,
-	}
+	oldSet.Profiles[entitlement.LegacyBoostProfileKey] = fixturePolicy("historical-boost-policy")
 	oldActivation, _ := activateFixture(t, policyregistry.ServingStateSnapshot{}, oldSet, servingEpoch)
 	defaultSet := fixtureSet("default-policy-after-boost-retirement")
 	current, _ := activateFixture(t, oldActivation, defaultSet, servingEpoch.Add(time.Minute))
 	sets := map[string]policyregistry.SelectionSetView{
-		servingRef(t, policyregistry.ServingSelectionSets, oldSet).SHA256:     oldSet.View(),
-		servingRef(t, policyregistry.ServingSelectionSets, defaultSet).SHA256: defaultSet.View(),
+		selectionSetRef(t, oldSet).SHA256:     selectionSetView(t, oldSet),
+		selectionSetRef(t, defaultSet).SHA256: selectionSetView(t, defaultSet),
 	}
 	previous := policyregistry.SessionReleaseBinding{
 		Target: policyregistry.TargetStable, ActivationID: oldActivation.State.CurrentActivationID,
-		Selection:  oldSet.Profiles[entitlement.LegacyBoostProfileKey],
+		Selection:  selectionSetView(t, oldSet).Profiles[entitlement.LegacyBoostProfileKey],
 		ProfileKey: entitlement.LegacyBoostProfileKey, ProfileName: "boost-default",
 		Plan: entitlement.PlanBoost, EntitlementVersion: 8, BindingGeneration: 1,
 		CreatedAt: servingEpoch, LastAdmittedAt: servingEpoch,
@@ -538,7 +473,7 @@ func TestLegacyBoostSessionRebindsToDefaultPolicy(t *testing.T) {
 	admitted, err := policyregistry.SelectSessionRelease(&previous, projection, current, sets, testRegistryRoot, servingEpoch.Add(2*time.Minute))
 	require.NoError(t, err)
 	assert.Equal(t, current.State.CurrentActivationID, admitted.ActivationID)
-	assert.Equal(t, defaultSet.Default, admitted.Selection)
+	assert.Equal(t, selectionSetView(t, defaultSet).Default, admitted.Selection)
 	assert.Empty(t, admitted.ProfileKey)
 	assert.Empty(t, admitted.ProfileName)
 	assert.Equal(t, entitlement.PlanBoost, admitted.Plan)
@@ -562,12 +497,11 @@ func TestLegacyBoostSessionRebindsToDefaultPolicy(t *testing.T) {
 
 func TestRoutingControlsChangeRebindsPinnedConversation(t *testing.T) {
 	firstSet, secondSet := fixtureSet("one"), fixtureSet("two")
-	firstProfile, secondProfile := namespaceRef(policyregistry.ServingProfiles, "profile-one"), namespaceRef(policyregistry.ServingProfiles, "profile-two")
-	firstSet.Profiles[profileKeyOne] = policyregistry.ServingSelection{Release: namespaceRef(policyregistry.ServingReleases, "custom-one"), Binding: namespaceRef(policyregistry.ServingBindings, "custom-one"), Profile: &firstProfile}
-	secondSet.Profiles[profileKeyOne] = policyregistry.ServingSelection{Release: namespaceRef(policyregistry.ServingReleases, "custom-two"), Binding: namespaceRef(policyregistry.ServingBindings, "custom-two"), Profile: &secondProfile}
+	firstSet.Profiles[profileKeyOne] = fixturePolicy("custom-one")
+	secondSet.Profiles[profileKeyOne] = fixturePolicy("custom-two")
 	first, _ := activateFixture(t, policyregistry.ServingStateSnapshot{}, firstSet, servingEpoch)
 	second, _ := activateFixture(t, first, secondSet, servingEpoch.Add(time.Minute))
-	sets := map[string]policyregistry.SelectionSetView{servingRef(t, policyregistry.ServingSelectionSets, firstSet).SHA256: firstSet.View(), servingRef(t, policyregistry.ServingSelectionSets, secondSet).SHA256: secondSet.View()}
+	sets := map[string]policyregistry.SelectionSetView{selectionSetRef(t, firstSet).SHA256: selectionSetView(t, firstSet), selectionSetRef(t, secondSet).SHA256: selectionSetView(t, secondSet)}
 	before := policyregistry.RoutingControlsDigest([]string{"claude-opus-5-5", "gpt-6-luna"}, nil, []string{"openai"}, nil)
 	projection := policyregistry.AdmissionProjection{Target: policyregistry.TargetStable, ProfileKey: profileKeyOne, AssignmentGeneration: 1, RoutingControlsDigest: before}
 	initial, err := policyregistry.SelectSessionRelease(nil, projection, first, sets, testRegistryRoot, servingEpoch)
@@ -588,7 +522,7 @@ func TestRoutingControlsChangeRebindsPinnedConversation(t *testing.T) {
 	rebound, err := policyregistry.SelectSessionRelease(&initial, projection, second, sets, testRegistryRoot, now)
 	require.NoError(t, err)
 	assert.Equal(t, second.State.CurrentActivationID, rebound.ActivationID)
-	assert.Equal(t, secondSet.Profiles[profileKeyOne], rebound.Selection)
+	assert.Equal(t, selectionSetView(t, secondSet).Profiles[profileKeyOne], rebound.Selection)
 	assert.Equal(t, initial.BindingGeneration+1, rebound.BindingGeneration)
 	assert.Equal(t, after, rebound.RoutingControlsDigest)
 	assert.Equal(t, initial.CreatedAt, rebound.CreatedAt)
@@ -604,10 +538,9 @@ func TestSubscriberPlanProfileMustMatchServerOwnedMapping(t *testing.T) {
 	profile, ok := entitlement.ServingProfileFor(entitlement.PlanMax)
 	require.True(t, ok)
 	set := fixtureSet("one")
-	profileRef := namespaceRef(policyregistry.ServingProfiles, "max-profile")
-	set.Profiles[profile.Key] = policyregistry.ServingSelection{Release: namespaceRef(policyregistry.ServingReleases, "max"), Binding: namespaceRef(policyregistry.ServingBindings, "max"), Profile: &profileRef}
+	set.Profiles[profile.Key] = fixturePolicy("max")
 	snapshot, _ := activateFixture(t, policyregistry.ServingStateSnapshot{}, set, servingEpoch)
-	sets := map[string]policyregistry.SelectionSetView{servingRef(t, policyregistry.ServingSelectionSets, set).SHA256: set.View()}
+	sets := map[string]policyregistry.SelectionSetView{selectionSetRef(t, set).SHA256: selectionSetView(t, set)}
 	projection := policyregistry.AdmissionProjection{
 		Target:               policyregistry.TargetStable,
 		ProfileKey:           profile.Key,
@@ -762,14 +695,6 @@ func (s *servingMemoryStore) CompareAndSwapServingState(_ context.Context, next 
 	s.states[next.Target] = snapshot
 	return snapshot, nil
 }
-func (s *servingMemoryStore) publish(t *testing.T, kind policyregistry.ServingKind, manifest policyregistry.ServingManifest) policyregistry.ObjectRef {
-	t.Helper()
-	ref := servingRef(t, kind, manifest)
-	payload, err := policyregistry.CanonicalBytes(manifest)
-	require.NoError(t, err)
-	s.putRaw(ref, payload)
-	return ref
-}
 
 // putRaw stores arbitrary bytes under a reference without publish-time validation.
 func (s *servingMemoryStore) putRaw(ref policyregistry.ObjectRef, payload []byte) {
@@ -790,32 +715,13 @@ func (f preparedValidator) ValidatePreparedSelection(ctx context.Context, select
 	return f(ctx, selection)
 }
 
-func controllerFixture(t *testing.T) (*servingMemoryStore, *policyregistry.ServingController, policyregistry.SelectionSet) {
+func controllerFixture(t *testing.T) (*servingMemoryStore, *policyregistry.ServingController, policyregistry.SelectionSetV4) {
 	t.Helper()
 	store := newServingMemoryStore()
-	legacy := validLoader(t)
-	policyBytes, err := rosterdata.CanonicalBytes(legacy.policy)
-	require.NoError(t, err)
-	policyDigest := policyregistry.Digest(policyBytes)
-	policyRef := policyregistry.ObjectRef{URI: testRegistryRoot + "/router_policy/v1/policies/sha256/" + policyDigest + ".json", SHA256: policyDigest, Generation: 1}
-	store.policies[policyRef] = legacy.policy
-	packageRef := artifactRef("classifier-package")
-	identity := legacy.release.Classifier
-	identity.PackageSHA256 = packageRef.SHA256
-	bundle := policyregistry.ClassifierBundle{SchemaVersion: policyregistry.ServingClassifierV1, Identity: identity, Package: packageRef, Configuration: artifactRef("classifier-config"), AuxiliaryModels: map[string]policyregistry.ObjectRef{"escalation": artifactRef("escalation")}}
-	bundleRef := store.publish(t, policyregistry.ServingClassifiers, bundle)
-	release := policyregistry.ServingRelease{SchemaVersion: policyregistry.ServingReleaseV1, RouterImageDigest: "sha256:" + strings.Repeat("1", 64), Policy: policyregistry.PolicyObject{URI: policyRef.URI, SHA256: policyRef.SHA256, Generation: policyRef.Generation, SchemaVersion: legacy.policy.SchemaVersion}, Classifier: bundleRef, Requirements: policyregistry.ServingRequirements{RuntimeContract: policyregistry.ManagedRuntimeContractV1, PolicySchema: legacy.policy.SchemaVersion, ClassifierWireSchema: identity.WireSchema, TaxonomySHA256: identity.TaxonomySHA256}, Provenance: policyregistry.ServingProvenance{RouterRevision: strings.Repeat("2", 40), WeaveRevision: strings.Repeat("3", 40), BuildAttestation: artifactRef("build-attestation")}}
-	releaseRef := store.publish(t, policyregistry.ServingReleases, release)
-	binding := policyregistry.DeploymentBinding{SchemaVersion: policyregistry.ServingBindingV1, Target: policyregistry.TargetStable, Project: "test-project", Region: "test-region", Release: releaseRef, Router: policyregistry.RevisionBinding{Name: "worker-0001", URL: "https://worker-0001.example", Audience: "https://worker.example", ImageDigest: release.RouterImageDigest, Configuration: artifactRef("worker-config")}, Classifier: policyregistry.RevisionBinding{Name: "classifier-0001", URL: "https://classifier-0001.example", Audience: "https://classifier.example", ImageDigest: identity.ImageDigest, Configuration: bundle.Configuration}, ClassifierBundleSHA256: bundleRef.SHA256, Attestation: artifactRef("binding-attestation")}
-	bindingRef := store.publish(t, policyregistry.ServingBindings, binding)
-	set := policyregistry.SelectionSet{SchemaVersion: policyregistry.ServingSelectionSetV1, Target: policyregistry.TargetStable, Default: policyregistry.ServingSelection{Release: releaseRef, Binding: bindingRef}, Profiles: map[string]policyregistry.ServingSelection{}}
-	store.publish(t, policyregistry.ServingSelectionSets, set)
+	set := publishComposition(t, store)
 	validator := preparedValidator(func(_ context.Context, selection policyregistry.PreparedSelection) error {
-		if selection.Binding.Router.ImageDigest != "sha256:"+strings.Repeat("1", 64) {
+		if selection.Binding.Router.ImageDigest != fixtureRouterImage {
 			return errors.New("worker attestation mismatch")
-		}
-		if selection.Candidate.Classifier.AuxiliaryModels["escalation"] != artifactRef("escalation") {
-			return errors.New("auxiliary model mismatch")
 		}
 		return nil
 	})
@@ -933,10 +839,9 @@ func TestServingControllerRejectsUnverifiedProposalEvidence(t *testing.T) {
 
 func TestServingControllerRejectsAttestedCodeMismatch(t *testing.T) {
 	store, controller, set := controllerFixture(t)
-	release := *mustAs[*policyregistry.ServingRelease](t, store.object(t, policyregistry.ServingReleases, set.Default.Release))
-	release.RouterImageDigest = "sha256:" + strings.Repeat("9", 64)
-	set.Default.Release = store.publish(t, policyregistry.ServingReleases, release)
-	store.publish(t, policyregistry.ServingSelectionSets, set)
+	candidate := fixtureCandidate()
+	candidate.RouterImageDigest = "sha256:" + strings.Repeat("9", 64)
+	set.Code.Candidate = store.publishArtifact(t, policyregistry.ServingCandidate, candidate)
 	proposal := storedProposal(t, store, policyregistry.ServingStateSnapshot{}, set, servingEpoch)
 	ref := store.publishArtifact(t, policyregistry.ServingProposal, proposal)
 	_, err := controller.Activate(context.Background(), ref, "workflow")
@@ -944,40 +849,13 @@ func TestServingControllerRejectsAttestedCodeMismatch(t *testing.T) {
 	assert.Empty(t, store.states)
 }
 
-func TestClassifierBundleIdentityIncludesAuxiliaryModels(t *testing.T) {
-	store, _, set := controllerFixture(t)
-	release := mustAs[*policyregistry.ServingRelease](t, store.object(t, policyregistry.ServingReleases, set.Default.Release))
-	bundle := *mustAs[*policyregistry.ClassifierBundle](t, store.object(t, policyregistry.ServingClassifiers, release.Classifier))
-	bundle.AuxiliaryModels = maps.Clone(bundle.AuxiliaryModels)
-	bundle.AuxiliaryModels["escalation"] = artifactRef("different-escalation")
-	changed := servingRef(t, policyregistry.ServingClassifiers, bundle)
-	assert.NotEqual(t, release.Classifier.SHA256, changed.SHA256)
-	bundle.Configuration.Generation = 0
-	assert.Error(t, bundle.Validate(testRegistryRoot))
-}
-
-func registerProfileFixture(t *testing.T, store *servingMemoryStore, base policyregistry.ServingSelection, key string, policy policyregistry.PolicyObject) policyregistry.ServingSelection {
-	t.Helper()
-	release := *mustAs[*policyregistry.ServingRelease](t, store.object(t, policyregistry.ServingReleases, base.Release))
-	release.Policy = policy
-	releaseRef := store.publish(t, policyregistry.ServingReleases, release)
-	profileRef := store.publish(t, policyregistry.ServingProfiles, policyregistry.RoutingProfile{SchemaVersion: policyregistry.ServingProfileV1, ProfileKey: key, Policy: policy, Requirements: release.Requirements})
-	binding := *mustAs[*policyregistry.DeploymentBinding](t, store.object(t, policyregistry.ServingBindings, base.Binding))
-	binding.Release = releaseRef
-	bindingRef := store.publish(t, policyregistry.ServingBindings, binding)
-	return policyregistry.ServingSelection{Release: releaseRef, Binding: bindingRef, Profile: &profileRef}
-}
-
 func TestProfileVersionAdvancePreservesOtherCustomerAndDefault(t *testing.T) {
 	store, controller, initialSet := controllerFixture(t)
-	base := *mustAs[*policyregistry.ServingRelease](t, store.object(t, policyregistry.ServingReleases, initialSet.Default.Release))
-	initialSet.Profiles[profileKeyOne] = registerProfileFixture(t, store, initialSet.Default, profileKeyOne, base.Policy)
-	initialSet.Profiles[profileKeyTwo] = registerProfileFixture(t, store, initialSet.Default, profileKeyTwo, base.Policy)
-	store.publish(t, policyregistry.ServingSelectionSets, initialSet)
+	initialSet.Profiles = map[string]policyregistry.PolicyObject{profileKeyOne: initialSet.DefaultPolicy, profileKeyTwo: initialSet.DefaultPolicy}
 	initialProposal := storedProposal(t, store, policyregistry.ServingStateSnapshot{}, initialSet, servingEpoch)
 	initial, err := controller.Activate(context.Background(), store.publishArtifact(t, policyregistry.ServingProposal, initialProposal), "workflow")
 	require.NoError(t, err)
-	policyRef := policyregistry.ObjectRef{URI: base.Policy.URI, SHA256: base.Policy.SHA256, Generation: base.Policy.Generation}
+	policyRef := policyregistry.ObjectRef{URI: initialSet.DefaultPolicy.URI, SHA256: initialSet.DefaultPolicy.SHA256, Generation: initialSet.DefaultPolicy.Generation}
 	policyBytes, err := rosterdata.CanonicalBytes(store.policies[policyRef])
 	require.NoError(t, err)
 	changedPolicy, err := rosterdata.ParseValidated(policyBytes)
@@ -985,23 +863,17 @@ func TestProfileVersionAdvancePreservesOtherCustomerAndDefault(t *testing.T) {
 	changedPolicy.Preferences.PreferredModelBonus = 0.6
 	changedBytes, err := rosterdata.CanonicalBytes(changedPolicy)
 	require.NoError(t, err)
-	changedDigest := policyregistry.Digest(changedBytes)
-	changedRef := policyregistry.ObjectRef{URI: testRegistryRoot + "/router_policy/v1/policies/sha256/" + changedDigest + ".json", SHA256: changedDigest, Generation: 1}
-	store.policies[changedRef] = changedPolicy
-	changedPolicyObject := policyregistry.PolicyObject{URI: changedRef.URI, SHA256: changedRef.SHA256, Generation: changedRef.Generation, SchemaVersion: changedPolicy.SchemaVersion}
 	updatedSet := initialSet
 	updatedSet.Profiles = maps.Clone(initialSet.Profiles)
-	updatedSet.Profiles[profileKeyOne] = registerProfileFixture(t, store, initialSet.Default, profileKeyOne, changedPolicyObject)
-	store.publish(t, policyregistry.ServingSelectionSets, updatedSet)
+	updatedSet.Profiles[profileKeyOne] = storePolicy(store, changedBytes, changedPolicy)
 	proposal := storedProposal(t, store, initial.Snapshot, updatedSet, servingEpoch)
 	proposal.Scope = policyregistry.ChangeProfile
 	proposal.ProfileKey = profileKeyOne
-	proposal.SourceCandidate = foldCandidate(t, store, updatedSet.Profiles[profileKeyOne].Release)
 	updated, err := controller.Activate(context.Background(), store.publishArtifact(t, policyregistry.ServingProposal, proposal), "workflow")
 	require.NoError(t, err)
-	assert.Equal(t, initialSet.Default, updatedSet.Default)
+	assert.Equal(t, initialSet.DefaultPolicy, updatedSet.DefaultPolicy)
 	assert.Equal(t, initialSet.Profiles[profileKeyTwo], updatedSet.Profiles[profileKeyTwo])
-	assert.NotEqual(t, initialSet.Profiles[profileKeyOne].Release, updatedSet.Profiles[profileKeyOne].Release)
+	assert.NotEqual(t, initialSet.Profiles[profileKeyOne], updatedSet.Profiles[profileKeyOne])
 	sets := storedViews(t, store, initial.Activation.SelectionSet, updated.Activation.SelectionSet)
 	initialView, updatedView := sets[initial.Activation.SelectionSet.SHA256], sets[updated.Activation.SelectionSet.SHA256]
 	projection := policyregistry.AdmissionProjection{Target: policyregistry.TargetStable, ProfileKey: profileKeyOne, AssignmentGeneration: 1}
@@ -1014,9 +886,8 @@ func TestProfileVersionAdvancePreservesOtherCustomerAndDefault(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, updatedView.Profiles[profileKeyOne], newConversation.Selection)
 	delete(updatedSet.Profiles, profileKeyTwo)
-	store.publish(t, policyregistry.ServingSelectionSets, updatedSet)
 	invalid := storedProposal(t, store, updated.Snapshot, updatedSet, servingEpoch)
-	invalid.Scope, invalid.ProfileKey, invalid.SourceCandidate = policyregistry.ChangeProfile, profileKeyOne, proposal.SourceCandidate
+	invalid.Scope, invalid.ProfileKey = policyregistry.ChangeProfile, profileKeyOne
 	require.ErrorContains(t, controller.ValidateProposal(context.Background(), invalid), "cannot be removed")
 }
 

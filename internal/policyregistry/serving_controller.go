@@ -68,7 +68,7 @@ func readServing[T ServingManifest](ctx context.Context, store ServingStore, kin
 
 func readServingPayload[T ServingManifest](ctx context.Context, store ServingStore, kind ServingKind, ref ObjectRef) (T, []byte, error) {
 	var zero T
-	if err := ValidateServingRef(ref, store.RootURI(), kind); err != nil {
+	if err := validateServingArtifactRef(ref, store.RootURI(), kind); err != nil {
 		return zero, nil, err
 	}
 	manifest, payload, err := store.ReadServingObject(ctx, kind, ref)
@@ -148,6 +148,9 @@ func requiresRollbackSource(proposal ProposalView) bool {
 func (c *ServingController) validateRollbackSource(ctx context.Context, snapshot ServingStateSnapshot, proposal ProposalView) error {
 	for _, activation := range snapshot.State.Activations {
 		set, err := readSelectionSetView(ctx, c.store, activation.SelectionSet)
+		if errors.Is(err, ErrUnsupportedServingSchema) {
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -281,7 +284,7 @@ func (c *ServingController) validateProposal(ctx context.Context, proposal Propo
 	if proposal.Scope == ChangeRollback {
 		return c.validateExactRollback(ctx, proposal)
 	}
-	if set.ConfigurationOnly && (proposal.Scope == ChangeRoster || proposal.Scope == ChangeProfile) {
+	if proposal.Scope == ChangeRoster || proposal.Scope == ChangeProfile {
 		if proposal.SourceCandidate != set.Default.Candidate || set.Default.Candidate != previous.Default.Candidate || set.Default.Binding != previous.Default.Binding {
 			c.logger.Warn("Rejected configuration-only promotion", "target", proposal.Target, "scope", proposal.Scope, "selection_set_sha256", proposal.SelectionSet.SHA256, "previous_candidate_sha256", previous.Default.Candidate.SHA256, "candidate_sha256", set.Default.Candidate.SHA256, "source_candidate_sha256", proposal.SourceCandidate.SHA256)
 			return errors.New("configuration-only promotion must retain the exact code candidate and binding")
@@ -296,13 +299,7 @@ func (c *ServingController) validateProposal(ctx context.Context, proposal Propo
 			return errors.New("registered profile keys cannot be removed")
 		}
 		if proposal.Scope != ChangeProfile && !sameLaneProfile(lane.Profile, next.Profile) {
-			v3ToV4ClassifierMigration := proposal.Scope == ChangeFull &&
-				previous.SchemaVersion == ServingSelectionSetV3 &&
-				set.SchemaVersion == ServingSelectionSetV4 &&
-				sameLaneProfilePolicy(lane.Profile, next.Profile)
-			if !v3ToV4ClassifierMigration {
-				return errors.New("base promotion must retain destination profile revisions")
-			}
+			return errors.New("base promotion must retain destination profile revisions")
 		}
 		if proposal.Scope == ChangeProfile && key != proposal.ProfileKey || proposal.Scope == ChangeRoster {
 			same, err := lanes.sameLane(ctx, lane, next)
@@ -320,20 +317,13 @@ func (c *ServingController) validateProposal(ctx context.Context, proposal Propo
 		}
 	}
 	if proposal.Scope == ChangeProfile {
-		lane, exists := set.Profiles[proposal.ProfileKey]
+		_, exists := set.Profiles[proposal.ProfileKey]
 		sameDefault, err := lanes.sameLane(ctx, previous.Default, set.Default)
 		if err != nil {
 			return err
 		}
 		if !exists || !sameDefault {
 			return errors.New("profile-only promotion must preserve the default and name a registered profile")
-		}
-		profileCandidate, err := lanes.effectiveCandidate(ctx, lane)
-		if err != nil {
-			return err
-		}
-		if !set.ConfigurationOnly && profileCandidate.Policy != source.Policy {
-			return errors.New("profile promotion does not use the selected source policy")
 		}
 		return nil
 	}
@@ -355,12 +345,11 @@ func (c *ServingController) validateProposal(ctx context.Context, proposal Propo
 			return err
 		}
 	case ChangeRoster:
-		if (!set.ConfigurationOnly && base.Policy != source.Policy) || base.RouterImageDigest != oldBase.RouterImageDigest || !base.Classifier.Equal(oldBase.Classifier) || base.ClassifierReleaseSHA256 != oldBase.ClassifierReleaseSHA256 || !slices.Equal(base.EnabledClassifierVariants, oldBase.EnabledClassifierVariants) {
+		if base.RouterImageDigest != oldBase.RouterImageDigest || !base.Classifier.Equal(oldBase.Classifier) || base.ClassifierReleaseSHA256 != oldBase.ClassifierReleaseSHA256 || !slices.Equal(base.EnabledClassifierVariants, oldBase.EnabledClassifierVariants) {
 			return errors.New("roster-only promotion must retain destination image and classifier")
 		}
 	case ChangeClassifier:
-		if (set.SchemaVersion == ServingSelectionSetV4 && (set.Default.Candidate != previous.Default.Candidate || proposal.SourceCandidate != set.Default.Candidate)) ||
-			(set.SchemaVersion != ServingSelectionSetV4 && !base.Classifier.Equal(source.Classifier)) || base.RouterImageDigest != oldBase.RouterImageDigest || base.Policy != oldBase.Policy || !maps.Equal(base.StrategyPolicies, oldBase.StrategyPolicies) {
+		if set.Default.Candidate != previous.Default.Candidate || proposal.SourceCandidate != set.Default.Candidate || base.RouterImageDigest != oldBase.RouterImageDigest || base.Policy != oldBase.Policy || !maps.Equal(base.StrategyPolicies, oldBase.StrategyPolicies) {
 			return errors.New("classifier-only promotion must retain destination Router candidate, image, policy and strategy policies")
 		}
 	case ChangeFull, ChangeProfile, ChangeCustom, ChangeRollback:
@@ -445,11 +434,9 @@ type laneProfile struct {
 }
 
 type resolvedSelectionSet struct {
-	SchemaVersion     ServingSchema
-	Target            ServingTarget
-	Default           resolvedLane
-	Profiles          map[string]resolvedLane
-	ConfigurationOnly bool
+	Target   ServingTarget
+	Default  resolvedLane
+	Profiles map[string]resolvedLane
 }
 
 func sameLaneProfile(left, right *laneProfile) bool {
@@ -457,13 +444,6 @@ func sameLaneProfile(left, right *laneProfile) bool {
 		return false
 	}
 	return left == nil || *left == *right
-}
-
-func sameLaneProfilePolicy(left, right *laneProfile) bool {
-	if (left == nil) != (right == nil) {
-		return false
-	}
-	return left == nil || left.Key == right.Key && left.Policy == right.Policy
 }
 
 func (r *laneReader) sameLane(ctx context.Context, left, right resolvedLane) (bool, error) {
@@ -534,104 +514,40 @@ func (r *laneReader) effectiveCandidate(ctx context.Context, lane resolvedLane) 
 }
 
 func (r *laneReader) selectionSet(ctx context.Context, ref ObjectRef) (resolvedSelectionSet, error) {
-	manifest, _, err := readServingFamily(ctx, r.store, ServingSelectionSet, ref)
+	selectionSet, err := readServing[*SelectionSetV4](ctx, r.store, ServingSelectionSet, ref)
 	if err != nil {
 		return resolvedSelectionSet{}, err
 	}
-	switch typed := manifest.(type) {
-	case *SelectionSetV3:
-		candidate, err := r.candidate(ctx, typed.Code.Candidate)
-		if err != nil {
-			return resolvedSelectionSet{}, fmt.Errorf("read code candidate %s for target %s selection %s: %w", typed.Code.Candidate.SHA256, typed.Target, ref.SHA256, err)
-		}
-		view := typed.View(ref)
-		profiles := make(map[string]resolvedLane, len(typed.Profiles))
-		for key, policy := range typed.Profiles {
-			profiles[key] = resolvedLane{Selection: view.Profiles[key], Candidate: typed.Code.Candidate, Binding: typed.Code.LaneBinding, Profile: &laneProfile{Key: key, Policy: policy, Requirements: candidate.Requirements}, PolicyReference: policy}
-		}
-		return resolvedSelectionSet{SchemaVersion: typed.SchemaVersion, Target: typed.Target, Default: resolvedLane{Selection: view.Default, Candidate: typed.Code.Candidate, Binding: typed.Code.LaneBinding, PolicyReference: typed.DefaultPolicy}, Profiles: profiles, ConfigurationOnly: true}, nil
-	case *SelectionSetV4:
-		candidate, err := readServing[*CandidateV3](ctx, r.store, ServingCandidate, typed.Code.Candidate)
-		if err != nil {
-			return resolvedSelectionSet{}, fmt.Errorf("read code candidate %s: %w", typed.Code.Candidate.SHA256, err)
-		}
-		release, err := readServing[*ClassifierReleaseManifestV1](ctx, r.store, ServingClassifierReleases, typed.Classifier.Release)
-		if err != nil {
-			return resolvedSelectionSet{}, fmt.Errorf("read classifier release %s: %w", typed.Classifier.Release.SHA256, err)
-		}
-		view := typed.View(ref)
-		profiles := make(map[string]resolvedLane, len(typed.Profiles))
-		for key, policy := range typed.Profiles {
-			composition, err := classifierCandidateCompositionV5(*candidate, *release, typed.Classifier, typed.StrategyPolicies, policy, typed.Classifier.Release.SHA256)
-			if err != nil {
-				return resolvedSelectionSet{}, fmt.Errorf("profile %q classifier selection: %w", key, err)
-			}
-			profiles[key] = resolvedLane{Selection: view.Profiles[key], Candidate: typed.Code.Candidate, Binding: v4WorkerBinding(typed.Code), Profile: &laneProfile{Key: key, Policy: policy, Requirements: composition.Requirements}, PolicyReference: policy, ClassifierService: &typed.Classifier, ClassifierRelease: release, ClassifierSelectionID: ref.SHA256, CandidateComposition: &composition}
-		}
-		defaultComposition, err := classifierCandidateCompositionV5(*candidate, *release, typed.Classifier, typed.StrategyPolicies, typed.DefaultPolicy, typed.Classifier.Release.SHA256)
-		if err != nil {
-			return resolvedSelectionSet{}, fmt.Errorf("default classifier selection: %w", err)
-		}
-		return resolvedSelectionSet{SchemaVersion: typed.SchemaVersion, Target: typed.Target, Default: resolvedLane{Selection: view.Default, Candidate: typed.Code.Candidate, Binding: v4WorkerBinding(typed.Code), PolicyReference: typed.DefaultPolicy, ClassifierService: &typed.Classifier, ClassifierRelease: release, ClassifierSelectionID: ref.SHA256, CandidateComposition: &defaultComposition}, Profiles: profiles, ConfigurationOnly: true}, nil
-	case *SelectionSetV2:
-		view := typed.View(ref)
-		profiles := make(map[string]resolvedLane, len(typed.Profiles))
-		for key, lane := range typed.Profiles {
-			profiles[key] = resolvedLane{Selection: view.Profiles[key], Candidate: lane.Candidate, Binding: lane.LaneBinding, Profile: &laneProfile{Key: lane.ProfileKey, Policy: *lane.ProfilePolicy, Requirements: *lane.ProfileRequirements}}
-		}
-		return resolvedSelectionSet{SchemaVersion: typed.SchemaVersion, Target: typed.Target, Default: resolvedLane{Selection: view.Default, Candidate: typed.Default.Candidate, Binding: typed.Default.LaneBinding}, Profiles: profiles}, nil
-	case *SelectionSet:
-		defaultLane, err := r.v1Lane(ctx, typed.Default)
-		if err != nil {
-			return resolvedSelectionSet{}, err
-		}
-		profiles := make(map[string]resolvedLane, len(typed.Profiles))
-		for key, selection := range typed.Profiles {
-			lane, err := r.v1Lane(ctx, selection)
-			if err != nil {
-				return resolvedSelectionSet{}, fmt.Errorf("profile %q: %w", key, err)
-			}
-			profiles[key] = lane
-		}
-		return resolvedSelectionSet{SchemaVersion: typed.SchemaVersion, Target: typed.Target, Default: defaultLane, Profiles: profiles}, nil
-	default:
-		return resolvedSelectionSet{}, errors.New("registry returned the wrong manifest kind")
-	}
-}
-
-func (r *laneReader) v1Lane(ctx context.Context, selection ServingSelection) (resolvedLane, error) {
-	binding, err := readServing[*DeploymentBinding](ctx, r.store, ServingBindings, selection.Binding)
+	candidate, err := readServing[*CandidateV3](ctx, r.store, ServingCandidate, selectionSet.Code.Candidate)
 	if err != nil {
-		return resolvedLane{}, err
+		return resolvedSelectionSet{}, fmt.Errorf("read code candidate %s: %w", selectionSet.Code.Candidate.SHA256, err)
 	}
-	lane := resolvedLane{Selection: selection, Candidate: selection.Release, Binding: binding.lane()}
-	if selection.Profile != nil {
-		profile, err := readServing[*RoutingProfile](ctx, r.store, ServingProfiles, *selection.Profile)
+	release, err := readServing[*ClassifierReleaseManifestV1](ctx, r.store, ServingClassifierReleases, selectionSet.Classifier.Release)
+	if err != nil {
+		return resolvedSelectionSet{}, fmt.Errorf("read classifier release %s: %w", selectionSet.Classifier.Release.SHA256, err)
+	}
+	view := selectionSet.View(ref)
+	profiles := make(map[string]resolvedLane, len(selectionSet.Profiles))
+	for key, policy := range selectionSet.Profiles {
+		composition, err := classifierCandidateCompositionV5(*candidate, *release, selectionSet.Classifier, selectionSet.StrategyPolicies, policy, selectionSet.Classifier.Release.SHA256)
 		if err != nil {
-			return resolvedLane{}, err
+			return resolvedSelectionSet{}, fmt.Errorf("profile %q classifier selection: %w", key, err)
 		}
-		lane.Profile = &laneProfile{Key: profile.ProfileKey, Policy: profile.Policy, Requirements: profile.Requirements}
+		profiles[key] = resolvedLane{Selection: view.Profiles[key], Candidate: selectionSet.Code.Candidate, Binding: v4WorkerBinding(selectionSet.Code), Profile: &laneProfile{Key: key, Policy: policy, Requirements: composition.Requirements}, PolicyReference: policy, ClassifierService: &selectionSet.Classifier, ClassifierRelease: release, ClassifierSelectionID: ref.SHA256, CandidateComposition: &composition}
 	}
-	return lane, nil
+	defaultComposition, err := classifierCandidateCompositionV5(*candidate, *release, selectionSet.Classifier, selectionSet.StrategyPolicies, selectionSet.DefaultPolicy, selectionSet.Classifier.Release.SHA256)
+	if err != nil {
+		return resolvedSelectionSet{}, fmt.Errorf("default classifier selection: %w", err)
+	}
+	return resolvedSelectionSet{Target: selectionSet.Target, Default: resolvedLane{Selection: view.Default, Candidate: selectionSet.Code.Candidate, Binding: v4WorkerBinding(selectionSet.Code), PolicyReference: selectionSet.DefaultPolicy, ClassifierService: &selectionSet.Classifier, ClassifierRelease: release, ClassifierSelectionID: ref.SHA256, CandidateComposition: &defaultComposition}, Profiles: profiles}, nil
 }
 
 func readSelectionSetView(ctx context.Context, store ServingStore, ref ObjectRef) (SelectionSetView, error) {
-	manifest, _, err := readServingFamily(ctx, store, ServingSelectionSet, ref)
+	selectionSet, err := readServing[*SelectionSetV4](ctx, store, ServingSelectionSet, ref)
 	if err != nil {
 		return SelectionSetView{}, err
 	}
-	switch typed := manifest.(type) {
-	case *SelectionSetV3:
-		return typed.View(ref), nil
-	case *SelectionSetV4:
-		return typed.View(ref), nil
-	case *SelectionSetV2:
-		return typed.View(ref), nil
-	case *SelectionSet:
-		return typed.View(), nil
-	default:
-		return SelectionSetView{}, errors.New("registry returned the wrong manifest kind")
-	}
+	return selectionSet.View(ref), nil
 }
 
 const (
@@ -690,16 +606,23 @@ func (c *ServingController) validateSelection(ctx context.Context, destinations 
 	return prepared, nil
 }
 
+func validateServingArtifactRef(ref ObjectRef, root string, kind ServingKind) error {
+	if err := ValidateServingRef(ref, root, kind); err != nil {
+		return err
+	}
+	if !isServingArtifactURI(ref.URI, root) {
+		return fmt.Errorf("%w: %s %s is stored outside the artifacts/ layout", ErrUnsupportedServingSchema, kind, ref.SHA256)
+	}
+	return nil
+}
+
 func readServingFamily(ctx context.Context, store ServingStore, kind ServingKind, ref ObjectRef) (ServingManifest, []byte, error) {
-	if err := ValidateServingRef(ref, store.RootURI(), kind); err != nil {
+	if err := validateServingArtifactRef(ref, store.RootURI(), kind); err != nil {
 		return nil, nil, err
 	}
 	manifest, payload, err := store.ReadServingObject(ctx, kind, ref)
 	if err != nil {
 		return nil, nil, err
-	}
-	if isServingArtifactManifest(manifest) != isServingArtifactURI(ref.URI, store.RootURI()) {
-		return nil, nil, errors.New("serving object schema does not belong to its storage layout")
 	}
 	if err := manifest.Validate(store.RootURI()); err != nil {
 		return nil, nil, err
@@ -785,87 +708,48 @@ func classifierCandidateCompositionV5(
 }
 
 func readCandidate(ctx context.Context, store ServingStore, ref ObjectRef) (CandidateComposition, error) {
-	manifest, _, err := readServingFamily(ctx, store, ServingCandidate, ref)
+	candidate, err := readServing[*CandidateV3](ctx, store, ServingCandidate, ref)
 	if err != nil {
 		return CandidateComposition{}, err
 	}
-	switch typed := manifest.(type) {
-	case *CandidateV2:
-		return typed.CandidateComposition, nil
-	case *CandidateV3:
-		return CandidateComposition{
-			RouterImageDigest: typed.RouterImageDigest,
-			Requirements: ServingRequirements{
-				RuntimeContract: typed.Requirements.RuntimeContract,
-				PolicySchema:    typed.Requirements.PolicySchema,
-			},
-			Provenance:         typed.Provenance,
-			SupportedAPIMajors: slices.Clone(typed.Requirements.SupportedAPIMajors),
-		}, nil
-	case *ServingRelease:
-		bundle, err := readServing[*ClassifierBundle](ctx, store, ServingClassifiers, typed.Classifier)
-		if err != nil {
-			return CandidateComposition{}, err
-		}
-		if typed.Requirements.ClassifierWireSchema != bundle.Identity.WireSchema || typed.Requirements.TaxonomySHA256 != bundle.Identity.TaxonomySHA256 {
-			return CandidateComposition{}, errors.New("release requirements do not match classifier bundle")
-		}
-		return typed.composition(bundle.component()), nil
-	default:
-		return CandidateComposition{}, errors.New("registry returned the wrong manifest kind")
-	}
+	return CandidateComposition{
+		RouterImageDigest: candidate.RouterImageDigest,
+		Requirements: ServingRequirements{
+			RuntimeContract: candidate.Requirements.RuntimeContract,
+			PolicySchema:    candidate.Requirements.PolicySchema,
+		},
+		Provenance:         candidate.Provenance,
+		SupportedAPIMajors: slices.Clone(candidate.Requirements.SupportedAPIMajors),
+	}, nil
 }
 
 func readLane(ctx context.Context, store ServingStore, target ServingTarget, profileKey string, selection ServingSelection) (ServingLane, PolicyObject, error) {
-	manifest, _, err := readServingFamily(ctx, store, ServingSelectionSet, selection.Binding)
+	set, err := readServing[*SelectionSetV4](ctx, store, ServingSelectionSet, selection.Binding)
 	if err != nil {
 		return ServingLane{}, PolicyObject{}, err
 	}
-	var lane ServingLane
-	var policy PolicyObject
-	var setTarget ServingTarget
-	var exists bool
-	switch set := manifest.(type) {
-	case *SelectionSetV2:
-		setTarget = set.Target
-		lane, exists = set.lane(profileKey)
-	case *SelectionSetV3:
-		setTarget = set.Target
-		lane = ServingLane{Candidate: set.Code.Candidate, LaneBinding: set.Code.LaneBinding}
-		policy, exists = set.DefaultPolicy, true
-		if profileKey != "" {
-			policy, exists = set.Profiles[profileKey]
-		}
-	case *SelectionSetV4:
-		setTarget = set.Target
-		candidate, err := readServing[*CandidateV3](ctx, store, ServingCandidate, set.Code.Candidate)
-		if err != nil {
-			return ServingLane{}, PolicyObject{}, fmt.Errorf("read v3 candidate: %w", err)
-		}
-		release, err := readServing[*ClassifierReleaseManifestV1](ctx, store, ServingClassifierReleases, set.Classifier.Release)
-		if err != nil {
-			return ServingLane{}, PolicyObject{}, fmt.Errorf("read classifier release: %w", err)
-		}
-		lane = ServingLane{
-			Candidate: set.Code.Candidate,
-			LaneBinding: LaneBinding{
-				Project: set.Code.Project, Region: set.Code.Region,
-				Router: set.Code.Router, Attestation: set.Code.Attestation,
-			},
-			classifierServiceBinding: &set.Classifier,
-			classifierReleaseV5:      release,
-			v3Candidate:              candidate,
-			v4StrategyPolicies:       maps.Clone(set.StrategyPolicies),
-		}
-		policy, exists = set.PolicyFor(profileKey)
-	default:
-		return ServingLane{}, PolicyObject{}, errors.New("lane selection must name an artifacts/ selection set")
-	}
-	if setTarget != target {
+	if set.Target != target {
 		return ServingLane{}, PolicyObject{}, errors.New("selection set belongs to another target")
 	}
-	if !exists || lane.Candidate != selection.Release {
+	policy, exists := set.PolicyFor(profileKey)
+	if !exists || set.Code.Candidate != selection.Release {
 		return ServingLane{}, PolicyObject{}, errors.New("selection set has no lane for the selected candidate and profile")
+	}
+	candidate, err := readServing[*CandidateV3](ctx, store, ServingCandidate, set.Code.Candidate)
+	if err != nil {
+		return ServingLane{}, PolicyObject{}, fmt.Errorf("read v3 candidate: %w", err)
+	}
+	release, err := readServing[*ClassifierReleaseManifestV1](ctx, store, ServingClassifierReleases, set.Classifier.Release)
+	if err != nil {
+		return ServingLane{}, PolicyObject{}, fmt.Errorf("read classifier release: %w", err)
+	}
+	lane := ServingLane{
+		Candidate:                set.Code.Candidate,
+		LaneBinding:              v4WorkerBinding(set.Code),
+		classifierServiceBinding: &set.Classifier,
+		classifierReleaseV5:      release,
+		v3Candidate:              candidate,
+		v4StrategyPolicies:       maps.Clone(set.StrategyPolicies),
 	}
 	return lane, policy, nil
 }
@@ -874,79 +758,23 @@ func ReadPreparedSelection(ctx context.Context, store ServingStore, target Servi
 	if err := selection.validate(store.RootURI(), profileKey != ""); err != nil {
 		return PreparedSelection{}, err
 	}
-	var candidate CandidateComposition
-	var binding LaneBinding
-	var policyReference PolicyObject
-	var classifierReleaseV5 *ClassifierReleaseManifestV1
-	var classifierServiceBinding *ClassifierServiceBinding
-	var classifierRuntimeBinding *ResolvedClassifierRuntimeBinding
-	if selection.isLane(store.RootURI()) {
-		lane, configuredPolicy, err := readLane(ctx, store, target, profileKey, selection)
-		if err != nil {
-			return PreparedSelection{}, err
-		}
-		if lane.classifierServiceBinding != nil {
-			candidate, err = classifierCandidateCompositionV5(
-				*lane.v3Candidate, *lane.classifierReleaseV5, *lane.classifierServiceBinding,
-				lane.v4StrategyPolicies, configuredPolicy, lane.classifierServiceBinding.Release.SHA256,
-			)
-			if err != nil {
-				return PreparedSelection{}, fmt.Errorf("compose v4 classifier selection: %w", err)
-			}
-			classifierReleaseV5 = lane.classifierReleaseV5
-			classifierServiceBinding = lane.classifierServiceBinding
-			if classifierRuntimeBinding, err = readClassifierRuntimeBinding(ctx, store, target, classifierServiceBinding.Release.SHA256, classifierReleaseV5.RuntimeImageDigest); err != nil {
-				return PreparedSelection{}, err
-			}
-		} else {
-			if candidate, err = readCandidate(ctx, store, lane.Candidate); err != nil {
-				return PreparedSelection{}, err
-			}
-			if configuredPolicy == (PolicyObject{}) && profileKey != "" && (*lane.ProfilePolicy != candidate.Policy || *lane.ProfileRequirements != candidate.Requirements) {
-				return PreparedSelection{}, errors.New("effective tuple differs from the assigned profile's immutable policy")
-			}
-		}
-		policyReference = configuredPolicy
-		binding = lane.LaneBinding
-	} else {
-		release, err := readServing[*ServingRelease](ctx, store, ServingReleases, selection.Release)
-		if err != nil {
-			return PreparedSelection{}, err
-		}
-		deployment, err := readServing[*DeploymentBinding](ctx, store, ServingBindings, selection.Binding)
-		if err != nil {
-			return PreparedSelection{}, err
-		}
-		bundle, err := readServing[*ClassifierBundle](ctx, store, ServingClassifiers, release.Classifier)
-		if err != nil {
-			return PreparedSelection{}, err
-		}
-		if deployment.Target != target || deployment.Release != selection.Release || deployment.ClassifierBundleSHA256 != release.Classifier.SHA256 {
-			return PreparedSelection{}, errors.New("deployment binding differs from release or classifier identity/configuration")
-		}
-		if release.Requirements.ClassifierWireSchema != bundle.Identity.WireSchema || release.Requirements.TaxonomySHA256 != bundle.Identity.TaxonomySHA256 {
-			return PreparedSelection{}, errors.New("release requirements do not match classifier bundle")
-		}
-		if profileKey != "" {
-			profile, err := readServing[*RoutingProfile](ctx, store, ServingProfiles, *selection.Profile)
-			if err != nil {
-				return PreparedSelection{}, err
-			}
-			if profile.ProfileKey != profileKey || profile.Policy != release.Policy || profile.Requirements != release.Requirements {
-				return PreparedSelection{}, errors.New("effective tuple differs from the assigned profile's immutable policy")
-			}
-		}
-		candidate = release.composition(bundle.component())
-		binding = deployment.lane()
+	lane, policyReference, err := readLane(ctx, store, target, profileKey, selection)
+	if err != nil {
+		return PreparedSelection{}, err
 	}
-	if binding.Router.ImageDigest != candidate.RouterImageDigest {
+	candidate, err := classifierCandidateCompositionV5(
+		*lane.v3Candidate, *lane.classifierReleaseV5, *lane.classifierServiceBinding,
+		lane.v4StrategyPolicies, policyReference, lane.classifierServiceBinding.Release.SHA256,
+	)
+	if err != nil {
+		return PreparedSelection{}, fmt.Errorf("compose v4 classifier selection: %w", err)
+	}
+	classifierRuntimeBinding, err := readClassifierRuntimeBinding(ctx, store, target, lane.classifierServiceBinding.Release.SHA256, lane.classifierReleaseV5.RuntimeImageDigest)
+	if err != nil {
+		return PreparedSelection{}, err
+	}
+	if lane.Router.ImageDigest != candidate.RouterImageDigest {
 		return PreparedSelection{}, errors.New("worker binding differs from candidate Router image")
-	}
-	if classifierReleaseV5 == nil && (binding.Classifier.ImageDigest != candidate.Classifier.Identity.ImageDigest || binding.Classifier.Configuration != candidate.Classifier.Configuration) {
-		return PreparedSelection{}, errors.New("deployment binding differs from release or classifier identity/configuration")
-	}
-	if policyReference == (PolicyObject{}) {
-		policyReference = candidate.Policy
 	}
 	policy, err := store.ReadServingPolicy(ctx, ObjectRef{URI: policyReference.URI, SHA256: policyReference.SHA256, Generation: policyReference.Generation})
 	if err != nil {
@@ -961,7 +789,7 @@ func ReadPreparedSelection(ctx context.Context, store ServingStore, target Servi
 	}
 	return PreparedSelection{
 		Selection: selection, ProfileKey: profileKey, Target: target, Candidate: candidate,
-		Binding: binding, ClassifierReleaseV5: classifierReleaseV5, ClassifierServiceBinding: classifierServiceBinding,
+		Binding: lane.LaneBinding, ClassifierReleaseV5: lane.classifierReleaseV5, ClassifierServiceBinding: lane.classifierServiceBinding,
 		ClassifierRuntimeBinding: classifierRuntimeBinding,
 		Policy:                   policy, PolicyReference: policyReference, StrategyPolicies: strategyPolicies,
 	}, nil

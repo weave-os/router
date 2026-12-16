@@ -41,9 +41,9 @@ func TestServingControllerFailureAuditIncludesProposalAndKnownTarget(t *testing.
 			proposal := storedProposal(t, store, snapshot, set, servingEpoch)
 			if test.rollbackScope {
 				proposal.Scope = policyregistry.ChangeRollback
-				release := *mustAs[*policyregistry.ServingRelease](t, store.object(t, policyregistry.ServingReleases, set.Default.Release))
-				release.RouterImageDigest = "sha256:" + strings.Repeat("9", 64)
-				proposal.SourceCandidate = foldCandidate(t, store, store.publish(t, policyregistry.ServingReleases, release))
+				candidate := fixtureCandidate()
+				candidate.RouterImageDigest = "sha256:" + strings.Repeat("9", 64)
+				proposal.SourceCandidate = store.publishArtifact(t, policyregistry.ServingCandidate, candidate)
 			}
 			ref := store.publishArtifact(t, policyregistry.ServingProposal, proposal)
 			if test.missingProposal {

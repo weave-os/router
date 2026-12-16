@@ -93,7 +93,7 @@ destination validation calls the HTTPS origins the selection set's lanes declare
 ```
 <root>/artifacts/<sha256>.json               immutable manifests (candidate, selection_set, proposal)
 <root>/state/<env>/<target>.json             mutable, generation-CAS'd control state, one per target
-<root>/router_serving/v1/<kind>/sha256/<sha256>.json     v1 manifests — read-only history
+<root>/router_serving/v1/<kind>/sha256/<sha256>.json     retired manifests — referenced by history only
 <root>/runtime_state/router_serving/v1/targets/<env>/<target>/state.json   v1 state — read-only history
 ```
 
@@ -103,23 +103,20 @@ beta channel: admission there needs the installation's beta channel permission, 
 like stable it enables only the `primary` classifier variant.
 
 Objects under `artifacts/` are content-addressed by the digest of the exact bytes
-published; the object's `schema_version` selects the decoder, and `artifacts/` holds
-v2 schemas plus the opt-in v3 selection schema described below. Objects under the legacy `router_serving/v1/...` namespaces decode
-forever as v1 objects, because the activation history inside every state object
-references them and content-addressed objects can never be rewritten without orphaning
-those references. Each v2 kind is a read-side family that also admits the v1 object it
-folds (`candidate` ⊇ `releases`, `selection_set` ⊇ `selection_sets`, `proposal` ⊇
-`proposals`), so a v2 proposal may name a v1 `previous_selection_set` — the incumbent binding is
-exact whatever layout the incumbent was published under — and
-`apply --proposal-sha256` resolves `artifacts/` first, then the legacy namespace.
-The `selection_set` a new activation would serve is floored: a proposal naming a set
-outside `artifacts/` is rejected before the CAS with an error wrapping
-`policyregistry.ErrSelectionSetLayoutFloor`, on every activation path including
-rollback. Historical v1 activations stay readable, admissible and withdrawable; only
-the set a target would newly serve must be v2. New writes go only
-to `artifacts/`: a publish with a v1 kind (`releases`, `classifiers` → `candidate`;
-`bindings`, `profiles`, `selection_sets` → `selection_set`; `proposals` → `proposal`)
-is rejected before the registry opens, naming the kind it folded into.
+published; the object's `schema_version` selects the decoder. The only decodable
+schemas are `router_serving_candidate_v3`, `router_serving_selection_set_v4`,
+`router_serving_proposal_v2` and `router_classifier_release_v1`; any other
+schema, including the retired v1–v3 selection sets, fails with
+`policyregistry.ErrUnsupportedServingSchema`. Objects under the legacy
+`router_serving/v1/...` namespaces are never decoded: activation history may still
+reference them, so control-state validation accepts those references, but promotion and
+rollback that would need to read one fail closed. A target whose current activation is
+retired refuses admission; a conversation pinned to a retired, non-current activation is
+rebound to the current activation instead of being retained. A proposal whose
+`selection_set` lies outside `artifacts/` is rejected before the CAS with an error
+wrapping `policyregistry.ErrSelectionSetLayoutFloor`, on every activation path
+including rollback. Retired activations can still be withdrawn. New writes go only to
+`artifacts/`; a publish naming any other kind is rejected before the registry opens.
 
 Target state moves lazily: readers try `state/<env>/<target>.json` first and fall back
 to the legacy `runtime_state/...` object. The first `apply` on a target under this
@@ -128,22 +125,16 @@ precondition; the incumbent binding comes from the proposal's `previous_selectio
 so no generation is transcribed between paths. Nothing needs manual migration, and the
 state-path move is independent of the selection-set floor: a target still on the legacy
 state path bootstraps onto `state/<env>/<target>.json` on its next apply, but that apply
-must name an `artifacts/` selection set. In-flight proposals whose `selection_set` is
-v1 no longer apply — republish the set as a v2 `selection_set` and compose a new
-proposal over it.
+must name an `artifacts/` selection set.
 
 ### Fleet-rollout gate
 
 Every worker admission reader and `policyctl serving` reader must understand the
-schema being activated and the `state/` path before activation. Gate v3
-support specifically before the first v3 activation. Bootstrap
+schema being activated and the `state/` path before activation. Bootstrap
 validates immutable references; cache misses also resolve authoritative target
 state. An old binary that keeps writing the legacy
-state path after a new-path object exists splits the control plane, and an old binary
-cannot decode a target whose current selection set is v2, so its admissions fail
-closed. Gate the first apply per target on image rollout, not on merge. After the
-first v2 apply on a target, reverting the binary is a one-way door for that target;
-the designed object-level rollback is a `scope: rollback` proposal, not a code revert.
+state path after a new-path object exists splits the control plane. Gate the first
+apply per target on image rollout, not on merge. The designed object-level rollback is a `scope: rollback` proposal, not a code revert.
 
 `scripts/serving_admission_check` is not part of this gate and not part of the fleet.
 It is a loopback-only integration harness: it requires a loopback host in
@@ -157,26 +148,21 @@ fixture row survived. It exercises
 enrollment and rotation fences, concurrent first-admission collapse onto one binding,
 profile assignment, and the database admission clock — against a fixture decision
 closure. It opens no registry, reads no serving state, and
-therefore proves nothing about registry layout, v2 decoding, or a deployed
+therefore proves nothing about registry layout, manifest decoding, or a deployed
 revision's readiness.
 
 ## Manifest kinds
 
 Three immutable kinds are published; every field is required unless marked optional.
-The v2 shapes below remain supported; [selection v3](#shared-code-cohorts-and-roster-configuration-selection-v3) separates code from policy configuration.
 The exported Go contracts in `internal/policyregistry/` define the exact JSON. Digests
 are `sha256` hex of the stored bytes; `ObjectRef` is `{uri, sha256, generation}` and
 must point inside the registry root.
 
-**`candidate`** (`schema_version: router_serving_candidate_v2`) — one per build, shared
-across targets. Merges the v1 release and classifier bundle: `router_image_digest`,
-`selection_policy` (`PolicyObject` into `router_policy/v1/policies/sha256/...`),
-`classifier` (identity, `package`, `auxiliary_models` — explicit even when `{}` —
-and `configuration`), `requirements` (`runtime_contract`, `policy_schema`,
-`classifier_wire_schema`, `taxonomy_sha256`), and `provenance` (`router_revision`,
-`weave_revision`, `build_attestation`).
+**`candidate`** (`schema_version: router_serving_candidate_v3`) and **`selection_set`**
+(`schema_version: router_serving_selection_set_v4`) are described in
+[Classifier service](#classifier-service-selection-v4-candidate-v3-classifier-api-v5).
 
-The optional `strategy_policies` map pins an independent compiled policy for a
+The selection set's optional `strategy_policies` map pins an independent compiled policy for a
 beta classifier variant. Each key must identify a pinned classifier variant;
 the policy must share its schema and ordered taxonomy. Routing and model discovery
 use that policy only for the requested strategy, preserving the default policy.
@@ -202,15 +188,6 @@ session beta preferences are no longer read.
 Signed atomic-classifier thread enrollment remains authoritative for `weave-auto`;
 selecting an alternate router requires a fresh thread.
 
-**`selection_set`** (`schema_version: router_serving_selection_set_v2`) — one per
-target per change: `target`, `default` lane, `profiles` (map of profile key → lane;
-explicit even when `{}`). A **lane** is `candidate` (`ObjectRef`), `project`, `region`, `router` and
-`classifier` (`RevisionBinding`: `name`, `url`, `audience`, `image_digest`,
-`configuration`), `attestation` (`ObjectRef` to physical-revision evidence), and for
-profile lanes `profile_key`, `profile_policy`, `profile_requirements`. Deployment
-bindings and routing profiles embed inline; the candidate ref is what "same composition
-across targets" and rollback-source checks compare by identity.
-
 **`proposal`** (`schema_version: router_serving_proposal_v2`) — one per target per
 change: `target`, `previous_selection_set` (optional; omitted only when bootstrapping a
 target), `selection_set`, `source_candidate`, `scope`
@@ -224,19 +201,11 @@ incumbent's content, the CAS binds its generation.
 `current_activation_id`, `sequence`, `activations` keyed by activation UUID. Each
 activation records `selection_set`, `proposal`, `request_id`, `actor`,
 `workflow_actor`, `activated_at`, and optional `superseded_at`, `withdrawn_at`,
-`replacement_id`. `previous_selection_set` and the recorded history may reference v1
-selection sets; `selection_set` may not. An exact rollback must therefore name a
-previously activated set that is itself stored under `artifacts/`: rolling back to a
-set a target only ever served as a v1 object fails closed on the layout floor.
-Republishing that composition under `artifacts/` does **not** make it rollbackable —
-the republished object is a new reference the target never activated, so exact
-rollback rejects it too. A target whose only good history is v1 recovers by rolling
-forward onto a v2 selection set carrying that composition, which restores routing but
-cannot remove profile keys registered since (forward scopes preserve the registered
-profile inventory). Every target gets one v2 activation and regains exact rollback
-from then on.
+`replacement_id`. The recorded history may reference retired selection sets; neither
+`selection_set` nor `previous_selection_set` of a new activation may. An exact rollback
+must name a previously activated set stored under `artifacts/` with a supported schema.
 
-Evidence and attestation objects (`build_attestation`, lane `attestation`,
+Evidence and attestation objects (`build_attestation`, code `attestation`,
 `evidence[]`) are arbitrary `gs://` objects inside the registry, verified at apply
 time by exact generation and digest.
 
@@ -540,7 +509,7 @@ build, Dockerfile, package closure or CI job.
 
 Tests include a real Cloud Storage client against an ephemeral local JSON API
 fixture, immutable publish collisions, generation-CAS conflicts, exact-generation
-reads, v1/v2 dual decode and the lazy state-path bootstrap, private TLS endpoint
+reads, retired-schema rejection and the lazy state-path bootstrap, private TLS endpoint
 validation/redirect rejection, auxiliary/config mismatches, no-write dry-run publish
 and apply, emergency rollback, rollback through `apply`, selection-set layout-floor
 rejection, superseded idempotent
@@ -548,55 +517,20 @@ retries, removed-verb rejection, and committed-output failure reconciliation. Th
 do not establish live IAM, image attestation, infrastructure ownership, or
 environment-local latency; those remain authorized rollout checks.
 
-## Shared code cohorts and roster configuration (selection v3)
+## Shared code cohorts and roster configuration
 
 The ordinary production code cohorts are `prod/weave-internal` and `prod/stable`.
-Staging retains its existing target. Customers and subscription profiles are roster
-configuration within a cohort. Internal and stable may run different candidates;
-all customers on a target share one worker image and physical worker/classifier
-binding. Historical revisions still serve retained conversations.
-
-`router_serving_selection_set_v3` is an opt-in schema in the existing
-`selection_set` artifact family:
-
-| Field | Meaning |
-| --- | --- |
-| `schema_version` | `router_serving_selection_set_v3` |
-| `target` | Existing managed target |
-| `code` | `candidate` ObjectRef plus the existing LaneBinding fields: `project`, `region`, `router`, `classifier`, `attestation` |
-| `default_policy` | Immutable PolicyObject: `uri`, `sha256`, `generation`, `schema_version` |
-| `profiles` | Explicit map of authenticated profile UUID to PolicyObject; `{}` is valid |
-
-The candidate stays `router_serving_candidate_v2`. Its `selection_policy` remains
-its immutable bootstrap/build policy. The v3 set's `default_policy` or selected
-profile policy is the **effective** roster. All policies must satisfy that
-candidate's requirements and classifier taxonomy, and every arm must exist in the
-selected worker's Go catalog. A profile cannot specify a candidate, revision or
-classifier. Invalid, unavailable or incompatible assignments fail closed; there
-is no fallback to another profile or the default roster.
-
-Admission still reads the installation/plan assignment from authenticated primary
-storage. Clients cannot select a profile through headers. The existing session and
-assertion tuple represents v3 without a database or wire migration: `release` is
-`code.candidate`, `binding` is the selection-set ObjectRef, and a named profile's
-`profile` is that same set reference. The signed profile key selects the immutable
-policy within it. Worker credential and target validation precede snapshot loading.
-
-The runtime cache keys include target, profile key and full immutable references
-(including generations). Concurrent customers cannot replace each other's policy.
-Eviction reloads the admitted reference, rather than a newer head. Managed roster
-discovery uses the request snapshot; the legacy global TTL source is not used.
-Policy SHA/schema/roster attribution comes from the effective policy, while release
-attribution continues to name the shared candidate.
+A selection set binds one shared code candidate and Router revision; its
+`default_policy`, `strategy_policies` and `profiles` carry the roster
+configuration, so roster and profile changes never duplicate code bindings.
 
 ### Promotion and independent roster rollback
 
-Candidate and proposal v2, control state v1, assertion v1, worker validation and
-classifier wire contracts remain unchanged. `publish-release` fills `code.candidate`
-for a v3 set, leaving the policy references untouched. For a roster-only update,
+`publish-release` fills `code.candidate` for a v4 set, leaving the policy references
+untouched. For a roster-only update,
 reuse the already-published candidate and publish only the set and proposal.
 
-| Proposal scope | V3 contract |
+| Proposal scope | Contract |
 | --- | --- |
 | `roster` | Change `default_policy`; preserve profiles and the exact code candidate/binding. `source_candidate` names that shared code candidate. |
 | `profile` | Register or change only `profile_key`'s policy; preserve default, all other profiles and exact code candidate/binding. `source_candidate` names shared code. |
@@ -628,51 +562,15 @@ sessions, feedback attribution or the supported rollback history. Cache eviction
 is not permission to delete an artifact. This runtime performs no history garbage
 collection.
 
-### Reader gate and deployment integration
-
-V1/v2 decoding and v2 profile/candidate equality remain unchanged. New binaries can
-serve old sets. Old binaries cannot decode v3: keep writing v2 while they coexist
-on a target. Before the first v3 activation, upgrade **all** target-state readers
-(workers and controller/policyctl), destination workers and private deployment
-normalizers/verifiers. An old stable worker may continue on v2 while internal uses
-v3, provided shared readers understand both. Keep old workers available only for
-their compatible retained selections.
-
-Returning the current selection to v2 does not permit an old binary rollback:
-retained v3 sessions, feedback, bootstrap refs and rollback history still need v3
-readers. Roll back configuration or code using compatible binaries and exact
-historical references. Never rewrite content-addressed artifacts or discard history
-to make an old reader appear compatible.
-
-The private integration PR must:
-
-1. Pin this public runtime and upgrade workers and controller/policyctl
-   before enabling v3 writes. Preserve candidate build attestations, invocation-time
-   verified internal candidate selection and manual stable promotion without rebuild.
-2. Extend selection normalization, candidate composition, roster promotion and
-   publication to v3. In v3 roster/profile proposals, use the existing shared code
-   candidate as `source_candidate`; read effective policies from the set.
-3. Bind app capabilities to immutable metadata for the actual shared code candidate.
-   Roster changes reuse image capabilities. Verify every effective policy, classifier
-   compatibility, revision readiness/identity and worker traffic. Retain the Cloud
-   Run controller execution evidence; no new executor receipt is assumed.
-4. Configure the internal/stable shared worker topology and retain historical
-   revisions and artifacts through session and rollback windows. Validate customer
-   isolation, retained/new conversations and independent roster rollback during
-   controlled rollout acceptance.
-5. Retire legacy resources only after proving caller migration and retention/rollback
-   safety. This public runtime merge does not activate the private deployment.
-
 ### Why the selection pointer and controller remain
 
 Cloud Run traffic cutover does not provide authenticated roster assignment,
 per-conversation policy/classifier retention, exact serving attribution or atomic
 configuration rollback. Keep the selection-set CAS, immutable activation history,
 authoritative admission, policy retention and exact preparation validation.
-V3 removes per-profile candidate/binding duplication from new configuration; it
-retains legacy readers and historical profile bindings for sessions and rollback.
 No app deployment-time prerequisite gate or routine production live-request test
 is introduced. Implementation tests are separate from live rollout acceptance.
+
 ## Classifier service (selection v4, candidate v3, classifier API v5)
 
 `router_serving_selection_set_v4` separates the Router's code and policies from the
@@ -687,8 +585,9 @@ field is a `ClassifierServiceBinding`:
 | `enabled_variants` | Sorted, unique variants this target may serve; must include `primary` and exclude internal-only variants on customer targets |
 | `service_url`, `audience` | Retired gateway fields. Optional; validated when present for historical sets, never dispatched to |
 
-`default_policy`, `strategy_policies` and `profiles` keep their v3 meaning. V1–v3
-sets still decode and serve unchanged, and resolve no runtime binding.
+`default_policy` is the default lane's policy, `strategy_policies` pins a policy per
+beta classifier variant, and `profiles` maps each registered profile key to its policy.
+Retired v1–v3 selection sets no longer decode.
 
 Each Router commit declares the candidate requirements its code satisfies in
 `docs/ROUTER_CANDIDATE_REQUIREMENTS.json` (`router_candidate_requirements_v1`),

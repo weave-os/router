@@ -72,17 +72,17 @@ func TestCohortConfigurationScopesRejectCodeOrUnrelatedPolicyChanges(t *testing.
 			}
 			proposal := cohortProposal(t, store, canonical, &initial.SelectionSet, scope, profileKey)
 			require.NoError(t, controller.ValidateProposal(context.Background(), proposal))
-			for name, mutate := range map[string]func(*policyregistry.SelectionSetV3){
-				"revision":      func(s *policyregistry.SelectionSetV3) { s.Code.Router.Name = "different-worker" },
-				"configuration": func(s *policyregistry.SelectionSetV3) { s.Code.Router.Configuration = artifactRef("different-config") },
-				"candidate": func(s *policyregistry.SelectionSetV3) {
-					candidate := *mustAs[*policyregistry.CandidateV2](t, store.object(t, policyregistry.ServingCandidate, s.Code.Candidate))
-					candidate.Policy = original.Profiles[profileKeyTwo]
+			for name, mutate := range map[string]func(*policyregistry.SelectionSetV4){
+				"revision":      func(s *policyregistry.SelectionSetV4) { s.Code.Router.Name = "different-worker" },
+				"configuration": func(s *policyregistry.SelectionSetV4) { s.Code.Router.Configuration = artifactRef("different-config") },
+				"candidate": func(s *policyregistry.SelectionSetV4) {
+					candidate := *mustAs[*policyregistry.CandidateV3](t, store.object(t, policyregistry.ServingCandidate, s.Code.Candidate))
+					candidate.Provenance.WeaveRevision = strings.Repeat("9", 40)
 					s.Code.Candidate = store.publishArtifact(t, policyregistry.ServingCandidate, candidate)
 				},
-				"other customer":   func(s *policyregistry.SelectionSetV3) { s.Profiles[profileKeyTwo] = original.Profiles[profileKeyOne] },
-				"removed customer": func(s *policyregistry.SelectionSetV3) { delete(s.Profiles, profileKeyTwo) },
-				"registered customer": func(s *policyregistry.SelectionSetV3) {
+				"other customer":   func(s *policyregistry.SelectionSetV4) { s.Profiles[profileKeyTwo] = original.Profiles[profileKeyOne] },
+				"removed customer": func(s *policyregistry.SelectionSetV4) { delete(s.Profiles, profileKeyTwo) },
+				"registered customer": func(s *policyregistry.SelectionSetV4) {
 					s.Profiles["10000000-0000-4000-8000-000000000003"] = s.DefaultPolicy
 				},
 			} {
@@ -107,17 +107,22 @@ func TestCohortCodeComponentChangesPreserveEffectivePolicies(t *testing.T) {
 			initialRef := store.publishArtifact(t, policyregistry.ServingSelectionSet, initial)
 			next := initial
 			next.Profiles = maps.Clone(initial.Profiles)
-			candidate := *mustAs[*policyregistry.CandidateV2](t, store.object(t, policyregistry.ServingCandidate, initial.Code.Candidate))
 			if scope == policyregistry.ChangeRouter {
+				candidate := *mustAs[*policyregistry.CandidateV3](t, store.object(t, policyregistry.ServingCandidate, initial.Code.Candidate))
 				candidate.RouterImageDigest = "sha256:" + strings.Repeat("4", 64)
 				candidate.Provenance.RouterRevision = strings.Repeat("4", 40)
 				next.Code.Router.Name = "worker-0002"
 				next.Code.Router.ImageDigest = candidate.RouterImageDigest
+				next.Code.Candidate = store.publishArtifact(t, policyregistry.ServingCandidate, candidate)
 			} else {
-				candidate.Classifier.Identity.ArtifactID = "synthetic-next-classifier"
-				next.Code.Classifier.Name = "classifier-0002"
+				release := *mustAs[*policyregistry.ClassifierReleaseManifestV1](t, store.object(t, policyregistry.ServingClassifierReleases, initial.Classifier.Release))
+				primary := release.Variants[policy.ClassifierVariantPrimary]
+				primary.ArtifactID = "synthetic-next-classifier"
+				release.Variants = maps.Clone(release.Variants)
+				release.Variants[policy.ClassifierVariantPrimary] = primary
+				next.Classifier.Release = store.publishArtifact(t, policyregistry.ServingClassifierReleases, release)
+				store.putRuntimeBinding(t, next.Classifier.Release.SHA256, testRuntimeBinding(policyregistry.EnvironmentProd, next.Classifier.Release.SHA256))
 			}
-			next.Code.Candidate = store.publishArtifact(t, policyregistry.ServingCandidate, candidate)
 			proposal := cohortProposal(t, store, next, &initialRef, scope, "")
 			controller := permissiveController(t, store)
 			require.NoError(t, controller.ValidateProposal(context.Background(), proposal))
@@ -161,59 +166,10 @@ func TestCohortWorkerColdStartAndDestinationValidationUseEveryAssignedPolicy(t *
 	require.ErrorIs(t, err, policyregistry.ErrNotFound, "cold start must not hide an unavailable customer roster")
 }
 
-func expandCohortV2(t *testing.T, store *servingMemoryStore, set policyregistry.SelectionSetV3) policyregistry.SelectionSetV2 {
-	t.Helper()
-	candidate := *mustAs[*policyregistry.CandidateV2](t, store.object(t, policyregistry.ServingCandidate, set.Code.Candidate))
-	lane := func(key string, policy policyregistry.PolicyObject) policyregistry.ServingLane {
-		configured := candidate
-		configured.Policy = policy
-		selection := policyregistry.ServingLane{Candidate: store.publishArtifact(t, policyregistry.ServingCandidate, configured), LaneBinding: set.Code.LaneBinding}
-		if key != "" {
-			selection.ProfileKey = key
-			selection.ProfilePolicy = &policy
-			requirements := candidate.Requirements
-			selection.ProfileRequirements = &requirements
-		}
-		return selection
-	}
-	v2 := policyregistry.SelectionSetV2{SchemaVersion: policyregistry.ServingSelectionSetV2, Target: set.Target, Default: lane("", set.DefaultPolicy), Profiles: map[string]policyregistry.ServingLane{}}
-	for key, policy := range set.Profiles {
-		v2.Profiles[key] = lane(key, policy)
-	}
-	return v2
-}
-
-func TestCohortV3AndV2TransitionsCompareEffectivePolicies(t *testing.T) {
-	store, initial := cohortFixture(t)
-	initial.DefaultPolicy = initial.Profiles[profileKeyTwo]
-	v3Ref := store.publishArtifact(t, policyregistry.ServingSelectionSet, initial)
-	v2 := expandCohortV2(t, store, initial)
-	v2Ref := store.publishArtifact(t, policyregistry.ServingSelectionSet, v2)
-	controller := permissiveController(t, store)
-	// V3 -> v2 preserves the configured default, even though its candidate differs from the v3 build candidate.
-	proposal := cohortProposal(t, store, initial, &v3Ref, policyregistry.ChangeFull, "")
-	proposal.SelectionSet, proposal.SourceCandidate = v2Ref, v2.Default.Candidate
-	require.NoError(t, controller.ValidateProposal(context.Background(), proposal))
-
-	// A code-only upgrade can compact v2 derived candidates into one v3 candidate while retaining every policy.
-	candidate := *mustAs[*policyregistry.CandidateV2](t, store.object(t, policyregistry.ServingCandidate, initial.Code.Candidate))
-	candidate.RouterImageDigest = "sha256:" + strings.Repeat("7", 64)
-	candidate.Provenance.RouterRevision = strings.Repeat("7", 40)
-	next := initial
-	next.Code.Candidate = store.publishArtifact(t, policyregistry.ServingCandidate, candidate)
-	next.Code.Router.Name = "worker-0007"
-	next.Code.Router.ImageDigest = candidate.RouterImageDigest
-	proposal = cohortProposal(t, store, next, &v2Ref, policyregistry.ChangeRouter, "")
-	require.NoError(t, controller.ValidateProposal(context.Background(), proposal))
-	next.DefaultPolicy = initial.Profiles[profileKeyOne]
-	proposal.SelectionSet = store.publishArtifact(t, policyregistry.ServingSelectionSet, next)
-	require.ErrorContains(t, controller.ValidateProposal(context.Background(), proposal), "retain destination policy")
-}
-
 func TestCohortRosterRollbackKeepsNewerCodeCandidate(t *testing.T) {
 	store, original := cohortFixture(t)
 	controller := permissiveController(t, store)
-	apply := func(set policyregistry.SelectionSetV3, previous *policyregistry.ObjectRef, scope policyregistry.ChangeScope) policyregistry.ActivationResult {
+	apply := func(set policyregistry.SelectionSetV4, previous *policyregistry.ObjectRef, scope policyregistry.ChangeScope) policyregistry.ActivationResult {
 		t.Helper()
 		proposal := cohortProposal(t, store, set, previous, scope, "")
 		activation, err := controller.Activate(context.Background(), store.publishArtifact(t, policyregistry.ServingProposal, proposal), "workflow")
@@ -224,7 +180,7 @@ func TestCohortRosterRollbackKeepsNewerCodeCandidate(t *testing.T) {
 	updated := original
 	updated.DefaultPolicy = original.Profiles[profileKeyTwo]
 	rosterUpdate := apply(updated, &initial.Activation.SelectionSet, policyregistry.ChangeRoster)
-	candidate := *mustAs[*policyregistry.CandidateV2](t, store.object(t, policyregistry.ServingCandidate, original.Code.Candidate))
+	candidate := *mustAs[*policyregistry.CandidateV3](t, store.object(t, policyregistry.ServingCandidate, original.Code.Candidate))
 	candidate.RouterImageDigest = "sha256:" + strings.Repeat("8", 64)
 	candidate.Provenance.RouterRevision = strings.Repeat("8", 40)
 	updated.Code.Candidate = store.publishArtifact(t, policyregistry.ServingCandidate, candidate)

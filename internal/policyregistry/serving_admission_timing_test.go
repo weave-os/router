@@ -95,7 +95,7 @@ func TestAdmissionSamplesDatabaseClockAfterAuthoritativeReads(t *testing.T) {
 
 func TestAdmissionRefusesAnAssignedProfileTheTargetDoesNotServe(t *testing.T) {
 	memory, _, first := controllerFixture(t)
-	first.Profiles[profileKeyOne] = registerProfileFixture(t, memory, first.Default, profileKeyOne, mustAs[*policyregistry.ServingRelease](t, memory.object(t, policyregistry.ServingReleases, first.Default.Release)).Policy)
+	first.Profiles[profileKeyOne] = first.DefaultPolicy
 	memory.states[policyregistry.TargetStable] = storedActivateFixture(t, memory, policyregistry.ServingStateSnapshot{}, first, servingEpoch)
 	admission := policyregistry.ServingAdmission{Store: memory}
 	clock := func(context.Context) (time.Time, error) { return servingEpoch, nil }

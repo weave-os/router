@@ -12,7 +12,7 @@ func TestBoostAdmissionUsesDefaultWithoutRegisteredProfile(t *testing.T) {
 	selectionSet := fixtureSet("default-policy")
 	activated, _ := activateFixture(t, policyregistry.ServingStateSnapshot{}, selectionSet, servingEpoch)
 	sets := map[string]policyregistry.SelectionSetView{
-		servingRef(t, policyregistry.ServingSelectionSets, selectionSet).SHA256: selectionSet.View(),
+		selectionSetRef(t, selectionSet).SHA256: selectionSetView(t, selectionSet),
 	}
 	projection := policyregistry.AdmissionProjection{
 		Target: policyregistry.TargetStable, Plan: entitlement.PlanBoost,
@@ -20,7 +20,7 @@ func TestBoostAdmissionUsesDefaultWithoutRegisteredProfile(t *testing.T) {
 	}
 	admitted, err := policyregistry.SelectSessionRelease(nil, projection, activated, sets, testRegistryRoot, servingEpoch)
 	require.NoError(t, err)
-	require.Equal(t, selectionSet.Default, admitted.Selection)
+	require.Equal(t, selectionSetView(t, selectionSet).Default, admitted.Selection)
 	require.Empty(t, admitted.ProfileKey)
 	require.Empty(t, admitted.ProfileName)
 	require.Equal(t, entitlement.PlanBoost, admitted.Plan)

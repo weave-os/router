@@ -22,6 +22,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	routepolicy "weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/rosterdata"
 )
 
@@ -47,6 +48,15 @@ type admissionManifestStore struct {
 	policyRef                   policyregistry.ObjectRef
 	objectReads                 []policyregistry.ServingKind
 	policyReads                 int
+	runtime                     policyregistry.ResolvedClassifierRuntimeBinding
+	set                         policyregistry.SelectionSetV4
+}
+
+func (s *admissionManifestStore) ReadClassifierRuntimeBinding(_ context.Context, environment policyregistry.Environment, releaseSHA256 string) (policyregistry.ResolvedClassifierRuntimeBinding, error) {
+	if s.runtime.Binding.Environment != environment || s.runtime.Binding.ReleaseSHA256 != releaseSHA256 {
+		return policyregistry.ResolvedClassifierRuntimeBinding{}, policyregistry.ErrNotFound
+	}
+	return s.runtime, nil
 }
 
 func (*admissionManifestStore) RootURI() string { return admissionTestRoot }
@@ -78,7 +88,7 @@ func (s *admissionManifestStore) put(t *testing.T, kind policyregistry.ServingKi
 	payload, err := policyregistry.CanonicalBytes(manifest)
 	require.NoError(t, err)
 	digest := policyregistry.Digest(payload)
-	ref := policyregistry.ObjectRef{URI: admissionTestRoot + "/router_serving/v1/" + string(kind) + "/sha256/" + digest + ".json", SHA256: digest, Generation: 1}
+	ref := policyregistry.ObjectRef{URI: admissionTestRoot + "/artifacts/" + digest + ".json", SHA256: digest, Generation: 1}
 	s.objects[ref] = payload
 	return ref
 }
@@ -109,26 +119,49 @@ func admissionMiddlewareFixtureForTarget(t *testing.T, target policyregistry.Ser
 	artifact := func(name string) policyregistry.ObjectRef {
 		return policyregistry.ObjectRef{URI: admissionTestRoot + "/artifacts/" + name, SHA256: policyregistry.Digest([]byte(name)), Generation: 1}
 	}
-	classifierPackage := artifact("classifier-package")
-	bundle := &policyregistry.ClassifierBundle{
-		SchemaVersion: policyregistry.ServingClassifierV1, Package: classifierPackage, Configuration: artifact("classifier-config"), AuxiliaryModels: map[string]policyregistry.ObjectRef{},
-		Identity: policyregistry.ClassifierIdentity{ArtifactID: "classifier", PackageSHA256: classifierPackage.SHA256, ImageDigest: "sha256:" + strings.Repeat("c", 64), WireSchema: policyregistry.ClassifierWireSchemaV4, ClassOrder: policy.ClassOrder, TaxonomySHA256: policyregistry.TaxonomyDigest(policy.ClassOrder)},
+	packageSHA := strings.Repeat("e", 64)
+	release := &policyregistry.ClassifierReleaseManifestV1{
+		SchemaVersion: policyregistry.ServingClassifierReleaseV1, APIMajor: routepolicy.ClassifierAPIMajorV5, WireSchema: routepolicy.SchemaVersionV5,
+		Taxonomy: policyregistry.ClassifierTaxonomy{ClassOrder: policy.ClassOrder, SHA256: policyregistry.TaxonomyDigest(policy.ClassOrder)},
+		Variants: map[routepolicy.ClassifierVariantID]policyregistry.ClassifierVariantManifest{routepolicy.ClassifierVariantPrimary: {
+			Kind: policyregistry.ClassifierVariantKindHMMPackage, ArtifactID: "hmm_router_sidecar_package_eeeeeeeeeeeeeeee", ArtifactSHA256: packageSHA,
+			PackageWeaveDataRef: &policyregistry.WeaveDataModelArtifactRef{
+				DataID: "weave_model_artifact_test", DataKind: policyregistry.ClassifierModelArtifactDataKind, SchemaVersion: "hmm_router_classifier_package_v1", Version: "v1",
+				StorageURI: "gs://model-artifacts/classifier.tar.gz", ContentSHA256: packageSHA, Role: policyregistry.ClassifierModelArtifactRoleTrainedPolicy, Required: true,
+			},
+			AuxiliaryModels: map[string]policyregistry.ObjectRef{}, SemanticConfigurationSHA256: strings.Repeat("a", 64), EmbeddingContractSHA256: strings.Repeat("c", 64),
+		}},
+		RuntimeImageDigest: "sha256:" + strings.Repeat("c", 64),
+		Provenance:         policyregistry.ClassifierReleaseProvenance{RouterRevision: strings.Repeat("a", 40), WeaveRevision: strings.Repeat("b", 40), BuildAttestation: artifact("build-attestation")},
 	}
-	bundleRef := store.put(t, policyregistry.ServingClassifiers, bundle)
-	release := &policyregistry.ServingRelease{
-		SchemaVersion: policyregistry.ServingReleaseV1, RouterImageDigest: "sha256:" + strings.Repeat("d", 64), Classifier: bundleRef,
-		Policy:       policyregistry.PolicyObject{URI: policyRef.URI, SHA256: policyRef.SHA256, Generation: policyRef.Generation, SchemaVersion: policy.SchemaVersion},
-		Requirements: policyregistry.ServingRequirements{RuntimeContract: policyregistry.ManagedRuntimeContractV1, PolicySchema: policy.SchemaVersion, ClassifierWireSchema: bundle.Identity.WireSchema, TaxonomySHA256: bundle.Identity.TaxonomySHA256},
+	classifierRef := store.put(t, policyregistry.ServingClassifierReleases, release)
+	store.runtime = policyregistry.ResolvedClassifierRuntimeBinding{
+		Ref: policyregistry.ObjectRef{URI: policyregistry.ClassifierRuntimeBindingURI(admissionTestRoot, policyregistry.EnvironmentProd, classifierRef.SHA256), SHA256: strings.Repeat("9", 64), Generation: 1},
+		Binding: policyregistry.ClassifierRuntimeBinding{
+			Environment: policyregistry.EnvironmentProd, ReleaseSHA256: classifierRef.SHA256, WorkerRevision: "classifier-worker-0001",
+			WorkerURL: "https://classifier-worker-0001.example", WorkerAudience: "https://classifier-worker.example",
+			ImageDigest: release.RuntimeImageDigest, ConfigurationSHA256: strings.Repeat("5", 64),
+		},
+	}
+	candidate := &policyregistry.CandidateV3{
+		SchemaVersion: policyregistry.ServingCandidateV3, RouterImageDigest: "sha256:" + strings.Repeat("d", 64),
+		Requirements: policyregistry.CandidateRequirementsV3{RuntimeContract: policyregistry.ManagedRuntimeContractV1, PolicySchema: policy.SchemaVersion, SupportedAPIMajors: []routepolicy.ClassifierAPIMajor{routepolicy.ClassifierAPIMajorV5}},
 		Provenance:   policyregistry.ServingProvenance{RouterRevision: strings.Repeat("a", 40), WeaveRevision: strings.Repeat("b", 40), BuildAttestation: artifact("build-attestation")},
 	}
-	releaseRef := store.put(t, policyregistry.ServingReleases, release)
-	binding := &policyregistry.DeploymentBinding{
-		SchemaVersion: policyregistry.ServingBindingV1, Target: target, Project: "fixture-project", Region: "fixture-region", Release: releaseRef,
-		Router:                 policyregistry.RevisionBinding{Name: "worker-0001", URL: "https://worker-0001.example", Audience: "https://worker.example", ImageDigest: release.RouterImageDigest, Configuration: artifact("worker-config")},
-		Classifier:             policyregistry.RevisionBinding{Name: "classifier-0001", URL: "https://classifier-0001.example", Audience: "https://classifier.example", ImageDigest: bundle.Identity.ImageDigest, Configuration: bundle.Configuration},
-		ClassifierBundleSHA256: bundleRef.SHA256, Attestation: artifact("binding-attestation"),
+	releaseRef := store.put(t, policyregistry.ServingCandidate, candidate)
+	store.set = policyregistry.SelectionSetV4{
+		SchemaVersion: policyregistry.ServingSelectionSetV4, Target: target,
+		Code: policyregistry.CandidateCodeV4{
+			Candidate: releaseRef, Project: "fixture-project", Region: "fixture-region", Attestation: artifact("binding-attestation"),
+			Router: policyregistry.RevisionBinding{Name: "worker-0001", URL: "https://worker-0001.example", Audience: "https://worker.example", ImageDigest: candidate.RouterImageDigest, Configuration: artifact("worker-config")},
+		},
+		Classifier:       policyregistry.ClassifierServiceBinding{Release: classifierRef, EnabledVariants: []routepolicy.ClassifierVariantID{routepolicy.ClassifierVariantPrimary}},
+		DefaultPolicy:    policyregistry.PolicyObject{URI: policyRef.URI, SHA256: policyRef.SHA256, Generation: policyRef.Generation, SchemaVersion: policy.SchemaVersion},
+		StrategyPolicies: map[router.Strategy]policyregistry.PolicyObject{},
+		Profiles:         map[string]policyregistry.PolicyObject{},
 	}
-	bindingRef := store.put(t, policyregistry.ServingBindings, binding)
+	bindingRef := store.put(t, policyregistry.ServingSelectionSet, &store.set)
+	binding := store.set.Code
 	builds := new(int)
 	cache, err := policyregistry.NewServingRuntimeCache(store, func(_ context.Context, candidate policyregistry.Candidate) (map[router.Strategy]router.Router, error) {
 		*builds++
@@ -141,11 +174,11 @@ func admissionMiddlewareFixtureForTarget(t *testing.T, target policyregistry.Ser
 	digest, persistent := policyregistry.ServingConversationDigest("credential", "conversation")
 	assertion := policyregistry.ServingAssertion{
 		APIKeyID: "credential", Scope: policyregistry.AdmissionScope{InstallationID: "installation", CredentialIdentity: "credential", ConversationDigest: digest, Persistent: persistent},
-		Admission: policyregistry.SessionReleaseBinding{Target: binding.Target, ActivationID: "activation-previous", Selection: policyregistry.ServingSelection{Release: releaseRef, Binding: bindingRef}, BindingGeneration: 3, CreatedAt: now, LastAdmittedAt: now},
+		Admission: policyregistry.SessionReleaseBinding{Target: target, ActivationID: "activation-previous", Selection: policyregistry.ServingSelection{Release: releaseRef, Binding: bindingRef}, BindingGeneration: 3, CreatedAt: now, LastAdmittedAt: now},
 	}
 	decisions, err := policyregistry.NewAdmissionDecisionCache(&directAdmissionStore{assertion: assertion}, 10, time.Minute, time.Now)
 	require.NoError(t, err)
-	return &ServingAdmissionConfig{Decisions: decisions, Store: store, Cache: cache, Identity: policyregistry.WorkerIdentity{Target: binding.Target, Project: binding.Project, Region: binding.Region, Revision: binding.Router.Name, ImageDigest: binding.Router.ImageDigest, Configuration: binding.Router.Configuration}}, assertion, store, builds
+	return &ServingAdmissionConfig{Decisions: decisions, Store: store, Cache: cache, Identity: policyregistry.WorkerIdentity{Target: target, Project: binding.Project, Region: binding.Region, Revision: binding.Router.Name, ImageDigest: binding.Router.ImageDigest, Configuration: binding.Router.Configuration}}, assertion, store, builds
 }
 
 func TestDirectConversationIDUsesAnthropicHandoffEnvelope(t *testing.T) {

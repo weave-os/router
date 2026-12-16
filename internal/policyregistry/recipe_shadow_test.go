@@ -14,9 +14,8 @@ import (
 
 func TestRecipePolicySourceReadsTheProfileFromTheCurrentActivation(t *testing.T) {
 	store, controller, selectionSet := controllerFixture(t)
-	defaultRelease := *mustAs[*policyregistry.ServingRelease](t, store.object(t, policyregistry.ServingReleases, selectionSet.Default.Release))
-	selectionSet.Profiles[profileKeyOne] = registerProfileFixture(t, store, selectionSet.Default, profileKeyOne, defaultRelease.Policy)
-	store.publish(t, policyregistry.ServingSelectionSets, selectionSet)
+	selectionSet.Profiles[profileKeyOne] = selectionSet.DefaultPolicy
+	store.publishArtifact(t, policyregistry.ServingSelectionSet, selectionSet)
 	proposal := storedProposal(t, store, policyregistry.ServingStateSnapshot{}, selectionSet, servingEpoch)
 	_, err := controller.Activate(context.Background(), store.publishArtifact(t, policyregistry.ServingProposal, proposal), "workflow")
 	require.NoError(t, err)
@@ -26,7 +25,7 @@ func TestRecipePolicySourceReadsTheProfileFromTheCurrentActivation(t *testing.T)
 	recipe, err := source.ProfilePolicy(context.Background(), profileKeyOne)
 
 	require.NoError(t, err)
-	assert.Equal(t, defaultRelease.Policy.SHA256, recipe.Policy.SHA256)
+	assert.Equal(t, selectionSet.DefaultPolicy.SHA256, recipe.Policy.SHA256)
 	require.NotNil(t, recipe.Roster)
 
 	store.readErr = errors.New("registry unavailable")
