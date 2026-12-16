@@ -7,7 +7,7 @@ export interface ModelPricing {
 	cacheReadMultiplier: number;
 }
 
-export const PRICING_VERSION = "catalog-sha256:a04717f5aeb2d36b";
+export const PRICING_VERSION = "catalog-sha256:145668fd14a08e20";
 
 export const MODEL_PRICING: Readonly<Record<string, ModelPricing>> = Object.freeze({
 	"claude-fable-5": { inputUsdPerMillion: 10, outputUsdPerMillion: 50, cacheReadMultiplier: 0.1 },
@@ -35,6 +35,7 @@ export const MODEL_PRICING: Readonly<Record<string, ModelPricing>> = Object.free
 	"deepseek/deepseek-v4-pro-0813": { inputUsdPerMillion: 1.74, outputUsdPerMillion: 3.48, cacheReadMultiplier: 0.0862 },
 	"deepseek/deepseek-v4.1-flash": { inputUsdPerMillion: 0.2, outputUsdPerMillion: 0.99, cacheReadMultiplier: 0.03 },
 	"deepseek/deepseek-v4.1-flash-1017": { inputUsdPerMillion: 0.3, outputUsdPerMillion: 1.2, cacheReadMultiplier: 0.02 },
+	"deepseek/deepseek-v4.1-flash-1214": { inputUsdPerMillion: 0.15, outputUsdPerMillion: 0.6, cacheReadMultiplier: 0.02 },
 	"gemini-2.0-flash": { inputUsdPerMillion: 0.1, outputUsdPerMillion: 0.4, cacheReadMultiplier: 0.25 },
 	"gemini-2.0-flash-lite": { inputUsdPerMillion: 0.075, outputUsdPerMillion: 0.3, cacheReadMultiplier: 0.25 },
 	"gemini-2.5-flash": { inputUsdPerMillion: 0.3, outputUsdPerMillion: 1.2, cacheReadMultiplier: 0.1 },
@@ -91,7 +92,9 @@ export const MODEL_PRICING: Readonly<Record<string, ModelPricing>> = Object.free
 	"grok-4.6": { inputUsdPerMillion: 2, outputUsdPerMillion: 6, cacheReadMultiplier: 0.25 },
 	"grok-4.7": { inputUsdPerMillion: 2, outputUsdPerMillion: 6, cacheReadMultiplier: 0.25 },
 	"inclusionai/ling-3.0-flash": { inputUsdPerMillion: 0.06, outputUsdPerMillion: 0.18, cacheReadMultiplier: 0.2 },
+	"inclusionai/ling-3.2-air": { inputUsdPerMillion: 0.5, outputUsdPerMillion: 1, cacheReadMultiplier: 0.1 },
 	"inclusionai/ling-3.2-flash": { inputUsdPerMillion: 0.3, outputUsdPerMillion: 0.9, cacheReadMultiplier: 0.2 },
+	"meta/muse-ember-1.1": { inputUsdPerMillion: 0.07, outputUsdPerMillion: 0.35, cacheReadMultiplier: 0.02857142857142857 },
 	"meta/muse-glimmer-30b": { inputUsdPerMillion: 0.3, outputUsdPerMillion: 1.2, cacheReadMultiplier: 0.13333333333333333 },
 	"meta/muse-spark-open": { inputUsdPerMillion: 1.25, outputUsdPerMillion: 4.25, cacheReadMultiplier: 0.12 },
 	"minimax/minimax-m2.7": { inputUsdPerMillion: 0.3, outputUsdPerMillion: 1.2, cacheReadMultiplier: 0.2 },
@@ -118,8 +121,11 @@ export const MODEL_PRICING: Readonly<Record<string, ModelPricing>> = Object.free
 	"qwen/qwen3.7-plus": { inputUsdPerMillion: 0.4, outputUsdPerMillion: 1.6, cacheReadMultiplier: 0.2 },
 	"qwen/qwen3.8-27b": { inputUsdPerMillion: 0.2, outputUsdPerMillion: 2.5, cacheReadMultiplier: 0.25 },
 	"qwen/qwen3.8-flash": { inputUsdPerMillion: 0.113, outputUsdPerMillion: 0.382, cacheReadMultiplier: 0.12477876106194691 },
+	"qwen/qwen3.8-flash-next": { inputUsdPerMillion: 0.15, outputUsdPerMillion: 0.5, cacheReadMultiplier: 0.2 },
 	"qwen/qwen3.8-max": { inputUsdPerMillion: 2, outputUsdPerMillion: 6, cacheReadMultiplier: 0.125 },
+	"qwen/qwen4-35b-a3b": { inputUsdPerMillion: 0.06, outputUsdPerMillion: 0.36, cacheReadMultiplier: 0.05 },
 	"qwen/qwen4-max": { inputUsdPerMillion: 1.413, outputUsdPerMillion: 4.24, cacheReadMultiplier: 0.05024769992922859 },
+	"stepfun/step-5": { inputUsdPerMillion: 1, outputUsdPerMillion: 2.7, cacheReadMultiplier: 0.1 },
 	"tencent/hy4-flash": { inputUsdPerMillion: 0.07, outputUsdPerMillion: 0.28, cacheReadMultiplier: 0.04285714285714286 },
 	"xiaomi/mimo-v2.5-pro": { inputUsdPerMillion: 1, outputUsdPerMillion: 3, cacheReadMultiplier: 0.1 },
 	"xiaomi/mimo-v2.6-flash": { inputUsdPerMillion: 0.13, outputUsdPerMillion: 0.28, cacheReadMultiplier: 0.015384615384615385 },
@@ -129,4 +135,5 @@ export const MODEL_PRICING: Readonly<Record<string, ModelPricing>> = Object.free
 	"z-ai/glm-5.2": { inputUsdPerMillion: 1.4, outputUsdPerMillion: 4.4, cacheReadMultiplier: 0.18571428571428572 },
 	"z-ai/glm-5.3": { inputUsdPerMillion: 1.4, outputUsdPerMillion: 4.4, cacheReadMultiplier: 0.18571428571428572 },
 	"z-ai/glm-5.3-flash": { inputUsdPerMillion: 0.15, outputUsdPerMillion: 0.5, cacheReadMultiplier: 0.2 },
+	"z-ai/glm-5.4": { inputUsdPerMillion: 1.4, outputUsdPerMillion: 4.4, cacheReadMultiplier: 0.18571428571428572 },
 });
