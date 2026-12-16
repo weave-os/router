@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -380,12 +381,5 @@ func (s *Service) bypassToAnthropic(
 		"credential_source", servedCredentialSource,
 		"subscription_tier", servedSubscriptionTier,
 	)
-	return bypassDeliveryResult(proxyErr, deliveryErr)
-}
-
-func bypassDeliveryResult(proxyErr, deliveryErr error) error {
-	if deliveryErr != nil {
-		return fmt.Errorf("deliver native stream tail: %w", deliveryErr)
-	}
-	return proxyErr
+	return cmp.Or(deliveryErr, proxyErr)
 }

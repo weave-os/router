@@ -18,9 +18,9 @@ var htmlToJSONEscapes = strings.NewReplacer(
 	"\u2029", `\u2029`,
 )
 
-func StartsJSONBody(data []byte) bool {
-	data = bytes.TrimLeft(data, " \t\r\n")
-	return len(data) > 0 && (data[0] == '{' || data[0] == '[')
+func StartsJSONBody(body []byte) bool {
+	body = bytes.TrimLeft(body, " \t\r\n")
+	return len(body) > 0 && (body[0] == '{' || body[0] == '[')
 }
 
 func PrepareJSONResponse(w http.ResponseWriter) {
