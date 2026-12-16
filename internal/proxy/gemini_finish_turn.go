@@ -68,13 +68,17 @@ func geminiTurnUsageFor(ctx context.Context, s *Service, t *geminiFinishedTurn) 
 }
 
 func finishGeminiTurn(ctx context.Context, s *Service, t *geminiFinishedTurn) error {
+	fastServed := servedFastMode(t.finalProvider, false, t.extractor.Speed())
+	if pricing, ok := servedPricing(t.finalProvider, t.decision.Model, fastServed); ok {
+		t.actPricing = pricing
+	}
 	usage := geminiTurnUsageFor(ctx, s, t)
 	geminiObs := recordGeminiUpstream(ctx, s, t, usage)
 	settleGeminiTurn(ctx, s, t, usage, geminiSubscriberTelemetry(ctx, s, t, usage, geminiObs))
 	demotionLogFields := strikeGeminiArms(ctx, s, t)
 	servedCredentialSource, servedSubscriptionTier := s.servedCredentialLogValues(ctx)
 	t.log.Info("ProxyGeminiGenerateContent complete", append(append([]any{"requested_model", t.feats.Model, "baseline_model", s.baselineFor(ctx, t.feats.Model), "decision_model", t.decision.Model, "decision_provider", t.decision.Provider, "decision_reason", t.decision.Reason, "embedded_tokens", len(t.promptText) / 4, "total_input_tokens", t.feats.Tokens, "has_tools", t.feats.HasTools, "embed_input", t.embedInput, "sticky_hit", t.stickyHit, "pin_tier", t.pinTier, "turn_type", string(t.tt), "route_ms", t.routeMs, "proxy_ms", t.proxyMs, "proxy_err", t.proxyErr, "error_class", classifyTurnError(t.proxyErr, "", 0), "failure_owner", turnFailureOwnerFor(ctx, t.proxyErr, classifyTurnError(t.proxyErr, "", 0)), "upstream_status", upstreamStatus(t.proxyErr), "credential_source", servedCredentialSource, "client_app", requestcontext.CompletionLogClientApp(t.facts.Client), "subscription_tier", servedSubscriptionTier}, demotionLogFields...), append(plannerLogFields(t.routeRes), t.rateLimit.CompletionLogFields()...)...)...)
-	s.reportPolicyOutcome(ctx, t.routeRes, t.decision, t.effortServed, t.decision.Provider, false, t.feats.Tokens, usage.in, usage.out, usage.cacheCreation, usage.cacheRead, usage.usageMods, t.routeMs, t.proxyMs, t.proxyErr, nil)
+	s.reportPolicyOutcome(ctx, t.routeRes, t.decision, t.effortServed, t.decision.Provider, fastServed, t.feats.Tokens, usage.in, usage.out, usage.cacheCreation, usage.cacheRead, usage.usageMods, t.routeMs, t.proxyMs, t.proxyErr, nil)
 	return t.proxyErr
 }
 

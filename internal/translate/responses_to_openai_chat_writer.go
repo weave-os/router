@@ -12,7 +12,6 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/translate/toolcheck"
-	"weave-os/router/internal/usage"
 
 	"github.com/tidwall/gjson"
 )
@@ -242,6 +241,8 @@ func (t *ResponsesToOpenAIChatWriter) translateEvent(raw []byte) error {
 		return t.emitStreamError("api_error", malformedResponsesFrameMessage)
 	}
 	switch responsesEventType(gjson.GetBytes(data, "type").String()) {
+	case "response.created", "response.in_progress":
+		t.observeResponsesServiceTier(data, t.usageSink)
 	case responsesOutputItemAdded:
 		if responsesItemType(gjson.GetBytes(data, "item.type").String()) != responsesReasoningItem {
 			t.markOutputProgress()
@@ -373,14 +374,11 @@ func (t *ResponsesToOpenAIChatWriter) captureFinalResponse(resp gjson.Result) {
 	t.outputLimitReached = responsesOutputLimitReached(resp)
 	t.finalFinishReason = responsesFinishReason(resp)
 	t.upstreamFinishReason = t.finalFinishReason
-	t.recordUsage(resp.Get("usage"))
+	t.recordUsage(resp)
 }
 
-func (t *ResponsesToOpenAIChatWriter) recordUsage(object gjson.Result) {
-	if !object.IsObject() {
-		return
-	}
-	facts := t.observeUsage(object, usage.ParseOpenAI, t.usageSink)
+func (t *ResponsesToOpenAIChatWriter) recordUsage(resp gjson.Result) {
+	facts := t.observeOpenAIUsage(resp.Get("usage"), resp.Get("service_tier"), t.usageSink)
 	t.hasUsage = facts.Present
 }
 
@@ -448,7 +446,7 @@ func (t *ResponsesToOpenAIChatWriter) finalizeBuffered() error {
 	if t.statusCode >= 400 {
 		return t.finalizeError()
 	}
-	finalResp := extractFinalResponseObject(t.buf.Bytes())
+	finalResp := t.extractFinalResponseObject(t.buf.Bytes(), t.usageSink)
 	if finalResp == nil {
 		t.log().Error("ResponsesToOpenAIChat: no terminal response event in stream")
 		return t.finalizeError()
@@ -463,7 +461,7 @@ func (t *ResponsesToOpenAIChatWriter) finalizeBuffered() error {
 			"upstream_error_message", errMsg)
 		return t.finalizeError()
 	}
-	t.recordUsage(resp.Get("usage"))
+	t.recordUsage(resp)
 	chat, issues, err := responsesToOpenAIChatResponse(finalResp, t.requestModel, t.toolValidator, t.UsageFacts())
 	t.toolCallIssues = append(t.toolCallIssues, issues...)
 	if err != nil {
