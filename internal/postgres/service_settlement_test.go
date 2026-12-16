@@ -18,7 +18,7 @@ func TestRouterServiceSettlementRollbackRecoveryAndReplay(t *testing.T) {
 	ctx := context.Background()
 	tx, err := testPool(t).Begin(ctx)
 	require.NoError(t, err)
-	defer tx.Rollback(ctx)
+	defer func() { require.NoError(t, tx.Rollback(ctx)) }()
 	repo := postgres.NewBillingRepo(tx)
 	org := uuid.NewString()
 	served := time.Date(2026, 5, 1, 0, 0, 1, 0, time.UTC)
@@ -56,7 +56,7 @@ func TestRouterServiceSettlementRollbackRecoveryAndReplay(t *testing.T) {
 	require.True(t, served.Equal(settledAt))
 	var facts map[string]any
 	require.NoError(t, json.Unmarshal(raw, &facts))
-	require.Equal(t, float64(900), facts["cache_read_tokens"])
+	require.InDelta(t, 900, facts["cache_read_tokens"], 0)
 	require.Equal(t, true, facts["legacy_fee_enabled"])
 	require.Equal(t, "legacy_fee", facts["exclusion_reason"])
 	require.NoError(t, tx.QueryRow(ctx, "SELECT count(*) FROM router.pending_inference_debits WHERE organization_id=$1", org).Scan(&count))
