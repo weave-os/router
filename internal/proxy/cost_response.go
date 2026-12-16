@@ -133,6 +133,10 @@ func (w *streamCostWriter) WriteHeader(status int) {
 	w.inner.WriteHeader(status)
 }
 
+func (w *streamCostWriter) FlushError() error {
+	return sse.FlushResponse(w.inner)
+}
+
 func (w *streamCostWriter) Flush() {
 	if flusher, ok := w.inner.(http.Flusher); ok {
 		flusher.Flush()

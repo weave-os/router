@@ -61,6 +61,10 @@ func (w *OpenAIRoutingFooterWriter) Write(data []byte) (int, error) {
 	return w.processUpstream(data)
 }
 
+func (w *OpenAIRoutingFooterWriter) FlushError() error {
+	return sse.FlushResponse(w.inner)
+}
+
 func (w *OpenAIRoutingFooterWriter) Flush() {
 	if w.flusher != nil {
 		w.flusher.Flush()

@@ -68,6 +68,10 @@ func (w *AnthropicRoutingFooterWriter) Write(data []byte) (int, error) {
 	return w.processUpstream(data)
 }
 
+func (w *AnthropicRoutingFooterWriter) FlushError() error {
+	return sse.FlushResponse(w.inner)
+}
+
 func (w *AnthropicRoutingFooterWriter) Flush() {
 	if w.flusher != nil {
 		w.flusher.Flush()

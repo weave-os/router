@@ -27,7 +27,7 @@ func finalizeNativeMessages(proxyErr error, terminal *dispatch.StreamTerminalObs
 	if streamErr != nil || deliveryErr != nil {
 		return streamErr, deliveryErr
 	}
-	err := notices.delivery.FinalizeNativeJSON(notices.prelude.PrepareNativeJSON)
+	err := notices.delivery.FinalizeNativeJSON(notices.prelude)
 	if dispatch.IsStreamTerminalMissing(err) {
 		return err, nil
 	}

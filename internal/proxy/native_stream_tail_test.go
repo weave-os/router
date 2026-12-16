@@ -123,6 +123,15 @@ type failedNativeDelivery struct {
 	failures int
 }
 
+func (w *failedNativeDelivery) FlushError() error {
+	if w.failOn == "flush" && w.Body.Len() > 0 {
+		w.failures++
+		return io.ErrShortWrite
+	}
+	w.Flush()
+	return nil
+}
+
 func (w *failedNativeDelivery) Write(p []byte) (int, error) {
 	if strings.Contains(string(p), w.failOn) {
 		w.failures++
@@ -146,6 +155,7 @@ func TestNativeStreamDeliveryFailureSettlement(t *testing.T) {
 		{"final SSE record", stream, "message_stop", ingressAnthropic},
 		{"chat sentinel", chat, "[DONE]", ingressOpenAI},
 		{"JSON", anthropicOK(false, "answer"), "answer", ingressAnthropic},
+		{"JSON flush", anthropicOK(false, "answer"), "flush", ingressAnthropic},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			decision, body := goldenAnthropicDecision, goldenAnthropicBody(true)

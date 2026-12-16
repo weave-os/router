@@ -238,7 +238,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 				err = releaseErr
 			}
 			if delivery, ok := noticeSink.(*translate.NoticeDelivery); ok && err == nil && chatTerminal != nil {
-				err = delivery.FinalizeNativeJSON(deps.preludeBuf.PrepareNativeJSON)
+				err = delivery.FinalizeNativeJSON(deps.preludeBuf)
 			}
 			if err != nil && refusalGate.holdFailure && refusalGate.releaseEvent != "" {
 				deps.log.Warn("Held Responses stream released before upstream failure",

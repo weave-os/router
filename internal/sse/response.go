@@ -2,6 +2,7 @@ package sse
 
 import (
 	"bytes"
+	"errors"
 	"html"
 	"io"
 	"net/http"
@@ -17,6 +18,14 @@ var htmlToJSONEscapes = strings.NewReplacer(
 	"\u2028", `\u2028`,
 	"\u2029", `\u2029`,
 )
+
+func FlushResponse(w http.ResponseWriter) error {
+	err := http.NewResponseController(w).Flush()
+	if errors.Is(err, http.ErrNotSupported) {
+		return nil
+	}
+	return err
+}
 
 func StartsJSONBody(body []byte) bool {
 	body = bytes.TrimLeft(body, " \t\r\n")

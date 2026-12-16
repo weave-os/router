@@ -53,6 +53,13 @@ func (b *PreludeBuffer) WriteHeader(status int) {
 	b.bufStatus = status
 }
 
+func (b *PreludeBuffer) FlushError() error {
+	if !b.preludeSent && !b.committed.Load() {
+		return nil
+	}
+	return sse.FlushResponse(b.inner)
+}
+
 func (b *PreludeBuffer) Flush() {
 	if !b.preludeSent && !b.committed.Load() {
 		return

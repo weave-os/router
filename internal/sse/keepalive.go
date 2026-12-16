@@ -77,6 +77,12 @@ func (k *KeepaliveWriter) Write(p []byte) (n int, err error) {
 	return n, err
 }
 
+func (k *KeepaliveWriter) FlushError() error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return FlushResponse(k.inner)
+}
+
 func (k *KeepaliveWriter) Flush() {
 	k.mu.Lock()
 	defer k.mu.Unlock()
