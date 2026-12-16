@@ -114,6 +114,7 @@ type streamCostWriter struct {
 	inner              http.ResponseWriter
 	pending            bytes.Buffer
 	framing            sse.Scanner
+	passthroughJSON    bool
 	calculate          routerCostCalculator
 	inputIncludesCache bool
 	facts              usage.Facts
@@ -146,9 +147,13 @@ func (w *streamCostWriter) SetCostCalculator(calculator routerCostCalculator, in
 }
 
 func (w *streamCostWriter) Write(p []byte) (int, error) {
+	if w.passthroughJSON {
+		return sse.WriteJSONChunk(w.inner, p)
+	}
 	if w.pending.Len() == 0 {
 		trimmed := bytes.TrimSpace(p)
 		if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
+			w.passthroughJSON = true
 			return sse.WriteJSONChunk(w.inner, p)
 		}
 	}
