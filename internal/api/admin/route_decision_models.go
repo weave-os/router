@@ -50,7 +50,7 @@ func UpdateRouteDecisionModelsHandler(authSvc *auth.Service, models HMMRosterSou
 		stored, err := authSvc.SetInstallationRouteDecisionModelAliases(c.Request.Context(), installation.ExternalID, installation.ID, req.ModelAliases, allowed, resolveModel)
 		if err != nil {
 			if errors.Is(err, auth.ErrUnknownModel) || errors.Is(err, auth.ErrInvalidModelAlias) {
-				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": publicAuthErrorMessage(err)})
 				return
 			}
 			observability.FromGin(c).Error("Failed to update route decision models", "err", err, "installation_id", installation.ID)
