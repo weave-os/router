@@ -1,6 +1,7 @@
 package middleware_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -63,4 +64,119 @@ func TestWithAdminOrAuthFallsThroughToBearerOnTamperedCookie(t *testing.T) {
 	require.Equal(t, http.StatusOK, status)
 	require.NotNil(t, installation)
 	assert.Equal(t, "inst-1", installation.ID)
+}
+
+func serveAdminOnlyRequest(t *testing.T, method string, headers map[string]string) (*httptest.ResponseRecorder, bool) {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	svc := adminAuthTestService(t)
+	token, _, err := svc.IssueAdminSession()
+	require.NoError(t, err)
+
+	handlerCalled := false
+	engine := gin.New()
+	engine.Handle(method, "/admin/v1/provider-keys", middleware.WithAdminOnly(svc), func(c *gin.Context) {
+		handlerCalled = true
+		c.Status(http.StatusOK)
+	})
+
+	req := httptest.NewRequestWithContext(t.Context(), method, "http://localhost:8080/admin/v1/provider-keys", nil)
+	req.AddCookie(&http.Cookie{
+		Name:     auth.AdminSessionCookieName,
+		Value:    token,
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rr := httptest.NewRecorder()
+	engine.ServeHTTP(rr, req)
+	return rr, handlerCalled
+}
+
+func TestWithAdminOnlyRejectsCrossOriginMutation(t *testing.T) {
+	cases := []struct {
+		name    string
+		headers map[string]string
+	}{
+		{
+			name:    "same-site fetch metadata",
+			headers: map[string]string{"Sec-Fetch-Site": "same-site"},
+		},
+		{
+			name:    "cross-site fetch metadata",
+			headers: map[string]string{"Sec-Fetch-Site": "cross-site"},
+		},
+		{
+			name:    "origin on another port",
+			headers: map[string]string{"Origin": "http://localhost:3000"},
+		},
+		{
+			name:    "origin on sibling host",
+			headers: map[string]string{"Origin": "http://docs.localhost:8080"},
+		},
+		{
+			name:    "null origin",
+			headers: map[string]string{"Origin": "null"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rr, called := serveAdminOnlyRequest(t, http.MethodPost, tc.headers)
+
+			assert.Equal(t, http.StatusForbidden, rr.Code)
+			assert.False(t, called, "handler must not execute when cross-origin check fails")
+			var body map[string]any
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
+			assert.Equal(t, "admin_cross_origin_rejected", body["error"])
+		})
+	}
+}
+
+func TestWithAdminOnlyAllowsSameOriginAndNonBrowserMutation(t *testing.T) {
+	cases := []struct {
+		name    string
+		headers map[string]string
+	}{
+		{
+			name:    "same-origin fetch metadata",
+			headers: map[string]string{"Sec-Fetch-Site": "same-origin"},
+		},
+		{
+			name: "same-origin fetch metadata with dev-proxy origin",
+			headers: map[string]string{
+				"Sec-Fetch-Site": "same-origin",
+				"Origin":         "http://localhost:5173",
+			},
+		},
+		{
+			name:    "matching origin header without fetch metadata",
+			headers: map[string]string{"Origin": "http://localhost:8080"},
+		},
+		{
+			name:    "non-browser client without origin or fetch metadata",
+			headers: nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rr, called := serveAdminOnlyRequest(t, http.MethodPost, tc.headers)
+
+			assert.Equal(t, http.StatusOK, rr.Code)
+			assert.True(t, called)
+		})
+	}
+}
+
+func TestWithAdminOnlyAllowsCrossSiteRead(t *testing.T) {
+	rr, called := serveAdminOnlyRequest(t, http.MethodGet, map[string]string{
+		"Sec-Fetch-Site": "cross-site",
+	})
+
+	assert.Equal(t, http.StatusOK, rr.Code)
+	assert.True(t, called)
 }

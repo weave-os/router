@@ -102,43 +102,13 @@
                 "model": "claude-haiku-4-5",
                 "role": "assistant",
                 "stop_reason": null,
-                "stop_sequence": null,
                 "type": "message",
                 "usage": {
-                  "input_tokens": 0,
-                  "output_tokens": 0
+                  "input_tokens": 12,
+                  "output_tokens": 1
                 }
               },
               "type": "message_start"
-            }
-          },
-          {
-            "event": "content_block_start",
-            "data": {
-              "content_block": {
-                "text": "",
-                "type": "text"
-              },
-              "index": 0,
-              "type": "content_block_start"
-            }
-          },
-          {
-            "event": "content_block_delta",
-            "data": {
-              "delta": {
-                "text": "✦ **Weave Router** → claude-haiku-4-5 · best pick for this turn\n\n",
-                "type": "text_delta"
-              },
-              "index": 0,
-              "type": "content_block_delta"
-            }
-          },
-          {
-            "event": "content_block_stop",
-            "data": {
-              "index": 0,
-              "type": "content_block_stop"
             }
           },
           {
@@ -150,7 +120,7 @@
                 "name": "get_weather",
                 "type": "tool_use"
               },
-              "index": 1,
+              "index": 0,
               "type": "content_block_start"
             }
           },
@@ -161,14 +131,14 @@
                 "partial_json": "{\"city\":\"Paris\"}",
                 "type": "input_json_delta"
               },
-              "index": 1,
+              "index": 0,
               "type": "content_block_delta"
             }
           },
           {
             "event": "content_block_stop",
             "data": {
-              "index": 1,
+              "index": 0,
               "type": "content_block_stop"
             }
           },
@@ -180,7 +150,6 @@
               },
               "type": "message_delta",
               "usage": {
-                "input_tokens": 12,
                 "output_tokens": 7,
                 "weave_cost": {
                   "cache_creation_tokens": 0,

@@ -166,6 +166,10 @@ func (u *UsageExtractor) OpenAIChatResponse() (finishReason string, toolCalls in
 
 func (u *UsageExtractor) scanBuffer() {
 	data := u.leftover
+	if sse.StartsJSONBody(data) {
+		u.tryExtractFromJSON()
+		return
+	}
 
 	for {
 		event, n := u.framing.Next(data)
@@ -174,7 +178,7 @@ func (u *UsageExtractor) scanBuffer() {
 		}
 		data = data[n:]
 
-		eventType, payload := sse.ParseEvent(event)
+		eventType, payload := sse.ParseEventWithMultilineData(event)
 		if len(payload) == 0 {
 			continue
 		}

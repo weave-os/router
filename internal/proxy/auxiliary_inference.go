@@ -30,14 +30,14 @@ func (s *Service) billAuxiliaryInference(ctx context.Context, requestID, request
 	if usage.Model == "" || (usage.InputTokens == 0 && usage.OutputTokens == 0) {
 		return
 	}
-	pricing, _ := catalog.PrimaryPriceFor(usage.Model)
+	pricing, _ := servedPricing(usage.Provider, usage.Model, false)
 	usageMods := catalog.UsageModifiers{CacheCreation1h: usage.CacheCreation1h, InferenceGeo: catalog.InferenceGeo(usage.InferenceGeo)}
 	apiKeyID := requestcontext.APIKeyIDFromContext(ctx)
 	auxRequestID := requestID + requestIDSuffix
 
 	byokServed := credentials.ByokServedForProvider(ctx, usage.Provider)
 
-	s.fireBilling(ctx, billing.DebitInferenceParams{
+	debitResult := s.fireBilling(ctx, billing.DebitInferenceParams{
 		OrganizationID:  externalID,
 		RouterRequestID: auxRequestID,
 		Model:           usage.Model,
@@ -62,7 +62,7 @@ func (s *Service) billAuxiliaryInference(ctx context.Context, requestID, request
 	inputCost := catalog.EffectiveInputCost(usage.InputTokens, usage.CacheCreation, usage.CacheRead, pricing, usage.Provider, usageMods)
 	outputCost := catalog.EffectiveOutputCost(catalog.PromptTokens(usage.InputTokens, usage.CacheCreation, usage.CacheRead, usage.Provider), usage.OutputTokens, pricing, usageMods)
 
-	s.fireTelemetry(ctx, turnrecord.InsertTelemetryParams{
+	auxTelemetry := turnrecord.InsertTelemetryParams{
 		InstallationID:         installationID.String(),
 		APIKeyID:               apiKeyID,
 		RequestID:              auxRequestID,
@@ -86,7 +86,9 @@ func (s *Service) billAuxiliaryInference(ctx context.Context, requestID, request
 		RouterUserID:           auth.UserIDFrom(ctx),
 		ClientApp:              clientID.TelemetryClientApp(),
 		RolloutID:              clientID.RolloutID,
-	})
+	}
+	applyBillingAccountingOutcome(&auxTelemetry, debitResult)
+	s.fireTelemetry(ctx, auxTelemetry)
 }
 
 func (s *Service) recordEscalationJudgeInference(ctx context.Context, installationID, requestID string, mode llmescalation.Mode, job llmescalation.Job, judgment llmescalation.Judgment, failure llmescalation.FailureCode) {

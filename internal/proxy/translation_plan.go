@@ -110,6 +110,7 @@ func (s *Service) planTranslation(req router.Request) TranslationPlan {
 	}
 
 	plan.Enforced = requirements.CitationsOrSearch ||
+		(requirements.SourceFormat == router.WireFormatGemini && requirements.NativeOnly) ||
 		s.translationCompatibilityMode == TranslationCompatibilityEnforce ||
 		((requirements.NativeOnly || requirements.SourceFormat == router.WireFormatGemini) && s.translationCompatibilityMode != TranslationCompatibilityOff)
 	constraints, valid := translationConstraints(requirements)
@@ -187,6 +188,7 @@ func translationConstraints(req router.TranslationRequirements) ([]translationCo
 		{req.StructuredOutput, "structured_output_native_required"},
 		{req.Audio, "audio_input_native_required"},
 		{req.Files, "file_input_native_required"},
+		{req.RestrictedToolCallers, "restricted_tool_callers_native_required"},
 	} {
 		if semantic.present && !addSourceNative(semantic.code) {
 			return nil, false

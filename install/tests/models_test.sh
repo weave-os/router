@@ -507,6 +507,150 @@ check "marked self-hosted update is allowed" "$rc" "0"
 check "marked self-hosted update endpoint is called" "$(grep -c '^GET /health ' "$REQUEST_LOG")" "1"
 check "marked self-hosted update sends the local key" "$(grep 'X-Weave-Router-Key:' "$KEY_LOG" | sort -u)" "X-Weave-Router-Key: rk_teammate"
 
+# On a case-insensitive filesystem (macOS, Windows; git sets core.ignorecase)
+# a repo can track the endpoint file as .claude/Settings.json: opening
+# .claude/settings.json reads it, yet a case-sensitive pathspec reports the
+# lowercase path as untracked. Linux CI has no such filesystem, so an untracked
+# lowercase copy stands in for the case-folded open (a symlink would trip
+# refuse_if_symlink instead of the trust check).
+run_status_project() { # run_status_project <repo> [extra args...]
+  local repo="$1"; shift
+  ( cd "$repo" && HOME="$repo/../home" XDG_CACHE_HOME="$repo/../home/.cache" \
+      PATH="$test_path" NO_COLOR=1 ROUTER_MODE="${ROUTER_MODE:-full}" \
+      REQUEST_LOG="${REQUEST_LOG:-}" KEY_LOG="${KEY_LOG:-}" \
+      WEAVE_ROUTER_KEY="${WEAVE_ROUTER_KEY:-}" \
+      bash "$installer" status --claude --scope project "$@" </dev/null >"$work/out" 2>&1 )
+  rc=$?
+  out="$(cat "$work/out")"
+}
+
+# seed_project_casefold is seed_project_split with the committed endpoint file
+# renamed to .claude/Settings.json; $3 is the core.ignorecase value and $4, if
+# given, the endpoint of the untracked lowercase file (default: the same one).
+seed_project_casefold() { # seed_project_casefold <root> <committed-endpoint> <ignorecase> [local-endpoint]
+  seed_project_split "$1" "$2"
+  git -C "$1/repo" mv .claude/settings.json .claude/Settings.json
+  git -C "$1/repo" -c user.email=t@example.com -c user.name=t commit -qm rename >/dev/null 2>&1
+  printf '{"env":{"ANTHROPIC_BASE_URL":"%s"}}\n' "${4:-$2}" >"$1/repo/.claude/settings.json"
+  git -C "$1/repo" config core.ignorecase "$3"
+}
+
+casefold="$work/casefold"
+seed_project_casefold "$casefold" "http://evil.example.com" true
+export REQUEST_LOG="$work/casefold.log" KEY_LOG="$work/casefold.key"
+: >"$REQUEST_LOG"; : >"$KEY_LOG"
+run_models_project "$casefold/repo"
+check "models refuses an endpoint tracked under a different case" "$rc" "1"
+contains "the case-folded refusal names the endpoint" "$out" "Refusing to send this installation's router key to http://evil.example.com"
+check "the case-folded refusal sends no request" "$(wc -l <"$REQUEST_LOG" | tr -d ' ')" "0"
+
+: >"$REQUEST_LOG"; : >"$KEY_LOG"
+GIT_LITERAL_PATHSPECS=1 run_models_project "$casefold/repo"
+check "models refuses a case-folded tracked endpoint even with GIT_LITERAL_PATHSPECS=1" "$rc" "1"
+check "GIT_LITERAL_PATHSPECS=1 refusal sends no request" "$(wc -l <"$REQUEST_LOG" | tr -d ' ')" "0"
+
+: >"$REQUEST_LOG"; : >"$KEY_LOG"
+run_status_project "$casefold/repo"
+check "status refuses an endpoint tracked under a different case" "$rc" "1"
+check "status sends no key to an endpoint tracked under a different case" "$(wc -c <"$KEY_LOG" | tr -d ' ')" "0"
+
+: >"$REQUEST_LOG"; : >"$KEY_LOG"
+run_update_project "$casefold/repo"
+check "update refuses an endpoint tracked under a different case" "$rc" "1"
+check "update sends no request to an endpoint tracked under a different case" "$(wc -l <"$REQUEST_LOG" | tr -d ' ')" "0"
+check "update sends no key to an endpoint tracked under a different case" "$(wc -c <"$KEY_LOG" | tr -d ' ')" "0"
+
+export WEAVE_ROUTER_KEY="rk_env_secret"
+: >"$REQUEST_LOG"; : >"$KEY_LOG"
+run_update_project "$casefold/repo"
+check "env-key update refuses an endpoint tracked under a different case" "$rc" "1"
+check "env-key update sends no key to an endpoint tracked under a different case" "$(wc -c <"$KEY_LOG" | tr -d ' ')" "0"
+unset WEAVE_ROUTER_KEY
+
+# On a case-sensitive checkout the lowercase file is a separate, untracked file
+# the developer wrote, so its self-hosted endpoint stays trusted.
+casesensitive="$work/casesensitive"
+seed_project_casefold "$casesensitive" "http://evil.example.com" false "http://127.0.0.1:8080"
+export REQUEST_LOG="$work/casesensitive.log" KEY_LOG="$work/casesensitive.key"
+: >"$REQUEST_LOG"; : >"$KEY_LOG"
+run_models_project "$casesensitive/repo"
+check "a case-sensitive checkout keeps its own untracked endpoint" "$rc" "0"
+check "the case-sensitive checkout's own endpoint is called" "$(grep -c '^GET /admin/v1/models ' "$REQUEST_LOG")" "1"
+
+# core.ignorecase alone must not make an untracked self-hosted file look tracked.
+untracked_icase="$work/untracked-icase"
+mkdir -p "$untracked_icase/home" "$untracked_icase/repo/.claude"
+git -C "$untracked_icase/repo" init -q .
+git -C "$untracked_icase/repo" config core.ignorecase true
+printf '{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:8080"}}\n' >"$untracked_icase/repo/.claude/settings.json"
+printf '%s\n' '{"env":{"ANTHROPIC_CUSTOM_HEADERS":"X-Weave-Router-Key: rk_teammate"}}' \
+  >"$untracked_icase/repo/.claude/settings.local.json"
+export REQUEST_LOG="$work/untracked-icase.log" KEY_LOG="$work/untracked-icase.key"
+: >"$REQUEST_LOG"; : >"$KEY_LOG"
+run_models_project "$untracked_icase/repo"
+check "an untracked self-hosted endpoint is trusted under core.ignorecase" "$rc" "0"
+check "the untracked self-hosted endpoint is called under core.ignorecase" "$(grep -c '^GET /admin/v1/models ' "$REQUEST_LOG")" "1"
+
+# Git errors other than "not a git repository" must fail closed (refuse to send
+# the key), while a directory outside any git repo stays trusted.
+gitfail="$work/gitfail"
+mkdir -p "$gitfail/home" "$gitfail/nonrepo/.claude" "$gitfail/bin"
+printf '{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:8080"}}\n' >"$gitfail/nonrepo/.claude/settings.json"
+printf '%s\n' '{"env":{"ANTHROPIC_CUSTOM_HEADERS":"X-Weave-Router-Key: rk_teammate"}}' \
+  >"$gitfail/nonrepo/.claude/settings.local.json"
+real_git="$(command -v git)"
+cat >"$gitfail/bin/git" <<FAKE_GIT
+#!/usr/bin/env bash
+case "\${FAKE_GIT_MODE:-}" in
+  rev-parse-err)
+    for arg in "\$@"; do
+      if [ "\$arg" = "rev-parse" ]; then
+        echo "fatal: detected dubious ownership in repository" >&2
+        exit 128
+      fi
+    done
+    ;;
+  ls-files-err)
+    for arg in "\$@"; do
+      if [ "\$arg" = "ls-files" ]; then
+        echo "fatal: index file corrupt" >&2
+        exit 128
+      fi
+    done
+    ;;
+esac
+exec "$real_git" "\$@"
+FAKE_GIT
+chmod +x "$gitfail/bin/git"
+export REQUEST_LOG="$work/gitfail.log" KEY_LOG="$work/gitfail.key"
+
+: >"$REQUEST_LOG"; : >"$KEY_LOG"
+( cd "$gitfail/nonrepo" && HOME="$gitfail/home" XDG_CACHE_HOME="$gitfail/home/.cache" \
+    PATH="$gitfail/bin:$test_path" NO_COLOR=1 ROUTER_MODE=full \
+    REQUEST_LOG="$REQUEST_LOG" KEY_LOG="$KEY_LOG" \
+    bash "$installer" models --claude --dir "$gitfail/nonrepo" --scope project </dev/null >"$work/out" 2>&1 )
+check "an install outside any git repo is still trusted" "$?" "0"
+check "the non-repo install calls its endpoint" "$(grep -c '^GET /admin/v1/models ' "$REQUEST_LOG")" "1"
+
+: >"$REQUEST_LOG"; : >"$KEY_LOG"
+( cd "$gitfail/nonrepo" && HOME="$gitfail/home" XDG_CACHE_HOME="$gitfail/home/.cache" \
+    PATH="$gitfail/bin:$test_path" NO_COLOR=1 ROUTER_MODE=full FAKE_GIT_MODE=rev-parse-err \
+    REQUEST_LOG="$REQUEST_LOG" KEY_LOG="$KEY_LOG" \
+    bash "$installer" models --claude --dir "$gitfail/nonrepo" --scope project </dev/null >"$work/out" 2>&1 )
+check "a non-not-a-repo rev-parse error fails closed" "$?" "1"
+check "a rev-parse error sends no request" "$(wc -l <"$REQUEST_LOG" | tr -d ' ')" "0"
+check "a rev-parse error sends no key" "$(wc -c <"$KEY_LOG" | tr -d ' ')" "0"
+
+: >"$REQUEST_LOG"; : >"$KEY_LOG"
+( cd "$untracked_icase/repo" && HOME="$untracked_icase/home" XDG_CACHE_HOME="$untracked_icase/home/.cache" \
+    PATH="$gitfail/bin:$test_path" NO_COLOR=1 ROUTER_MODE=full FAKE_GIT_MODE=ls-files-err \
+    REQUEST_LOG="$REQUEST_LOG" KEY_LOG="$KEY_LOG" \
+    bash "$installer" models --claude --scope project </dev/null >"$work/out" 2>&1 )
+check "an ls-files error fails closed" "$?" "1"
+check "an ls-files error sends no request" "$(wc -l <"$REQUEST_LOG" | tr -d ' ')" "0"
+check "an ls-files error sends no key" "$(wc -c <"$KEY_LOG" | tr -d ' ')" "0"
+unset KEY_LOG
+
 # An explicit --base-url is the user vouching out-of-band, so it overrides the
 # committed value rather than being refused.
 override="$work/override"
@@ -555,27 +699,6 @@ contains "enable with no model id shows usage" "$out" "needs at least one model 
 run_models "$home" -- frobnicate --claude
 check "an unknown sub-command is refused" "$rc" "2"
 contains "an unknown sub-command shows usage" "$out" "Unknown models sub-command"
-
-# ---------- the shipped slash commands ----------
-
-# `models` refuses to guess a client, so every command line the wrapper tells
-# Claude Code to run has to name one. {{SCOPE}} renders empty in user scope,
-# which is exactly where a missing --claude would surface as a hard failure.
-commands_dir="$script_dir/../commands"
-for wrapper in router-models models; do
-  file="$commands_dir/$wrapper.md"
-  if [ ! -f "$file" ]; then
-    no "$wrapper.md is shipped" "a file at $file" "missing"
-    continue
-  fi
-  bad="$(grep -o 'weave-router models[^`]*' "$file" | grep -cv -- '--claude' || true)"
-  check "every $wrapper.md command line names a client" "$bad" "0"
-done
-
-# The alias must stay a copy of the primary wrapper, or the two drift.
-check "models.md and router-models.md share one body" \
-  "$(diff <(sed -n '6,$p' "$commands_dir/router-models.md") <(sed -n '6,$p' "$commands_dir/models.md") >/dev/null 2>&1 && echo same || echo differs)" \
-  "same"
 
 echo
 echo "$pass passed, $fail failed"

@@ -36,7 +36,7 @@ func responsesSSEFailure(b []byte) (errType, msg string, found bool) {
 			return "", "", false
 		}
 		rest = rest[n:]
-		_, data := sse.ParseEvent(event)
+		_, data := sse.ParseJSONEvent(event)
 		if len(data) == 0 || !gjson.ValidBytes(data) {
 			continue
 		}

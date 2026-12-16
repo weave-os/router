@@ -17,9 +17,15 @@ func NewUpstream(client providers.Client) Upstream {
 }
 
 func (u Upstream) Proxy(ctx context.Context, decision router.Decision, prep providers.PreparedRequest, w http.ResponseWriter, r *http.Request) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return u.client.Proxy(ctx, decision, prep, w, r)
 }
 
 func (u Upstream) Passthrough(ctx context.Context, prep providers.PreparedRequest, w http.ResponseWriter, r *http.Request) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return u.client.Passthrough(ctx, prep, w, r)
 }

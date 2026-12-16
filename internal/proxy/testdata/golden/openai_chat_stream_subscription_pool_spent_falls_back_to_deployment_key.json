@@ -137,24 +137,7 @@
               "choices": [
                 {
                   "delta": {
-                    "content": "✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
-                    "role": "assistant"
-                  },
-                  "finish_reason": null,
-                  "index": 0
-                }
-              ],
-              "id": "chatcmpl-\u003cid\u003e",
-              "model": "gpt-5.6-sol",
-              "object": "chat.completion.chunk"
-            }
-          },
-          {
-            "data": {
-              "choices": [
-                {
-                  "delta": {
-                    "content": "✦ **Weave Router** → gpt-5.6-sol · best pick for this turn\n\n",
+                    "content": "",
                     "role": "assistant"
                   },
                   "finish_reason": null,

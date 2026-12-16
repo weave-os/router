@@ -170,7 +170,10 @@ func TestInspectSSEPrelude_FragmentationMatchesSingleRead(t *testing.T) {
 }
 
 // A first frame far larger than one read is replayed whole whether it completes
-// under the inspection cap or the cap ends inspection first.
+// under the inspection cap or the cap ends inspection first. Provider reads do
+// not land on the cap exactly: a read size that does not divide the cap makes
+// the read that crosses it carry more bytes than the cap has room for, and
+// every one of them must still be replayed.
 func TestInspectSSEPrelude_LargeFirstFrameInProviderReads(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -179,15 +182,19 @@ func TestInspectSSEPrelude_LargeFirstFrameInProviderReads(t *testing.T) {
 		{name: "completes under the cap", text: providers.MaxBufferedErrorBytes / 2},
 		{name: "outgrows the cap", text: providers.MaxBufferedErrorBytes + 4*httputil.FlushChunk},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			body := "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"" +
-				strings.Repeat("x", tc.text) + "\"}}\n\n" + preludeMessageStart
+		for _, readSize := range []int{httputil.FlushChunk, 3000, 1} {
+			t.Run(fmt.Sprintf("%s/reads of %d", tc.name, readSize), func(t *testing.T) {
+				body := "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"" +
+					strings.Repeat("x", tc.text) + "\"}}\n\n" + preludeMessageStart
 
-			reader, err := inspectChunks(t, chunkBytes(t, body, httputil.FlushChunk))
+				reader, err := inspectChunks(t, chunkBytes(t, body, readSize))
 
-			require.NoError(t, err)
-			assert.Equal(t, body, readAll(t, reader))
-		})
+				require.NoError(t, err)
+				got := readAll(t, reader)
+				require.Len(t, got, len(body), "every upstream byte must be replayed")
+				assert.Equal(t, body, got, "replayed stream must match the upstream byte for byte")
+			})
+		}
 	}
 }
 

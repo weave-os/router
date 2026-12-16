@@ -17,13 +17,14 @@ type ForcedModelExcludedError struct {
 	Model           string
 	Reason          string
 	CreditsDisabled bool
+	FundingError    error
 }
 
 func (e *ForcedModelExcludedError) Error() string { return e.Reason }
 
 func (e *ForcedModelExcludedError) Unwrap() []error {
 	if e.CreditsDisabled {
-		return []error{ErrForcedModelExcluded, credentials.ErrWeaveCreditsDisabled}
+		return []error{ErrForcedModelExcluded, e.FundingError}
 	}
 	return []error{ErrForcedModelExcluded}
 }
@@ -54,7 +55,7 @@ func (s *Service) forcedModelBinding(ctx context.Context, model, provider string
 			return !ok
 		})
 		if len(bindings) == 0 {
-			return "", &ForcedModelExcludedError{Model: model, Reason: credentials.ForcedModelUnfundedReason, CreditsDisabled: true}
+			return "", &ForcedModelExcludedError{Model: model, Reason: credentials.ForcedModelUnfundedReason, CreditsDisabled: true, FundingError: credentials.WeaveCreditsRefusal(ctx)}
 		}
 	}
 	if len(excluded) == 0 {
@@ -116,7 +117,7 @@ func (s *Service) servableBindings(ctx context.Context, model, provider string) 
 		return []string{provider}
 	}
 	out := make([]string, 0, len(m.Providers))
-	for _, b := range catalog.ForceServableBindingsPreferring(m, preferredProviderForRequest(ctx)) {
+	for _, b := range catalog.ForceServableBindingsPreferring(m, catalog.PreferredProviderFor(model, preferredProviderForRequest(ctx), planProvidersForRequest(ctx, s, nil))) {
 		if s.credentials.KeyedProviders != nil {
 			if _, keyed := s.credentials.KeyedProviders[b.Provider]; !keyed && credentials.UsableBYOK(ctx, b.Provider) == nil {
 				continue

@@ -143,33 +143,6 @@ func applyEffortTelemetry(p *turnrecord.InsertTelemetryParams, e dispatch.Effort
 	p.EffortSource = e.Source
 }
 
-func applyAuthorityShadowTelemetry(p *turnrecord.InsertTelemetryParams, res routingpolicy.TurnRoute) {
-	if p == nil || !res.AuthorityShadow.Computed {
-		return
-	}
-	shadow := res.AuthorityShadow
-	p.AuthorityShadowOutcome = plannerOutcome(shadow.Decision.Outcome)
-	diverge := shadow.Sticky
-	p.AuthorityShadowWouldDiverge = &diverge
-	p.AuthorityShadowReason = shadow.Decision.Reason
-	p.AuthorityShadowStayModel = shadow.StayModel
-	p.AuthorityShadowStayProvider = shadow.StayProvider
-	p.AuthorityShadowStayScore = shadow.StayScore
-	p.AuthorityShadowFreshScore = shadow.FreshScore
-	if !shadow.EVRan() {
-		return
-	}
-	savings := shadow.Decision.ExpectedSavingsUSD
-	eviction := shadow.Decision.EvictionCostUSD
-	p.AuthorityShadowExpectedSavingsUSD = &savings
-	p.AuthorityShadowEvictionCostUSD = &eviction
-	cold := shadow.Decision.PinCacheCold
-	p.AuthorityShadowPinCacheCold = &cold
-	p.AuthorityShadowCorrectedOutcome = plannerOutcome(shadow.Decision.ShadowOutcome)
-	corrected := shadow.Decision.ShadowExpectedSavingsUSD
-	p.AuthorityShadowCorrectedSavingsUSD = &corrected
-}
-
 func int32Ptr(v int32) *int32 {
 	return &v
 }

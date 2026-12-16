@@ -132,7 +132,7 @@ func (w *AnthropicRoutingMarkerWriter) processUpstream(data []byte) (int, error)
 		if n == 0 {
 			break
 		}
-		eventType, eventData := sse.ParseEvent(event)
+		eventType, eventData := sse.ParseJSONEvent(event)
 
 		if len(eventType) == 0 && len(eventData) == 0 {
 			if _, err := w.Inner.Write(event[:n]); err != nil {
@@ -170,7 +170,7 @@ func (w *AnthropicRoutingMarkerWriter) processUpstream(data []byte) (int, error)
 			w.BW.WriteString("event: ")
 			w.BW.Write(eventType)
 			w.BW.WriteString("\ndata: ")
-			w.BW.Write(rewritten)
+			w.BW.Write(sse.EncodeDataValue(rewritten))
 			w.BW.WriteString("\n\n")
 			if err := w.BW.Flush(); err != nil {
 				return 0, err
@@ -223,7 +223,7 @@ func (w *AnthropicRoutingMarkerWriter) mergeUpstreamUsage(event, eventData []byt
 	var b bytes.Buffer
 	b.Grow(len(merged) + 32)
 	b.WriteString("event: message_delta\ndata: ")
-	b.Write(merged)
+	b.Write(sse.EncodeDataValue(merged))
 	b.WriteString("\n\n")
 	return b.Bytes()
 }

@@ -717,6 +717,7 @@ func TestSubscriptionOnly_NonBypassServedOnSub_Serves(t *testing.T) {
 	svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: p}), nil, nil, false, providers.ProviderAnthropic, bypassScorerPickMdl, nil), hmm.ServingPorts())
 
 	rec, req, body := bypassRequest(t)
+	req.Header.Set("User-Agent", "claude-cli/2.1.302 (external, cli)")
 	body, err := sjson.SetBytes(body, "stream", true)
 	require.NoError(t, err)
 	// Gate disabled (no InstallationUsageBypassContextKey) => usage-bypass never

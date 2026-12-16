@@ -15,6 +15,7 @@ from .classifier_package.openai_compatible_embeddings import request_embeddings
 from .schemas import EmbeddingContract
 
 MAX_CACHE_ITEMS = 8192
+EMBEDDING_REQUEST_TIMEOUT_SECONDS = 30.0
 
 
 class EmbeddingError(RuntimeError):
@@ -23,6 +24,8 @@ class EmbeddingError(RuntimeError):
 
 class Embedder(Protocol):
     async def embed(self, texts: list[str]) -> list[list[float]]: ...
+
+    async def aclose(self) -> None: ...
 
 
 def _google_model_name(model: str) -> str:
@@ -43,6 +46,10 @@ class GoogleEmbedder:
             "HMM_GOOGLE_EMBEDDING_BASE_URL",
             "https://generativelanguage.googleapis.com/v1beta",
         ).rstrip("/")
+        self.client = httpx.AsyncClient(timeout=EMBEDDING_REQUEST_TIMEOUT_SECONDS)
+
+    async def aclose(self) -> None:
+        await self.client.aclose()
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         model = _google_model_name(self.contract.model)
@@ -57,17 +64,16 @@ class GoogleEmbedder:
                 request["taskType"] = self.contract.task_type
             requests.append(request)
         url = f"{self.base_url}/models/{model}:batchEmbedContents"
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(
-                url,
-                params={"key": self.api_key},
-                json={"requests": requests},
+        response = await self.client.post(
+            url,
+            params={"key": self.api_key},
+            json={"requests": requests},
+        )
+        if response.is_error:
+            raise EmbeddingError(
+                f"Google embedding request failed with status {response.status_code}"
             )
-            if response.is_error:
-                raise EmbeddingError(
-                    f"Google embedding request failed with status {response.status_code}"
-                )
-            payload = response.json()
+        payload = response.json()
         embeddings = payload.get("embeddings") if isinstance(payload, dict) else None
         if not isinstance(embeddings, list):
             raise EmbeddingError("Google embedding response lacks embeddings")
@@ -85,17 +91,20 @@ class OpenAICompatibleEmbedder:
             raise EmbeddingError("HMM_EMBEDDING_BASE_URL is required")
         self.api_key = os.environ.get("HMM_EMBEDDING_API_KEY", "").strip()
         self.model = os.environ.get("HMM_EMBEDDING_MODEL", contract.model).strip()
+        self.client = httpx.AsyncClient(timeout=EMBEDDING_REQUEST_TIMEOUT_SECONDS)
+
+    async def aclose(self) -> None:
+        await self.client.aclose()
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                return await request_embeddings(
-                    client,
-                    base_url=self.base_url,
-                    api_key=self.api_key,
-                    model=self.model,
-                    texts=texts,
-                )
+            return await request_embeddings(
+                self.client,
+                base_url=self.base_url,
+                api_key=self.api_key,
+                model=self.model,
+                texts=texts,
+            )
         except gemini_embeddings.EmbeddingError as error:
             raise EmbeddingError(str(error)) from error
 
@@ -189,6 +198,9 @@ class CachedEmbedder:
     async def embed(self, texts: list[str]) -> list[np.ndarray]:
         vectors, _ = await self.embed_with_stats(texts)
         return vectors
+
+    async def aclose(self) -> None:
+        await self.inner.aclose()
 
     async def embed_with_stats(
         self, texts: list[str]

@@ -95,8 +95,8 @@ func (r *outputLimitSequenceRouter) Route(_ context.Context, req router.Request)
 		if _, excluded := req.Candidates.ExcludedModels[model]; excluded {
 			continue
 		}
-		return router.Decision{Provider: providers.ProviderAnthropic, Model: model, Reason: "hmm_policy(label=maximum)",
-			Metadata: &router.RoutingMetadata{Strategy: string(router.StrategyHMM)}}, nil
+		return router.Decision{Provider: providers.ProviderAnthropic, Model: model, Reason: "decision_model_policy",
+			Metadata: &router.RoutingMetadata{Strategy: string(router.StrategyDecisionModel)}}, nil
 	}
 	return router.Decision{}, errors.New("no eligible test model")
 }
@@ -137,7 +137,7 @@ func TestProxyMessages_OutputLimitEightActionSequence(t *testing.T) {
 				upstream := &outputLimitSequenceProvider{stopReason: "tool_use", output: 32000}
 				ctx := context.WithValue(context.Background(), requestcontext.APIKeyIDContextKey{}, "output-limit-key")
 				ctx = context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, uuid.NewString())
-				ctx = router.WithStrategy(ctx, router.StrategyHMM)
+				ctx = router.WithStrategy(ctx, router.StrategyDecisionModel)
 				messages := []any{map[string]any{"role": "user", "content": "Inspect the repository files"}}
 				for action := 0; action < 8; action++ {
 					upstream.stopReason, upstream.output = "tool_use", 32000
@@ -147,8 +147,7 @@ func TestProxyMessages_OutputLimitEightActionSequence(t *testing.T) {
 					svc := WithDeps(withHMMPorts(NewService(nil, dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: upstream}), nil, store, false,
 						providers.ProviderAnthropic, outputLimitFirstModel, nil)),
 						Deps{Telemetry: TelemetryDeps{Flags: &TelemetryFlags{TurnSignalCapture: true, NativeOpenAIResponseSignals: true}}}).
-						EditHMMConfig(func(c *hmm.Config) { c.DowngradeHysteresisTurns = 0 }).
-						WithPolicyStrategy(policy.StrategySpec{Strategy: router.StrategyHMM, Router: routes,
+						WithPolicyStrategy(policy.StrategySpec{Strategy: router.StrategyDecisionModel, Router: routes,
 							Capabilities: policy.Capabilities{SchemaVersion: policy.SchemaVersionV1, AuthoritativePerTurnSelection: true}})
 					body, err := json.Marshal(map[string]any{"model": outputLimitSecondModel, "max_tokens": 64000, "stream": stream,
 						"messages": messages, "tools": []any{map[string]any{"name": "Read", "description": "Read a file", "input_schema": map[string]any{"type": "object"}}}})

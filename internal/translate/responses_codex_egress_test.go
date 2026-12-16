@@ -2,6 +2,7 @@ package translate_test
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -146,6 +147,47 @@ func TestResponsesWriter_CustomToolObjectErrorsRemainTyped(t *testing.T) {
 	}
 	require.ErrorIs(t, err, translate.ErrCustomToolArguments)
 	require.ErrorContains(t, err, "expected exactly one input field")
+}
+
+func TestResponsesWriter_RejectsNullCustomToolInput(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		streaming bool
+	}{
+		{name: "buffered"},
+		{name: "streaming", streaming: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			w := translate.NewResponsesWriter(rec, "synthetic-model")
+			w.SetToolMappings(customExecToolMappings(t))
+			var body []byte
+			if test.streaming {
+				require.NoError(t, w.Prelude(true))
+				body = customExecToolChunk(t, `{"input":null}`, true, "tool_calls")
+			} else {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				body = []byte(`{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"call_exec","type":"function","function":{"name":"exec","arguments":"{\"input\":null}"}}]},"finish_reason":"tool_calls"}]}`)
+			}
+			_, err := w.Write(body)
+			if err == nil {
+				err = w.Finalize()
+			}
+			require.ErrorIs(t, err, translate.ErrCustomToolArguments, rec.Body.String())
+			if test.streaming {
+				if closeErr := w.FinalizeError(err); closeErr != nil {
+					require.ErrorIs(t, closeErr, translate.ErrCustomToolArguments)
+				}
+				assert.Contains(t, rec.Body.String(), `"type":"response.failed"`)
+				assert.NotContains(t, rec.Body.String(), `"type":"response.completed"`)
+				assert.NotContains(t, rec.Body.String(), `"type":"response.custom_tool_call_input.done"`)
+			} else {
+				assert.Equal(t, http.StatusBadGateway, rec.Code)
+				assert.JSONEq(t, `{"error":{"message":"translation failed","type":"api_error"}}`, rec.Body.String())
+			}
+		})
+	}
 }
 
 func TestResponsesWriter_NonCustomToolStillFallsBackForRawArguments(t *testing.T) {
