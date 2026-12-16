@@ -241,6 +241,10 @@ func goldenResponsesScenarios() []goldenScenario {
 	}
 	add("anthropic_tool_call", goldenResponsesToolBody, nil, goldenAnthropicDecision, providers.ProviderAnthropic,
 		goldenOK("text/event-stream", goldenAnthropicToolStream()))
+	multilineCompleted := goldenSSE("", `{"sequence_number":4,`+"\ndata: "+
+		`"type":"response.completed","response":{"id":"resp-upstream","object":"response","status":"completed","model":"`+goldenOpenAIModel+`","usage":{"input_tokens":12,"output_tokens":7,"total_tokens":19}}}`)
+	add("openai_native_multiline_completed", goldenResponsesBody(true), nil, goldenOpenAIDecision, providers.ProviderOpenAI,
+		goldenOK("text/event-stream", append(responsesFrames[:4:4], multilineCompleted)))
 	add("openai_native_missing_terminal", goldenResponsesBody(true), nil, goldenOpenAIDecision, providers.ProviderOpenAI,
 		goldenStep{status: http.StatusOK, headers: goldenEventStream, frames: responsesFrames[:3]})
 	add("openai_native_failed_event", goldenResponsesBody(true), nil, goldenOpenAIDecision, providers.ProviderOpenAI,
