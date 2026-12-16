@@ -241,7 +241,7 @@ func (s *Service) bypassToAnthropic(
 		respW = streamCost
 	}
 	preludeBuf := newPreludeBuffer(respW)
-	notices := &requestNoticeStream{now: s.clock.Now}
+	notices := &requestNoticeStream{now: s.clock.Now, client: w}
 	respW, noticeErr := notices.prepare(ctx, preludeBuf, preludeBuf, translate.FormatAnthropic, env.Stream(), withFirstRoutedPromptPrefix(routerNoticeForRequest(ctx, r.Header, subscriptions.ProviderClaude, decision.Model, ""), firstRouted, env.Stream(), false))
 	if noticeErr != nil {
 		releaseUndeliveredFirstRoutedPrompt(ctx, s, log, bypassAPIKeyID, firstRouted, false)

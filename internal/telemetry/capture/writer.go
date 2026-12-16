@@ -44,10 +44,6 @@ func (c *Writer) Write(p []byte) (int, error) {
 	return sse.WriteJSONChunk(c.w, p)
 }
 
-func (c *Writer) FlushError() error {
-	return sse.FlushResponse(c.w)
-}
-
 func (c *Writer) Flush() {
 	if f, ok := c.w.(http.Flusher); ok {
 		f.Flush()

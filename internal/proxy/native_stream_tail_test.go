@@ -156,6 +156,7 @@ func TestNativeStreamDeliveryFailureSettlement(t *testing.T) {
 		{"chat sentinel", chat, "[DONE]", ingressOpenAI},
 		{"JSON", anthropicOK(false, "answer"), "answer", ingressAnthropic},
 		{"JSON flush", anthropicOK(false, "answer"), "flush", ingressAnthropic},
+		{"chat JSON flush", compatOK(false, "answer"), "flush", ingressOpenAI},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			decision, body := goldenAnthropicDecision, goldenAnthropicBody(true)

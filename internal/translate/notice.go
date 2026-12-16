@@ -204,37 +204,29 @@ func (d *NoticeDelivery) Write(payload []byte) (int, error) {
 	return consumedBytes, nil
 }
 
-type nativeJSONPrelude interface {
-	PrepareNativeJSON() bool
-	FlushError() error
-}
-
-func (d *NoticeDelivery) FinalizeNativeJSON(prelude nativeJSONPrelude) error {
+func (d *NoticeDelivery) FinalizeNativeJSON(prepare func() bool) (wroteBody bool, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.failure != nil || len(d.pending) == 0 {
-		return d.failure
+		return false, d.failure
 	}
 	if err := d.ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
 	if tail := bytes.TrimSpace(d.pending); len(tail) == 0 || bytes.HasPrefix(tail, []byte(":")) {
-		return nil
+		return false, nil
 	}
 	sink, ok := d.sink.(*protocolNoticeSink)
-	if !ok || !sse.StartsJSONBody(d.pending) || !json.Valid(d.pending) || d.terminal || !prelude.PrepareNativeJSON() {
-		return ErrStreamIncomplete
+	if !ok || !sse.StartsJSONBody(d.pending) || !json.Valid(d.pending) || d.terminal || !prepare() {
+		return false, ErrStreamIncomplete
 	}
 	sink.client.Header().Set("Content-Type", "application/json")
 	sink.client.WriteHeader(http.StatusOK)
 	_, d.failure = sse.WriteJSONChunk(sink.client, d.pending)
-	if d.failure == nil {
-		d.failure = prelude.FlushError()
-	}
 	d.pending = nil
 	d.terminal = true
 	d.shownModelSelection = ""
-	return d.failure
+	return d.failure == nil, d.failure
 }
 
 func (d *NoticeDelivery) beforeEvent(event []byte) (bool, error) {
