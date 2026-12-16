@@ -22,7 +22,7 @@ func (r *BillingRepo) scheduleRecovery(ctx context.Context, debit billing.DebitP
 		OrganizationID: debit.OrganizationID, IdempotencyKey: debit.IdempotencyKey, Debit: payload,
 	})
 	if err != nil {
-		return fmt.Errorf("persist failed inference debit: %w", err)
+		return fmt.Errorf("persist pending inference debit: %w", err)
 	}
 	return nil
 }
@@ -43,8 +43,4 @@ func (r *BillingRepo) ClaimDebitRecovery(ctx context.Context) (int64, billing.De
 		return 0, debit, errors.New("invalid pending inference debit")
 	}
 	return row.ID, debit, nil
-}
-
-func (r *BillingRepo) DeleteDebitRecovery(ctx context.Context, id int64) error {
-	return dbbudget.Queries(r.tx).DeleteDebitRecovery(ctx, id)
 }

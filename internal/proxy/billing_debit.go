@@ -48,8 +48,6 @@ func (s *Service) fireBilling(ctx context.Context, p billing.DebitInferenceParam
 	}, backoff.WithMaxTries(billingDebitAttempts), backoff.WithBackOff(delays))
 	if lastErr == nil {
 		observability.FromContext(ctx).Debug("Billing debit complete",
-			"organization_id", p.OrganizationID,
-			"router_request_id", p.RouterRequestID,
 			"model", p.Model,
 			"balance_usd_micros", balance,
 			"override", p.HasOverride,
@@ -77,8 +75,6 @@ func billingDebitRetryable(err error) bool {
 func logBillingDebitFailure(ctx context.Context, p billing.DebitInferenceParams, err error) {
 	observability.FromContext(ctx).Error("router_billing_debit_failed",
 		"err", err,
-		"organization_id", p.OrganizationID,
-		"router_request_id", p.RouterRequestID,
 		"model", p.Model,
 		"provider", p.Provider,
 		"input_tokens", p.InputTokens,

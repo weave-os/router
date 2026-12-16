@@ -11,6 +11,9 @@ import (
 	"weave-os/router/internal/postgres"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -24,6 +27,7 @@ func TestDebitInference_IdempotencyKeyChargesOneTurnOnce(t *testing.T) {
 	_, err := pool.Exec(ctx, `INSERT INTO router.organization_credit_balance (organization_id, balance_usd_micros) VALUES ($1, 1000000)`, org)
 	require.NoError(t, err)
 	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM router.organization_monthly_spend WHERE organization_id=$1", org)
 		_, _ = pool.Exec(ctx, `DELETE FROM router.organization_credit_ledger WHERE organization_id = $1`, org)
 		_, _ = pool.Exec(ctx, `DELETE FROM router.organization_credit_balance WHERE organization_id = $1`, org)
 	})
@@ -67,6 +71,7 @@ func TestDebitInference_ConcurrentRetriesChargeOneTurnOnce(t *testing.T) {
 	_, err := pool.Exec(ctx, `INSERT INTO router.organization_credit_balance (organization_id, balance_usd_micros) VALUES ($1, 1000000)`, org)
 	require.NoError(t, err)
 	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM router.organization_monthly_spend WHERE organization_id=$1", org)
 		_, _ = pool.Exec(ctx, `DELETE FROM router.organization_credit_ledger WHERE organization_id = $1`, org)
 		_, _ = pool.Exec(ctx, `DELETE FROM router.organization_credit_balance WHERE organization_id = $1`, org)
 	})
@@ -118,6 +123,26 @@ func TestDebitInference_ConcurrentRetriesChargeOneTurnOnce(t *testing.T) {
 	var balanceAfter int64
 	require.NoError(t, pool.QueryRow(ctx, `SELECT balance_after_micros FROM router.organization_credit_ledger WHERE organization_id = $1`, org).Scan(&balanceAfter))
 	assert.Equal(t, int64(999000), balanceAfter, "the ledger row records the post-debit balance")
+
+	distinct := make(chan error, attempts)
+	for range attempts {
+		charge := debit
+		charge.RouterRequestID = uuid.NewString()
+		charge.IdempotencyKey = charge.RouterRequestID
+		go func() {
+			_, err := repo.DebitInference(ctx, charge)
+			distinct <- err
+		}()
+	}
+	for range attempts {
+		require.NoError(t, <-distinct)
+	}
+	var balances []int64
+	require.NoError(t, pool.QueryRow(ctx, "SELECT array_agg(balance_after_micros ORDER BY balance_after_micros DESC) FROM router.organization_credit_ledger WHERE organization_id=$1", org).Scan(&balances))
+	require.Equal(t, []int64{999000, 998000, 997000, 996000, 995000, 994000}, balances)
+	var orgSpent int64
+	require.NoError(t, pool.QueryRow(ctx, "SELECT SUM(spent_usd_micros) FROM router.organization_monthly_spend WHERE organization_id=$1", org).Scan(&orgSpent))
+	require.EqualValues(t, 6000, orgSpent)
 }
 
 func TestBillingTablesExistDetectsMissingBillingTable(t *testing.T) {
@@ -248,12 +273,18 @@ func TestDebitInference_DeadlineRecoveryAfterRestart(t *testing.T) {
 		EntryType: billing.EntryTypeInference, DeltaUsdMicros: -1000, NotionalCostMicros: 1000,
 		ServedAt: time.Date(2025, 1, 31, 23, 59, 59, 0, time.UTC),
 	}
-	repo := postgres.NewBillingRepo(pool)
+	// Server-side timeout confirms rollback before releasing the lock.
+	config := pool.Config()
+	config.ConnConfig.RuntimeParams["statement_timeout"] = "100ms"
+	attempts, err := pgxpool.NewWithConfig(ctx, config)
+	require.NoError(t, err)
+	defer attempts.Close()
+	repo := postgres.NewBillingRepo(attempts)
 	for range 2 {
-		attemptCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-		_, err = repo.DebitInference(attemptCtx, debit)
-		cancel()
-		require.ErrorIs(t, err, context.DeadlineExceeded)
+		_, err = repo.DebitInference(ctx, debit)
+		var pgErr *pgconn.PgError
+		require.ErrorAs(t, err, &pgErr)
+		require.Equal(t, "57014", pgErr.Code)
 	}
 	require.NoError(t, lock.Rollback(ctx))
 	makeDue := func() {
@@ -270,12 +301,7 @@ func TestDebitInference_DeadlineRecoveryAfterRestart(t *testing.T) {
 	contenderID, _, err := repo.ClaimDebitRecovery(ctx)
 	require.NoError(t, err)
 	require.Zero(t, contenderID, "one worker owns the lease")
-	balance, err := worker.DebitInference(ctx, frozen)
-	require.NoError(t, err)
-	require.EqualValues(t, 9000, balance)
-
-	// Simulate a crash between commit and acknowledgement. A fresh service
-	// reclaims the lease and observes the original debit as settled.
+	// A crashed worker loses its lease before the ledger write.
 	makeDue()
 	restarted := postgres.NewBillingRepo(pool)
 	svc := billing.NewService(restarted)
@@ -285,7 +311,12 @@ func TestDebitInference_DeadlineRecoveryAfterRestart(t *testing.T) {
 	found, err = svc.RecoverDebit(ctx, restarted)
 	require.NoError(t, err)
 	require.False(t, found)
-	balance, err = restarted.GetBalance(ctx, org)
+	_, err = restarted.DebitInference(ctx, frozen)
+	require.ErrorIs(t, err, billing.ErrDebitReplayed)
+	var pending int
+	require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM router.pending_inference_debits WHERE organization_id=$1", org).Scan(&pending))
+	require.Zero(t, pending)
+	balance, err := restarted.GetBalance(ctx, org)
 	require.NoError(t, err)
 	require.EqualValues(t, 9000, balance)
 	var spent int64
@@ -325,4 +356,28 @@ func TestDebitInference_ReplayPreservesSpendCounters(t *testing.T) {
 	require.NoError(t, tx.QueryRow(ctx, "SELECT spent_usd_micros FROM router.organization_monthly_spend WHERE organization_id=$1", usageOrgID).Scan(&orgSpent))
 	require.EqualValues(t, 120, userSpent)
 	require.EqualValues(t, 120, orgSpent)
+}
+
+type crashBeforeLedger struct {
+	*pgxpool.Pool
+}
+
+func (crashBeforeLedger) QueryRow(context.Context, string, ...any) pgx.Row {
+	panic("crash before ledger")
+}
+
+func TestDebitInference_PersistBeforeLedger(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	org := uuid.NewString()
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM router.pending_inference_debits WHERE organization_id=$1", org)
+	})
+	repo := postgres.NewBillingRepo(crashBeforeLedger{pool})
+	require.PanicsWithValue(t, "crash before ledger", func() {
+		_, _ = repo.DebitInference(ctx, billing.DebitParams{OrganizationID: org, IdempotencyKey: "synthetic", EntryType: billing.EntryTypeInference, DeltaUsdMicros: -100})
+	})
+	var pending int
+	require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM router.pending_inference_debits WHERE organization_id=$1", org).Scan(&pending))
+	require.Equal(t, 1, pending)
 }

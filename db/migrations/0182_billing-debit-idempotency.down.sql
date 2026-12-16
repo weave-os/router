@@ -1,5 +1,13 @@
 BEGIN;
 
+LOCK TABLE router.pending_inference_debits IN ACCESS EXCLUSIVE MODE;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM router.pending_inference_debits) THEN
+        RAISE EXCEPTION 'Drain pending inference debits before reverting migration 0182';
+    END IF;
+END $$;
+
 DROP TABLE router.pending_inference_debits;
 
 DROP INDEX router.organization_credit_ledger_idempotency_idx;

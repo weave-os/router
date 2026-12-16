@@ -93,16 +93,15 @@ not. Internal-test funding books do not honour `IdempotencyKey`, so their
 debits are never retried. A replayed debit (`ErrDebitReplayed`) is treated as
 success for accounting but does not re-signal the autopay threshold crossing.
 
-On a keyed inference write error other than a missing balance, the PostgreSQL
-adapter also records the frozen charge in `router.pending_inference_debits`
-with an independent 1.5s database budget. The first failed attempt schedules
-recovery after 30 seconds. Managed workers poll every ten seconds, leasing up
-to 32 entries per tick, one at a time. A one-minute lease allows a restart
-after a crash. The worker replays the original ledger parameters and UTC spend
-month, including any fee and spend attribution, without repeating an allowance
-settlement. It removes the entry after a successful write or confirmed replay.
-An inline success after a failure therefore leaves a harmless queued replay.
-A database outage that also prevents the queue write can still leave only
+Before attempting a keyed ledger write, the PostgreSQL adapter commits the
+frozen charge to `router.pending_inference_debits`. The ledger statement
+clears it atomically on success or confirmed replay. After 30 seconds a
+managed worker can claim an outstanding charge. Workers poll every ten
+seconds and lease up to 32 entries per tick, one at a time. A one-minute
+lease allows another worker to retry after a crash. Recovery uses the original
+UTC spend month, fee and spend attribution without repeating an allowance
+settlement. Drain pending charges before reverting migration 0182.
+A database outage preventing all initial queue writes can still leave only
 the failure log and any separately persisted telemetry.
 
 If every inline attempt fails, the turn's telemetry row records

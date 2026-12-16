@@ -47,18 +47,6 @@ func (q *Queries) ClaimDebitRecovery(ctx context.Context) (ClaimDebitRecoveryRow
 	return i, err
 }
 
-const deleteDebitRecovery = `-- name: DeleteDebitRecovery :exec
-DELETE FROM router.pending_inference_debits WHERE id = $1
-`
-
-// DeleteDebitRecovery
-//
-//	DELETE FROM router.pending_inference_debits WHERE id = $1
-func (q *Queries) DeleteDebitRecovery(ctx context.Context, id int64) error {
-	_, err := q.db.Exec(ctx, deleteDebitRecovery, id)
-	return err
-}
-
 const insertDebitRecovery = `-- name: InsertDebitRecovery :exec
 INSERT INTO router.pending_inference_debits (organization_id, idempotency_key, debit)
 VALUES ($1, $2, $3)

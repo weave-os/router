@@ -49,18 +49,11 @@ func (r *BillingRepo) DebitInference(ctx context.Context, p billing.DebitParams)
 	if p.ServedAt.IsZero() {
 		p.ServedAt = time.Now().UTC()
 	}
-	balance, err := r.debit(ctx, p)
-	if err == nil || errors.Is(err, billing.ErrDebitReplayed) || errors.Is(err, billing.ErrBalanceRowMissing) || p.IdempotencyKey == "" || p.EntryType != billing.EntryTypeInference {
-		return balance, err
+	if p.IdempotencyKey != "" && p.EntryType == billing.EntryTypeInference {
+		if err := r.scheduleRecovery(ctx, p); err != nil {
+			return 0, err
+		}
 	}
-
-	if queueErr := r.scheduleRecovery(context.WithoutCancel(ctx), p); queueErr != nil {
-		return balance, errors.Join(err, queueErr)
-	}
-	return balance, err
-}
-
-func (r *BillingRepo) debit(ctx context.Context, p billing.DebitParams) (int64, error) {
 	q := dbbudget.Queries(r.tx)
 	feeEntryType := p.FeeEntryType
 	if p.FeeUsdMicros == 0 {

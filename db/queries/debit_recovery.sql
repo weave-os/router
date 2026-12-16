@@ -16,6 +16,3 @@ WHERE id = (
     LIMIT 1 FOR UPDATE SKIP LOCKED
 )
 RETURNING id, debit;
-
--- name: DeleteDebitRecovery :exec
-DELETE FROM router.pending_inference_debits WHERE id = @id;

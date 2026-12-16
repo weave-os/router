@@ -200,6 +200,17 @@ org_month_spend AS (
     ON CONFLICT (organization_id, month) DO UPDATE
     SET spent_usd_micros = router.organization_monthly_spend.spent_usd_micros + EXCLUDED.spent_usd_micros,
         updated_at = NOW()
+), settled AS (
+    -- Commit acknowledgement with the debit. If an earlier attempt already
+    -- won the key, its ledger entry also settles this pending retry.
+    DELETE FROM router.pending_inference_debits
+    WHERE organization_id = $1::varchar
+      AND idempotency_key = $7::varchar
+      AND $4::varchar = 'inference'
+      AND EXISTS (
+          SELECT 1 FROM router.organization_credit_balance
+          WHERE organization_id = $1::varchar
+      )
 )
 SELECT
     EXISTS (
@@ -411,6 +422,17 @@ type DebitOrgCreditsRow struct {
 //	    ON CONFLICT (organization_id, month) DO UPDATE
 //	    SET spent_usd_micros = router.organization_monthly_spend.spent_usd_micros + EXCLUDED.spent_usd_micros,
 //	        updated_at = NOW()
+//	), settled AS (
+//	    -- Commit acknowledgement with the debit. If an earlier attempt already
+//	    -- won the key, its ledger entry also settles this pending retry.
+//	    DELETE FROM router.pending_inference_debits
+//	    WHERE organization_id = $1::varchar
+//	      AND idempotency_key = $7::varchar
+//	      AND $4::varchar = 'inference'
+//	      AND EXISTS (
+//	          SELECT 1 FROM router.organization_credit_balance
+//	          WHERE organization_id = $1::varchar
+//	      )
 //	)
 //	SELECT
 //	    EXISTS (

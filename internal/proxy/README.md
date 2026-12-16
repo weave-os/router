@@ -103,7 +103,7 @@ variables are in [CONFIGURATION.md](../../docs/CONFIGURATION.md).
   bills it at the fee rate when a BYOK key paid. Unknown summarizer models price
   at zero rather than skipping the ledger row.
 - `fireBilling` runs inline retries on a detached five-second context.
-  A failed ledger write can also spend up to 1.5s persisting the debit for
+  Each keyed charge is persisted before the ledger write for
   [background recovery](../billing/README.md#idempotent-debit-retries).
 - Eval rows never enter serving telemetry.
 - Nullable telemetry stays NULL rather than zero when unknown: cache-token

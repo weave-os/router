@@ -10,7 +10,6 @@ import (
 
 type DebitRecoveryQueue interface {
 	ClaimDebitRecovery(context.Context) (int64, DebitParams, error)
-	DeleteDebitRecovery(context.Context, int64) error
 }
 
 func (s *Service) RecoverDebit(ctx context.Context, queue DebitRecoveryQueue) (bool, error) {
@@ -24,7 +23,7 @@ func (s *Service) RecoverDebit(ctx context.Context, queue DebitRecoveryQueue) (b
 	} else if !errors.Is(err, ErrDebitReplayed) {
 		return true, err
 	}
-	return true, queue.DeleteDebitRecovery(ctx, id)
+	return true, nil
 }
 
 func (s *Service) RunDebitRecovery(ctx context.Context, queue DebitRecoveryQueue) {
