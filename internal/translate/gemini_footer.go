@@ -73,7 +73,7 @@ func (w *GeminiRoutingFooterWriter) processUpstream(data []byte) (int, error) {
 		if n == 0 {
 			break
 		}
-		_, payload := sse.ParseEvent(event)
+		_, payload := sse.ParseJSONEvent(event)
 
 		if chunkHasFunctionCall(payload) {
 			w.sawFunctionCall = true
@@ -145,7 +145,7 @@ func (w *GeminiRoutingFooterWriter) emitCoalescedWithFooter(finishChunk []byte) 
 
 func (w *GeminiRoutingFooterWriter) writeData(payload []byte) {
 	w.bw.WriteString("data: ")
-	w.bw.Write(payload)
+	w.bw.Write(sse.EncodeDataValue(payload))
 	w.bw.WriteString("\n\n")
 }
 

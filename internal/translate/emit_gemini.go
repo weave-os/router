@@ -523,35 +523,22 @@ func writeGeminiFromAnthropic(jw *jsonWriter, body []byte, opts EmitOptions) err
 		jw.EndObj()
 	}
 
-	msgs := gjson.GetBytes(body, "messages")
+	msgs := anthropicMessagesInCallOrder(body)
 
-	toolNames := make(map[string]string)
-	msgs.ForEach(func(_, msg gjson.Result) bool {
-		if msg.Get("role").String() != "assistant" {
-			return true
-		}
-		msg.Get("content").ForEach(func(_, block gjson.Result) bool {
-			if block.Get("type").String() == "tool_use" {
-				if id := block.Get("id").String(); id != "" {
-					toolNames[id] = block.Get("name").String()
-				}
-			}
-			return true
-		})
-		return true
-	})
+	var calls anthropicCalls
 	entries := make([]contentEntry, 0, 8)
 	msgs.ForEach(func(_, msg gjson.Result) bool {
 		role := msg.Get("role").String()
+		calls.beginMessage(role)
 		switch role {
 		case "user":
-			parts := anthropicUserPartsGJSON(msg.Get("content"), toolNames)
+			parts := anthropicUserPartsGJSON(msg.Get("content"), &calls)
 			if len(parts) == 0 {
 				return true
 			}
 			entries = append(entries, contentEntry{role: "user", parts: parts})
 		case "assistant":
-			parts := anthropicAssistantPartsGJSON(msg.Get("content"))
+			parts := anthropicAssistantPartsGJSON(msg.Get("content"), &calls)
 			if len(parts) == 0 {
 				return true
 			}
@@ -661,7 +648,7 @@ func geminiEmitsValidatedToolMode(body []byte, model string, format Format) bool
 	return kind == toolChoiceAbsent || kind == toolChoiceAuto
 }
 
-func anthropicUserPartsGJSON(content gjson.Result, toolNames map[string]string) []string {
+func anthropicUserPartsGJSON(content gjson.Result, calls *anthropicCalls) []string {
 	switch content.Type {
 	case gjson.String:
 		s := content.String()
@@ -702,7 +689,7 @@ func anthropicUserPartsGJSON(content gjson.Result, toolNames map[string]string) 
 				parts = append(parts, string(pw.Bytes()))
 			case "tool_result":
 				id := block.Get("tool_use_id").String()
-				name := toolNames[id]
+				name := calls.consume(id).name
 				if name == "" {
 					return true
 				}
@@ -716,7 +703,7 @@ func anthropicUserPartsGJSON(content gjson.Result, toolNames map[string]string) 
 	return nil
 }
 
-func anthropicAssistantPartsGJSON(content gjson.Result) []string {
+func anthropicAssistantPartsGJSON(content gjson.Result, calls *anthropicCalls) []string {
 	switch content.Type {
 	case gjson.String:
 		s := content.String()
@@ -752,6 +739,7 @@ func anthropicAssistantPartsGJSON(content gjson.Result) []string {
 				pw.EndObj()
 				parts = append(parts, string(pw.Bytes()))
 			case "tool_use":
+				calls.add(block)
 				name := block.Get("name").String()
 				inputRaw := block.Get("input").Raw
 				if !gjson.Parse(inputRaw).IsObject() {

@@ -76,7 +76,7 @@ func (c *codexResponseCollector) Write(p []byte) (int, error) {
 }
 
 func (c *codexResponseCollector) observe(event []byte) {
-	_, payload := sse.ParseEvent(event)
+	_, payload := sse.ParseJSONEvent(event)
 	if !gjson.ValidBytes(payload) {
 		return
 	}
