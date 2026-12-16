@@ -1097,7 +1097,7 @@ func (s *Service) emitBilling(ctx context.Context, requestID, externalID, reques
 	}
 	hasOverride := billing.HasOverrideFromContext(ctx)
 	apiKeyID, _ := ctx.Value(requestcontext.APIKeyIDContextKey{}).(string)
-	s.fireBilling(ctx, billing.DebitInferenceParams{
+	debit := s.fireBilling(ctx, billing.DebitInferenceParams{
 		OrganizationID:     externalID,
 		RouterRequestID:    requestID,
 		Model:              decision.Model,
@@ -1116,57 +1116,12 @@ func (s *Service) emitBilling(ctx context.Context, requestID, externalID, reques
 		RouterUserID:       auth.UserIDFrom(ctx),
 	})
 	settlement := captureSubscriberSettlementState(ctx)
+	settlement.billing = debit
 
 	if routeRes.Handover.Invoked && !routeRes.Handover.FallbackToFullHistory {
 		s.billAuxiliaryInference(ctx, requestID, auxSuffixHandoverSummary, externalID, routeRes.Handover.SummaryUsage)
 	}
 	return settlement
-}
-
-func (s *Service) fireBilling(ctx context.Context, p billing.DebitInferenceParams) {
-	if s.billing == nil {
-		return
-	}
-	if session := auth.DelegatedSessionFrom(ctx); session != nil {
-		p.DelegatedSessionID, p.DelegatedTaskID = session.SessionID, session.TaskID
-	}
-	if p.OrganizationID == "" {
-		observability.FromContext(ctx).Debug("Billing debit skipped: no organization_id on request")
-		return
-	}
-	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	balance, err := s.billing.DebitForInference(dbCtx, p)
-	if err == nil {
-		observability.FromContext(ctx).Debug("Billing debit complete",
-			"organization_id", p.OrganizationID,
-			"router_request_id", p.RouterRequestID,
-			"model", p.Model,
-			"balance_usd_micros", balance,
-			"override", p.HasOverride,
-			"subscription_served", p.SubscriptionServed,
-			"byok_served", p.ByokServed,
-		)
-		return
-	}
-	logBillingDebitFailure(ctx, p, err)
-}
-
-func logBillingDebitFailure(ctx context.Context, p billing.DebitInferenceParams, err error) {
-	observability.FromContext(ctx).Error("router_billing_debit_failed",
-		"err", err,
-		"organization_id", p.OrganizationID,
-		"router_request_id", p.RouterRequestID,
-		"model", p.Model,
-		"provider", p.Provider,
-		"input_tokens", p.InputTokens,
-		"output_tokens", p.OutputTokens,
-		"cache_creation_tokens", p.CacheCreation,
-		"cache_read_tokens", p.CacheRead,
-		"has_override", p.HasOverride,
-		"subscription_served", p.SubscriptionServed,
-		"byok_served", p.ByokServed,
-	)
 }
 
 func upstreamStatus(err error) int { return providers.UpstreamStatus(err) }

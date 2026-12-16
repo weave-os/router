@@ -5,8 +5,9 @@ import (
 	"errors"
 	"log/slog"
 	"math"
+	"os/signal"
 	"strconv"
-	"time"
+	"syscall"
 
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/config"
@@ -27,18 +28,16 @@ func configureBilling(mode server.DeploymentMode, logger *slog.Logger, pool *pgx
 		panic(err)
 	}
 	repo := postgres.NewBillingRepo(pool)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	tablesExist, err := repo.BillingTablesExist(ctx)
-	cancel()
-	switch {
-	case err != nil:
-		logger.Warn("Boot billing health check errored; defaulting to billing-enabled in managed mode", "err", err)
-	case !tablesExist:
-		logger.Warn("Billing tables missing from router schema; staying in BYOK-only mode. Apply db migration 0006_credit_billing to enable billing.")
-		return nil
-	default:
-		logger.Info("Router billing enabled", "min_balance_usd_micros", billing.MinBalanceMicros, "byok_fee_rate", rate)
+	plan, err := resolveManagedBilling(context.Background(), repo, logger, defaultBillingBootPolicy())
+	if err != nil {
+		logger.Error("Refusing to boot with unverified billing schema", "err", err)
+		panic(err)
 	}
+	if !plan.Enabled {
+		logger.Warn("Billing tables missing from router schema; staying in BYOK-only mode. Apply billing migrations to enable billing.")
+		return nil
+	}
+	logger.Info("Router billing enabled", "min_balance_usd_micros", billing.MinBalanceMicros, "byok_fee_rate", rate)
 	return billing.NewService(repo).WithByokFeeRate(rate).
 		WithInternalTestPrepaid(servingpostgres.NewInternalTestBook(pool)).
 		WithDelegatedSpend(repo)
@@ -60,4 +59,12 @@ func configuredByokFeeRate() (float64, error) {
 		return 0, errors.New("BYOK_FEE_RATE must not exceed 1 (100%)")
 	}
 	return rate, nil
+}
+
+func startProcessWithDebitRecovery(svc *billing.Service, pool *pgxpool.Pool) (context.Context, context.CancelFunc) {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	if svc != nil {
+		go svc.RunDebitRecovery(ctx, postgres.NewBillingRepo(pool))
+	}
+	return ctx, stop
 }

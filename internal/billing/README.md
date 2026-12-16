@@ -73,6 +73,53 @@ balance. Ledger `entry_type` values must stay in the
 (`TestLedgerEntryTypesMatchTheLatestCheckConstraint`). A billable turn whose
 model has no catalog pricing logs a warning because it is about to debit zero.
 
+### Idempotent debit retries
+
+A served turn bills exactly once even when the first debit commits but reports
+an error (for example, the 5s deadline fires while the transaction is
+committing). The proxy passes the billed action's stable request ID as
+`DebitInferenceParams.IdempotencyKey`; `DebitOrgCredits` inserts the inference
+ledger row first on a partial unique index over
+`(organization_id, idempotency_key, entry_type)`, and only moves the balance,
+spend counters, and fee row when that insert admitted a new row. A retry that
+loses the insert race reports the committed balance and changes nothing.
+
+`fireBilling` retries transient failures up to `billingDebitAttempts` times
+within its existing 5s budget. Only errors wrapping `ErrPrepaidDebitFailed` are
+retried; permanent admission failures (`ErrBalanceRowMissing`, `ErrInvalidOwner`,
+`ErrOwnerKindUnsupported`), subscriber-settlement failures, and debits that
+fail after the allowance already settled (`ErrAllowanceSettledBeforeDebit`) are
+not. Internal-test funding books do not honour `IdempotencyKey`, so their
+debits are never retried. A replayed debit (`ErrDebitReplayed`) is treated as
+success for accounting but does not re-signal the autopay threshold crossing.
+
+On a keyed inference write error other than a missing balance, the PostgreSQL
+adapter also records the frozen charge in `router.pending_inference_debits`
+with an independent 1.5s database budget. The first failed attempt schedules
+recovery after 30 seconds. Managed workers poll every ten seconds, leasing up
+to 32 entries per tick, one at a time. A one-minute lease allows a restart
+after a crash. The worker replays the original ledger parameters and UTC spend
+month, including any fee and spend attribution, without repeating an allowance
+settlement. It removes the entry after a successful write or confirmed replay.
+An inline success after a failure therefore leaves a harmless queued replay.
+A database outage that also prevents the queue write can still leave only
+the failure log and any separately persisted telemetry.
+
+If every inline attempt fails, the turn's telemetry row records
+`accounting_outcome = unbilled` so served-but-unbilled turns are queryable
+instead of existing only as a log line. A turn whose
+subscriber allowance already meters it — settled before the ledger write, or a
+hold whose finalization failed — records `accounting_outcome = allowance_settled`
+instead; it was charged to the allowance, but its zero-delta ledger row may be
+missing. Auxiliary
+handover-summary rows carry the same marker on their own telemetry row.
+Successful turns leave the column NULL, as before. If the process could not
+reach Postgres after a commit, the debit may still have landed; reconcile an
+`unbilled` turn by joining its request id to
+`organization_credit_ledger.router_request_id`, and an `allowance_settled` turn
+against both `router.subscriber_allowance_actions.router_request_id` and the
+ledger.
+
 ## Autopay
 
 After a debit that moves the balance, the service signals a recharge once, on
