@@ -201,9 +201,13 @@ org_month_spend AS (
     WHERE organization_id = @organization_id::varchar
       AND idempotency_key = sqlc.narg('idempotency_key')::varchar
       AND @entry_type::varchar = 'inference'
-      AND EXISTS (
-          SELECT 1 FROM router.organization_credit_balance
-          WHERE organization_id = @organization_id::varchar
+      AND (
+          -- A pass-through with no balance has no prepaid charge to recover.
+          (@delta_usd_micros::bigint = 0 AND @fee_usd_micros::bigint = 0)
+          OR EXISTS (
+              SELECT 1 FROM router.organization_credit_balance
+              WHERE organization_id = @organization_id::varchar
+          )
       )
 )
 -- balance_exists distinguishes a missing balance row from an idempotent retry.

@@ -207,9 +207,13 @@ org_month_spend AS (
     WHERE organization_id = $1::varchar
       AND idempotency_key = $7::varchar
       AND $4::varchar = 'inference'
-      AND EXISTS (
-          SELECT 1 FROM router.organization_credit_balance
-          WHERE organization_id = $1::varchar
+      AND (
+          -- A pass-through with no balance has no prepaid charge to recover.
+          ($2::bigint = 0 AND $9::bigint = 0)
+          OR EXISTS (
+              SELECT 1 FROM router.organization_credit_balance
+              WHERE organization_id = $1::varchar
+          )
       )
 )
 SELECT
@@ -429,9 +433,13 @@ type DebitOrgCreditsRow struct {
 //	    WHERE organization_id = $1::varchar
 //	      AND idempotency_key = $7::varchar
 //	      AND $4::varchar = 'inference'
-//	      AND EXISTS (
-//	          SELECT 1 FROM router.organization_credit_balance
-//	          WHERE organization_id = $1::varchar
+//	      AND (
+//	          -- A pass-through with no balance has no prepaid charge to recover.
+//	          ($2::bigint = 0 AND $9::bigint = 0)
+//	          OR EXISTS (
+//	              SELECT 1 FROM router.organization_credit_balance
+//	              WHERE organization_id = $1::varchar
+//	          )
 //	      )
 //	)
 //	SELECT

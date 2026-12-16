@@ -381,3 +381,23 @@ func TestDebitInference_PersistBeforeLedger(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx, "SELECT count(*) FROM router.pending_inference_debits WHERE organization_id=$1", org).Scan(&pending))
 	require.Equal(t, 1, pending)
 }
+
+func TestDebitInference_MissingBalanceKeepsOnlyOutstandingCharges(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	repo := postgres.NewBillingRepo(tx)
+	debit := billing.DebitParams{OrganizationID: uuid.NewString(), EntryType: billing.EntryTypeInference, NotionalCostMicros: 1000, IdempotencyKey: "subscription"}
+	_, err = repo.DebitInference(ctx, debit)
+	require.ErrorIs(t, err, billing.ErrBalanceRowMissing)
+	debit.IdempotencyKey = "fee"
+	debit.FeeEntryType = billing.EntryTypeByokFee
+	debit.FeeUsdMicros = -120
+	_, err = repo.DebitInference(ctx, debit)
+	require.ErrorIs(t, err, billing.ErrBalanceRowMissing)
+	var keys []string
+	require.NoError(t, tx.QueryRow(ctx, "SELECT array_agg(idempotency_key) FROM router.pending_inference_debits WHERE organization_id=$1", debit.OrganizationID).Scan(&keys))
+	require.Equal(t, []string{"fee"}, keys)
+}
