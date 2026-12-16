@@ -43,7 +43,7 @@ func (calls *anthropicCalls) add(block gjson.Result) {
 	calls.byID[id] = append(queue, anthropicCall{position: calls.count, name: block.Get("name").String()})
 }
 
-func (calls *anthropicCalls) next(id string) anthropicCall {
+func (calls *anthropicCalls) consume(id string) anthropicCall {
 	queue := calls.byID[id]
 	if len(queue) == 0 {
 		return anthropicCall{}
@@ -80,7 +80,7 @@ func anthropicMessagesInCallOrder(body []byte) gjson.Result {
 			case role == "assistant" && block.Get("type").String() == "tool_use":
 				calls.add(block)
 			case role == "user" && block.Get("type").String() == "tool_result":
-				position := calls.next(block.Get("tool_use_id").String()).position
+				position := calls.consume(block.Get("tool_use_id").String()).position
 				if position == 0 || position < calls.turnStart {
 					position = calls.count + 1
 				}

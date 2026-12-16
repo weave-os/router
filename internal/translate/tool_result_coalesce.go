@@ -129,7 +129,7 @@ func (e *RequestEnvelope) coalesceAnthropicToolResults() int {
 				calls.add(block)
 			case role == "user" && block.Get("type").String() == "tool_result":
 				if id := block.Get("tool_use_id").String(); id != "" {
-					k = toolResultKey{id: id, call: calls.next(id).position}
+					k = toolResultKey{id: id, call: calls.consume(id).position}
 					groups[k] = append(groups[k], anthropicToolResult{
 						content:      block.Get("content"),
 						isError:      block.Get("is_error").Bool(),

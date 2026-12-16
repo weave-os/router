@@ -689,7 +689,7 @@ func anthropicUserPartsGJSON(content gjson.Result, calls *anthropicCalls) []stri
 				parts = append(parts, string(pw.Bytes()))
 			case "tool_result":
 				id := block.Get("tool_use_id").String()
-				name := calls.next(id).name
+				name := calls.consume(id).name
 				if name == "" {
 					return true
 				}
