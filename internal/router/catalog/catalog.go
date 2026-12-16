@@ -379,6 +379,10 @@ var Models = withConcentrateBindings(append([]Model{
 		{Provider: providers.ProviderDeepInfra, UpstreamID: "deepseek-ai/DeepSeek-V4.1-Flash-1017",
 			Price: Pricing{InputUSDPer1M: 0.200, OutputUSDPer1M: 0.600, CacheReadMultiplier: 0.03}},
 	}},
+	{ID: "deepseek/deepseek-v4.1-flash-1214", Source: SourceOpenSource, HMMTarget: true, ContextWindow: 1_048_576, MaxOutputTokens: 131_072, Providers: []ProviderBinding{
+		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+			Price: Pricing{InputUSDPer1M: 0.15, OutputUSDPer1M: 0.60, CacheReadMultiplier: 0.003 / 0.15}},
+	}},
 	{ID: "inclusionai/ling-3.2-flash", Source: SourceOpenSource, Tier: TierLow, ContextWindow: 262_144, MaxOutputTokens: 32_768, Providers: []ProviderBinding{
 		{Provider: providers.ProviderDeepInfra, UpstreamID: "inclusionAI/Ling-3.2-flash",
 			Price: Pricing{InputUSDPer1M: 0.300, OutputUSDPer1M: 0.900, CacheReadMultiplier: 0.20}},
@@ -506,4 +510,4 @@ var Models = withConcentrateBindings(append([]Model{
 	{ID: "mistralai/mistral-small-2603", Source: SourceOpenSource, Tier: TierMid, ContextWindow: 262_144, Providers: []ProviderBinding{
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.200, OutputUSDPer1M: 0.600, CacheReadMultiplier: 0.10}},
 	}},
-}, append(append(append(append(qwenModels, openAIGPT6Models...), googleGemini4Models...), tencentModels...), forceOnlyModels...)...))
+}, append(append(append(append(append(qwenModels, openRouterModels...), openAIGPT6Models...), googleGemini4Models...), tencentModels...), forceOnlyModels...)...))

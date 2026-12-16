@@ -257,22 +257,22 @@ func TestResolveForceModel(t *testing.T) {
 		{
 			name:         "alias glm current release",
 			input:        "glm",
-			wantID:       "z-ai/glm-5.3",
-			wantProvider: providers.ProviderFireworks,
+			wantID:       "z-ai/glm-5.4",
+			wantProvider: providers.ProviderOpenRouter,
 			wantKnown:    true,
 		},
 		{
 			name:         "alias zai current release",
 			input:        "zai",
-			wantID:       "z-ai/glm-5.3",
-			wantProvider: providers.ProviderFireworks,
+			wantID:       "z-ai/glm-5.4",
+			wantProvider: providers.ProviderOpenRouter,
 			wantKnown:    true,
 		},
 		{
 			name:         "alias z-ai current release",
 			input:        "z-ai",
-			wantID:       "z-ai/glm-5.3",
-			wantProvider: providers.ProviderFireworks,
+			wantID:       "z-ai/glm-5.4",
+			wantProvider: providers.ProviderOpenRouter,
 			wantKnown:    true,
 		},
 		{
