@@ -129,7 +129,7 @@ func (g *cyberRefusalGate) scanHeld() (refusal, failure, release bool) {
 		if providers.ContainsCyberPolicyRefusal(event) {
 			return true, false, false
 		}
-		_, payload := sse.ParseEvent(event)
+		_, payload := sse.ParseJSONEvent(event)
 		if len(payload) == 0 {
 			continue
 		}

@@ -15,7 +15,6 @@ import (
 	"weave-os/router/internal/server/middleware"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
 
@@ -119,11 +118,9 @@ func splitModelAction(modelAction string) (model string, stream bool, ok bool) {
 	return model, stream, true
 }
 
-var errBodyNotJSONObject = errors.New("request body is not a JSON object")
-
 func injectModelAndStream(body []byte, model string, stream bool) ([]byte, error) {
-	if !gjson.ValidBytes(body) || !gjson.ParseBytes(body).IsObject() {
-		return nil, errBodyNotJSONObject
+	if err := ingress.ValidateJSONObject(body); err != nil {
+		return nil, err
 	}
 	out, err := sjson.SetBytes(body, "model", model)
 	if err != nil {
@@ -145,7 +142,7 @@ func geminiErrorStatus(cls ingress.DispatchErrorClass) string {
 		return "UNIMPLEMENTED"
 	case ingress.DispatchErrorProviderNotConfigured:
 		return "FAILED_PRECONDITION"
-	case ingress.DispatchErrorRequestNotJSONObject, ingress.DispatchErrorContextWindowExceeded:
+	case ingress.DispatchErrorRequestNotJSONObject, ingress.DispatchErrorContextWindowExceeded, ingress.DispatchErrorToolSchemaTooLarge:
 		return "INVALID_ARGUMENT"
 	case ingress.DispatchErrorNoEligibleProvider:
 		return "FAILED_PRECONDITION"

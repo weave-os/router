@@ -36,10 +36,11 @@ then select **Weave Router** in the chat model picker. VS Code stores the key.
 See the [VS Code setup guide](https://github.com/weave-os/router/blob/main/install/README.md#github-copilot-chat-in-vs-code-using-npm)
 for custom profiles and self-hosted Routers.
 
-For Claude Code the installed statusline and `/force-model`, `/router-*` slash
-commands also refresh themselves in the background about once a week (never
-overwriting a wrapper you edited). Opt out with `WEAVE_STATUSLINE_UPDATE=0`, or
-just the commands with `WEAVE_COMMANDS_UPDATE=0`. Codex installs native `$` skills
+For Claude Code, helper and `/force-model`, `/router-*` slash-command updates
+are explicit by default (`npx @weave-os/router update`). Background self-refresh
+is off by default; opt in with `WEAVE_STATUSLINE_UPDATE=1` (and
+`WEAVE_COMMANDS_UPDATE=1` for slash-command wrappers, which never overwrite a
+wrapper you edited). Codex installs native `$` skills
 plus managed `SessionStart`/`Stop` hooks: the latest routed model is reflected in
 the terminal title and a compact `Weave Router · …` status message is shown when
 the router reports a new route. Existing Codex hooks are preserved. OpenCode and pi

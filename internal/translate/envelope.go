@@ -74,41 +74,24 @@ func (e *RequestEnvelope) Clone() *RequestEnvelope {
 }
 
 func ParseOpenAI(body []byte) (*RequestEnvelope, error) {
-	if err := validateJSONObject(body); err != nil {
+	if err := ValidateJSONObject(body); err != nil {
 		return nil, err
 	}
 	return &RequestEnvelope{body: body, format: FormatOpenAI}, nil
 }
 
 func ParseAnthropic(body []byte) (*RequestEnvelope, error) {
-	if err := validateJSONObject(body); err != nil {
+	if err := ValidateJSONObject(body); err != nil {
 		return nil, err
 	}
 	return &RequestEnvelope{body: body, format: FormatAnthropic}, nil
 }
 
 func ParseGemini(body []byte) (*RequestEnvelope, error) {
-	if err := validateJSONObject(body); err != nil {
+	if err := ValidateJSONObject(body); err != nil {
 		return nil, err
 	}
 	return &RequestEnvelope{body: body, format: FormatGemini}, nil
-}
-
-func validateJSONObject(body []byte) error {
-	if !gjson.ValidBytes(body) {
-		return fmt.Errorf("%w: invalid JSON", ErrNotJSONObject)
-	}
-	for _, b := range body {
-		switch b {
-		case ' ', '\t', '\r', '\n':
-			continue
-		case '{':
-			return nil
-		default:
-			return fmt.Errorf("%w: body is not a JSON object", ErrNotJSONObject)
-		}
-	}
-	return fmt.Errorf("%w: body is not a JSON object", ErrNotJSONObject)
 }
 
 func (e *RequestEnvelope) SourceFormat() Format { return e.format }

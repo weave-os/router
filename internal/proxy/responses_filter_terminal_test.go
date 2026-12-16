@@ -87,7 +87,7 @@ func checkResponsesFilterTerminal(t *testing.T, body []byte, stream bool, detail
 			frame, n := sse.SplitNext(rest)
 			require.Positive(t, n, "expected a complete SSE frame")
 			rest = rest[n:]
-			_, data := sse.ParseEvent(frame)
+			_, data := sse.ParseJSONEvent(frame)
 			event := gjson.ParseBytes(data)
 			switch event.Get("type").Str {
 			case "response.completed", "response.incomplete", "response.failed", "error":

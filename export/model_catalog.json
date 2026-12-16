@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:6c6e29e6bad5cb11",
+  "pricing_version": "catalog-sha256:1e991506c3d7492a",
   "models": [
     {
       "id": "claude-fable-5",
@@ -620,7 +620,7 @@
     {
       "id": "deepseek/deepseek-v4.1-flash-1017",
       "routable": true,
-      "tier": "unknown",
+      "tier": "low",
       "provider": "fireworks",
       "vendor": "deepseek",
       "roster_id": "deepseek/deepseek-v4.1-flash-1017",
@@ -2629,7 +2629,7 @@
     {
       "id": "qwen/qwen3.8-flash",
       "routable": true,
-      "tier": "unknown",
+      "tier": "low",
       "provider": "deepinfra",
       "vendor": "qwen",
       "roster_id": "qwen/qwen3.8-flash",

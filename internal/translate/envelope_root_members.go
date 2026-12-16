@@ -2,7 +2,76 @@ package translate
 
 import (
 	"encoding/json"
+	"fmt"
+
+	"github.com/tidwall/gjson"
 )
+
+const MaxJSONNestingDepth = 256
+
+func ValidateJSONObject(body []byte) error {
+	if jsonNestingDepthExceeded(body, MaxJSONNestingDepth) {
+		return fmt.Errorf("%w: nesting depth exceeds %d", ErrNotJSONObject, MaxJSONNestingDepth)
+	}
+	if !gjson.ValidBytes(body) {
+		return fmt.Errorf("%w: invalid JSON", ErrNotJSONObject)
+	}
+	seen := make(map[string]struct{}, 8)
+	var dup string
+	hasDup := false
+	ok := visitRootMembers(body, func(m rootMember) bool {
+		if _, exists := seen[m.key]; exists {
+			dup = m.key
+			hasDup = true
+			return false
+		}
+		seen[m.key] = struct{}{}
+		return true
+	})
+	if hasDup {
+		return fmt.Errorf("%w: duplicate top-level key %q", ErrNotJSONObject, dup)
+	}
+	if !ok {
+		return fmt.Errorf("%w: body is not a JSON object", ErrNotJSONObject)
+	}
+	return nil
+}
+
+func jsonNestingDepthExceeded(body []byte, maxDepth int) bool {
+	depth := 0
+	inString := false
+	escaped := false
+	for _, b := range body {
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if b == '\\' {
+				escaped = true
+				continue
+			}
+			if b == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch b {
+		case '"':
+			inString = true
+		case '{', '[':
+			depth++
+			if depth > maxDepth {
+				return true
+			}
+		case '}', ']':
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	return false
+}
 
 type rootMember struct {
 	key        string
@@ -13,52 +82,73 @@ type rootMember struct {
 
 func scanRootMembers(body []byte) ([]rootMember, bool) {
 	var members []rootMember
+	ok := visitRootMembers(body, func(m rootMember) bool {
+		members = append(members, m)
+		return true
+	})
+	if !ok {
+		return nil, false
+	}
+	return members, true
+}
+
+func visitRootMembers(body []byte, visit func(rootMember) bool) bool {
 	i := skipJSONSpace(body, 0)
 	if i >= len(body) || body[i] != '{' {
-		return nil, false
+		return false
 	}
-	i++
+	i = skipJSONSpace(body, i+1)
+	if i >= len(body) {
+		return false
+	}
+	if body[i] == '}' {
+		return true
+	}
 	for {
-		i = skipJSONSpace(body, i)
+		member, next, ok := parseRootMember(body, i)
+		if !ok {
+			return false
+		}
+		if !visit(member) {
+			return true
+		}
+		i = skipJSONSpace(body, next)
 		if i >= len(body) {
-			return nil, false
+			return false
 		}
 		if body[i] == '}' {
-			return members, true
+			return true
 		}
-		if body[i] != '"' {
-			return nil, false
-		}
-		keyStart := i
-		keyEnd, ok := skipJSONString(body, i)
-		if !ok {
-			return nil, false
-		}
-		key, ok := decodeJSONKey(body[keyStart:keyEnd])
-		if !ok {
-			return nil, false
-		}
-		i = skipJSONSpace(body, keyEnd)
-		if i >= len(body) || body[i] != ':' {
-			return nil, false
+		if body[i] != ',' {
+			return false
 		}
 		i = skipJSONSpace(body, i+1)
-		valueStart := i
-		valueEnd, ok := skipJSONValue(body, i)
-		if !ok {
-			return nil, false
-		}
-		members = append(members, rootMember{key: key, keyStart: keyStart, valueStart: valueStart, valueEnd: valueEnd})
-		i = skipJSONSpace(body, valueEnd)
-		if i < len(body) && body[i] == ',' {
-			i++
-			continue
-		}
-		if i < len(body) && body[i] == '}' {
-			return members, true
-		}
-		return nil, false
 	}
+}
+
+func parseRootMember(body []byte, i int) (rootMember, int, bool) {
+	if i >= len(body) || body[i] != '"' {
+		return rootMember{}, 0, false
+	}
+	keyStart := i
+	keyEnd, ok := skipJSONString(body, i)
+	if !ok {
+		return rootMember{}, 0, false
+	}
+	key, ok := decodeJSONKey(body[keyStart:keyEnd])
+	if !ok {
+		return rootMember{}, 0, false
+	}
+	i = skipJSONSpace(body, keyEnd)
+	if i >= len(body) || body[i] != ':' {
+		return rootMember{}, 0, false
+	}
+	valueStart := skipJSONSpace(body, i+1)
+	valueEnd, ok := skipJSONValue(body, valueStart)
+	if !ok {
+		return rootMember{}, 0, false
+	}
+	return rootMember{key: key, keyStart: keyStart, valueStart: valueStart, valueEnd: valueEnd}, valueEnd, true
 }
 
 func decodeJSONKey(raw []byte) (string, bool) {

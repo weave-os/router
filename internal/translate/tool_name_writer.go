@@ -114,12 +114,12 @@ func (w *ToolNameWriter) Write(chunk []byte) (int, error) {
 }
 
 func (w *ToolNameWriter) restoreRecord(record []byte) ([]byte, error) {
-	_, payload := sse.ParseEvent(record)
+	_, payload := sse.ParseJSONEvent(record)
 	rewritten, err := w.restore(payload, w.names)
 	if err != nil || bytes.Equal(payload, rewritten) {
 		return record, err
 	}
-	return bytes.Replace(record, payload, rewritten, 1), nil
+	return sse.ReplaceJSONData(record, rewritten), nil
 }
 
 func (w *ToolNameWriter) Finalize() error {

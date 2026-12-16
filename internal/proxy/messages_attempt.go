@@ -19,6 +19,21 @@ import (
 	providerusage "weave-os/router/internal/usage"
 )
 
+func finalizeNativeMessages(proxyErr error, terminal *dispatch.StreamTerminalObserver, notices *requestNoticeStream) (streamErr, deliveryErr error) {
+	if proxyErr != nil || terminal == nil {
+		return proxyErr, nil
+	}
+	streamErr, deliveryErr = terminal.FinalizeWithDeliveryOutcome()
+	if streamErr != nil || deliveryErr != nil {
+		return streamErr, deliveryErr
+	}
+	err := finalizeNativeJSON(notices.delivery, notices.prelude, notices.client)
+	if dispatch.IsStreamTerminalMissing(err) {
+		return err, nil
+	}
+	return nil, err
+}
+
 type messagesAttemptDeps struct {
 	request                 *http.Request
 	svc                     *Service

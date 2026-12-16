@@ -336,7 +336,7 @@ func goldenClientResponse(rec *httptest.ResponseRecorder) goldenResponse {
 				event, n = body, len(body)
 			}
 			body = body[n:]
-			eventType, data := sse.ParseEvent(event)
+			eventType, data := sse.ParseJSONEvent(event)
 			if len(eventType) == 0 && len(data) == 0 {
 				continue
 			}

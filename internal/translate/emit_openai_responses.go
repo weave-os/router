@@ -257,7 +257,9 @@ func (e *RequestEnvelope) buildResponsesFromAnthropic(opts EmitOptions) ([]byte,
 		jw.EndArr()
 	}
 
-	writeResponsesToolsFromAnthropic(jw, body)
+	if err := writeResponsesToolsFromAnthropic(jw, body); err != nil {
+		return nil, stats, err
+	}
 	writeResponsesToolChoiceFromAnthropic(jw, body)
 	writeOpenAIParallelToolCallsFromAnthropic(jw, body)
 
@@ -282,7 +284,7 @@ func (e *RequestEnvelope) buildResponsesFromAnthropic(opts EmitOptions) ([]byte,
 }
 
 func writeResponsesInputFromAnthropic(jw *jsonWriter, body []byte, scope string) {
-	messages := gjson.GetBytes(body, "messages")
+	messages := anthropicMessagesInCallOrder(body)
 	replayFrom := latestUserPromptIndex(messages) + 1
 	jw.Key("input")
 	jw.Arr()
@@ -514,21 +516,6 @@ func flattenAnthropicToolResultContent(content gjson.Result) string {
 	default:
 		return ""
 	}
-}
-
-func writeResponsesToolsFromAnthropic(jw *jsonWriter, body []byte) {
-	writeCachedResponsesTools(jw, body, "anthropic-responses", func(tools gjson.Result) []responsesFunctionTool {
-		var collected []responsesFunctionTool
-		tools.ForEach(func(_, tool gjson.Result) bool {
-			collected = append(collected, responsesFunctionTool{
-				name:        tool.Get("name").String(),
-				description: tool.Get("description"),
-				schema:      tool.Get("input_schema"),
-			})
-			return true
-		})
-		return collected
-	})
 }
 
 func writeResponsesToolChoiceFromAnthropic(jw *jsonWriter, body []byte) {
