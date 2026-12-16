@@ -27,6 +27,7 @@ func TestImagesHandler_StatusByForwardOutcome(t *testing.T) {
 		{"served", nil, http.StatusOK},
 		{"missing own credential", ingress.ErrCodexImagesRequireOwnCredential, http.StatusForbidden},
 		{"gateway tenancy", ingress.ErrCodexImagesUnavailableWithGateway, http.StatusForbidden},
+		{"excluded provider", ingress.ErrCodexImagesProviderExcluded, http.StatusForbidden},
 		{"transport failure", errors.New("dial upstream"), http.StatusBadGateway},
 		{"included quota exhausted", &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests, Body: []byte(`{"error":{"type":"usage_limit_reached","message":"Codex included quota is exhausted."}}`)}, http.StatusTooManyRequests},
 	}
@@ -50,6 +51,10 @@ func TestImagesHandler_StatusByForwardOutcome(t *testing.T) {
 			if tc.forwardErr != nil {
 				assert.NotEmpty(t, gjson.Get(rec.Body.String(), "error.message").String())
 				assert.NotContains(t, rec.Body.String(), "dial upstream")
+			}
+			if errors.Is(tc.forwardErr, ingress.ErrCodexImagesProviderExcluded) {
+				assert.Equal(t, "invalid_request_error", gjson.Get(rec.Body.String(), "error.type").String())
+				assert.Equal(t, ingress.ErrCodexImagesProviderExcluded.Error(), gjson.Get(rec.Body.String(), "error.message").String())
 			}
 		})
 	}
