@@ -463,6 +463,7 @@ type AnthropicSSETranslator struct {
 	toolIDNonce string
 	lifecycle   *StreamLifecycle
 	toolLedger  *ToolCallLedger
+	heldOutput  []heldSegment
 
 	logger *slog.Logger
 }
@@ -827,6 +828,9 @@ func (t *AnthropicSSETranslator) extractAndForwardUsage(data []byte) {
 }
 
 func (t *AnthropicSSETranslator) appendThinking(text string) error {
+	if t.holdAfterToolUse(heldSegment{thinking: true, text: text}) {
+		return nil
+	}
 	if t.textOpen {
 		if err := t.emitContentBlockStop(t.blockIdx - 1); err != nil {
 			return err
@@ -844,6 +848,9 @@ func (t *AnthropicSSETranslator) appendThinking(text string) error {
 }
 
 func (t *AnthropicSSETranslator) appendText(content string) error {
+	if t.holdAfterToolUse(heldSegment{text: content}) {
+		return nil
+	}
 	if !t.textOpen && strings.TrimSpace(content) == "" {
 		t.pendingText.WriteString(content)
 		return nil
@@ -976,19 +983,7 @@ func (t *AnthropicSSETranslator) finishStream() error {
 	if err := t.resolveSeedToolCalls(); err != nil {
 		return err
 	}
-	if t.textOpen {
-		if err := t.emitContentBlockStop(t.blockIdx - 1); err != nil {
-			return err
-		}
-		t.textOpen = false
-	}
-	if t.thinkingOpen {
-		if err := t.emitContentBlockStop(t.blockIdx - 1); err != nil {
-			return err
-		}
-		t.thinkingOpen = false
-	}
-	if err := t.finishToolBlocks(); err != nil {
+	if err := t.finishContentBlocks(); err != nil {
 		return err
 	}
 
