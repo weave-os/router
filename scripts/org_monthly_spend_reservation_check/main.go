@@ -311,7 +311,7 @@ func assertPruneRemovesReleasedRows(ctx context.Context, svc *billing.Service, f
 		return fmt.Errorf("reserve an open claim: %w", err)
 	}
 	if !open.Reserved {
-		return fmt.Errorf("a claim before the prune was refused; nothing to prune")
+		return fmt.Errorf("the open claim was refused; the prune needs an open row to keep")
 	}
 	if _, err := postgres.NewOrgMonthlySpendReservationSweeper(pool).SweepExpired(ctx); err != nil {
 		return fmt.Errorf("sweep: %w", err)
