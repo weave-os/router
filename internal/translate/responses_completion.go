@@ -27,12 +27,8 @@ func shouldAppendResponsesChatFooter(footer, text, finishReason string, hasToolC
 	return !feedbackFooterPattern.MatchString(text)
 }
 
-func (t *ResponsesWriter) hasOutputOrCap() bool {
-	return t.hasUpstreamOutput || t.finishReason == string(chatFinishLength)
-}
-
-func (t *ResponsesWriter) canEmitDoneTerminal() bool {
-	return t.lifecycle.OutputStarted() || t.finishReason == string(chatFinishLength)
+func responsesHasOutputOrCap(hasOutput bool, finishReason string) bool {
+	return hasOutput || finishReason == string(chatFinishLength)
 }
 
 func (t *ResponsesWriter) emitCompleted() error {
@@ -60,7 +56,8 @@ func classifyBufferedChatCompletion(body []byte) *bufferedChatCompletion {
 	}
 	completion := &bufferedChatCompletion{root: gjson.ParseBytes(body)}
 	choice := completion.root.Get("choices.0")
-	if choice.Get("finish_reason").Str != string(chatFinishLength) && !chatMessageHasUsableOutput(choice.Get("message")) {
+	hasOutput := chatMessageHasUsableOutput(choice.Get("message"))
+	if !responsesHasOutputOrCap(hasOutput, choice.Get("finish_reason").Str) {
 		completion.emptyErr = emptyCompletionOpenAIError()
 	}
 	return completion
