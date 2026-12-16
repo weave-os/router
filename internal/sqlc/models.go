@@ -956,6 +956,7 @@ type RouterOrganizationCreditLedger struct {
 	RouterModel           *string
 	CreatedAt             pgtype.Timestamptz
 	Memo                  *string
+	IdempotencyKey        *string
 }
 
 type RouterOrganizationMonthlySpend struct {
@@ -972,6 +973,14 @@ type RouterOrganizationSpendLimit struct {
 	CreatedBy                 *string
 	CreatedAt                 pgtype.Timestamptz
 	UpdatedAt                 pgtype.Timestamptz
+}
+
+type RouterPendingInferenceDebit struct {
+	ID             int64
+	OrganizationID string
+	IdempotencyKey string
+	Debit          []byte
+	RetryAt        pgtype.Timestamptz
 }
 
 // Content-free serving-vs-shadow policy comparisons; shadow decisions never dispatch or enter online learning

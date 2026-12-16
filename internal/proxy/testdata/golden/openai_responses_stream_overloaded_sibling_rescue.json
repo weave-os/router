@@ -425,7 +425,6 @@
             "served_model": "deepseek/deepseek-v4-pro",
             "version": 1
           },
-          "CrossFormat": true,
           "DecisionModel": "deepseek/deepseek-v4-pro",
           "DecisionProvider": "fireworks",
           "DecisionReason": "sibling_failover",

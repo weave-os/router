@@ -182,6 +182,9 @@ func (d *NoticeDelivery) Write(payload []byte) (int, error) {
 		return consumedBytes, d.failure
 	}
 	d.pending = append(d.pending, escaped.Bytes()...)
+	if sse.StartsJSONBody(d.pending) || len(bytes.TrimSpace(d.pending)) == 0 {
+		return consumedBytes, nil
+	}
 	for {
 		event, consumed := d.scanner.Next(d.pending)
 		if consumed == 0 {
@@ -199,6 +202,31 @@ func (d *NoticeDelivery) Write(payload []byte) (int, error) {
 		}
 	}
 	return consumedBytes, nil
+}
+
+func (d *NoticeDelivery) FinalizeNativeJSON(prepare func() bool) (wroteBody bool, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failure != nil || len(d.pending) == 0 {
+		return false, d.failure
+	}
+	if err := d.ctx.Err(); err != nil {
+		return false, err
+	}
+	if tail := bytes.TrimSpace(d.pending); len(tail) == 0 || bytes.HasPrefix(tail, []byte(":")) {
+		return false, nil
+	}
+	sink, ok := d.sink.(*protocolNoticeSink)
+	if !ok || !sse.StartsJSONBody(d.pending) || !json.Valid(d.pending) || d.terminal || !prepare() {
+		return false, ErrStreamIncomplete
+	}
+	sink.client.Header().Set("Content-Type", "application/json")
+	sink.client.WriteHeader(http.StatusOK)
+	_, d.failure = sse.WriteJSONChunk(sink.client, d.pending)
+	d.pending = nil
+	d.terminal = true
+	d.shownModelSelection = ""
+	return d.failure == nil, d.failure
 }
 
 func (d *NoticeDelivery) beforeEvent(event []byte) (bool, error) {

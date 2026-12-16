@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:a04717f5aeb2d36b",
+  "pricing_version": "catalog-sha256:145668fd14a08e20",
   "models": {
     "claude-fable-5": {
       "input_usd_per_million": 10,
@@ -148,6 +148,12 @@
     "deepseek/deepseek-v4.1-flash-1017": {
       "input_usd_per_million": 0.3,
       "output_usd_per_million": 1.2,
+      "cache_read_multiplier": 0.02,
+      "cache_write_multiplier": 1.25
+    },
+    "deepseek/deepseek-v4.1-flash-1214": {
+      "input_usd_per_million": 0.15,
+      "output_usd_per_million": 0.6,
       "cache_read_multiplier": 0.02,
       "cache_write_multiplier": 1.25
     },
@@ -487,10 +493,22 @@
       "cache_read_multiplier": 0.2,
       "cache_write_multiplier": 1.25
     },
+    "inclusionai/ling-3.2-air": {
+      "input_usd_per_million": 0.5,
+      "output_usd_per_million": 1,
+      "cache_read_multiplier": 0.1,
+      "cache_write_multiplier": 1.25
+    },
     "inclusionai/ling-3.2-flash": {
       "input_usd_per_million": 0.3,
       "output_usd_per_million": 0.9,
       "cache_read_multiplier": 0.2,
+      "cache_write_multiplier": 1.25
+    },
+    "meta/muse-ember-1.1": {
+      "input_usd_per_million": 0.07,
+      "output_usd_per_million": 0.35,
+      "cache_read_multiplier": 0.02857142857142857,
       "cache_write_multiplier": 1.25
     },
     "meta/muse-glimmer-30b": {
@@ -649,16 +667,34 @@
       "cache_read_multiplier": 0.12477876106194691,
       "cache_write_multiplier": 1.25
     },
+    "qwen/qwen3.8-flash-next": {
+      "input_usd_per_million": 0.15,
+      "output_usd_per_million": 0.5,
+      "cache_read_multiplier": 0.2,
+      "cache_write_multiplier": 1.25
+    },
     "qwen/qwen3.8-max": {
       "input_usd_per_million": 2,
       "output_usd_per_million": 6,
       "cache_read_multiplier": 0.125,
       "cache_write_multiplier": 1.25
     },
+    "qwen/qwen4-35b-a3b": {
+      "input_usd_per_million": 0.06,
+      "output_usd_per_million": 0.36,
+      "cache_read_multiplier": 0.05,
+      "cache_write_multiplier": 1.25
+    },
     "qwen/qwen4-max": {
       "input_usd_per_million": 1.413,
       "output_usd_per_million": 4.24,
       "cache_read_multiplier": 0.05024769992922859,
+      "cache_write_multiplier": 1.25
+    },
+    "stepfun/step-5": {
+      "input_usd_per_million": 1,
+      "output_usd_per_million": 2.7,
+      "cache_read_multiplier": 0.1,
       "cache_write_multiplier": 1.25
     },
     "tencent/hy4-flash": {
@@ -713,6 +749,12 @@
       "input_usd_per_million": 0.15,
       "output_usd_per_million": 0.5,
       "cache_read_multiplier": 0.2,
+      "cache_write_multiplier": 1.25
+    },
+    "z-ai/glm-5.4": {
+      "input_usd_per_million": 1.4,
+      "output_usd_per_million": 4.4,
+      "cache_read_multiplier": 0.18571428571428572,
       "cache_write_multiplier": 1.25
     }
   }
