@@ -10,8 +10,14 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+const chatFinishReasonLength = "length"
+
+func (t *ResponsesWriter) hasOutputOrCap() bool {
+	return t.hasUpstreamOutput || t.finishReason == chatFinishReasonLength
+}
+
 func applyResponsesCompletionStatus(env map[string]any, finishReason string, hasToolCalls bool) string {
-	if finishReason == "length" && !hasToolCalls {
+	if finishReason == chatFinishReasonLength && !hasToolCalls {
 		env["status"] = "incomplete"
 		env["incomplete_details"] = map[string]any{"reason": "max_output_tokens"}
 		return "response.incomplete"
@@ -51,7 +57,8 @@ func classifyBufferedChatCompletion(body []byte) *bufferedChatCompletion {
 		return &bufferedChatCompletion{parseErr: errors.New("invalid JSON")}
 	}
 	completion := &bufferedChatCompletion{root: gjson.ParseBytes(body)}
-	if !chatMessageHasUsableOutput(completion.root.Get("choices.0.message")) {
+	choice := completion.root.Get("choices.0")
+	if choice.Get("finish_reason").Str != chatFinishReasonLength && !chatMessageHasUsableOutput(choice.Get("message")) {
 		completion.emptyErr = emptyCompletionOpenAIError()
 	}
 	return completion
@@ -96,7 +103,9 @@ func (t *ResponsesWriter) finalizeBufferedTranslatedCompletion() error {
 		return completion.emptyErr
 	}
 	t.inner.Header().Set("Content-Type", "application/json")
-	t.inner.WriteHeader(t.statusCode)
+	if t.statusCode != 0 {
+		t.inner.WriteHeader(t.statusCode)
+	}
 	_, err = t.inner.Write(translated)
 	return err
 }

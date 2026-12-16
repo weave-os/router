@@ -832,7 +832,7 @@ func (t *ResponsesWriter) Finalize() error {
 			if err := t.closeOpenItems(); err != nil {
 				return err
 			}
-			if !t.hasUpstreamOutput {
+			if !t.hasOutputOrCap() {
 				return emptyCompletionOpenAIError()
 			}
 			if err := t.lifecycle.Terminal(); err != nil {
@@ -1610,7 +1610,7 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 		if err := t.closeOpenItems(); err != nil {
 			return err
 		}
-		if !t.lifecycle.OutputStarted() {
+		if !t.lifecycle.OutputStarted() && t.finishReason != chatFinishReasonLength {
 			return nil
 		}
 		if t.completedEmitted {
@@ -1667,7 +1667,7 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 
 	if fr := choice.Get("finish_reason"); fr.Type == gjson.String && fr.Str != "" {
 		t.finishReason = fr.Str
-		if !t.hasUpstreamOutput {
+		if !t.hasOutputOrCap() {
 			if len(t.toolMappings) > 0 && len(t.toolItems) > 0 {
 				if err := t.closeOpenItems(); err != nil {
 					return err
@@ -1804,7 +1804,7 @@ func (t *ResponsesWriter) computeBadgeText() string {
 }
 
 func (t *ResponsesWriter) closeOpenItems() error {
-	if t.hasUpstreamOutput && t.lifecycle.State() == StreamStarted {
+	if t.hasOutputOrCap() && t.lifecycle.State() == StreamStarted {
 		if err := t.flushReasoning(); err != nil {
 			return err
 		}
