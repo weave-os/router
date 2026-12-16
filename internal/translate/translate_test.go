@@ -907,6 +907,29 @@ func TestAnthropicSSETranslator_NonStreamingTextBeforeToolCallKeptVerbatim(t *te
 	assert.Equal(t, "Read", toolBlk["name"])
 }
 
+// Without tool calls the whitespace is the whole reply; dropping it would leave
+// content empty, which Anthropic also rejects on replay.
+func TestAnthropicSSETranslator_NonStreamingWhitespaceOnlyReplyKept(t *testing.T) {
+	rec := httptest.NewRecorder()
+	translator := translate.NewAnthropicSSETranslator(rec, "client-model", nil)
+
+	translator.Header().Set("Content-Type", "application/json")
+	translator.WriteHeader(http.StatusOK)
+
+	body := `{"id":"c1","object":"chat.completion","model":"deepseek-v4","choices":[{"index":0,"message":{"role":"assistant","content":"\n\n"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":1,"total_tokens":11}}`
+	_, err := translator.Write([]byte(body))
+	require.NoError(t, err)
+	require.NoError(t, translator.Finalize())
+
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &doc))
+	content, _ := doc["content"].([]any)
+	require.Len(t, content, 1)
+	textBlk, _ := content[0].(map[string]any)
+	assert.Equal(t, "text", textBlk["type"])
+	assert.Equal(t, "\n\n", textBlk["text"])
+}
+
 // When real text follows the whitespace-only delta, it's flushed as leading
 // content instead of dropped (only the trailing-before-tool_use case drops it).
 func TestAnthropicSSETranslator_WhitespaceFlushedWhenRealTextFollows(t *testing.T) {
