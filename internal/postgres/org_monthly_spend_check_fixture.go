@@ -35,8 +35,24 @@ func (f *OrgMonthlySpendCheckFixture) Reserved(ctx context.Context) (int64, erro
 
 func (f *OrgMonthlySpendCheckFixture) AgeReservation(ctx context.Context, reservationID uuid.UUID, age time.Duration) error {
 	return f.queries.MarkOrgMonthlySpendCheckReservationStale(ctx, sqlc.MarkOrgMonthlySpendCheckReservationStaleParams{
-		ReservationID: reservationID,
-		Age:           pgtype.Interval{Microseconds: int64(age / time.Microsecond), Valid: true},
+		ReservationID:  reservationID,
+		OrganizationID: f.orgID,
+		Age:            pgtype.Interval{Microseconds: int64(age / time.Microsecond), Valid: true},
+	})
+}
+
+func (f *OrgMonthlySpendCheckFixture) BackdateRelease(ctx context.Context, reservationID uuid.UUID, age time.Duration) error {
+	return f.queries.MarkOrgMonthlySpendCheckReservationReleased(ctx, sqlc.MarkOrgMonthlySpendCheckReservationReleasedParams{
+		ReservationID:  reservationID,
+		OrganizationID: f.orgID,
+		Age:            pgtype.Interval{Microseconds: int64(age / time.Microsecond), Valid: true},
+	})
+}
+
+func (f *OrgMonthlySpendCheckFixture) HasReservation(ctx context.Context, reservationID uuid.UUID) (bool, error) {
+	return f.queries.HasOrgMonthlySpendCheckReservation(ctx, sqlc.HasOrgMonthlySpendCheckReservationParams{
+		ReservationID:  reservationID,
+		OrganizationID: f.orgID,
 	})
 }
 

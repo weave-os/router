@@ -111,6 +111,9 @@ func check(ctx context.Context, pool *pgxpool.Pool) error {
 	if err := assertSweeperReclaimsStrandedHold(ctx, svc, fixture, pool, orgID); err != nil {
 		return err
 	}
+	if err := assertPruneRemovesReleasedRows(ctx, svc, fixture, pool, orgID); err != nil {
+		return err
+	}
 	if err := assertUncappedClaimsNothing(ctx, svc, pool); err != nil {
 		return err
 	}
@@ -286,6 +289,48 @@ func assertSweeperReclaimsStrandedHold(ctx context.Context, svc *billing.Service
 		return fmt.Errorf("reserved %d micros after the sweep, want 0 (the stranded hold was reclaimed)", reserved)
 	}
 	fmt.Println("sweeper reclaims a stranded hold: ok")
+	return nil
+}
+
+func assertPruneRemovesReleasedRows(ctx context.Context, svc *billing.Service, fixture *postgres.OrgMonthlySpendCheckFixture, pool *pgxpool.Pool, orgID string) error {
+	released, err := svc.ReserveOrgMonthlySpend(ctx, orgID, boundMicros)
+	if err != nil {
+		return fmt.Errorf("reserve for the prune: %w", err)
+	}
+	if !released.Reserved {
+		return fmt.Errorf("a claim before the prune was refused; nothing to prune")
+	}
+	if err := svc.ReleaseOrgMonthlySpend(ctx, released.ReservationID); err != nil {
+		return fmt.Errorf("release before the prune: %w", err)
+	}
+	if err := fixture.BackdateRelease(ctx, released.ReservationID, 30*24*time.Hour); err != nil {
+		return fmt.Errorf("backdate the release: %w", err)
+	}
+	open, err := svc.ReserveOrgMonthlySpend(ctx, orgID, boundMicros)
+	if err != nil {
+		return fmt.Errorf("reserve an open claim: %w", err)
+	}
+	if !open.Reserved {
+		return fmt.Errorf("a claim before the prune was refused; nothing to prune")
+	}
+	if _, err := postgres.NewOrgMonthlySpendReservationSweeper(pool).SweepExpired(ctx); err != nil {
+		return fmt.Errorf("sweep: %w", err)
+	}
+	releasedSurvives, err := fixture.HasReservation(ctx, released.ReservationID)
+	if err != nil {
+		return fmt.Errorf("read the released row after the prune: %w", err)
+	}
+	if releasedSurvives {
+		return fmt.Errorf("the backdated released row survived the prune")
+	}
+	openSurvives, err := fixture.HasReservation(ctx, open.ReservationID)
+	if err != nil {
+		return fmt.Errorf("read the open row after the prune: %w", err)
+	}
+	if !openSurvives {
+		return fmt.Errorf("the open row was pruned; only released rows should be removed")
+	}
+	fmt.Println("prune removes released rows and keeps open ones: ok")
 	return nil
 }
 

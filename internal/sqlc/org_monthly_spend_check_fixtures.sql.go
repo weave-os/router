@@ -93,15 +93,68 @@ func (q *Queries) GetOrgMonthlySpendCheckReserved(ctx context.Context, organizat
 	return reserved_usd_micros, err
 }
 
+const hasOrgMonthlySpendCheckReservation = `-- name: HasOrgMonthlySpendCheckReservation :one
+SELECT EXISTS (
+    SELECT 1 FROM router.organization_monthly_spend_reservations
+    WHERE reservation_id = $1::uuid
+      AND organization_id = $2::varchar
+) AS exists
+`
+
+type HasOrgMonthlySpendCheckReservationParams struct {
+	ReservationID  uuid.UUID
+	OrganizationID string
+}
+
+// Reports whether a specific ledger row still exists.
+//
+//	SELECT EXISTS (
+//	    SELECT 1 FROM router.organization_monthly_spend_reservations
+//	    WHERE reservation_id = $1::uuid
+//	      AND organization_id = $2::varchar
+//	) AS exists
+func (q *Queries) HasOrgMonthlySpendCheckReservation(ctx context.Context, arg HasOrgMonthlySpendCheckReservationParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasOrgMonthlySpendCheckReservation, arg.ReservationID, arg.OrganizationID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const markOrgMonthlySpendCheckReservationReleased = `-- name: MarkOrgMonthlySpendCheckReservationReleased :exec
+UPDATE router.organization_monthly_spend_reservations
+SET released_at = NOW() - $1::interval
+WHERE reservation_id = $2::uuid
+  AND organization_id = $3::varchar
+`
+
+type MarkOrgMonthlySpendCheckReservationReleasedParams struct {
+	Age            pgtype.Interval
+	ReservationID  uuid.UUID
+	OrganizationID string
+}
+
+// Backdates a release so the retention sweep treats the row as prunable.
+//
+//	UPDATE router.organization_monthly_spend_reservations
+//	SET released_at = NOW() - $1::interval
+//	WHERE reservation_id = $2::uuid
+//	  AND organization_id = $3::varchar
+func (q *Queries) MarkOrgMonthlySpendCheckReservationReleased(ctx context.Context, arg MarkOrgMonthlySpendCheckReservationReleasedParams) error {
+	_, err := q.db.Exec(ctx, markOrgMonthlySpendCheckReservationReleased, arg.Age, arg.ReservationID, arg.OrganizationID)
+	return err
+}
+
 const markOrgMonthlySpendCheckReservationStale = `-- name: MarkOrgMonthlySpendCheckReservationStale :exec
 UPDATE router.organization_monthly_spend_reservations
 SET claimed_at = NOW() - $1::interval
 WHERE reservation_id = $2::uuid
+  AND organization_id = $3::varchar
 `
 
 type MarkOrgMonthlySpendCheckReservationStaleParams struct {
-	Age           pgtype.Interval
-	ReservationID uuid.UUID
+	Age            pgtype.Interval
+	ReservationID  uuid.UUID
+	OrganizationID string
 }
 
 // Ages a claim so the sweeper treats it as stranded.
@@ -109,7 +162,8 @@ type MarkOrgMonthlySpendCheckReservationStaleParams struct {
 //	UPDATE router.organization_monthly_spend_reservations
 //	SET claimed_at = NOW() - $1::interval
 //	WHERE reservation_id = $2::uuid
+//	  AND organization_id = $3::varchar
 func (q *Queries) MarkOrgMonthlySpendCheckReservationStale(ctx context.Context, arg MarkOrgMonthlySpendCheckReservationStaleParams) error {
-	_, err := q.db.Exec(ctx, markOrgMonthlySpendCheckReservationStale, arg.Age, arg.ReservationID)
+	_, err := q.db.Exec(ctx, markOrgMonthlySpendCheckReservationStale, arg.Age, arg.ReservationID, arg.OrganizationID)
 	return err
 }

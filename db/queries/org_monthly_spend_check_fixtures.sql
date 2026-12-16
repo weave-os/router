@@ -29,4 +29,20 @@ DELETE FROM router.organization_monthly_spend_reservations WHERE organization_id
 -- name: MarkOrgMonthlySpendCheckReservationStale :exec
 UPDATE router.organization_monthly_spend_reservations
 SET claimed_at = NOW() - @age::interval
-WHERE reservation_id = @reservation_id::uuid;
+WHERE reservation_id = @reservation_id::uuid
+  AND organization_id = @organization_id::varchar;
+
+-- Backdates a release so the retention sweep treats the row as prunable.
+-- name: MarkOrgMonthlySpendCheckReservationReleased :exec
+UPDATE router.organization_monthly_spend_reservations
+SET released_at = NOW() - @age::interval
+WHERE reservation_id = @reservation_id::uuid
+  AND organization_id = @organization_id::varchar;
+
+-- Reports whether a specific ledger row still exists.
+-- name: HasOrgMonthlySpendCheckReservation :one
+SELECT EXISTS (
+    SELECT 1 FROM router.organization_monthly_spend_reservations
+    WHERE reservation_id = @reservation_id::uuid
+      AND organization_id = @organization_id::varchar
+) AS exists;
