@@ -69,7 +69,24 @@ func CodexOAuthCredentialRejected(err error) bool {
 	if !errors.As(err, &buffered) {
 		return false
 	}
-	return buffered.Status == http.StatusUnauthorized || buffered.Status == http.StatusForbidden
+	if buffered.Status == http.StatusUnauthorized {
+		return true
+	}
+	if buffered.Status != http.StatusForbidden {
+		return false
+	}
+	var env struct {
+		Error struct {
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+	if jsonErr := json.Unmarshal(buffered.Body, &env); jsonErr != nil || env.Error.Type == "" {
+		return true
+	}
+	if _, quota := CodexQuotaErrorTypes[env.Error.Type]; quota {
+		return true
+	}
+	return env.Error.Type == "authentication_error" || env.Error.Type == "permission_error"
 }
 
 type codexQuotaError struct {
@@ -92,6 +109,13 @@ func parseCodexQuotaError(err error) (codexQuotaError, bool) {
 	}
 	_, knownQuotaType := CodexQuotaErrorTypes[env.Error.Type]
 	return env.Error, knownQuotaType
+}
+
+const codexModelQuotaErrorType = "model_usage_limit_reached"
+
+func CodexModelQuotaExhausted(err error) bool {
+	quota, _ := parseCodexQuotaError(err)
+	return quota.Type == codexModelQuotaErrorType
 }
 
 func CodexQuotaExhaustion(err error) (time.Time, bool) {

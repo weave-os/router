@@ -58,7 +58,7 @@ func relay(w http.ResponseWriter, stream []byte, chunk int, pending []byte) (int
 			if consumed == 0 {
 				break
 			}
-			if eventType, data := sse.ParseEvent(event); len(eventType) == 0 || len(data) == 0 {
+			if eventType, data := sse.ParseJSONEvent(event); len(eventType) == 0 || len(data) == 0 {
 				return -1, pending
 			}
 			_, _ = chunked.BW.Write(event)

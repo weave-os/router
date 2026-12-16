@@ -31,7 +31,7 @@ func (r forceModelResolver) reachableBinding(ctx context.Context, model, binding
 		return binding, true
 	}
 	gateways := r.s.gatewayProvidersForRequest(ctx)
-	candidates := append([]string{binding}, r.s.servableBindings(model, binding)...)
+	candidates := append([]string{binding}, r.s.servableBindings(ctx, model, binding)...)
 	if len(gateways) > 0 {
 		candidates = r.s.customBindingsForRequest(ctx)[model]
 	}

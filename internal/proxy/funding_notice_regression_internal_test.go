@@ -73,7 +73,7 @@ func TestFundingBypassCancellationDoesNotDispatch(t *testing.T) {
 	svc := newBypassService(upstream)
 	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-4-6","stream":true,"messages":[{"role":"user","content":"hello"}]}`))
 	require.NoError(t, err)
-	ctx, cancel := context.WithCancel(billing.WithSubscriptionOnly(context.Background(), billing.SubscriptionOnlySpendCapReached))
+	ctx, cancel := context.WithCancel(billing.WithSubscriptionOnly(testHarnessCtx(), billing.SubscriptionOnlySpendCapReached))
 	cancel()
 	rec := httptest.NewRecorder()
 	err = svc.bypassToAnthropic(ctx, env, env.RoutingFeatures(), false, time.Now(), "synthetic", "synthetic", turntype.MainLoop, reasonUsageBypass, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil), rec)
@@ -87,7 +87,7 @@ func TestFundingNoticePolicyAndReplay(t *testing.T) {
 	const marker = "✦ **Weave Router** → synthetic-model\n\n"
 	for _, warning := range subscriptionFundingWarnings {
 		t.Run(fmt.Sprintf("%s/%s/key=%t", warning.reason, warning.source, warning.customerKey), func(t *testing.T) {
-			ctx := billing.WithSubscriptionOnly(context.Background(), warning.reason)
+			ctx := billing.WithSubscriptionOnly(testHarnessCtx(), warning.reason)
 			if warning.customerKey {
 				ctx = context.WithValue(ctx, requestcontext.CredentialsContextKey{}, &requestcontext.Credentials{APIKey: []byte("synthetic-key"), Source: requestcontext.SourceBYOK})
 			}

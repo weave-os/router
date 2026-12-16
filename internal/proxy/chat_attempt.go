@@ -49,10 +49,20 @@ type chatAttemptDeps struct {
 	cyberRefusalSeen     *bool
 	responsesEndpointKey string
 	crossFormat          *bool
+	firstRouted          bool
 }
 
 func prepareResponsesTargetNotice(ctx context.Context, deps chatAttemptDeps, target router.Decision, targetMarker string, targetNotice translate.RouterNotice, fundingCtx context.Context) error {
-	if !deps.isResponses || targetMarker == "" || deps.responseSwitch.passthrough() && !requestcontext.SupportsResponsesTerminalSurfaces(deps.facts.Client.ClientApp) {
+	if !deps.isResponses || deps.responseSwitch.passthrough() && !deps.firstRouted && !requestcontext.SupportsResponsesTerminalSurfaces(deps.facts.Client.ClientApp) {
+		return nil
+	}
+	if targetMarker == "" && !deps.firstRouted {
+		if deps.responsesPreludeBuf == nil || deps.responsesPreludeBuf.PreludeSent() {
+			return nil
+		}
+		if _, err := deps.responsesNotices.prepare(ctx, deps.responsesPreludeBuf, deps.responsesPreludeBuf, translate.FormatOpenAIResponses, deps.env.Stream(), translate.RouterNotice{}); err != nil {
+			return fmt.Errorf("reset Responses router notice: %w", err)
+		}
 		return nil
 	}
 	if fundingPending(fundingCtx, seatAdmissionOf(deps.svc), target.Provider, target.Model) {
@@ -66,7 +76,7 @@ func prepareResponsesTargetNotice(ctx context.Context, deps chatAttemptDeps, tar
 
 func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.Decision, targetOpts translate.EmitOptions, targetMarker string, fundingCtx context.Context) (dispatch.UpstreamAttempt, error) {
 	targetNotice := routerNoticeForDecision(withOwnCodexRejectionNudge(ctx, deps.request.Header, deps.svc.credentials.UsageObserver), deps.request.Header, target, targetMarker)
-	targetNotice = addRoutingFundingSource(fundingCtx, seatAdmissionOf(deps.svc), target.Provider, target.Model, targetNotice)
+	targetNotice = withFirstRoutedPromptPrefix(addRoutingFundingSource(fundingCtx, seatAdmissionOf(deps.svc), target.Provider, target.Model, targetNotice), deps.firstRouted, deps.env.Stream(), deps.isResponses)
 	if err := prepareResponsesTargetNotice(ctx, deps, target, targetMarker, targetNotice, fundingCtx); err != nil {
 		return nil, err
 	}

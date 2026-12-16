@@ -18,7 +18,7 @@ import (
 
 const blindExperimentPublicDecisionReason = "cluster_argmax"
 
-const automaticProbeModel = "auto"
+const automaticProbeModel = router.ModelAutomaticAlias
 
 var ErrPassthroughModelUnknown = errors.New("passthrough requested model is not a known model")
 
@@ -188,12 +188,19 @@ func (s *Service) blindExperimentPassthroughDecision(ctx context.Context, req ro
 }
 
 func (s *Service) passthroughDecision(ctx context.Context, req router.Request) (context.Context, router.Decision, bool, error) {
-	if !auth.RoutingPassthroughFrom(ctx) {
+	if _, pinned := router.HonouredPolicyPin(ctx); pinned || !auth.RoutingPassthroughFrom(ctx) {
 		return ctx, router.Decision{}, false, nil
 	}
 	decision, err := s.callerModelPassthroughDecision(ctx, req)
 	if err == nil || !auth.ClientModelPassthroughFrom(ctx) {
 		return ctx, decision, true, err
+	}
+	if _, known := catalog.ByID(catalog.CurrentModelID(req.RequestedModel)); !known &&
+		req.RequestedModel != "" && req.RequestedModel != automaticProbeModel && !router.IsRoutingModel(req.RequestedModel) {
+		return ctx, router.Decision{}, true, &PassthroughModelUnknownError{
+			Model:                    req.RequestedModel,
+			RoutingPolicyPassthrough: auth.RoutingPassthroughFrom(auth.WithoutClientModelPassthrough(ctx)),
+		}
 	}
 	observability.FromContext(ctx).Info("Client-selected model cannot be served as-is; routing instead", "model", req.RequestedModel, "err", err)
 	ctx = auth.WithoutClientModelPassthrough(ctx)
@@ -280,7 +287,7 @@ func (s *Service) callerModelPassthroughDecision(ctx context.Context, req router
 		}, nil
 	}
 
-	binding, found := catalog.ResolveBindingWithCustom(req.RequestedModel, availableProviders, req.CustomBindings)
+	binding, found := catalog.ResolveBindingWithCustomPreferring(req.RequestedModel, availableProviders, req.CustomBindings, catalog.PreferredProviderFor(req.RequestedModel, req.PreferredProvider, req.PlanProviders))
 	if !found {
 		return router.Decision{}, fmt.Errorf("requested model %q has no available provider: %w", req.RequestedModel, router.ErrNoEligibleProvider)
 	}

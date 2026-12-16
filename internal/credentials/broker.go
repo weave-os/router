@@ -31,5 +31,7 @@ type Eligibility struct {
 	SubscriptionProviders  map[string]struct{}
 	CustomBindings         map[string][]string
 	ExcludedModels         map[string]struct{}
+	PreferredProvider      string
+	PlanProviders          map[string]struct{}
 	UsesNonDeploymentCreds bool
 }

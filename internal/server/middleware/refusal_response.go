@@ -10,7 +10,7 @@ import (
 
 func abortRefusal(c *gin.Context, kind refusal.Kind, fields gin.H) {
 	contract := kind.Contract()
-	setRefusalHeaders(c, contract)
+	SetRefusalHeaders(c, contract)
 	format, inference := inferenceAPIFormat(c.Request.URL.Path)
 	if !inference {
 		body := gin.H{"error": contract.Code}
@@ -51,10 +51,10 @@ func inferenceAPIFormat(path string) (apiFormat, bool) {
 	switch {
 	case strings.HasPrefix(path, "/v1beta/"), underPath(path, "/v1internal"):
 		return apiFormatGemini, true
+	case underPath(path, "/v1/chat/completions"), underPath(path, "/v1/responses"), underPath(path, "/v1/route/chat/completions"), underPath(path, "/v1/route/responses"):
+		return apiFormatOpenAI, true
 	case underPath(path, "/v1/messages"), underPath(path, "/v1/route"):
 		return apiFormatAnthropic, true
-	case underPath(path, "/v1/chat/completions"), underPath(path, "/v1/responses"):
-		return apiFormatOpenAI, true
 	default:
 		return apiFormatOpenAI, false
 	}
@@ -68,7 +68,7 @@ func abortBillingUnavailable(c *gin.Context) {
 	abortRefusal(c, refusal.BillingUnavailable, gin.H{"message": refusal.BillingUnavailable.Contract().Message})
 }
 
-func setRefusalHeaders(c *gin.Context, contract refusal.Contract) {
+func SetRefusalHeaders(c *gin.Context, contract refusal.Contract) {
 	if contract.RetryAfter {
 		c.Header("Retry-After", "1")
 	}

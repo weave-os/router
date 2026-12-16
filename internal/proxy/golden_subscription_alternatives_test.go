@@ -141,6 +141,7 @@ func goldenSubscriptionAlternativeScenarios() []goldenScenario {
 			requests:  []goldenRequest{goldenCodexPoolRequest(goldenAutoChatBody, "seat-a")},
 			configure: withGoldenCodexPool("seat-a")},
 		goldenForcedModelSeatDeniedScenario(),
+		goldenCodexOverloadedSiblingScenario(),
 	}
 }
 

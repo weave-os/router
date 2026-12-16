@@ -15,7 +15,6 @@ func applyServedTurnTelemetry(ctx context.Context, ports continuity.StrategyPort
 	applyServedGroupTelemetry(ports, ctx, tel, routeRes, decision)
 	applyPlannerTelemetry(tel, routeRes)
 	applyEffortTelemetry(tel, effortServed)
-	applyAuthorityShadowTelemetry(tel, routeRes)
 	applyBlindExperimentTelemetry(ctx, tel, &routeRes)
 	applyPolicyPinTelemetry(ctx, tel, decision.Metadata)
 	if _, managed := requestcontext.ServingIdentityFromContext(ctx); managed && decision.Metadata != nil {
@@ -23,6 +22,7 @@ func applyServedTurnTelemetry(ctx context.Context, ports continuity.StrategyPort
 	}
 	applySubscriberTelemetry(ctx, tel)
 	applyAgreementShadowTelemetry(ports, ctx, tel, routeRes)
+	applyOrdinalTailShadowTelemetry(ctx, tel, routeRes)
 }
 
 func applyTelemetrySettlement(tel *turnrecord.InsertTelemetryParams, billable bool, settlement subscriberSettlementState) {

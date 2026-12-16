@@ -4,9 +4,12 @@ import "errors"
 
 var ErrRouteUsageTokenInvalid = errors.New("route usage token expired, invalid, or issued to another installation")
 
+var ErrRouteInputInvalid = errors.New("route input is not a valid request for its endpoint")
+
 type RouteResult struct {
 	Decision
-	UsageToken string
+	UsageToken     string
+	DecisionModels []string
 }
 
 type RouteUsageReport struct {
@@ -19,4 +22,6 @@ type RouteUsageReport struct {
 	OutputTokens               int
 	OutputLimitReached         bool
 	InferenceGeo               string
+	ServedBy                   string
+	ResponseID                 string
 }

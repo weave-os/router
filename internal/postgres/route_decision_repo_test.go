@@ -1,6 +1,7 @@
 package postgres_test
 
 import (
+	"bytes"
 	"context"
 	"testing"
 	"time"
@@ -27,7 +28,7 @@ func TestSessionPinRepo_RouteDecisionIsConsumedOnceByItsInstallation(t *testing.
 		Target: sessionpin.RouteDecisionForceHistory, Strategy: router.StrategyHMMEmbedding,
 		DecidedModel: "claude-opus-5-5", DecidedProvider: "anthropic", DecidedAt: decidedAt,
 		PriorServedModel: "claude-sonnet-5-5", SessionEverSwitched: true, MessageCount: 7,
-		CacheWriteTTL: time.Hour, Telemetry: []byte(`{"req": "req-1"}`),
+		CacheWriteTTL: time.Hour, Telemetry: []byte(`{"req": "req-1"}`), ResponseScope: bytes.Repeat([]byte{7}, 32),
 	}
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), "DELETE FROM router.route_decisions WHERE route_id = $1", stored.RouteID)

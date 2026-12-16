@@ -81,7 +81,7 @@ func TestWithDepsRoutingReachesService(t *testing.T) {
 	continuityConfig := continuity.DefaultConfig()
 	continuityConfig.PlannerEnabled = !continuityConfig.PlannerEnabled
 	hmmConfig := continuity.DefaultAuthoritativeConfig()
-	hmmConfig.UpgradeVotes += 3
+	hmmConfig.DowngradeHysteresisTurns += 3
 	resolverCalled := false
 	store, observer, llmStore, llmJudge, qwenJudge := &depsEscalationStore{}, &depsEscalationObserver{}, &depsLLMStore{}, &depsJudge{name: "switchyard"}, &depsJudge{name: "qwen"}
 

@@ -58,6 +58,7 @@ type OAuthClient struct {
 	codexTokenURL      string
 	claudeTokenURL     string
 	claudeAuthorizeURL string
+	claudeProfileURL   string
 	now                func() time.Time
 }
 
@@ -75,7 +76,7 @@ func NewOAuthClient(httpClient *http.Client, codexTokenURL, claudeTokenURL strin
 	if now == nil {
 		now = time.Now
 	}
-	return &OAuthClient{httpClient: httpClient, codexTokenURL: codexTokenURL, claudeTokenURL: claudeTokenURL, claudeAuthorizeURL: DefaultClaudeAuthorizeURL, now: now}
+	return &OAuthClient{httpClient: httpClient, codexTokenURL: codexTokenURL, claudeTokenURL: claudeTokenURL, claudeAuthorizeURL: DefaultClaudeAuthorizeURL, claudeProfileURL: DefaultClaudeProfileURL, now: now}
 }
 
 type OAuthRefreshError struct {

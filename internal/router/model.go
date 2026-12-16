@@ -16,7 +16,9 @@ const (
 	CapServerSideFallback        ModelCapability = "server_side_fallback"
 	CapAutoToolChoiceOnly        ModelCapability = "auto_tool_choice_only"
 	CapSamplingParamsUnsupported ModelCapability = "sampling_params_unsupported"
+	CapTemperatureOrTopP         ModelCapability = "temperature_or_top_p"
 	CapAssistantPrefill          ModelCapability = "assistant_prefill"
+	CapRejectsStopSequences      ModelCapability = "rejects_stop_sequences"
 )
 
 const (
@@ -114,34 +116,35 @@ func Lookup(model string) ModelSpec {
 }
 
 var (
-	anthropicAdaptive                  = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max"}, AlwaysOn: true}, CapAdaptiveThinking, CapExtendedContext)
-	anthropicAdaptiveXhigh             = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort)
-	anthropicAdaptiveFallback          = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback)
-	anthropicAdaptiveFallbackAutoTools = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffBetweenTools}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback, CapAutoToolChoiceOnly)
-	anthropicExtended                  = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high"}, SupportsBudget: true}, CapExtendedThinking, CapAssistantPrefill)
+	anthropicAdaptive                  = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max"}, AlwaysOn: true}, CapAdaptiveThinking, CapExtendedContext, CapTemperatureOrTopP)
+	anthropicSonnet5                   = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max"}, AlwaysOn: true}, CapAdaptiveThinking, CapExtendedContext, CapSamplingParamsUnsupported)
+	anthropicAdaptiveXhigh             = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapSamplingParamsUnsupported)
+	anthropicAdaptiveFallback          = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback, CapSamplingParamsUnsupported)
+	anthropicAdaptiveFallbackAutoTools = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffBetweenTools}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback, CapAutoToolChoiceOnly, CapSamplingParamsUnsupported)
+	anthropicExtended                  = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high"}, SupportsBudget: true}, CapExtendedThinking, CapAssistantPrefill, CapTemperatureOrTopP)
 
-	anthropicFable5  = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffAdaptiveLowEffort}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback)
+	anthropicFable5  = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffAdaptiveLowEffort}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback, CapSamplingParamsUnsupported)
 	anthropicFable52 = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffAdaptiveLowEffort}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback, CapAutoToolChoiceOnly, CapSamplingParamsUnsupported)
 )
 
 var (
-	openaiReasoning = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high"}, SupportsBudget: true}, CapReasoning)
+	openaiReasoning = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences)
 	openaiBase      = NewSpec()
-	openai56        = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh"}, SupportsBudget: true}, CapReasoning, CapXhighEffort)
-	openaiAstra     = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, SupportsBudget: true, AlwaysOn: true}, CapReasoning, CapXhighEffort)
-	openai6         = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, SupportsBudget: true}, CapReasoning, CapXhighEffort)
-	openai61        = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, SupportsBudget: true, AlwaysOn: true}, CapReasoning, CapXhighEffort)
-	grok46          = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh"}, SupportsBudget: true}, CapReasoning, CapXhighEffort)
-	grok47          = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh"}, SupportsBudget: true}, CapReasoning, CapXhighEffort)
-	museSpark       = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh"}, SupportsBudget: true, AlwaysOn: true}, CapReasoning, CapXhighEffort)
-	museMax         = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, SupportsBudget: true, AlwaysOn: true}, CapReasoning, CapXhighEffort)
+	openai56        = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
+	openaiAstra     = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, SupportsBudget: true, AlwaysOn: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
+	openai6         = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
+	openai61        = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, SupportsBudget: true, AlwaysOn: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
+	grok46          = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
+	grok47          = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
+	museSpark       = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh"}, SupportsBudget: true, AlwaysOn: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
+	museMax         = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, SupportsBudget: true, AlwaysOn: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
 )
 
-var minimaxM31Flash = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, AlwaysOn: true}, CapReasoning, CapXhighEffort)
+var minimaxM31Flash = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, AlwaysOn: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
 
 var googleBase = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high"}, SupportsBudget: true})
 var google3Base = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high"}, AlwaysOn: true})
-var google4Xhigh = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, AlwaysOn: true}, CapXhighEffort)
+var google4Xhigh = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, AlwaysOn: true}, CapReasoning, CapXhighEffort)
 
 var openAICompatBase = NewSpec()
 
@@ -152,13 +155,13 @@ var registry = map[string]ModelSpec{
 	"claude-opus-5-5": NewSpecWithReasoning(
 		ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffAdaptiveLowEffort},
 		CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback,
-		CapAutoToolChoiceOnly,
+		CapAutoToolChoiceOnly, CapSamplingParamsUnsupported,
 	),
 	"claude-sonnet-5-5": anthropicAdaptiveFallbackAutoTools,
 	"claude-opus-5":     anthropicAdaptiveFallback,
 	"claude-opus-4-8":   anthropicAdaptiveXhigh,
 	"claude-opus-4-7":   anthropicAdaptiveXhigh,
-	"claude-sonnet-5":   anthropicAdaptive,
+	"claude-sonnet-5":   anthropicSonnet5,
 	"claude-sonnet-4-6": anthropicAdaptive,
 	"claude-opus-4-6":   anthropicAdaptive,
 
@@ -173,10 +176,11 @@ var registry = map[string]ModelSpec{
 		CapExtendedContext,
 		CapXhighEffort,
 		CapServerSideFallback,
+		CapSamplingParamsUnsupported,
 	),
 
-	"claude-sonnet-4-5": NewSpec(CapAssistantPrefill),
-	"claude-sonnet-4-0": NewSpec(CapAssistantPrefill),
+	"claude-sonnet-4-5": NewSpec(CapAssistantPrefill, CapTemperatureOrTopP),
+	"claude-sonnet-4-0": NewSpec(CapAssistantPrefill, CapTemperatureOrTopP),
 
 	"gpt-6-astra":        openaiAstra,
 	"gpt-6-sol":          openai6,
@@ -184,6 +188,7 @@ var registry = map[string]ModelSpec{
 	"gpt-6.1-terra":      openai61,
 	"gpt-6.2-sol":        openai61,
 	"gpt-6.2-astra":      openaiAstra,
+	"gpt-6.3-astra":      openaiAstra,
 	"gpt-6-luna":         openai6,
 	ModelGemini4Argon:    google3Base,
 	ModelGemini4Carbon:   google3Base,
@@ -212,7 +217,7 @@ var registry = map[string]ModelSpec{
 	"muse-wonder-1.0":      museMax,
 
 	"gpt-5.4":      openaiReasoning,
-	"gpt-5.4-pro":  NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"medium", "high", "xhigh"}, AlwaysOn: true}, CapReasoning, CapXhighEffort),
+	"gpt-5.4-pro":  NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"medium", "high", "xhigh"}, AlwaysOn: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort),
 	"gpt-5.4-mini": openaiReasoning,
 	"gpt-5.4-nano": openaiReasoning,
 
@@ -265,6 +270,7 @@ var registry = map[string]ModelSpec{
 	"qwen/qwen3-coder-next":            openAICompatBase,
 	"qwen/qwen3-next-80b-a3b-instruct": openAICompatBase,
 	"qwen/qwen3.8-max":                 openAICompatBase,
+	"qwen/qwen3.8-flash":               openAICompatBase,
 
 	"minimax/minimax-m3.1-flash": minimaxM31Flash,
 }

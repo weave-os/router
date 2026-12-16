@@ -24,7 +24,7 @@ const (
 )
 
 func (c Candidates) HardFilterViolation(model string) (CandidateViolation, bool) {
-	if _, allowed := c.AllowedModels[model]; len(c.AllowedModels) > 0 && !allowed {
+	if _, allowed := c.AllowedModels[model]; c.AllowedModels != nil && !allowed {
 		return ViolationAllowedModels, true
 	}
 	for _, filter := range []struct {

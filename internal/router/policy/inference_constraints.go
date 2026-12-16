@@ -88,7 +88,7 @@ func constraintViolation(constraint Constraint, request router.Request, budget B
 		if _, excluded := request.Candidates.ExcludedModels[binding.CatalogID]; excluded {
 			return "model is excluded by the request"
 		}
-		if len(request.Candidates.AllowedModels) > 0 {
+		if request.Candidates.AllowedModels != nil {
 			if _, allowed := request.Candidates.AllowedModels[binding.CatalogID]; !allowed {
 				return "model is outside the request allowlist"
 			}

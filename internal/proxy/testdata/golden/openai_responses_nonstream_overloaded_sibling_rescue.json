@@ -212,7 +212,7 @@
               "content": [
                 {
                   "annotations": [],
-                  "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · switched after claude-opus-4-7 returned a 529\n\n↳ switched: Anthropic returned a 529 (provider issue)\n\nrescued",
+                  "text": "rescued",
                   "type": "output_text"
                 }
               ],

@@ -37,7 +37,8 @@ func openRouterOverflowTarget(ctx context.Context, target router.Decision) route
 	if !openRouterOverflowEnabled(ctx) || target.Provider == providers.ProviderOpenRouter {
 		return target
 	}
-	if _, ok := catalog.BindingFor(target.Model, providers.ProviderOpenRouter); !ok {
+	binding, ok := catalog.BindingFor(target.Model, providers.ProviderOpenRouter)
+	if !ok || (binding.ForceModelOnly && !target.UserForcedModel()) {
 		return target
 	}
 	target.Provider = providers.ProviderOpenRouter
@@ -69,7 +70,7 @@ func (s *Service) openRouterOverflowBindings(ctx context.Context, target router.
 		return nil
 	}
 	binding, ok := catalog.BindingFor(target.Model, providers.ProviderOpenRouter)
-	if !ok {
+	if !ok || (binding.ForceModelOnly && !target.UserForcedModel()) {
 		return nil
 	}
 	if !binding.AcceptsImageCount(requestcontext.RequestImageCountFromContext(ctx)) {
@@ -78,11 +79,8 @@ func (s *Service) openRouterOverflowBindings(ctx context.Context, target router.
 	if _, excluded := s.excludedProvidersForRequest(ctx)[providers.ProviderOpenRouter]; excluded {
 		return nil
 	}
-	if s.credentials.KeyedProviders != nil {
-		_, keyed := s.credentials.KeyedProviders[providers.ProviderOpenRouter]
-		if !keyed && credentials.BuildCredentialsMap(credentials.ExternalKeysFromContext(ctx))[providers.ProviderOpenRouter] == nil {
-			return nil
-		}
+	if !s.credentials.OwnedProviderCredentialAvailable(ctx, providers.ProviderOpenRouter, !binding.ForceModelOnly) {
+		return nil
 	}
 	return []catalog.ProviderBinding{binding}
 }

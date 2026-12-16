@@ -36,6 +36,7 @@ type RouteDecision struct {
 	MessageCount        int
 	CacheWriteTTL       time.Duration
 	Telemetry           []byte
+	ResponseScope       []byte
 }
 
 type RouteDecisionStore interface {

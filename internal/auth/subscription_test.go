@@ -224,3 +224,54 @@ func TestCodexEnrollmentIgnoresCallerProviderUserID(t *testing.T) {
 	require.Equal(t, "provider-user-1", account.ProviderUserID)
 	require.Equal(t, "shared-workspace", account.ExternalAccountID)
 }
+
+func TestClaudeRefreshTokenEnrollmentRequiresVerifiedSignIn(t *testing.T) {
+	enroll := func(verified bool) (*SubscriptionAccount, *subscriptionAccountRepoStub, error) {
+		repo := &subscriptionAccountRepoStub{}
+		svc := NewService(nil, nil, nil, nil, NoOpAPIKeyCache{}, nil, time.Now).WithSubscriptionAccounts(repo)
+		account, err := svc.AddSubscriptionAccount(context.Background(), CreateSubscriptionAccountParams{
+			Owner: SubscriptionOwner{SubscriberID: "subscriber-1", APIKeyID: "key-1"}, Provider: SubscriptionProviderClaude,
+			ExternalAccountID: "11111111-1111-4111-8111-111111111111:22222222-2222-4222-8222-222222222222",
+			RefreshToken:      []byte("synthetic-refresh"), CredentialKind: SubscriptionCredentialOAuth, VerifiedSignIn: verified,
+		})
+		return account, repo, err
+	}
+
+	_, repo, err := enroll(false)
+	require.Error(t, err, "a client-supplied Claude refresh token proves nothing about the claimed account")
+	require.Nil(t, repo.account, "an unverified Claude identity must not be persisted")
+
+	account, repo, err := enroll(true)
+	require.NoError(t, err)
+	require.NotNil(t, repo.account)
+	require.Equal(t, "11111111-1111-4111-8111-111111111111:22222222-2222-4222-8222-222222222222", account.ExternalAccountID)
+}
+
+func TestClaudeEnrollmentDefaultsToRefreshTokenAndRequiresVerifiedSignIn(t *testing.T) {
+	repo := &subscriptionAccountRepoStub{}
+	svc := NewService(nil, nil, nil, nil, NoOpAPIKeyCache{}, nil, time.Now).WithSubscriptionAccounts(repo)
+	_, err := svc.AddSubscriptionAccount(context.Background(), CreateSubscriptionAccountParams{
+		Owner: SubscriptionOwner{SubscriberID: "subscriber-1", APIKeyID: "key-1"}, Provider: SubscriptionProviderClaude,
+		ExternalAccountID: "acct-1:org-1", RefreshToken: []byte("synthetic-refresh"),
+	})
+	require.Error(t, err)
+	require.Nil(t, repo.account)
+}
+
+func TestAccessTokenEnrollmentRequiresABoundedExpiry(t *testing.T) {
+	farFuture := time.Now().AddDate(2, 0, 0)
+	expired := time.Now().Add(-time.Minute)
+	for name, expiresAt := range map[string]*time.Time{"missing expiry": nil, "far-future expiry": &farFuture, "expired": &expired} {
+		t.Run(name, func(t *testing.T) {
+			repo := &subscriptionAccountRepoStub{}
+			svc := NewService(nil, nil, nil, nil, NoOpAPIKeyCache{}, nil, time.Now).WithSubscriptionAccounts(repo)
+			_, err := svc.AddSubscriptionAccount(context.Background(), CreateSubscriptionAccountParams{
+				Owner: SubscriptionOwner{SubscriberID: "subscriber-1", APIKeyID: "key-1"}, Provider: SubscriptionProviderClaude,
+				ExternalAccountID: "acct-1:org-1", RefreshToken: []byte("synthetic-access-token"),
+				CredentialKind: SubscriptionCredentialAccessToken, CredentialExpiresAt: expiresAt,
+			})
+			require.Error(t, err)
+			require.Nil(t, repo.account)
+		})
+	}
+}

@@ -79,6 +79,9 @@ func deriveSessionKeyForRequest(ctx context.Context, env *translate.RequestEnvel
 	if claims := conversation.PiSessionFromContext(ctx); claims != nil && claims.APIKeyID == apiKeyID && piSessionMatches(ctx, claims, env) {
 		return claims.SessionKey
 	}
+	if key, ok := sessionpin.ResumedSessionKey(ctx); ok {
+		return key
+	}
 	key := deriveSessionKey(env, sessionCredentialIdentity(ctx, apiKeyID), clientSessionIDForRequest(ctx, env))
 	if path := codexSubagentPath(ctx); path != "" {
 		digest := sha256.Sum256([]byte("codex_agent:" + sessionKeyHex(key) + ":" + path))

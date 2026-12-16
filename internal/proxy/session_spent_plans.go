@@ -33,6 +33,13 @@ func sessionPlanLedgerOf(ctx context.Context, s *Service, headers http.Header) s
 	}
 }
 
+func sessionLeftPlanOf(s *Service) func(context.Context, subscriptions.Provider) bool {
+	return func(ctx context.Context, pool subscriptions.Provider) bool {
+		owner := sessionHoldOwner(ctx)
+		return owner != "" && s.credentials.SessionSpentPlans.Spent(owner, pool, s.clock.Now())
+	}
+}
+
 func sessionAttemptModels(ctx context.Context, s *Service, headers http.Header, included []string, fixedTarget bool, admits func(string) bool) (attempt, lastResort []string) {
 	if fixedTarget {
 		return included, included
@@ -43,6 +50,7 @@ func sessionAttemptModels(ctx context.Context, s *Service, headers http.Header, 
 
 func leaveFailedSubscriptionTarget(ctx context.Context, s *Service, headers http.Header, target router.Decision, err error) {
 	s.holdSessionOffSubscriptionPool(ctx, target.Provider, target.Model)
+	holdSessionOffThrottledPool(ctx, &s.credentials.SessionHolds, s.clock.Now(), target.Provider, target.Model, err)
 	callerLoginReset, callerLoginSpent := claudeLoginSpentForTurn(target.Provider, err, s.clock.Now())
 	if codexPlanSpentForTurn(ctx, headers, s.credentials.UsageObserver, target.Provider, err, s.codexSubscriptionExhausted(ctx, headers)) {
 		callerLoginReset = codexLoginReset(ctx, headers, s.credentials.UsageObserver, err, s.clock.Now())

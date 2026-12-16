@@ -83,7 +83,7 @@ func ParseResponses(body, request []byte) (Response, error) {
 			break
 		}
 		body = body[n:]
-		_, data := sse.ParseEvent(event)
+		_, data := sse.ParseJSONEvent(event)
 		if len(data) == 0 {
 			continue
 		}

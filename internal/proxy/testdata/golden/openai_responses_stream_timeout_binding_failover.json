@@ -111,8 +111,10 @@
           "X-Router-Context-Version": "1",
           "X-Router-Context-Window": "1048576",
           "X-Router-Decision": "golden_route",
+          "X-Router-Fallback-Attempt": "1",
+          "X-Router-Fallback-From": "fireworks",
           "X-Router-Model": "deepseek/deepseek-v4-pro",
-          "X-Router-Provider": "fireworks"
+          "X-Router-Provider": "openrouter"
         },
         "events": [
           {
@@ -162,7 +164,7 @@
             "event": "response.output_text.delta",
             "data": {
               "content_index": 0,
-              "delta": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · best pick for this turn\n\n",
+              "delta": "rescued",
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 3,
@@ -176,94 +178,6 @@
               "item_id": "msg_\u003cid\u003e",
               "output_index": 0,
               "sequence_number": 4,
-              "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · best pick for this turn\n\n",
-              "type": "response.output_text.done"
-            }
-          },
-          {
-            "event": "response.content_part.done",
-            "data": {
-              "content_index": 0,
-              "item_id": "msg_\u003cid\u003e",
-              "output_index": 0,
-              "part": {
-                "annotations": [],
-                "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · best pick for this turn\n\n",
-                "type": "output_text"
-              },
-              "sequence_number": 5,
-              "type": "response.content_part.done"
-            }
-          },
-          {
-            "event": "response.output_item.done",
-            "data": {
-              "item": {
-                "content": [
-                  {
-                    "annotations": [],
-                    "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · best pick for this turn\n\n",
-                    "type": "output_text"
-                  }
-                ],
-                "id": "\u003cid\u003e",
-                "role": "assistant",
-                "status": "completed",
-                "type": "message"
-              },
-              "output_index": 0,
-              "sequence_number": 6,
-              "type": "response.output_item.done"
-            }
-          },
-          {
-            "event": "response.output_item.added",
-            "data": {
-              "item": {
-                "content": [],
-                "id": "\u003cid\u003e",
-                "role": "assistant",
-                "status": "in_progress",
-                "type": "message"
-              },
-              "output_index": 1,
-              "sequence_number": 7,
-              "type": "response.output_item.added"
-            }
-          },
-          {
-            "event": "response.content_part.added",
-            "data": {
-              "content_index": 0,
-              "item_id": "msg_\u003cid\u003e",
-              "output_index": 1,
-              "part": {
-                "annotations": [],
-                "text": "",
-                "type": "output_text"
-              },
-              "sequence_number": 8,
-              "type": "response.content_part.added"
-            }
-          },
-          {
-            "event": "response.output_text.delta",
-            "data": {
-              "content_index": 0,
-              "delta": "rescued",
-              "item_id": "msg_\u003cid\u003e",
-              "output_index": 1,
-              "sequence_number": 9,
-              "type": "response.output_text.delta"
-            }
-          },
-          {
-            "event": "response.output_text.done",
-            "data": {
-              "content_index": 0,
-              "item_id": "msg_\u003cid\u003e",
-              "output_index": 1,
-              "sequence_number": 10,
               "text": "rescued",
               "type": "response.output_text.done"
             }
@@ -273,13 +187,13 @@
             "data": {
               "content_index": 0,
               "item_id": "msg_\u003cid\u003e",
-              "output_index": 1,
+              "output_index": 0,
               "part": {
                 "annotations": [],
                 "text": "rescued",
                 "type": "output_text"
               },
-              "sequence_number": 11,
+              "sequence_number": 5,
               "type": "response.content_part.done"
             }
           },
@@ -299,8 +213,8 @@
                 "status": "completed",
                 "type": "message"
               },
-              "output_index": 1,
-              "sequence_number": 12,
+              "output_index": 0,
+              "sequence_number": 6,
               "type": "response.output_item.done"
             }
           },
@@ -312,19 +226,6 @@
                 "model": "deepseek/deepseek-v4-pro",
                 "object": "response",
                 "output": [
-                  {
-                    "content": [
-                      {
-                        "annotations": [],
-                        "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · best pick for this turn\n\n",
-                        "type": "output_text"
-                      }
-                    ],
-                    "id": "\u003cid\u003e",
-                    "role": "assistant",
-                    "status": "completed",
-                    "type": "message"
-                  },
                   {
                     "content": [
                       {
@@ -346,7 +247,7 @@
                   "total_tokens": 19
                 }
               },
-              "sequence_number": 13,
+              "sequence_number": 7,
               "type": "response.completed"
             }
           }

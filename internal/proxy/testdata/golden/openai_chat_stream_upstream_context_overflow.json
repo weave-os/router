@@ -61,9 +61,7 @@
         }
       ],
       "response": {
-        "status": 200,
         "headers": {
-          "Content-Type": "text/event-stream",
           "X-Router-Context-Estimate-Kind": "approximate",
           "X-Router-Context-Estimate-Tokens": "19",
           "X-Router-Context-Output-Reserve-Tokens": "8000",
@@ -72,35 +70,7 @@
           "X-Router-Decision": "golden_route",
           "X-Router-Model": "claude-opus-4-7",
           "X-Router-Provider": "anthropic"
-        },
-        "events": [
-          {
-            "data": {
-              "choices": [
-                {
-                  "delta": {
-                    "content": "✦ **Weave Router** → claude-opus-4-7 · best pick for this turn\n\n",
-                    "role": "assistant"
-                  },
-                  "finish_reason": null,
-                  "index": 0
-                }
-              ],
-              "id": "chatcmpl-\u003cid\u003e",
-              "model": "claude-opus-4-7",
-              "object": "chat.completion.chunk"
-            }
-          },
-          {
-            "data": {
-              "error": {
-                "code": "context_length_exceeded",
-                "message": "prompt is too long: the conversation exceeds the model's context window. Compact the conversation or start a new session.",
-                "type": "invalid_request_error"
-              }
-            }
-          }
-        ]
+        }
       },
       "dispatch_error": {
         "outcome": "upstream_status_400",

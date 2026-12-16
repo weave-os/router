@@ -147,7 +147,7 @@ func (w *SeedToolCallChatWriter) Finalize() error {
 }
 
 func (w *SeedToolCallChatWriter) writeRecord(record []byte) error {
-	_, payload := sse.ParseEvent(record)
+	_, payload := sse.ParseJSONEvent(record)
 	trimmed := bytes.TrimSpace(payload)
 	if bytes.Equal(trimmed, []byte("[DONE]")) {
 		if err := w.resolveStream(nil); err != nil {
@@ -238,7 +238,7 @@ func (w *SeedToolCallChatWriter) writeChunk(payload []byte) error {
 	var b bytes.Buffer
 	b.Grow(len(payload) + 8)
 	b.WriteString("data: ")
-	b.Write(payload)
+	b.Write(sse.EncodeDataValue(payload))
 	b.WriteString("\n\n")
 	_, err := w.inner.Write(b.Bytes())
 	return err

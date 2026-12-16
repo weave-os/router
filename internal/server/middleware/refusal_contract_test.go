@@ -307,6 +307,8 @@ func TestRefusalContract_PerFormat(t *testing.T) {
 		{path: "/v1/route", body: `{"type":"error","error":{"type":"authentication_error","code":"invalid_key","message":"MESSAGE"}}`},
 		{path: "/v1/chat/completions", body: `{"error":{"type":"invalid_request_error","message":"MESSAGE","param":null,"code":"invalid_key"}}`},
 		{path: "/v1/responses", body: `{"error":{"type":"invalid_request_error","message":"MESSAGE","param":null,"code":"invalid_key"}}`},
+		{path: "/v1/route/chat/completions", body: `{"error":{"type":"invalid_request_error","message":"MESSAGE","param":null,"code":"invalid_key"}}`},
+		{path: "/v1/route/responses", body: `{"error":{"type":"invalid_request_error","message":"MESSAGE","param":null,"code":"invalid_key"}}`},
 		{path: "/v1beta/models/gemini:generateContent", body: `{"error":{"code":401,"message":"MESSAGE","status":"UNAUTHENTICATED","details":[{"reason":"invalid_key"}]}}`},
 		{path: "/v1internal/rpc/streamGenerateContent", body: `{"error":{"code":401,"message":"MESSAGE","status":"UNAUTHENTICATED","details":[{"reason":"invalid_key"}]}}`},
 	} {

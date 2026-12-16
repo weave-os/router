@@ -776,3 +776,28 @@ func TestTurnLoop_UserForcedSessionPinUsesTheReachableBinding(t *testing.T) {
 	assert.Equal(t, multiBindingModel, res.Decision.Model)
 	assert.Equal(t, providers.ProviderOpenRouter, res.Decision.Provider)
 }
+
+// TestForceModelCommand_BYOKKeyMakesUndeployedBindingServable: a deployment
+// without its own OpenRouter key still serves a forced model on that binding
+// when the customer brings a working OpenRouter key.
+func TestForceModelCommand_BYOKKeyMakesUndeployedBindingServable(t *testing.T) {
+	store := &recordingPinStore{}
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
+		WithDeploymentKeyedProviders(keyed(providers.ProviderAnthropic))
+
+	byok := &auth.ExternalAPIKey{ID: "ext-openrouter", Provider: providers.ProviderOpenRouter, Plaintext: []byte("sk-or-test")}
+	ctx := context.WithValue(context.Background(), credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{byok})
+
+	env := forceCommandEnv(t)
+	rec := httptest.NewRecorder()
+	require.NoError(t, (forceModelCommands{s: svc}).handle(
+		ctx, rec, env,
+		translate.ForceModelResult{Model: router.ModelGemini4Neon}, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(ctx), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
+
+		DeriveSessionKey(env, "key-1"), 10))
+
+	require.Len(t, store.upserts, 1)
+	assert.Equal(t, providers.ProviderOpenRouter, store.upserts[0].Provider,
+		"the pin must land on the customer-keyed binding, not the undeployed Google primary")
+}

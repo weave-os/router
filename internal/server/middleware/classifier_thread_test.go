@@ -54,7 +54,7 @@ func TestClassifierThreadHTTPContract(t *testing.T) {
 	ctx = router.WithStrategy(ctx, router.StrategyHMMEmbedding)
 	engine := gin.New()
 	engine.POST("/v1/router/threads", classifier.StartThreadHandler(svc))
-	for _, path := range []string{"/v1/messages", "/v1/chat/completions", "/v1/responses", "/v1beta/models/:modelAction", "/v1/route/handoff", "/v1/route", "/v1/route/preview"} {
+	for _, path := range []string{"/v1/messages", "/v1/chat/completions", "/v1/responses", "/v1beta/models/:modelAction", "/v1/route/handoff", "/v1/route", "/v1/route/chat/completions", "/v1/route/responses", "/v1/route/preview"} {
 		engine.POST(path, middleware.WithClassifierThread(svc, proxy.NewRoutingCatalog(svc).PolicyStrategyAvailable), func(c *gin.Context) {
 			body, err := io.ReadAll(c.Request.Body)
 			require.NoError(t, err)
@@ -114,7 +114,7 @@ func TestClassifierThreadHTTPContract(t *testing.T) {
 			require.Equal(t, http.StatusConflict, request(otherKey, path, `{}`, ticket.Token).Code)
 		})
 	}
-	for _, path := range []string{"/v1/route/handoff", "/v1/route", "/v1/route/preview"} {
+	for _, path := range []string{"/v1/route/handoff", "/v1/route", "/v1/route/chat/completions", "/v1/route/responses", "/v1/route/preview"} {
 		require.Equal(t, http.StatusConflict, request(ctx, path, `{}`, ticket.Token).Code)
 	}
 }

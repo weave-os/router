@@ -7,6 +7,7 @@ import (
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/subscriptionlane"
 )
@@ -75,6 +76,11 @@ func servingCommitted(ctx context.Context, binding subscriptionlane.Binding, on 
 
 func withSubscriptionAttempt(ctx context.Context) context.Context {
 	return context.WithValue(ctx, credentials.SubscriptionOnlyAttemptKey{}, true)
+}
+
+func withoutPlanPriority(req router.Request) router.Request {
+	req.PlanProviders = nil
+	return req
 }
 
 func withIncludedLaneExhausted(ctx context.Context) context.Context {

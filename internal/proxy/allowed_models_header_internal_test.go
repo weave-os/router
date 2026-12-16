@@ -341,13 +341,13 @@ func TestForcedModelBinding_RouteDecisionRosterKeepsGatewayBypass(t *testing.T) 
 	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), routing: routingpolicy.New(nil).WithAvailableModels(map[string]struct{}{testOpus: {}, gemini: {}})}
 	ctx := flags.WithOverrides(context.WithValue(gatewayKeyCtx(gemini), requestcontext.InstallationAllowedModelsContextKey{}, []string{testOpus}),
 		flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionModels: testOpus + "," + gemini}})
-	routeCtx, _, err := withRouteDecisionModels(ctx)
+	routeCtx, _, err := withRouteDecisionModels(ctx, nil)
 	require.NoError(t, err)
 
 	_, refusal := s.forcedModelBinding(routeCtx, gemini, providers.ProviderAnthropicGateway)
 	assert.Nil(t, refusal, "without x-weave-allowed-models a gateway force still bypasses the installation allowlist")
 
-	callerCtx, _, err := withRouteDecisionModels(ctxWithRequestSubset(ctx, testOpus))
+	callerCtx, _, err := withRouteDecisionModels(ctxWithRequestSubset(ctx, testOpus), nil)
 	require.NoError(t, err)
 	_, refusal = s.forcedModelBinding(callerCtx, gemini, providers.ProviderAnthropicGateway)
 	assert.NotNil(t, refusal, "x-weave-allowed-models still binds a gateway force")

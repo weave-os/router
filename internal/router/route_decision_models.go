@@ -1,15 +1,9 @@
 package router
 
-import "slices"
-
-var defaultRouteDecisionModels = []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"}
-
-func RouteDecisionModels(configured []string) []string {
-	if len(configured) == 0 {
-		configured = defaultRouteDecisionModels
-	}
-	return append([]string(nil), configured...)
-}
+import (
+	"maps"
+	"slices"
+)
 
 func RouteDecisionModelsAllowedBy(models []string, allowed map[string]struct{}) []string {
 	var effective []string
@@ -21,14 +15,12 @@ func RouteDecisionModelsAllowedBy(models []string, allowed map[string]struct{}) 
 	return effective
 }
 
-func RouteDecisionModelsFor(aliases map[string]string, configured []string) []string {
-	if len(aliases) == 0 {
-		return RouteDecisionModels(configured)
+func RouteDecisionModelsFor(aliases map[string]string, configured []string, roster map[string]struct{}) []string {
+	if len(aliases) > 0 {
+		return slices.Sorted(maps.Keys(aliases))
 	}
-	models := make([]string, 0, len(aliases))
-	for model := range aliases {
-		models = append(models, model)
+	if len(configured) > 0 {
+		return append([]string(nil), configured...)
 	}
-	slices.Sort(models)
-	return models
+	return slices.Sorted(maps.Keys(roster))
 }
