@@ -168,7 +168,7 @@ func (w *streamCostWriter) Write(p []byte) (int, error) {
 }
 
 func (w *streamCostWriter) annotateEvent(event []byte) []byte {
-	eventType, data := sse.ParseEvent(event)
+	eventType, data := sse.ParseJSONEvent(event)
 	if w.source == nil {
 		switch string(eventType) {
 		case "message_start":
@@ -205,21 +205,5 @@ func (w *streamCostWriter) annotateEvent(event []byte) []byte {
 	if err != nil {
 		return event
 	}
-	dataField := bytes.Index(event, []byte("data:"))
-	if dataField < 0 {
-		return event
-	}
-	payloadStart := dataField + len("data:")
-	for payloadStart < len(event) && (event[payloadStart] == ' ' || event[payloadStart] == '\t') {
-		payloadStart++
-	}
-	payloadEnd := len(event)
-	if lineEnd := bytes.IndexByte(event[payloadStart:], '\n'); lineEnd >= 0 {
-		payloadEnd = payloadStart + lineEnd
-	}
-	result := make([]byte, 0, len(event)-payloadEnd+payloadStart+len(annotated))
-	result = append(result, event[:payloadStart]...)
-	result = append(result, annotated...)
-	result = append(result, event[payloadEnd:]...)
-	return result
+	return sse.ReplaceJSONData(event, annotated)
 }

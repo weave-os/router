@@ -231,7 +231,7 @@ func (t *ResponsesToOpenAIChatWriter) translateEvent(raw []byte) error {
 	if t.closed {
 		return nil
 	}
-	_, data := sse.ParseEvent(raw)
+	_, data := sse.ParseJSONEvent(raw)
 	if len(data) == 0 {
 		return nil
 	}

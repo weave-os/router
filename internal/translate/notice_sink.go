@@ -131,7 +131,7 @@ func (s *protocolNoticeSink) EmitNotice(notice RouterNotice) error {
 }
 
 func noticeTerminal(format Format, event []byte) bool {
-	eventType, payload := sse.ParseEvent(event)
+	eventType, payload := sse.ParseJSONEvent(event)
 	switch format {
 	case FormatAnthropic:
 		return string(eventType) == "message_stop" || string(eventType) == "error"
@@ -157,7 +157,7 @@ func (s *protocolNoticeSink) Write(payload []byte) (int, error) {
 	s.Header().Set("X-Content-Type-Options", "nosniff")
 	s.Header().Del("Content-Length")
 	if s.format == FormatAnthropic {
-		eventType, _ := sse.ParseEvent(payload)
+		eventType, _ := sse.ParseJSONEvent(payload)
 		if string(eventType) == "message_start" {
 			s.messageStarted = true
 		}
@@ -199,7 +199,7 @@ func (s *protocolNoticeSink) CommitNotice() error {
 }
 
 func noticeProviderContent(format Format, event []byte) bool {
-	eventType, payload := sse.ParseEvent(event)
+	eventType, payload := sse.ParseJSONEvent(event)
 	switch format {
 	case FormatAnthropic:
 		return string(eventType) == "content_block_start" || string(eventType) == "content_block_delta"

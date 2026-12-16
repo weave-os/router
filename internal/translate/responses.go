@@ -750,7 +750,7 @@ func (t *ResponsesWriter) detectNativeResponsesSSE() bool {
 	if n == 0 {
 		return false
 	}
-	_, payload := sse.ParseEvent(event)
+	_, payload := sse.ParseJSONEvent(event)
 	t.nativeSSEClassification = gjson.ValidBytes(payload) && gjson.GetBytes(payload, "type").Str != ""
 	t.nativeSSEClassified = true
 	return t.nativeSSEClassification
@@ -1223,7 +1223,7 @@ func (t *ResponsesWriter) rewriteNativeHeldEvent(raw []byte) []byte {
 }
 
 func (t *ResponsesWriter) rewriteNativeEventWith(raw []byte, shiftFields bool) []byte {
-	_, data := sse.ParseEvent(raw)
+	_, data := sse.ParseJSONEvent(raw)
 	if len(data) == 0 {
 		return raw
 	}
@@ -1237,19 +1237,7 @@ func (t *ResponsesWriter) rewriteNativeEventWith(raw []byte, shiftFields bool) [
 	if !changed {
 		return raw
 	}
-	return replaceSSEEventData(raw, data, rewrittenData)
-}
-
-func replaceSSEEventData(raw, data, rewrittenData []byte) []byte {
-	offset := bytes.Index(raw, data)
-	if offset < 0 {
-		return raw
-	}
-	rewritten := make([]byte, 0, len(raw))
-	rewritten = append(rewritten, raw[:offset]...)
-	rewritten = append(rewritten, rewrittenData...)
-	rewritten = append(rewritten, raw[offset+len(data):]...)
-	return rewritten
+	return sse.ReplaceJSONData(raw, rewrittenData)
 }
 
 func (t *ResponsesWriter) writeNativeEvent(eventType string, sequence int64, payload map[string]any) error {
@@ -1325,7 +1313,7 @@ func (t *ResponsesWriter) emitNativeBadgeBeforeOutput(event []byte) error {
 	if t.nativeSyntheticBadgeEmitted || t.nativeBadgeTargetSelected || t.computeBadgeText() == "" {
 		return nil
 	}
-	_, data := sse.ParseEvent(event)
+	_, data := sse.ParseJSONEvent(event)
 	root := gjson.ParseBytes(data)
 	sequence := root.Get("sequence_number")
 	base := int64(0)
@@ -1336,7 +1324,7 @@ func (t *ResponsesWriter) emitNativeBadgeBeforeOutput(event []byte) error {
 }
 
 func (t *ResponsesWriter) writeNativeResponsesEvent(event, delimiter []byte) error {
-	_, data := sse.ParseEvent(event)
+	_, data := sse.ParseJSONEvent(event)
 	var eventType responsesEventType
 	var itemType responsesItemType
 	if gjson.ValidBytes(data) {
@@ -1349,7 +1337,7 @@ func (t *ResponsesWriter) writeNativeResponsesEvent(event, delimiter []byte) err
 		t.nativeDoneItems.Observe(root)
 		if eventType == responsesCompleted || eventType == responsesIncomplete {
 			if backfilled, changed := t.nativeDoneItems.Backfill(data, "response.output"); changed {
-				event = replaceSSEEventData(event, data, backfilled)
+				event = sse.ReplaceJSONData(event, backfilled)
 			}
 		}
 	}
@@ -1614,7 +1602,7 @@ func (t *ResponsesWriter) processFinalSSETail() error {
 }
 
 func (t *ResponsesWriter) translateChunk(raw []byte) error {
-	_, data := sse.ParseEvent(raw)
+	_, data := sse.ParseJSONEvent(raw)
 	if len(data) == 0 {
 		return nil
 	}

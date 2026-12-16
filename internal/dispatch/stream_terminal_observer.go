@@ -88,7 +88,7 @@ func (o *StreamTerminalObserver) StreamErr() error {
 		rest := o.buf.Bytes()
 		o.buf.Reset()
 		o.framing.Reset()
-		eventType, payload := sse.ParseEvent(rest)
+		eventType, payload := sse.ParseJSONEvent(rest)
 		if ingress.CompleteTailPayload(payload) {
 			o.observeEvent(rest)
 		} else {
@@ -102,7 +102,7 @@ func (o *StreamTerminalObserver) StreamErr() error {
 }
 
 func (o *StreamTerminalObserver) observeEvent(event []byte) {
-	eventType, payload := sse.ParseEvent(event)
+	eventType, payload := sse.ParseJSONEvent(event)
 	o.state.NoteFrame(event, eventType, payload)
 	switch o.protocol {
 	case NativeStreamAnthropic:
