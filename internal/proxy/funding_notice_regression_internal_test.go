@@ -161,7 +161,7 @@ func TestFundingNoticeDoesNotEstablishProviderFacts(t *testing.T) {
 	input, output := extractor.Tokens()
 	assert.Zero(t, input)
 	assert.Zero(t, output)
-	require.ErrorIs(t, terminal.StreamErr(), translate.ErrStreamEmpty)
+	require.ErrorIs(t, terminal.Finalize(), translate.ErrStreamEmpty)
 	assert.False(t, buffer.Committed())
 	buffer.Seal()
 	_, err = terminal.Write([]byte("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":7}}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"provider answer\"}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":2}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"))
@@ -170,7 +170,7 @@ func TestFundingNoticeDoesNotEstablishProviderFacts(t *testing.T) {
 	input, output = extractor.Tokens()
 	assert.Equal(t, 7, input)
 	assert.Equal(t, 2, output)
-	require.NoError(t, terminal.StreamErr())
+	require.NoError(t, terminal.Finalize())
 	assert.True(t, buffer.Committed())
 }
 

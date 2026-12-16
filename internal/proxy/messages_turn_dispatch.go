@@ -200,7 +200,7 @@ func (t *messagesTurnDispatch) prepareAttempt(ctx, credentialCtx context.Context
 	t.marker = notice.Text
 	t.toolValidator = t.env.ToolValidator()
 	t.setExtractor = func(e *telemetry.UsageExtractor) { t.extractor = e }
-	t.anthropicPrelude = &requestNoticeStream{now: t.s.clock.Now}
+	t.anthropicPrelude = &requestNoticeStream{now: t.s.clock.Now, client: t.w}
 	t.setStreamCost = func(d router.Decision, inputIncludesCache bool, requestCacheTTL1h func() bool) {
 		if t.streamCost != nil {
 			t.streamCost.SetCostCalculator(routerCostCalculatorFor(d.Model, d.Provider, t.fastServed), inputIncludesCache, requestCacheTTL1h)

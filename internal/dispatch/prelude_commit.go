@@ -87,6 +87,19 @@ func (b *PreludeBuffer) CommitPrelude() error {
 
 func (b *PreludeBuffer) Committed() bool { return b.committed.Load() }
 
+func (b *PreludeBuffer) PrepareNativeJSON() bool {
+	if b == nil || b.PreludeSent() || b.Committed() {
+		return false
+	}
+	if b.OnDiscard != nil {
+		b.OnDiscard()
+	}
+	b.bufBody.Reset()
+	b.bufStatus = 0
+	b.Seal()
+	return true
+}
+
 func (b *PreludeBuffer) Discard() {
 	if b.committed.Load() {
 		return

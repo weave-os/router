@@ -3,6 +3,7 @@ package translate
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 
 	"github.com/tidwall/gjson"
@@ -164,7 +165,10 @@ func (s *protocolNoticeSink) Write(payload []byte) (int, error) {
 	}
 	var escaped bytes.Buffer
 	json.HTMLEscape(&escaped, payload)
-	_, err := s.ResponseWriter.Write(escaped.Bytes())
+	n, err := s.ResponseWriter.Write(escaped.Bytes())
+	if err == nil && n != escaped.Len() {
+		return 0, io.ErrShortWrite
+	}
 	if err == nil && s.responses != nil && !s.streaming && gjson.ValidBytes(s.responses.buf.Bytes()) {
 		err = s.responses.Finalize()
 	}
