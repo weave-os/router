@@ -5,6 +5,7 @@
 install.sh
 uninstall.sh
 cc-statusline.sh
+prices.generated.json
 codex-status.sh
 codex-toggle.sh
 registry.sh

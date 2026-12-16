@@ -16,6 +16,9 @@
   },
   "files": [
     "bin.js",
+    "rewind.js",
+    "rewind.html",
+    "prices.generated.json",
     "windows.js",
     "vscode.js",
     "copilot-app.js",

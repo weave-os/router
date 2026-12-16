@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Weave Rewind · Session replay</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f4ef;color:#172923;font:15px/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:994px;margin:auto;padding:34px 26px}
+header,section,.row,footer{display:flex;align-items:center;justify-content:space-between;gap:16px}
+header{border-bottom:1px solid #cbd3ca;padding-bottom:21px}
+header strong{font-size:19px;letter-spacing:-.6px}
+i{background:#d2f75e;color:#193d2a;font-style:normal;margin-right:8px;border-radius:8px;display:inline-block;padding:2px 8px}
+small,.tag,footer{font:12px/1.5 ui-monospace,monospace;color:#53665f}
+.tag{border:1px solid #cbd3ca;border-radius:30px;padding:5px 12px}
+h1{font-size:clamp(29px,4.6vw,45px);letter-spacing:-.04em;text-wrap:balance;line-height:1.12;margin:31px 0 9px}
+p{margin:0;color:#53665f}
+article{background:white;border:1px solid #d7ded5;padding:23px 26px;border-radius:18px;margin:23px 0 14px}
+button{font:inherit;cursor:pointer;color:inherit}
+button:focus-visible{outline:3px solid #9897ff;outline-offset:3px}
+.jump{white-space:nowrap;border:1px solid #c5cfc6;background:white;border-radius:8px;padding:8px 12px;font-size:13px}
+.jump:hover{background:#eff4ed}
+.price{font-size:29px;font-weight:650;letter-spacing:-1px}
+.chart{display:flex;gap:5px;height:189px;align-items:stretch;margin:14px 0 12px;background:repeating-linear-gradient(to top,#e8ede9 0 1px,transparent 1px 40px);background-size:100% calc(100% - 26px);background-repeat:no-repeat}
+.bar{display:flex;flex:1;min-width:0;max-width:56px;flex-direction:column;justify-content:flex-end;align-items:center;border:0;background:transparent;padding:0;font:11px ui-monospace,monospace;color:#52645c}
+.stick{width:76%;max-width:34px;background:#8aa89c;border-radius:5px 5px 0 0;display:flex;flex-direction:column;overflow:hidden}
+.bar:hover .stick,.bar[aria-pressed=true] .stick{background:#134737}
+.bar[aria-pressed=true]{color:#123c2c;font-weight:bold}
+.num{height:26px;padding-top:10px}
+.cut{background:#d2f75e;width:100%}
+.legend{justify-content:flex-start;font-size:12px;color:#52645c;gap:18px;flex-wrap:wrap}
+.dot{display:inline-block;width:10px;height:10px;background:#134737;border-radius:3px;margin-right:6px}
+.lime{background:#d2f75e}
+section{align-items:stretch;gap:14px}
+section article{margin:0;flex:1;min-width:0}
+h2{margin:5px 0 13px;font-size:22px;letter-spacing:-.7px}
+.detail{border-top:1px solid #e7ebe6;padding:9px 0;font-size:14px}
+.scenario{background:#113e33;color:white;border:0}
+.scenario p,.scenario small{color:#c1d6cd}
+.scenario b{color:#d2f75e;font-size:28px;letter-spacing:-1px}
+.scenario input{width:100%;accent-color:#d2f75e;cursor:pointer;margin:12px 0 5px}
+.scenario label{font-size:14px}
+.scenario p{font-size:13px;margin-top:9px}
+footer{margin-top:18px;align-items:start;font-size:11px}
+.scenario .row{gap:6px}
+summary{cursor:pointer}
+details{max-width:660px}
+details p{margin-top:8px}
+output{font-weight:bold;color:#d2f75e}
+
+@media(max-width:660px){
+main{padding:18px 13px}
+article{padding:17px}
+section{flex-direction:column}
+.chart{gap:2px;height:160px}
+.tag{font-size:10px}
+header strong{font-size:16px}
+.price{font-size:24px}
+.legend{gap:9px}
+.jump{padding:7px}
+footer{flex-wrap:wrap}
+.bar{font-size:10px}
+}
+
+button:disabled{opacity:.45;cursor:default}
+#warning{margin-top:14px;color:#88440b}
+#model{overflow-wrap:anywhere}
+#pages{margin-top:16px}
+#pages[hidden]{display:none}
+#page{font-size:12px}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <strong><i>↶</i> Weave Rewind</strong>
+    <span class="tag" id="source"></span>
+  </header>
+  <h1 id="hero"></h1>
+  <p id="sub"></p>
+  <p id="warning" hidden></p>
+  <article>
+    <div class="row">
+      <div><small id="summary"></small><div class="price" id="total"></div></div>
+      <button class="jump" id="jump">Jump to peak ↗</button>
+    </div>
+    <div class="chart" id="chart" role="group" aria-label="Estimated cost by request"></div>
+    <div class="row legend">
+      <span><span class="dot"></span>Selected request</span>
+      <span><span class="dot lime"></span>Potential reduction</span>
+      <span>Choose a bar to inspect</span>
+    </div>
+    <div class="row" id="pages" hidden>
+      <button class="jump" id="prev">← Earlier</button>
+      <span id="page"></span>
+      <button class="jump" id="next">Later →</button>
+    </div>
+  </article>
+  <section>
+    <article aria-live="polite">
+      <small id="req"></small>
+      <h2 id="cost"></h2>
+      <p id="model"></p>
+      <div class="row detail">Uncached input<strong id="input"></strong></div>
+      <div class="row detail">Cache reads<strong id="reads"></strong></div>
+      <div class="row detail">Cache writes<strong id="writes"></strong></div>
+      <div class="row detail">Output tokens<strong id="output"></strong></div>
+    </article>
+    <article class="scenario">
+      <small>WHAT IF</small>
+      <h2>What if more input stayed cached?</h2>
+      <div class="row">
+        <label for="ratio">Cache read share, excluding writes</label>
+        <output id="pct" for="ratio"></output>
+      </div>
+      <input type="range" min="0" max="100" id="ratio" step="any">
+      <div class="row">
+        <div><small>Revised estimate</small><br><b id="newTotal"></b></div>
+        <div><small>Potential savings</small><br><b id="saved"></b></div>
+      </div>
+      <p id="explain"></p>
+    </article>
+  </section>
+  <footer>
+    <details>
+      <summary>How the estimate works</summary>
+      <p>Prices use the bundled catalog and the model recorded in each assistant message.
+      Cache reads and writes use that model’s multipliers. The slider reprices only
+      uncached input on one request. Model, writes, output and other requests stay
+      fixed. Cache eligibility, subscription coverage and provider discounts can
+      change the actual bill. A change in cache share alone cannot explain why it changed.</p>
+      <p id="version"></p>
+    </details>
+    <span>Offline · No prompts · No API calls</span>
+  </footer>
+</main>
+<script id="session" type="application/json"><!--SESSION--></script>
+<script>
+const el = id => document.getElementById(id);
+const { demo, version, rows, skipped, peak, total } = JSON.parse(el("session").textContent);
+const usd = n => n > 0 && n < 0.0001 ? "<$0.0001" : "$" + n.toFixed(n < 0.01 ? 5 : 3);
+const share = r => 100 * r.read / (r.input + r.read || 1);
+const percent = n => Number(n.toFixed(1)) + "%";
+const high = rows[peak];
+const pageSize = matchMedia("(max-width: 660px)").matches ? 10 : 16;
+const slider = el("ratio");
+let selected = peak;
+
+el("source").textContent = demo ? "Synthetic demo" : "Claude Code · Local";
+el("version").textContent = version;
+el("summary").textContent = (skipped ? "PARTIAL" : "SESSION") + " ESTIMATE · " +
+  rows.length + (rows.length === 1 ? " REQUEST" : " REQUESTS");
+el("total").textContent = usd(total);
+el("hero").textContent = total > 0
+  ? "Request " + (peak + 1) + " accounted for " + percent(100 * high.cost / total) + " of the estimated cost."
+  : "The recorded usage has zero estimated cost.";
+el("sub").textContent = high.model + " · " + usd(high.cost) + " at the peak.";
+if (peak && high.input + high.read && rows[peak - 1].input + rows[peak - 1].read) {
+  el("sub").textContent += " Cache read share went from " + percent(share(rows[peak - 1])) +
+    " on request " + peak + " to " + percent(share(high)) + " on request " + (peak + 1) + ".";
+}
+if (skipped) {
+  el("warning").hidden = false;
+  el("warning").textContent = "Partial estimate. Skipped " + skipped +
+    " malformed, incomplete or unpriced records. Request numbers refer to priced entries only.";
+}
+
+function showPage(index) {
+  const start = Math.floor(index / pageSize) * pageSize;
+  const end = Math.min(start + pageSize, rows.length);
+  el("chart").replaceChildren();
+  for (let i = start; i < end; i++) {
+    const button = document.createElement("button");
+    button.className = "bar";
+    button.title = "Request " + (i + 1) + " · " + usd(rows[i].cost);
+    button.setAttribute("aria-label", button.title);
+    button.innerHTML = '<span class="stick"><span class="cut"></span></span><span class="num"></span>';
+    button.firstChild.style.height = Math.max(2, 80 * rows[i].cost / (high.cost || 1)) + "%";
+    button.lastChild.textContent = rows.length < 1000 || i === start || i === end - 1 ? i + 1 : "";
+    button.onclick = () => select(i);
+    el("chart").append(button);
+  }
+  el("pages").hidden = rows.length <= pageSize;
+  el("page").textContent = (start + 1) + "–" + end + " of " + rows.length;
+  el("prev").disabled = start === 0;
+  el("next").disabled = end === rows.length;
+  el("prev").onclick = () => showPage(start - pageSize);
+  el("next").onclick = () => showPage(end);
+  select(index);
+}
+
+function select(index) {
+  selected = index;
+  const r = rows[index];
+  el("req").textContent = "REQUEST " + (index + 1) + " / " + rows.length;
+  el("cost").textContent = usd(r.cost) + " estimated";
+  el("model").textContent = r.model;
+  el("input").textContent = r.input.toLocaleString();
+  el("reads").textContent = r.read.toLocaleString();
+  el("writes").textContent = r.write.toLocaleString();
+  el("output").textContent = r.output.toLocaleString();
+  slider.min = share(r);
+  slider.disabled = !r.maxSavings;
+  slider.value = slider.disabled ? share(r) : Math.max(share(r), index ? share(rows[index - 1]) : 80);
+  update();
+}
+
+function update() {
+  const r = rows[selected];
+  const before = share(r);
+  const target = Number(slider.value);
+  const fraction = before < 100 ? Math.max(0, (target - before) / (100 - before)) : 0;
+  const savings = r.maxSavings * fraction;
+  el("pct").textContent = percent(target);
+  el("newTotal").textContent = usd(Math.max(0, total - savings));
+  el("saved").textContent = usd(savings);
+  el("explain").textContent = slider.disabled
+    ? "This request has no uncached input eligible for a lower read price."
+    : "Request " + (selected + 1) + " moves from " + percent(before) + " to " + percent(target) +
+      " cached input. Output, cache writes and model stay fixed.";
+  Array.from(el("chart").children).forEach((bar, i) => {
+    const active = i === selected % pageSize;
+    bar.setAttribute("aria-pressed", String(active));
+    bar.querySelector(".cut").style.height = (active && r.cost ? 100 * savings / r.cost : 0) + "%";
+  });
+}
+
+slider.oninput = update;
+el("jump").onclick = () => showPage(peak);
+showPage(peak);
+</script>
+</body>
+</html>
