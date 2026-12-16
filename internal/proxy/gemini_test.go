@@ -71,6 +71,29 @@ func TestProxyGeminiGenerateContent_RoutesToGoogleProvider(t *testing.T) {
 		"streaming is signalled via GeminiStreamHintHeader")
 }
 
+func TestProxyGeminiBillsAnthropicReportedFastSpeed(t *testing.T) {
+	const model = "claude-opus-5"
+	const reply = `{"id":"msg_fast","type":"message","role":"assistant","content":[{"type":"text","text":"answer"}],"stop_reason":"end_turn","usage":{"input_tokens":10000,"output_tokens":1000,"speed":"fast"}}`
+	upstream := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(reply))
+	}}
+	repo := &capturingBillingRepo{}
+	svc := abandonedBillingService(providers.ProviderAnthropic, model, upstream, repo).
+		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderAnthropic: {}})
+	ctx := requestcontext.WithClientIdentity(proxyContextWithExternalID(t, "test-billing"), requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppAntigravity})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/gemini-1.5-pro:generateContent", nil)
+	require.NoError(t, svc.ProxyGeminiGenerateContent(ctx, []byte(geminiInjectedBody), rec, req))
+	assert.Equal(t, "answer", gjson.Get(rec.Body.String(), "candidates.0.content.parts.0.text").Str)
+	require.Len(t, upstream.proxyBodies, 1)
+	assert.False(t, gjson.GetBytes(upstream.proxyBodies[0], "speed").Exists())
+	debits := repo.recordedDebits()
+	require.Len(t, debits, 1)
+	assert.Equal(t, int64(-150_000), debits[0].DeltaUsdMicros)
+	assert.Equal(t, "0.15", rec.Result().Header.Get(requestcontext.HeaderRouterCostUSD))
+}
+
 func TestProxyGeminiGenerateContent_RestrictsRoutingToGeminiFamily(t *testing.T) {
 	store := newFakePinStore()
 	googleProv := &fakeProvider{}

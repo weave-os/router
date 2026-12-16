@@ -251,6 +251,8 @@ func (t *ResponsesToAnthropicWriter) translateResponsesEvent(raw []byte) error {
 		return t.emitStreamErrorEvent("api_error", malformedResponsesFrameMessage)
 	}
 	switch responsesEventType(gjson.GetBytes(data, "type").String()) {
+	case "response.created", "response.in_progress":
+		t.observeResponsesServiceTier(data, t.usageSink)
 	case responsesOutputItemAdded:
 		if responsesItemType(gjson.GetBytes(data, "item.type").String()) != responsesReasoningItem {
 			t.markOutputProgress()
@@ -574,7 +576,7 @@ func (t *ResponsesToAnthropicWriter) finalizeBuffered() error {
 	if t.statusCode >= 400 {
 		return t.finalizeError()
 	}
-	finalResp := extractFinalResponseObject(t.buf.Bytes())
+	finalResp := t.extractFinalResponseObject(t.buf.Bytes(), t.usageSink)
 	if finalResp == nil {
 		t.log().Error("ResponsesToAnthropic: no terminal response event in stream")
 		return t.finalizeError()
@@ -711,29 +713,6 @@ func responsesErrorBody(errType, msg string) []byte {
 	jw.EndObj()
 	jw.EndObj()
 	return jw.Bytes()
-}
-
-func extractFinalResponseObject(sseBytes []byte) []byte {
-	var out []byte
-	rest := sseBytes
-	for {
-		event, n := splitBufferedResponsesEvent(rest)
-		if n == 0 {
-			break
-		}
-		rest = rest[n:]
-		_, data := sse.ParseJSONEvent(event)
-		if len(data) == 0 || !gjson.ValidBytes(data) {
-			continue
-		}
-		switch gjson.GetBytes(data, "type").String() {
-		case "response.completed", "response.incomplete", "response.failed":
-			if resp := gjson.GetBytes(data, "response"); resp.Exists() {
-				out = []byte(resp.Raw)
-			}
-		}
-	}
-	return out
 }
 
 func (t *ResponsesToAnthropicWriter) emitMessageStart() error {

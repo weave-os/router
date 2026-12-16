@@ -37,6 +37,8 @@ func TestOpenAIReportedTierBilling(t *testing.T) {
 			"data: " + `{"choices":[],"usage":{"prompt_tokens":10000,"prompt_tokens_details":{"cached_tokens":8000},"completion_tokens":1000}}` + "\n\ndata: [DONE]\n\n"
 	)
 	priority := strings.Replace(chatReply, `"choices"`, `"service_tier":"priority","choices"`, 1)
+	earlyTier := "data: " + `{"type":"response.in_progress","response":{"service_tier":"default","status":"in_progress"}}` + "\n\n" +
+		strings.Replace(responseStream, `"service_tier":"default",`, "", 1)
 	for _, tc := range []struct {
 		name, path, body, reply   string
 		viaResponses, requestFast bool
@@ -45,6 +47,8 @@ func TestOpenAIReportedTierBilling(t *testing.T) {
 		{"native downgrade", responses, `{"model":"auto","input":"hello"}`, response, true, true, standard},
 		{"translated chat downgrade", chat, prompt, responseStream, true, true, standard},
 		{"translated messages downgrade", messages, stream, responseStream, true, true, standard},
+		{"translated chat early tier", chat, prompt, earlyTier, true, true, standard},
+		{"translated messages early tier", messages, stream, earlyTier, true, true, standard},
 		{"split chat stream", messages, stream, chatStream, false, true, standard},
 		{"project priority", chat, prompt, priority, false, false, fast},
 		{"gemini project priority", gemini, geminiInjectedBody, priority, false, false, fast},

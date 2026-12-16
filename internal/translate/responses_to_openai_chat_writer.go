@@ -241,6 +241,8 @@ func (t *ResponsesToOpenAIChatWriter) translateEvent(raw []byte) error {
 		return t.emitStreamError("api_error", malformedResponsesFrameMessage)
 	}
 	switch responsesEventType(gjson.GetBytes(data, "type").String()) {
+	case "response.created", "response.in_progress":
+		t.observeResponsesServiceTier(data, t.usageSink)
 	case responsesOutputItemAdded:
 		if responsesItemType(gjson.GetBytes(data, "item.type").String()) != responsesReasoningItem {
 			t.markOutputProgress()
@@ -444,7 +446,7 @@ func (t *ResponsesToOpenAIChatWriter) finalizeBuffered() error {
 	if t.statusCode >= 400 {
 		return t.finalizeError()
 	}
-	finalResp := extractFinalResponseObject(t.buf.Bytes())
+	finalResp := t.extractFinalResponseObject(t.buf.Bytes(), t.usageSink)
 	if finalResp == nil {
 		t.log().Error("ResponsesToOpenAIChat: no terminal response event in stream")
 		return t.finalizeError()

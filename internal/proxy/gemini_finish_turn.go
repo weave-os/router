@@ -8,7 +8,6 @@ import (
 	"weave-os/router/internal/routingpolicy"
 
 	"weave-os/router/internal/dispatch"
-	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
@@ -69,7 +68,7 @@ func geminiTurnUsageFor(ctx context.Context, s *Service, t *geminiFinishedTurn) 
 }
 
 func finishGeminiTurn(ctx context.Context, s *Service, t *geminiFinishedTurn) error {
-	fastServed := t.finalProvider == providers.ProviderOpenAI && t.extractor.Speed() == catalog.SpeedFast
+	fastServed := servedFastMode(t.finalProvider, false, t.extractor.Speed())
 	if pricing, ok := servedPricing(t.finalProvider, t.decision.Model, fastServed); ok {
 		t.actPricing = pricing
 	}

@@ -248,7 +248,7 @@ func (u *UsageExtractor) tryExtractFromJSON() {
 	}
 
 	facts := u.parseUsage(u.leftover)
-	if !facts.Present {
+	if !facts.Present && !facts.SpeedReported {
 		return
 	}
 

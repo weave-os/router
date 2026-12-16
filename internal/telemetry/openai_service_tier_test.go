@@ -23,6 +23,23 @@ func TestOpenAIServiceTierAcrossChunks(t *testing.T) {
 	assert.Equal(t, 10, out)
 }
 
+func TestOpenAIJSONServiceTierWithoutTokenUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       usage.Speed
+	}{
+		{"omitted usage", `{"service_tier":"default"}`, usage.SpeedStandard},
+		{"null usage", `{"service_tier":"priority","usage":null}`, usage.SpeedFast},
+		{"unknown tier", `{"service_tier":"auto","usage":null}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			extractor := NewUsageExtractor(providers.ProviderOpenAI)
+			extractor.Consume([]byte(tc.body))
+			assert.Equal(t, usage.Facts{Speed: tc.want, SpeedReported: tc.want != ""}, extractor.UsageFacts())
+		})
+	}
+}
+
 func TestTranslatedGatewayUsageIgnoresOpenAITier(t *testing.T) {
 	extractor := NewUsageExtractor(providers.ProviderOpenAIGateway)
 	response := gjson.Parse(`{"service_tier":"priority","usage":{"prompt_tokens":100}}`)
