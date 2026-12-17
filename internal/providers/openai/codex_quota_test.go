@@ -102,7 +102,7 @@ func TestCodexIncludedQuotaPreflight(t *testing.T) {
 					return
 				}
 				inferenceCalls.Add(1)
-				_, _ = io.WriteString(w, `{"id":"synthetic"}`)
+				_, _ = io.WriteString(w, `{"id":"synthetic","status":"completed","output":[]}`)
 			}))
 			defer server.Close()
 			client := NewClient("deployment-key", server.URL)
@@ -142,7 +142,7 @@ func TestCodexQuotaChecksFinalUpstreamModel(t *testing.T) {
 					return
 				}
 				inferenceCalls.Add(1)
-				_, _ = io.WriteString(w, `{"id":"synthetic"}`)
+				_, _ = io.WriteString(w, `{"id":"synthetic","status":"completed","output":[]}`)
 			}))
 			defer server.Close()
 			client := NewClient("deployment-key", server.URL)

@@ -72,12 +72,12 @@ func (c *codexResponseCollector) Write(p []byte) (int, error) {
 		if n == 0 {
 			return len(p), nil
 		}
-		c.observe(event, false)
+		c.observe(event)
 		c.pending = c.pending[n:]
 	}
 }
 
-func (c *codexResponseCollector) observe(event []byte, atEOF bool) {
+func (c *codexResponseCollector) observe(event []byte) {
 	if raw := bytes.TrimSpace(event); len(raw) > 0 && raw[0] == '{' {
 		if !gjson.ValidBytes(raw) {
 			return
@@ -85,7 +85,7 @@ func (c *codexResponseCollector) observe(event []byte, atEOF bool) {
 		status := gjson.GetBytes(raw, "status").Str
 		if status == "failed" {
 			c.recordFailure(raw)
-		} else if !c.sawEvent && (atEOF || status == "completed" || status == "incomplete") {
+		} else if !c.sawEvent && (status == "completed" || status == "incomplete") {
 			c.response = bytes.Clone(raw)
 		}
 		return
@@ -116,7 +116,7 @@ func (c *codexResponseCollector) recordFailure(payload []byte) {
 
 func (c *codexResponseCollector) finish() error {
 	if len(c.pending) > 0 {
-		c.observe(c.pending, true)
+		c.observe(c.pending)
 		c.pending = nil
 	}
 	if c.failure != nil {

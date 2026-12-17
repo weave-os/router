@@ -51,6 +51,10 @@ func TestCodexResponseCollector_FailureAtEOF(t *testing.T) {
 		{"eof", frame, 400},
 		{"error", "data: " + `{"type":"error","code":"server_error"}`, 502},
 		{"raw", failure, 400},
+		{"raw_id_only", `{"id":"synthetic"}`, 0},
+		{"raw_empty", "{}", 0},
+		{"raw_progress", `{"id":"synthetic","status":"in_progress"}`, 0},
+		{"raw_progress_framed", `{"status":"in_progress"}` + "\n\n", 0},
 		{"raw_framed_after_created", "data: " + `{"type":"response.created"}` + "\n\n" + failure + "\n\n", 400},
 		{"completion_then_failure", "data: " + `{"type":"response.completed","response":{"status":"completed"}}` + "\n\n" + frame, 400},
 		{"truncated_framed", frame[:len(frame)-1] + "\r\n\r\n", 0},
@@ -119,7 +123,9 @@ func BenchmarkCodexResponseCollectorFragmented(b *testing.B) {
 	}
 }
 
-func TestCodexResponseCollector_MalformedTerminal(t *testing.T) {
+// Ignore a malformed duplicate so it cannot erase an earlier valid completion.
+// Without a prior completion, the same stream must remain incomplete.
+func TestCodexResponseCollector_MalformedTerminalCannotReplaceValidCompletion(t *testing.T) {
 	const response = `{"status":"completed","output":[]}`
 	const valid = "data: " + `{"type":"response.completed","response":` + response + "}\n\n"
 	for _, bad := range []string{
