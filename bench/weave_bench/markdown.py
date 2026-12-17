@@ -28,14 +28,17 @@ def _minutes(seconds: float) -> str:
 
 def _spend_cell(summary: ArmSummary) -> str:
     spend = arm_spend_usd(summary)
+    if spend is None and summary.spend_incomplete:
+        return "— incomplete"
+    suffix = " (incomplete)" if summary.spend_incomplete else ""
     if summary.router_billed_usd is not None:
         list_price = (
             f" ({_usd(summary.router_list_price_usd)} list)" if summary.router_list_price_usd is not None else ""
         )
-        return f"{_usd(spend)} router-billed{list_price}"
+        return f"{_usd(spend)} router-billed{list_price}{suffix}"
     if summary.tap_cost_usd is not None:
-        return f"{_usd(spend)} OpenRouter-billed"
-    return f"{_usd(spend)} list"
+        return f"{_usd(spend)} OpenRouter-billed{suffix}"
+    return f"{_usd(spend)} list{suffix}"
 
 
 def _served_mix(served: dict[str, int]) -> str:
@@ -55,7 +58,10 @@ def _tokens_row(label: str, totals: TokenTotals) -> str:
 def _arm_row(summary: ArmSummary) -> str:
     spend = arm_spend_usd(summary)
     rubric = f"{summary.mean_rubric_score:.3f}" if summary.mean_rubric_score is not None else "—"
-    per_trial = _usd(spend / summary.n_trials) if spend is not None and summary.n_trials else "—"
+    if spend is not None and summary.n_trials:
+        per_trial = f"{_usd(spend / summary.n_trials)}{' (incomplete)' if summary.spend_incomplete else ''}"
+    else:
+        per_trial = "—"
     cells = (
         f"`{summary.arm}`",
         f"**{_interval(summary.trial_pass_rate)}**",
@@ -74,7 +80,11 @@ def _arm_row(summary: ArmSummary) -> str:
 
 def _pair_row(pair: PairSummary) -> str:
     wtl = pair.wins_ties_losses
-    ratio = f"{pair.cost_ratio:.2f}×" if pair.cost_ratio is not None else "—"
+    suffix = " (incomplete)" if pair.cost_ratio_incomplete else ""
+    if pair.cost_ratio is not None:
+        ratio = f"{pair.cost_ratio:.2f}×{suffix}"
+    else:
+        ratio = "— incomplete" if pair.cost_ratio_incomplete else "—"
     return (
         f"| `{pair.router_arm}` vs `{pair.control_arm}` | **{_pp(pair.delta_task_mean)}** "
         f"| {wtl.wins} / {wtl.ties} / {wtl.losses} | {pair.sign_test_p:.2f} "
@@ -150,6 +160,31 @@ def render_markdown(report: BenchReport) -> str:
     if unrouted:
         lines += ["", "## Router trials with no analytics rows", ""]
         for arm, trial_names in unrouted:
+            lines.append(
+                f"- `{arm}`: {len(trial_names)} trials — {', '.join(trial_names[:10])}{' …' if len(trial_names) > 10 else ''}"
+            )
+    untrusted = [(s.arm, s.trials_with_untrusted_session) for s in report.arms if s.trials_with_untrusted_session]
+    if untrusted:
+        lines += ["", "## Trials without a trusted trajectory session_id", ""]
+        for arm, trial_names in untrusted:
+            lines.append(
+                f"- `{arm}`: {len(trial_names)} trials — {', '.join(trial_names[:10])}{' …' if len(trial_names) > 10 else ''}"
+            )
+        for summary in report.arms:
+            if summary.unattributed_router_billed_usd is not None:
+                lines.append(
+                    f"- `{summary.arm}` unattributed router-billed spend: {_usd(summary.unattributed_router_billed_usd)}"
+                )
+            if summary.unattributed_tap_cost_usd is not None:
+                lines.append(
+                    f"- `{summary.arm}` unattributed OpenRouter-billed spend: {_usd(summary.unattributed_tap_cost_usd)}"
+                )
+    claimed_elsewhere = [
+        (s.arm, s.trials_with_spend_claimed_elsewhere) for s in report.arms if s.trials_with_spend_claimed_elsewhere
+    ]
+    if claimed_elsewhere:
+        lines += ["", "## Trials whose spend was recovered by another arm or trial", ""]
+        for arm, trial_names in claimed_elsewhere:
             lines.append(
                 f"- `{arm}`: {len(trial_names)} trials — {', '.join(trial_names[:10])}{' …' if len(trial_names) > 10 else ''}"
             )

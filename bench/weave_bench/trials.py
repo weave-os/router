@@ -44,6 +44,23 @@ class CodexUsage:
 
 
 @dataclass(frozen=True)
+class SessionIdentity:
+    """Cost-attribution key for a trial.
+
+    Missing ``trajectory.json`` may fall back to a Codex stream id. When the
+    file exists but is corrupt or has no usable ``session_id``, the trusted
+    key stays unset and ``stream_session_id`` is kept only so the report can
+    still surface spend as unattributed.
+    """
+
+    session_id: str | None
+    # True when trajectory.json exists but cannot supply a trusted session_id
+    # (corrupt, non-object, or blank/non-string session_id).
+    untrusted_session: bool
+    stream_session_id: str | None
+
+
+@dataclass(frozen=True)
 class TrialRecord:
     arm: ArmSpec
     task: str
@@ -54,6 +71,8 @@ class TrialRecord:
     errored: bool
     error_category: ErrorCategory
     session_id: str | None
+    untrusted_session: bool
+    stream_session_id: str | None
     beta_acknowledged: bool | None
     started_at: datetime
     finished_at: datetime
@@ -88,17 +107,31 @@ def _codex_events(trial_dir: Path) -> Iterator[dict[str, object]]:
                 yield event
 
 
-def _session_id(trial_dir: Path, events: list[dict[str, object]]) -> str | None:
-    trajectory = trial_dir / "agent" / "trajectory.json"
-    if trajectory.exists():
-        session_id = json.loads(trajectory.read_text()).get("session_id")
-        if isinstance(session_id, str) and session_id:
-            return session_id
+def _stream_session_id(events: list[dict[str, object]]) -> str | None:
     for event in events:
         thread_id = event.get("thread_id")
         if event.get("type") == CodexEvent.THREAD_STARTED and isinstance(thread_id, str):
             return thread_id
     return None
+
+
+def _session_identity(trial_dir: Path, events: list[dict[str, object]]) -> SessionIdentity:
+    stream_session_id = _stream_session_id(events)
+    trajectory = trial_dir / "agent" / "trajectory.json"
+    if not trajectory.exists():
+        return SessionIdentity(stream_session_id, untrusted_session=False, stream_session_id=stream_session_id)
+    try:
+        metadata = json.loads(trajectory.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return SessionIdentity(None, untrusted_session=True, stream_session_id=stream_session_id)
+    if not isinstance(metadata, dict):
+        return SessionIdentity(None, untrusted_session=True, stream_session_id=stream_session_id)
+    session_id = metadata.get("session_id")
+    if isinstance(session_id, str) and session_id:
+        return SessionIdentity(session_id, untrusted_session=False, stream_session_id=stream_session_id)
+    # File exists but has no usable session_id — same as corrupt: do not
+    # prefer a sandbox-written stream id as the trusted attribution key.
+    return SessionIdentity(None, untrusted_session=True, stream_session_id=stream_session_id)
 
 
 def _codex_turns(events: list[dict[str, object]]) -> tuple[CodexUsage, ...]:
@@ -166,6 +199,7 @@ def load_trial(arm: ArmSpec, trial_dir: Path, attempt: int) -> TrialRecord:
     rewards = (trial.get("verifier_result") or {}).get("rewards") or {}
     events = list(_codex_events(trial_dir))
     exception_info = trial.get("exception_info")
+    identity = _session_identity(trial_dir, events)
     return TrialRecord(
         arm=arm,
         task=trial["task_name"],
@@ -175,7 +209,9 @@ def load_trial(arm: ArmSpec, trial_dir: Path, attempt: int) -> TrialRecord:
         rubric_score=_rubric_score(trial_dir),
         errored=exception_info is not None,
         error_category=_error_category(exception_info, trial_dir),
-        session_id=_session_id(trial_dir, events),
+        session_id=identity.session_id,
+        untrusted_session=identity.untrusted_session,
+        stream_session_id=identity.stream_session_id,
         beta_acknowledged=_beta_acknowledged(arm, trial_dir),
         started_at=datetime.fromisoformat(trial["started_at"]),
         finished_at=datetime.fromisoformat(trial["finished_at"]),
