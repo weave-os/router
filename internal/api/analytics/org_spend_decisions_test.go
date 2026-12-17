@@ -44,7 +44,9 @@ func TestOrgSpendDecisionsHandler_ReturnsRows(t *testing.T) {
 			ID:                "00000000-0000-4000-8000-000000000001",
 			OrganizationID:    "org-1",
 			RequestID:         "req-1",
+			Month:             time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
 			Kind:              analytics.OrgSpendDecisionAdmitted,
+			BoundUSDMicros:    25_000,
 			UnitUSDMicros:     10_000,
 			SpentUSDMicros:    100_000,
 			ReservedUSDMicros: 10_000,
@@ -60,6 +62,9 @@ func TestOrgSpendDecisionsHandler_ReturnsRows(t *testing.T) {
 	var body struct {
 		Rows []struct {
 			Kind                string `json:"kind"`
+			Month               string `json:"month"`
+			BoundUSDMicros      int64  `json:"bound_usd_micros"`
+			UnitUSDMicros       int64  `json:"unit_usd_micros"`
 			HeadroomUSDMicros   int64  `json:"headroom_usd_micros"`
 			ActualCostUSDMicros *int64 `json:"actual_cost_usd_micros"`
 		} `json:"rows"`
@@ -67,6 +72,10 @@ func TestOrgSpendDecisionsHandler_ReturnsRows(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.Len(t, body.Rows, 1)
 	assert.Equal(t, "admitted", body.Rows[0].Kind)
+	assert.Equal(t, "2026-11-01", body.Rows[0].Month)
+	assert.Equal(t, int64(25_000), body.Rows[0].BoundUSDMicros)
+	assert.Equal(t, int64(10_000), body.Rows[0].UnitUSDMicros,
+		"the estimate (bound) is exported distinctly from the reservation (unit)")
 	assert.Equal(t, int64(890_000), body.Rows[0].HeadroomUSDMicros)
 	require.NotNil(t, body.Rows[0].ActualCostUSDMicros)
 	assert.Equal(t, int64(47), *body.Rows[0].ActualCostUSDMicros)

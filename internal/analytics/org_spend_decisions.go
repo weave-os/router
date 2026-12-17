@@ -38,7 +38,9 @@ type OrgSpendDecision struct {
 	OrganizationID    string
 	APIKeyID          *string
 	RequestID         string
+	Month             time.Time
 	Kind              OrgSpendDecisionKind
+	BoundUSDMicros    int64
 	UnitUSDMicros     int64
 	SpentUSDMicros    int64
 	ReservedUSDMicros int64

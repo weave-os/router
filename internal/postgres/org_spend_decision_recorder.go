@@ -25,7 +25,9 @@ func (r *OrgSpendDecisionRecorder) RecordOrgSpendDecision(ctx context.Context, i
 	params := sqlc.InsertOrgMonthlySpendDecisionParams{
 		OrganizationID:    in.OrganizationID,
 		RequestID:         in.RequestID,
+		Month:             pgtype.Date{Time: in.Month, Valid: !in.Month.IsZero()},
 		Kind:              in.Kind,
+		BoundUsdMicros:    in.BoundUSDMicros,
 		UnitUsdMicros:     in.UnitUSDMicros,
 		SpentUsdMicros:    in.SpentUSDMicros,
 		ReservedUsdMicros: in.ReservedUSDMicros,

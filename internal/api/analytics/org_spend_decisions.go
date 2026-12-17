@@ -35,6 +35,8 @@ type orgSpendDecisionRow struct {
 	APIKeyID            *string `json:"api_key_id"`
 	RequestID           string  `json:"request_id"`
 	Kind                string  `json:"kind"`
+	Month               string  `json:"month"`
+	BoundUSDMicros      int64   `json:"bound_usd_micros"`
 	UnitUSDMicros       int64   `json:"unit_usd_micros"`
 	SpentUSDMicros      int64   `json:"spent_usd_micros"`
 	ReservedUSDMicros   int64   `json:"reserved_usd_micros"`
@@ -70,6 +72,8 @@ func mapOrgSpendDecisionRows(rows []analytics.OrgSpendDecision) []orgSpendDecisi
 			APIKeyID:            row.APIKeyID,
 			RequestID:           row.RequestID,
 			Kind:                string(row.Kind),
+			Month:               row.Month.Format("2006-01-02"),
+			BoundUSDMicros:      row.BoundUSDMicros,
 			UnitUSDMicros:       row.UnitUSDMicros,
 			SpentUSDMicros:      row.SpentUSDMicros,
 			ReservedUSDMicros:   row.ReservedUSDMicros,

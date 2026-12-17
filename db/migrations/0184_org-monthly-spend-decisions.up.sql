@@ -7,15 +7,26 @@ BEGIN;
 --
 -- Every decision is recorded, admitted or refused. Refused requests are never
 -- served, so their real cost is never observed: the pre-dispatch counters
--- (spent/reserved/headroom/unit) are what make a refused row usable, since a
+-- (bound/spent/reserved/headroom) are what make a refused row usable, since a
 -- model can ask "under a different bound, would this have fit?". Admitted rows
 -- additionally carry cost/tokens in the telemetry table, joined on request_id
 -- at read time -- no second write on the settle path.
 --
--- unit_usd_micros is the per-request bound the claim held (clamped to the
--- remaining headroom), and headroom_usd_micros is limit - spent - reserved at
--- decision time, the space that bound had to fit into. A boot sweep deletes
--- rows past the retention window (DeleteOrgMonthlySpendDecisionsBefore).
+-- The counters describe the state the decision was made against, before this
+-- request's own claim: bound_usd_micros is the request's estimated cost,
+-- unit_usd_micros is the amount the claim actually reserved (0 on a refusal),
+-- spent_usd_micros is the settled month-to-date spend, reserved_usd_micros is
+-- the other holds outstanding, and headroom_usd_micros is
+-- limit - spent - reserved. Keeping the estimate (bound) separate from the
+-- reservation (unit) preserves what a refused request was worth estimating:
+-- its claim is 0, so unit alone cannot answer "would a smaller bound fit?".
+--
+-- A refused row is censored, not a zero-cost turn, and missing telemetry is
+-- left NULL rather than fabricated, so an offline consumer can tell an
+-- unobserved cost from a genuinely free one. Because the write is best-effort
+-- and dropped under saturation, the dataset is a sample, not a census.
+-- A boot sweep deletes rows past the retention window
+-- (DeleteOrgMonthlySpendDecisionsBefore).
 CREATE TABLE router.org_monthly_spend_decisions (
     id                   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id      VARCHAR(36) NOT NULL,
@@ -25,6 +36,7 @@ CREATE TABLE router.org_monthly_spend_decisions (
     month                DATE NOT NULL,
     kind                 VARCHAR(16) NOT NULL
                          CHECK (kind IN ('admitted', 'refused')),
+    bound_usd_micros     BIGINT NOT NULL,
     unit_usd_micros      BIGINT NOT NULL,
     spent_usd_micros     BIGINT NOT NULL,
     reserved_usd_micros  BIGINT NOT NULL,

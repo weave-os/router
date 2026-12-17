@@ -65,7 +65,9 @@ func check(ctx context.Context, pool *pgxpool.Pool) error {
 	admittedRecord := billing.OrgSpendDecisionRecord{
 		OrganizationID:    orgID,
 		RequestID:         admittedID,
+		Month:             monthStart(time.Now().UTC()),
 		Kind:              billing.OrgSpendDecisionAdmitted,
+		BoundUSDMicros:    25_000,
 		UnitUSDMicros:     10_000,
 		SpentUSDMicros:    100_000,
 		ReservedUSDMicros: 10_000,
@@ -79,8 +81,10 @@ func check(ctx context.Context, pool *pgxpool.Pool) error {
 	refusedRecord := billing.OrgSpendDecisionRecord{
 		OrganizationID:    orgID,
 		RequestID:         refusedID,
+		Month:             monthStart(time.Now().UTC()),
 		Kind:              billing.OrgSpendDecisionRefused,
-		UnitUSDMicros:     10_000,
+		BoundUSDMicros:    250_000,
+		UnitUSDMicros:     0,
 		SpentUSDMicros:    995_000,
 		ReservedUSDMicros: 0,
 		LimitUSDMicros:    1_000_000,
@@ -122,8 +126,49 @@ func check(ctx context.Context, pool *pgxpool.Pool) error {
 	if err := assertCounters(byRequest[refusedID], refusedRecord); err != nil {
 		return fmt.Errorf("refused row: %w", err)
 	}
+	if err := assertMonthBucketSurvivesRollover(ctx, pool, recorder, orgID); err != nil {
+		return err
+	}
 	fmt.Println("EXPORT OK: admitted and refused decisions round-trip with their counters intact")
 	return nil
+}
+
+func assertMonthBucketSurvivesRollover(ctx context.Context, pool *pgxpool.Pool, recorder *postgres.OrgSpendDecisionRecorder, orgID string) error {
+	requestID := "req-rollover-" + uuid.NewString()
+	admitted := monthStart(time.Now().UTC())
+	previousMonth := admitted.AddDate(0, -1, 0)
+	record := billing.OrgSpendDecisionRecord{
+		OrganizationID:    orgID,
+		RequestID:         requestID,
+		Month:             previousMonth,
+		Kind:              billing.OrgSpendDecisionAdmitted,
+		BoundUSDMicros:    25_000,
+		UnitUSDMicros:     10_000,
+		SpentUSDMicros:    100_000,
+		ReservedUSDMicros: 0,
+		LimitUSDMicros:    1_000_000,
+		HeadroomUSDMicros: 900_000,
+	}
+	if err := recorder.RecordOrgSpendDecision(ctx, record); err != nil {
+		return fmt.Errorf("record rollover decision: %w", err)
+	}
+	var stored time.Time
+	if err := pool.QueryRow(ctx,
+		"SELECT month FROM router.org_monthly_spend_decisions WHERE organization_id=$1 AND request_id=$2",
+		orgID, requestID,
+	).Scan(&stored); err != nil {
+		return fmt.Errorf("read rollover month: %w", err)
+	}
+	if !stored.UTC().Equal(previousMonth) {
+		return fmt.Errorf("decision admitted in %s recorded under %s; the write must keep the admission month",
+			previousMonth.Format("2006-01-02"), stored.UTC().Format("2006-01-02"))
+	}
+	fmt.Println("month bucket survives UTC rollover: ok")
+	return nil
+}
+
+func monthStart(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
 }
 
 func assertCounters(got analytics.OrgSpendDecision, want billing.OrgSpendDecisionRecord) error {
@@ -132,6 +177,12 @@ func assertCounters(got analytics.OrgSpendDecision, want billing.OrgSpendDecisio
 	}
 	if string(got.Kind) != want.Kind {
 		return fmt.Errorf("kind=%s want %s", got.Kind, want.Kind)
+	}
+	if !got.Month.Equal(want.Month) {
+		return fmt.Errorf("month=%s want %s", got.Month.Format("2006-01-02"), want.Month.Format("2006-01-02"))
+	}
+	if got.BoundUSDMicros != want.BoundUSDMicros {
+		return fmt.Errorf("bound=%d want %d", got.BoundUSDMicros, want.BoundUSDMicros)
 	}
 	if got.UnitUSDMicros != want.UnitUSDMicros {
 		return fmt.Errorf("unit=%d want %d", got.UnitUSDMicros, want.UnitUSDMicros)

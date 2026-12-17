@@ -917,6 +917,7 @@ type RouterOrgMonthlySpendDecision struct {
 	RequestID         string
 	Month             pgtype.Date
 	Kind              string
+	BoundUsdMicros    int64
 	UnitUsdMicros     int64
 	SpentUsdMicros    int64
 	ReservedUsdMicros int64

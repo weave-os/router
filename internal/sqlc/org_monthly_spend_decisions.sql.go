@@ -36,6 +36,8 @@ SELECT
     d.api_key_id,
     d.request_id,
     d.kind,
+    d.month,
+    d.bound_usd_micros,
     d.unit_usd_micros,
     d.spent_usd_micros,
     d.reserved_usd_micros,
@@ -82,6 +84,8 @@ type GetOrgMonthlySpendDecisionsRow struct {
 	APIKeyID             pgtype.UUID
 	RequestID            string
 	Kind                 string
+	Month                pgtype.Date
+	BoundUsdMicros       int64
 	UnitUsdMicros        int64
 	SpentUsdMicros       int64
 	ReservedUsdMicros    int64
@@ -113,6 +117,8 @@ type GetOrgMonthlySpendDecisionsRow struct {
 //	    d.api_key_id,
 //	    d.request_id,
 //	    d.kind,
+//	    d.month,
+//	    d.bound_usd_micros,
 //	    d.unit_usd_micros,
 //	    d.spent_usd_micros,
 //	    d.reserved_usd_micros,
@@ -164,6 +170,8 @@ func (q *Queries) GetOrgMonthlySpendDecisions(ctx context.Context, arg GetOrgMon
 			&i.APIKeyID,
 			&i.RequestID,
 			&i.Kind,
+			&i.Month,
+			&i.BoundUsdMicros,
 			&i.UnitUsdMicros,
 			&i.SpentUsdMicros,
 			&i.ReservedUsdMicros,
@@ -197,6 +205,7 @@ INSERT INTO router.org_monthly_spend_decisions (
     request_id,
     month,
     kind,
+    bound_usd_micros,
     unit_usd_micros,
     spent_usd_micros,
     reserved_usd_micros,
@@ -207,13 +216,14 @@ INSERT INTO router.org_monthly_spend_decisions (
     $2::uuid,
     $3::uuid,
     $4::varchar,
-    DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date,
-    $5::varchar,
-    $6::bigint,
+    $5::date,
+    $6::varchar,
     $7::bigint,
     $8::bigint,
     $9::bigint,
-    $10::bigint
+    $10::bigint,
+    $11::bigint,
+    $12::bigint
 )
 `
 
@@ -222,7 +232,9 @@ type InsertOrgMonthlySpendDecisionParams struct {
 	InstallationID    pgtype.UUID
 	APIKeyID          pgtype.UUID
 	RequestID         string
+	Month             pgtype.Date
 	Kind              string
+	BoundUsdMicros    int64
 	UnitUsdMicros     int64
 	SpentUsdMicros    int64
 	ReservedUsdMicros int64
@@ -232,7 +244,10 @@ type InsertOrgMonthlySpendDecisionParams struct {
 
 // Records one org-monthly-spend admission decision at the gate. Best-effort:
 // the caller never fails the request on a write error. Capped orgs only, so an
-// uncapped org contributes nothing.
+// uncapped org contributes nothing. month is the reservation's own bucket, not
+// NOW() at write time: the write is asynchronous, so a decision admitted just
+// before a UTC month rollover but persisted after it must stay in the month it
+// was decided in.
 //
 //	INSERT INTO router.org_monthly_spend_decisions (
 //	    organization_id,
@@ -241,6 +256,7 @@ type InsertOrgMonthlySpendDecisionParams struct {
 //	    request_id,
 //	    month,
 //	    kind,
+//	    bound_usd_micros,
 //	    unit_usd_micros,
 //	    spent_usd_micros,
 //	    reserved_usd_micros,
@@ -251,13 +267,14 @@ type InsertOrgMonthlySpendDecisionParams struct {
 //	    $2::uuid,
 //	    $3::uuid,
 //	    $4::varchar,
-//	    DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date,
-//	    $5::varchar,
-//	    $6::bigint,
+//	    $5::date,
+//	    $6::varchar,
 //	    $7::bigint,
 //	    $8::bigint,
 //	    $9::bigint,
-//	    $10::bigint
+//	    $10::bigint,
+//	    $11::bigint,
+//	    $12::bigint
 //	)
 func (q *Queries) InsertOrgMonthlySpendDecision(ctx context.Context, arg InsertOrgMonthlySpendDecisionParams) error {
 	_, err := q.db.Exec(ctx, insertOrgMonthlySpendDecision,
@@ -265,7 +282,9 @@ func (q *Queries) InsertOrgMonthlySpendDecision(ctx context.Context, arg InsertO
 		arg.InstallationID,
 		arg.APIKeyID,
 		arg.RequestID,
+		arg.Month,
 		arg.Kind,
+		arg.BoundUsdMicros,
 		arg.UnitUsdMicros,
 		arg.SpentUsdMicros,
 		arg.ReservedUsdMicros,

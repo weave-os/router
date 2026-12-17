@@ -1,6 +1,9 @@
 -- Records one org-monthly-spend admission decision at the gate. Best-effort:
 -- the caller never fails the request on a write error. Capped orgs only, so an
--- uncapped org contributes nothing.
+-- uncapped org contributes nothing. month is the reservation's own bucket, not
+-- NOW() at write time: the write is asynchronous, so a decision admitted just
+-- before a UTC month rollover but persisted after it must stay in the month it
+-- was decided in.
 -- name: InsertOrgMonthlySpendDecision :exec
 INSERT INTO router.org_monthly_spend_decisions (
     organization_id,
@@ -9,6 +12,7 @@ INSERT INTO router.org_monthly_spend_decisions (
     request_id,
     month,
     kind,
+    bound_usd_micros,
     unit_usd_micros,
     spent_usd_micros,
     reserved_usd_micros,
@@ -19,8 +23,9 @@ INSERT INTO router.org_monthly_spend_decisions (
     sqlc.narg('installation_id')::uuid,
     sqlc.narg('api_key_id')::uuid,
     @request_id::varchar,
-    DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date,
+    @month::date,
     @kind::varchar,
+    @bound_usd_micros::bigint,
     @unit_usd_micros::bigint,
     @spent_usd_micros::bigint,
     @reserved_usd_micros::bigint,
@@ -43,6 +48,8 @@ SELECT
     d.api_key_id,
     d.request_id,
     d.kind,
+    d.month,
+    d.bound_usd_micros,
     d.unit_usd_micros,
     d.spent_usd_micros,
     d.reserved_usd_micros,
