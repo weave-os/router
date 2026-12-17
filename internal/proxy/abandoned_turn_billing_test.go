@@ -18,6 +18,7 @@ import (
 	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/hmm"
 
 	"github.com/stretchr/testify/assert"
@@ -302,7 +303,12 @@ func TestAbandonBillingJSONUsageBoundary(t *testing.T) {
 			rows := repo.recordedDebits()
 			require.Len(t, rows, tc.rows)
 			if tc.rows > 0 {
-				require.Positive(t, rows[0].NotionalCostMicros)
+				price, ok := catalog.PriceFor(providers.ProviderAnthropic, abandonedBillingAnthropicModel)
+				require.True(t, ok)
+				want := catalog.USDToMicros(
+					catalog.EffectiveInputCost(1234, 0, 0, price, providers.ProviderAnthropic, catalog.UsageModifiers{}) +
+						catalog.EffectiveOutputCost(1234, 567, price, catalog.UsageModifiers{}))
+				require.Equal(t, want, rows[0].NotionalCostMicros)
 			}
 		})
 	}
