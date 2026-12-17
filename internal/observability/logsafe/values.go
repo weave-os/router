@@ -2,8 +2,8 @@ package logsafe
 
 import (
 	"log/slog"
+	"reflect"
 	"regexp"
-	"slices"
 	"strings"
 
 	"weave-os/router/internal/trafficcapture"
@@ -11,54 +11,55 @@ import (
 
 const masked = "[REDACTED]"
 
-const credentialName = `(?:proxy[-_])?authorization|(?:x[-_](?:goog[-_])?)?api[-_]?key|(?:access|refresh|id|auth)[-_]?token|client[-_]?secret|password|credentials?|secret|signature|token|api[-_]?key[-_]?hash`
+const credentialName = `(?:proxy[-_])?authorization|(?:x[-_](?:goog[-_])?)?api[-_]?key|(?:access|refresh|id|auth)[-_]?token|client[-_]?secret|password|credentials?|secret|signature|token|cookie|set-cookie|api[-_]?key[-_]?hash`
 
 var (
-	sensitiveField       = regexp.MustCompile(`(?i)^(?:` + credentialName + `|key|cookie|set-cookie)$`)
-	logURL               = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
-	credentialAssignment = regexp.MustCompile(`(?i)(\b(?:` + credentialName + `)\b["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'[^']*'|(?:(?:bearer|basic)\s+)?[^\s,;&"'}]+)`)
-	authScheme           = regexp.MustCompile(`(?i)(\bbearer\s+)[a-z0-9._~+/-]+=*|(\bbasic\s+)[a-z0-9+/]{12,}=*`)
-	rawToken             = regexp.MustCompile(`\b(?:r[kas]_|sk-|AIza|gh[pousr]_|github_pat_|eyJ)[a-zA-Z0-9._~-]{6,}|\b[0-9a-fA-F]{64}\b`)
+	cookieHeader           = regexp.MustCompile(`(?i)(\b(?:set-)?cookie[ \t]*:[ \t]*)[^\r\n]+`)
+	multipartAuthorization = regexp.MustCompile(`(?i)(\b(?:proxy[-_])?authorization[ \t]*[:=][ \t]*)[\w.-]+[ \t]+[\w.-]+[ \t]*=[ \t]*[^\s=][^\r\n]*`)
+	escapedAssignment      = regexp.MustCompile(`(?i)(\\"(?:` + credentialName + `)\\"\s*:\s*\\")(?:\\\\\\.|[^\\]|\\[^"])*(\\")`)
+	sensitiveField         = regexp.MustCompile(`(?i)^(?:` + credentialName + `|key)$`)
+	logURL                 = regexp.MustCompile(`(?i)(?:https?://|//|\?)[^\s"'<>]+`)
+	credentialAssignment   = regexp.MustCompile(`(?i)(\b(?:` + credentialName + `)\b["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'[^']*'|(?:(?:bearer|basic)\s+)?[^\s,;&"'}]+)`)
+	authScheme             = regexp.MustCompile(`(?i)(\bbearer\s+)[a-z0-9._~+/-]+=*|(\bbasic\s+)[a-z0-9+/]{12,}=*`)
+	rawToken               = regexp.MustCompile(`\b(?:r[kas]_|sk-|AIza|gh[pousr]_|github_pat_|eyJ)[a-zA-Z0-9._~-]{6,}|\b[0-9a-fA-F]{64}\b`)
 )
 
 func String[T ~string](value T) T {
 	text := string(value)
-	if strings.Contains(text, "://") {
+	if strings.Contains(text, "//") || strings.Contains(text, "?") {
 		text = logURL.ReplaceAllStringFunc(text, trafficcapture.RedactURL)
 	}
 	if strings.ContainsAny(text, ":=") {
+		text = cookieHeader.ReplaceAllString(text, "$1"+masked)
+		text = multipartAuthorization.ReplaceAllString(text, "$1"+masked)
+		text = escapedAssignment.ReplaceAllString(text, "$1"+masked+"$2")
 		text = credentialAssignment.ReplaceAllString(text, "${1}"+masked)
 	}
 	if strings.ContainsAny(text, " \t\r\n") {
 		text = authScheme.ReplaceAllString(text, "${1}${2}"+masked)
 	}
-	if rawToken.MatchString(text) {
-		text = rawToken.ReplaceAllString(text, masked)
+	return T(rawToken.ReplaceAllString(text, masked))
+}
+
+func Error(err error) slog.Value {
+	return safeLogValue(slog.AnyValue(err))
+}
+
+func safeAttr(attr slog.Attr) slog.Attr {
+	if sensitiveField.MatchString(attr.Key) {
+		return slog.String(attr.Key, masked)
 	}
-	return T(text)
-}
-
-type logErrorValue struct{ err error }
-
-func Error(err error) slog.LogValuer {
-	return logErrorValue{err: err}
-}
-
-func (v logErrorValue) LogValue() slog.Value {
-	return safeLogValue(slog.AnyValue(v.err))
+	return slog.Attr{Key: attr.Key, Value: safeLogValue(attr.Value)}
 }
 
 func safeLogValue(value slog.Value) slog.Value {
 	value = value.Resolve()
 	switch value.Kind() {
 	case slog.KindGroup:
-		attrs := slices.Clone(value.Group())
-		for i, attr := range attrs {
-			if sensitiveField.MatchString(attr.Key) {
-				attrs[i].Value = slog.StringValue(masked)
-			} else {
-				attrs[i].Value = safeLogValue(attr.Value)
-			}
+		group := value.Group()
+		attrs := make([]slog.Attr, len(group))
+		for i, attr := range group {
+			attrs[i] = safeAttr(attr)
 		}
 		return slog.GroupValue(attrs...)
 	case slog.KindString:
@@ -67,6 +68,9 @@ func safeLogValue(value slog.Value) slog.Value {
 		if err, ok := value.Any().(error); ok {
 			return slog.StringValue(String(err.Error()))
 		}
+		if v := reflect.ValueOf(value.Any()); v.Kind() == reflect.String {
+			return slog.StringValue(String(v.String()))
+		}
 		return value
 	default:
 		return value
@@ -74,19 +78,10 @@ func safeLogValue(value slog.Value) slog.Value {
 }
 
 func Fields(fields []any) []any {
-	clean := slices.Clone(fields)
-	for i := 1; i < len(clean); i += 2 {
-		key, _ := clean[i-1].(string)
-		if sensitiveField.MatchString(key) {
-			clean[i] = masked
-			continue
-		}
-		switch value := clean[i].(type) {
-		case string:
-			clean[i] = String(value)
-		case error:
-			clean[i] = Error(value)
-		}
+	clean := make([]any, 0, len(fields)/2)
+	for i := 0; i+1 < len(fields); i += 2 {
+		key, _ := fields[i].(string)
+		clean = append(clean, safeAttr(slog.Any(key, fields[i+1])))
 	}
 	return clean
 }

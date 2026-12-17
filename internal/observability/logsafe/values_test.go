@@ -3,12 +3,15 @@ package logsafe_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"testing"
 
 	"weave-os/router/internal/observability/logsafe"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -35,6 +38,11 @@ func TestLogFieldsFidelity(t *testing.T) {
 	before := render(fields)
 	require.JSONEq(t, `{"level":"INFO","msg":"complete","proxy_err":"retry: Authorization: [REDACTED]","model":"[REDACTED]","route_ms":7,"api_key":"[REDACTED]"}`, render(logsafe.Fields(fields)))
 	require.Equal(t, before, render(fields))
+
+	redirect := &url.Error{Op: "Post", URL: "/next?key=synthetic-private&alt=sse", Err: errors.New("upstream returned a redirect, which is not followed")}
+	completion := []any{"proxy_err", fmt.Errorf("upstream call: %w", redirect), "proxy_ms", 17}
+	require.JSONEq(t, `{"level":"INFO","msg":"complete","proxy_err":"upstream call: Post \"/next?key=%5BREDACTED%5D&alt=sse\": upstream returned a redirect, which is not followed","proxy_ms":17}`, render(logsafe.Fields(completion)))
+	require.Equal(t, "/next?key=synthetic-private&alt=sse", redirect.URL)
 }
 
 func TestLogStringRedactsCredentials(t *testing.T) {
@@ -50,5 +58,16 @@ func TestLogStringRedactsCredentials(t *testing.T) {
 		require.NotContains(t, safe, "synthetic")
 		require.NotContains(t, safe, "c3ludGhldGlj")
 		require.NotContains(t, safe, strings.Repeat("a", 64))
+	}
+}
+
+func TestLogHeaderAndJSONRedaction(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"403 Authorization: Digest username=\"synthetic\", nonce=\"private\", response=\"opaque\"\r\nstatus: failed", "403 Authorization: [REDACTED]\r\nstatus: failed"},
+		{"Cookie: sid=synthetic; second=private\nretry: 1", "Cookie: [REDACTED]\nretry: 1"},
+		{"Set-Cookie: sid=synthetic; HttpOnly\r\nstatus: failed", "Set-Cookie: [REDACTED]\r\nstatus: failed"},
+		{`response: {\"api_key\":\"synthetic private\",\"status\":403}`, `response: {\"api_key\":\"[REDACTED]\",\"status\":403}`},
+	} {
+		assert.Equal(t, tc.want, logsafe.String(tc.input))
 	}
 }
