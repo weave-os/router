@@ -79,10 +79,16 @@ func ParseReasoningIntent(format Format, body []byte) ReasoningIntent {
 }
 
 func parseReasoningEffort(value gjson.Result, source string) ReasoningIntent {
-	if !value.Exists() || value.Type != gjson.String {
+	if !value.Exists() {
 		return ReasoningIntent{}
 	}
-	effort := strings.ToLower(value.String())
+	if value.Type != gjson.String {
+		if value.Type == gjson.Null {
+			return ReasoningIntent{Kind: ReasoningDisabled, Source: source, Explicit: true}
+		}
+		return ReasoningIntent{}
+	}
+	effort := strings.ToLower(strings.TrimSpace(value.String()))
 	switch effort {
 	case "", "none", "disabled":
 		return ReasoningIntent{Kind: ReasoningDisabled, Source: source, Explicit: true}

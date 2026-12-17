@@ -171,3 +171,15 @@ func TestGeminiRouteHandler_UnavailableProviderReturnsRetryableServiceUnavailabl
 		assert.Equal(t, "No compatible provider is currently available for this request.", errObj["message"], format)
 	}
 }
+
+func TestGeminiRouteHandler_ThinkingLevelDisabledValuesMatchServing(t *testing.T) {
+	result := router.RouteResult{Decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-haiku-5-5", Effort: "high"}, DecisionModels: []string{"claude-haiku-5-5"}}
+
+	for _, level := range []string{`"disabled"`, `"disabled "`, `" DISABLED "`, `null`} {
+		body := `{"model":"weave-auto","generationConfig":{"thinkingConfig":{"thinkingLevel":` + level + `}},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
+		_, got := serveGeminiRoute(t, &capturingGeminiRouter{result: result}, body)
+		thinking, ok := got["thinking"].(map[string]any)
+		require.True(t, ok, "level %s: %v", level, got)
+		assert.Equal(t, "disabled", thinking["type"], "level %s", level)
+	}
+}

@@ -77,16 +77,24 @@ func (shape routeInputShape) reasoningDisabled(body []byte) bool {
 func geminiThinkingDisabled(body []byte) bool {
 	thinking := gjson.GetBytes(body, "generationConfig.thinkingConfig")
 	if level := thinking.Get("thinkingLevel"); level.Exists() {
-		switch strings.ToLower(strings.TrimSpace(level.String())) {
-		case "", "none", "disabled":
-			return true
-		}
-		return false
+		return gjsonResultDisabled(level)
 	}
 	if budget := thinking.Get("thinkingBudget"); budget.Exists() && budget.Type == gjson.Number {
 		return budget.Int() == 0
 	}
 	return false
+}
+
+func gjsonResultDisabled(value gjson.Result) bool {
+	if value.Type != gjson.String {
+		return value.Type == gjson.Null
+	}
+	switch strings.ToLower(strings.TrimSpace(value.String())) {
+	case "", "none", "disabled":
+		return true
+	default:
+		return false
+	}
 }
 
 type CompactModelNamer func(routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string, provider, model string) string
