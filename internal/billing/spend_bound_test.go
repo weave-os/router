@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"weave-os/router/internal/billing"
-	"weave-os/router/internal/router/catalog"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -49,16 +48,14 @@ func TestEstimateOrgMonthlySpendBoundMicros_OverflowIsBounded(t *testing.T) {
 	assert.Positive(t, bound)
 }
 
-// Regression: the bound is priced at the model's worst provider rate, because
-// a fast-mode provider binding can charge twice the primary rate for the same
-// model. Pricing at the primary rate under-reserved those turns.
+// Regression: the bound must price a turn at the fast-mode rate when the
+// binding offers one, because fast mode charges more than the standard rate for
+// the same model. claude-mythos-5-2 lists output at $40/M and fast-mode output
+// at $80/M, and its binding carries the 1.1x US inference geo premium, so 1000
+// output tokens must reserve $0.088, not the standard rate's $0.044.
 func TestEstimateOrgMonthlySpendBoundMicros_UsesWorstProviderRate(t *testing.T) {
-	const model = "claude-mythos-5-2"
-	_, worstOut, ok := catalog.WorstCasePricingFor(model)
-	assert.True(t, ok)
-	bound := billing.EstimateOrgMonthlySpendBoundMicros(model, 1000, 0)
-	expected := int64(math.Round(1000 * worstOut / 1e6 * 1_000_000))
-	assert.GreaterOrEqual(t, bound, expected)
+	bound := billing.EstimateOrgMonthlySpendBoundMicros("claude-mythos-5-2", 1000, 0)
+	assert.Equal(t, int64(88_000), bound)
 }
 
 // Regression: the bound must never exceed what the served turn can cost, so

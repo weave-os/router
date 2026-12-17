@@ -79,7 +79,7 @@ func WorstCasePricing() (inputPer1M, outputPer1M float64) {
 	worstInput, worstOutput := 0.0, 0.0
 	for _, m := range Models {
 		for _, binding := range m.Providers {
-			input, output := worstRates(binding.Price)
+			input, output := worstBindingRates(binding)
 			worstInput = max(worstInput, input)
 			worstOutput = max(worstOutput, output)
 		}
@@ -94,7 +94,7 @@ func WorstCasePricingFor(model string) (inputPer1M, outputPer1M float64, ok bool
 	}
 	worstInput, worstOutput := 0.0, 0.0
 	for _, binding := range m.Providers {
-		input, output := worstRates(binding.Price)
+		input, output := worstBindingRates(binding)
 		worstInput = max(worstInput, input)
 		worstOutput = max(worstOutput, output)
 	}
@@ -102,6 +102,16 @@ func WorstCasePricingFor(model string) (inputPer1M, outputPer1M float64, ok bool
 		return 0, 0, false
 	}
 	return worstInput, worstOutput, true
+}
+
+func worstBindingRates(binding ProviderBinding) (inputPer1M, outputPer1M float64) {
+	inputPer1M, outputPer1M = worstRates(binding.Price)
+	if fast, ok := binding.FastPricing(); ok {
+		fastInput, fastOutput := worstRates(fast)
+		inputPer1M = max(inputPer1M, fastInput)
+		outputPer1M = max(outputPer1M, fastOutput)
+	}
+	return inputPer1M, outputPer1M
 }
 
 func worstRates(p Pricing) (inputPer1M, outputPer1M float64) {
