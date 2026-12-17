@@ -14,15 +14,16 @@ const masked = "[REDACTED]"
 const credentialName = `(?:proxy[-_])?authorization|(?:x[-_](?:goog[-_])?)?api[-_]?key|(?:access|refresh|id|auth)[-_]?token|client[-_]?secret|password|credentials?|secret|signature|token|cookie|set-cookie|api[-_]?key[-_]?hash`
 
 var (
-	cookieHeader         = regexp.MustCompile(`(?i)(\b(?:set-)?cookie[ \t]*:[ \t]*)[^\r\n]+`)
-	authorizationParams  = regexp.MustCompile(`(?i)(\b(?:proxy[-_])?authorization[ \t]*[:=][ \t]*)[\w.-]+[ \t]+[\w.-]+[ \t]*=[ \t]*[^\s=][^\r\n]*`)
-	authorizationToken   = regexp.MustCompile(`(?i)(\b(?:proxy[-_])?authorization[ \t]*[:=][ \t]*)[a-z0-9!#$%&'*+.^_\x60|~-]+[ \t]+[a-z0-9._~+/-]+=*`)
-	escapedAssignment    = regexp.MustCompile(`(?i)\\+"(?:` + credentialName + `)\\+"\s*:\s*(\\+")`)
-	sensitiveField       = regexp.MustCompile(`(?i)^(?:` + credentialName + `|key)$`)
-	logURL               = regexp.MustCompile(`(?i)(?:https?://|//|\?)[^\s"'<>]+`)
-	credentialAssignment = regexp.MustCompile(`(?i)(\b(?:` + credentialName + `)\b["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'[^']*'|(?:(?:bearer|basic)\s+)?[^\s,;&"'}]+)`)
-	authScheme           = regexp.MustCompile(`(?i)(\bbearer\s+)[a-z0-9._~+/-]+=*|(\bbasic\s+)[a-z0-9+/]{12,}=*`)
-	rawToken             = regexp.MustCompile(`\b(?:r[kas]_|sk-|AIza|gh[pousr]_|github_pat_|eyJ)[a-zA-Z0-9._~-]{6,}|\b[0-9a-fA-F]{64}\b`)
+	cookieHeader             = regexp.MustCompile(`(?i)(\b(?:set-)?cookie[ \t]*:[ \t]*)[^\r\n]+`)
+	authorizationParams      = regexp.MustCompile(`(?i)(\b(?:proxy[-_])?authorization[ \t]*[:=][ \t]*)[\w.-]+[ \t]+[\w.-]+[ \t]*=[ \t]*[^\s=][^\r\n]*`)
+	authorizationBeforeField = regexp.MustCompile(`(?i)(\b(?:proxy[-_])?authorization[ \t]*[:=][ \t]*)\S+([ \t]+(?:` + credentialName + `)[ \t]*[:=])`)
+	authorizationToken       = regexp.MustCompile(`(?i)(\b(?:proxy[-_])?authorization[ \t]*[:=][ \t]*)[a-z0-9!#$%&'*+.^_\x60|~-]+[ \t]+(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\S+?([,;]?(?:\s|$)))`)
+	escapedAssignment        = regexp.MustCompile(`(?i)\\+"(?:` + credentialName + `)\\+"\s*:\s*(\\+")`)
+	sensitiveField           = regexp.MustCompile(`(?i)^(?:` + credentialName + `|key)$`)
+	logURL                   = regexp.MustCompile(`(?i)(?:https?://|//|\?)[^\s"'<>]+`)
+	credentialAssignment     = regexp.MustCompile(`(?i)(\b(?:` + credentialName + `)\b["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'[^']*'|(?:(?:bearer|basic)\s+)?[^\s,;&"'}]+)`)
+	authScheme               = regexp.MustCompile(`(?i)(\bbearer\s+)[a-z0-9._~+/-]+=*|(\bbasic\s+)[a-z0-9+/]{12,}=*`)
+	rawToken                 = regexp.MustCompile(`\b(?:r[kas]_|sk-|AIza|gh[pousr]_|github_pat_|eyJ)[a-zA-Z0-9._~-]{6,}|\b[0-9a-fA-F]{64}\b`)
 )
 
 func String[T ~string](value T) T {
@@ -33,7 +34,8 @@ func String[T ~string](value T) T {
 	if strings.ContainsAny(text, ":=") {
 		text = cookieHeader.ReplaceAllString(text, "$1"+masked)
 		text = authorizationParams.ReplaceAllString(text, "$1"+masked)
-		text = authorizationToken.ReplaceAllString(text, "$1"+masked)
+		text = authorizationBeforeField.ReplaceAllString(text, "$1"+masked+"$2")
+		text = authorizationToken.ReplaceAllString(text, "$1"+masked+"$2")
 		if strings.Contains(text, "\\\"") {
 			text = redactEscapedAssignments(text)
 		}

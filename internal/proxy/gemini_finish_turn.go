@@ -97,9 +97,9 @@ func finishGeminiTurn(ctx context.Context, s *Service, t *geminiFinishedTurn) er
 		logsafe.Attr("client_app", requestcontext.CompletionLogClientApp(t.facts.Client)),
 		logsafe.Attr("subscription_tier", servedSubscriptionTier),
 	}
-	extra := append(demotionLogFields, plannerLogFields(t.routeRes)...)
-	extra = append(extra, t.rateLimit.CompletionLogFields()...)
-	fields = append(fields, logsafe.Fields(extra)...)
+	extraFields := append(demotionLogFields, plannerLogFields(t.routeRes)...)
+	extraFields = append(extraFields, t.rateLimit.CompletionLogFields()...)
+	fields = append(fields, logsafe.Fields(extraFields)...)
 	t.log.Info("ProxyGeminiGenerateContent complete", fields...)
 	s.reportPolicyOutcome(ctx, t.routeRes, t.decision, t.effortServed, t.decision.Provider, false, t.feats.Tokens, usage.in, usage.out, usage.cacheCreation, usage.cacheRead, usage.usageMods, t.routeMs, t.proxyMs, t.proxyErr, nil)
 	return t.proxyErr
