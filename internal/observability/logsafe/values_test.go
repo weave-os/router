@@ -67,6 +67,9 @@ func TestLogHeaderAndJSONRedaction(t *testing.T) {
 		{"Cookie: sid=synthetic; second=private\nretry: 1", "Cookie: [REDACTED]\nretry: 1"},
 		{"Set-Cookie: sid=synthetic; HttpOnly\r\nstatus: failed", "Set-Cookie: [REDACTED]\r\nstatus: failed"},
 		{`response: {\"api_key\":\"synthetic private\",\"status\":403}`, `response: {\"api_key\":\"[REDACTED]\",\"status\":403}`},
+		{`response: {\\\"api_key\\\":\\\"synthetic private\\\",\\\"status\\\":403}`, `response: {\\\"api_key\\\":\\\"[REDACTED]\\\",\\\"status\\\":403}`},
+		{"Authorization: Negotiate synthetic-private (denied)", "Authorization: [REDACTED] (denied)"},
+		{"Proxy-Authorization: ApiKey synthetic-private", "Proxy-Authorization: [REDACTED]"},
 	} {
 		assert.Equal(t, tc.want, logsafe.String(tc.input))
 	}

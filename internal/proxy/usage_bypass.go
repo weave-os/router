@@ -371,7 +371,7 @@ func (s *Service) bypassToAnthropic(
 	servedCredentialSource, servedSubscriptionTier := s.servedCredentialLogValues(ctx)
 	log.Info("ProxyMessages usage-bypass complete",
 		requestIDLogAttr(requestID),
-		"external_id", logsafe.String(externalID),
+		logsafe.Attr("external_id", externalID),
 		"requested_model", feats.Model,
 		"decision_model", decision.Model,
 		"proxy_ms", s.clock.Now().Sub(proxyStart).Milliseconds(),

@@ -94,10 +94,10 @@ func (b *Brokerage) RetryAfterSubscriptionOnlyBypass(ctx context.Context, log *s
 			ctx = WithSuppressedClaudeSubscription(ctx)
 			linkedSubscriptionRetry = true
 			log.Info("Subscription-only bypass hit retryable error; trying linked Claude accounts",
-				"request_id", logsafe.String(requestID), "external_id", logsafe.String(externalID), "model", decision.Model)
+				logsafe.Attr("request_id", requestID), logsafe.Attr("external_id", externalID), "model", decision.Model)
 		} else {
 			log.Info("Subscription-only bypass hit retryable error; refusing instead of paid reroute",
-				"request_id", logsafe.String(requestID), "external_id", logsafe.String(externalID))
+				logsafe.Attr("request_id", requestID), logsafe.Attr("external_id", externalID))
 			return ctx, false, SubscriptionOnlyUnavailable(ctx)
 		}
 	}

@@ -36,7 +36,7 @@ func sessionAffinityHint(key [sessionpin.SessionKeyLen]byte) string {
 }
 
 func requestIDLogAttr(id string) slog.Attr {
-	return slog.String("request_id", logsafe.String(id))
+	return logsafe.Attr("request_id", id)
 }
 
 func bindRequestLogger(
@@ -49,7 +49,7 @@ func bindRequestLogger(
 	key := deriveSessionKeyForRequest(ctx, env, apiKeyID)
 	log := observability.FromContext(ctx).With(
 		"session_key", shortKey(key),
-		"api_key_id", logsafe.String(apiKeyID),
+		logsafe.Attr("api_key_id", apiKeyID),
 		"ingress", ingress,
 	)
 	if observability.RequestIDFromContext(ctx) == "" {

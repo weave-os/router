@@ -14,7 +14,7 @@ import (
 )
 
 func afterSubscriptionRotationBudget(ctx context.Context, decision router.Decision, subscriptionAttempts int, rotationErr error) error {
-	observability.FromContext(ctx).Warn("Subscription admission budget spent; refusing unproven paid recovery", "model", logsafe.String(decision.Model), "provider", decision.Provider, "budget_ms", credentials.SubscriptionRotationBudget.Milliseconds(), "subscription_account_attempt", subscriptionAttempts, "err", logsafe.Error(rotationErr))
+	observability.FromContext(ctx).Warn("Subscription admission budget spent; refusing unproven paid recovery", logsafe.Attr("model", decision.Model), "provider", decision.Provider, "budget_ms", credentials.SubscriptionRotationBudget.Milliseconds(), "subscription_account_attempt", subscriptionAttempts, "err", logsafe.Error(rotationErr))
 	if credentials.ForcedClaudeClientAppRefused(ctx, decision, nil) {
 		return errors.Join(credentials.SubscriptionClientAppRefusal(ctx), rotationErr)
 	}

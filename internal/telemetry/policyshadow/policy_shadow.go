@@ -47,9 +47,9 @@ func (r Recorder) Fire(ctx context.Context, installationID string, servingStrate
 	applyServingMetadata(&base, serving.Metadata)
 
 	log := observability.FromContext(ctx).With(
-		"installation_id", logsafe.String(base.InstallationID),
+		logsafe.Attr("installation_id", base.InstallationID),
 		"serving_strategy", servingStrategy,
-		"shadow_strategy", logsafe.String(shadowStrategy),
+		logsafe.Attr("shadow_strategy", shadowStrategy),
 	)
 	observability.SafeGoContext(requestcontext.WithoutValues(ctx), log, decisionTimeout, "policyShadowDecision", func(shadowCtx context.Context) {
 		started := r.Now()

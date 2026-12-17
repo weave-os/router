@@ -46,7 +46,7 @@ func (n *AutopayNotifier) NotifyRechargeNeeded(owner billing.Owner) {
 	payload := []byte(owner.OrganizationID)
 	log := observability.Get().With("owner_kind", owner.Kind)
 	if owner.Kind == billing.OwnerKindOrganization {
-		log = log.With("organization_id", logsafe.String(owner.OrganizationID))
+		log = log.With(logsafe.Attr("organization_id", owner.OrganizationID))
 	}
 	observability.SafeGo(log, notifyTimeout, "NotifyRechargeNeeded", func(ctx context.Context) {
 		result := n.publisher.Publish(ctx, &gcppubsub.Message{Data: payload})

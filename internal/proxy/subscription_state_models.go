@@ -263,7 +263,7 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 			continue
 		}
 		includedFailure = includedFailureAfter(includedFailure, err, ownCodexLoginRejected(ctx, in.SubscriptionStateHeaders, s.credentials.UsageObserver))
-		observability.FromContext(ctx).Info("Subscription model unavailable; selecting another included target", "model", logsafe.String(target.Model), "provider", target.Provider)
+		observability.FromContext(ctx).Info("Subscription model unavailable; selecting another included target", logsafe.Attr("model", target.Model), "provider", target.Provider)
 		credentials.StrikeModelUnlessFundingFailure(ctx, target.Model, err)
 		if !hasFixedTarget {
 			leaveFailedSubscriptionTarget(ctx, s, in.SubscriptionStateHeaders, target, err)
@@ -309,7 +309,7 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 			target = fallback
 		}
 	}
-	observability.FromContext(ctx).Info("Included subscription targets unavailable; using exhausted model set", "model", logsafe.String(target.Model), "provider", target.Provider)
+	observability.FromContext(ctx).Info("Included subscription targets unavailable; using exhausted model set", logsafe.Attr("model", target.Model), "provider", target.Provider)
 	return s.dispatchSubscriptionStateTarget(paidCtx, in, target, false)
 }
 
