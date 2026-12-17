@@ -9,6 +9,7 @@ import (
 	otelgin "go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
 	otelruntime "go.opentelemetry.io/contrib/instrumentation/runtime"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
@@ -17,6 +18,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.21.0"
+	"go.opentelemetry.io/otel/trace"
 
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/version"
@@ -127,6 +129,11 @@ func metricGRPCOpts(endpoint string, insecure bool) []otlpmetricgrpc.Option {
 func Middleware() gin.HandlerFunc {
 	return otelgin.Middleware(
 		serviceName,
+		otelgin.WithSpanStartOptions(trace.WithAttributes(
+			attribute.String("url.path", "[redacted]"),
+			attribute.String("url.query", ""),
+			attribute.String("http.target", "[redacted]"),
+		)),
 		otelgin.WithGinFilter(func(c *gin.Context) bool {
 			path := c.FullPath()
 			return path != "/health" && path != "/readyz" && path != "/startupz" && path != "/validate"
