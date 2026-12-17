@@ -187,7 +187,7 @@ func (r *BillingRepo) ReserveOrgMonthlySpend(ctx context.Context, organizationID
 		reservedHeld = row.ReservedUsdMicros
 		bucket = row.Month.Time
 		remaining := limitMicros - row.SpentUsdMicros - row.ReservedUsdMicros
-		if remaining <= 0 {
+		if remaining <= 0 || (remaining < boundMicros && row.ReservedUsdMicros > 0) {
 			return nil
 		}
 		claimed = min(boundMicros, remaining)

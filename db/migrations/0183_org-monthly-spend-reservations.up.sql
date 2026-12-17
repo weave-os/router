@@ -9,11 +9,17 @@ BEGIN;
 -- cost -- unbounded in concurrency.
 --
 -- reserved_usd_micros holds the sum of the per-request cost bounds currently in
--- flight. Admission atomically claims min(bound, remaining headroom) only while
--- headroom is left:
---     claimed = min(bound, limit - spent_usd_micros - reserved_usd_micros)
+-- flight. Admission atomically claims the whole bound while the headroom can
+-- fund it, and refuses a claim that could only be funded by clamping into the
+-- leftover when another reservation is outstanding:
+--     remaining = limit - spent_usd_micros - reserved_usd_micros
+--     admit only while remaining >= bound, or while no other hold is
+--     outstanding (in which case the whole remaining headroom is claimable)
 -- so concurrent admissions serialize on the row and cannot all pass, and
 -- spent_usd_micros + reserved_usd_micros <= limit holds at every admission.
+-- Refusing a partial claim matters because a burst of slivers would settle at
+-- their real (larger) cost, stacking the overshoot instead of bounding it by
+-- one request.
 --
 -- Settlement (the existing debit) adds the turn's actual cost to
 -- spent_usd_micros but does NOT touch reserved_usd_micros. The claim is moved
