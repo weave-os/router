@@ -99,8 +99,8 @@ explicitly to its managed Codex config.
 # Internal deploy with seeded keys (will prompt for the bearer):
 ./router/install/install.sh --base-url https://router.your-company.internal
 
-# Custom local port, dev mode:
-./router/install/install.sh --base-url http://localhost:9000 --dev-mode
+# Custom local port:
+./router/install/install.sh --base-url http://localhost:9000
 ```
 
 ## What gets written
@@ -1039,6 +1039,11 @@ npx @weave-os/router --uninstall --scope project       # every client, in the re
 npx @weave-os/router --uninstall --codex --scope project
 npx @weave-os/router --uninstall --opencode --scope project
 ```
+
+On Windows without Git Bash, the native installer removes one client per run:
+the one you name with `--claude`, `--codex`, `--opencode`, `--pi`, `--copilot`
+or `--antigravity`, or the one you pick when asked. `--claude-desktop` is not
+available there.
 
 Removes only the keys / block this installer added; everything else in
 `settings.json` / `config.toml` is left alone. The beta channel files

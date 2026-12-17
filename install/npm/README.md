@@ -42,8 +42,8 @@ is off by default; opt in with `WEAVE_STATUSLINE_UPDATE=1` (and
 `WEAVE_COMMANDS_UPDATE=1` for slash-command wrappers, which never overwrite a
 wrapper you edited). Codex installs native `$` skills
 plus managed `SessionStart`/`Stop` hooks: the latest routed model is reflected in
-the terminal title and a compact `Weave Router · …` status message is shown when
-the router reports a new route. Existing Codex hooks are preserved. OpenCode and pi
+the terminal title, without adding status messages to the conversation. Existing
+Codex hooks are preserved. OpenCode and pi
 have their own target-specific integrations.
 
 Version-pin for reproducible setups:
@@ -88,15 +88,21 @@ the Weave-hosted router, manage subscriptions and org-wide model settings at
 Uninstall:
 
 ```bash
-npx @weave-os/router --uninstall                       # Claude Code, user scope
+npx @weave-os/router --uninstall                       # every client it configured, user scope
+npx @weave-os/router --uninstall --claude              # Claude Code only
 npx @weave-os/router --uninstall --codex               # Codex, user scope
 npx @weave-os/router --uninstall --opencode            # opencode, user scope
 npx @weave-os/router --uninstall --pi                  # pi, user scope
 npx @weave-os/router --uninstall --copilot             # GitHub Copilot CLI, user scope
 npx @weave-os/router --uninstall --antigravity         # Antigravity CLI, user scope
-npx @weave-os/router --uninstall --scope project       # Claude Code, inside the repo
+npx @weave-os/router --uninstall --scope project       # every client, inside the repo
 npx @weave-os/router --uninstall --codex --scope project
 ```
+
+On Windows without Git Bash, the native installer removes one client per run:
+the one you name with `--claude`, `--codex`, `--opencode`, `--pi`, `--copilot`
+or `--antigravity`, or the one you pick when asked. `--claude-desktop` is not
+available there.
 
 ## What it does
 
@@ -140,8 +146,8 @@ Four install targets:
    a `$disable-routing` skill that
    returns the next Codex session to the default provider without logging out
    or deleting the router configuration. The managed lifecycle hooks also keep
-   the latest routed model in the terminal title and emit a compact status
-   message when the router reports a new route.
+   the latest routed model in the terminal title, without adding status
+   messages to the conversation.
 - **opencode** (`--opencode`) — merges a Responses-format `provider.weave`
   entry backed by `@ai-sdk/openai` into
   `~/.config/opencode/opencode.json` (or `<repo>/opencode.json` with
