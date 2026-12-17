@@ -194,6 +194,10 @@ func summaryFromResponse(resp *http.Response, target inference.Target) (string, 
 	if text == "" {
 		return "", handover.Usage{}, ErrEmptySummary
 	}
+	switch reason := gjson.GetBytes(respBody, "stop_reason").Str; reason {
+	case "max_tokens", "model_context_window_exceeded":
+		return "", handover.Usage{}, fmt.Errorf("handover: summary truncated by %s", reason)
+	}
 	usage := extractAnthropicUsage(respBody)
 	usage.Model = target.CatalogID
 	usage.Provider = target.Provider

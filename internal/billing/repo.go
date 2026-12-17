@@ -1,6 +1,9 @@
 package billing
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 type Repo interface {
 	GetBalance(ctx context.Context, orgID string) (balanceMicros int64, err error)
@@ -21,6 +24,7 @@ type Repo interface {
 }
 
 type DebitParams struct {
+	ServedAt           time.Time
 	OrganizationID     string
 	DeltaUsdMicros     int64
 	NotionalCostMicros int64
@@ -33,6 +37,7 @@ type DebitParams struct {
 	DelegatedSessionID string
 	DelegatedTaskID    string
 	RouterUserID       string
+	IdempotencyKey     string
 }
 
 type DelegatedSpendReader interface {

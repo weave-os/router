@@ -25,9 +25,9 @@ type ResponsesConversionOptions struct {
 
 func ConvertResponsesToChatCompletionsWithOptions(body []byte, options ResponsesConversionOptions) (ResponsesConversion, error) {
 	if !options.PortableCodex {
-		return ConvertResponsesToChatCompletions(body)
+		return requireNativeForPreviousResponse(ConvertResponsesToChatCompletions(body))
 	}
-	return convertPortableCodexResponses(body, options.LossyRescue)
+	return requireNativeForPreviousResponse(convertPortableCodexResponses(body, options.LossyRescue))
 }
 
 type responsesToolIdentity struct {

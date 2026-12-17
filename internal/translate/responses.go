@@ -388,6 +388,7 @@ type ResponsesWriter struct {
 	passthrough      bool
 	passthroughBadge bool
 	buf              bytes.Buffer
+	completion       *bufferedChatCompletion
 
 	streamScanner           sse.Scanner
 	nativeStreamScanner     sse.Scanner
@@ -560,6 +561,7 @@ func (t *ResponsesWriter) ResetAttempt() {
 		return
 	}
 	t.buf.Reset()
+	t.completion = nil
 	t.resetSSEScanState()
 	t.nativeStreamStarted = false
 	t.nativeResponseID = ""
@@ -661,6 +663,7 @@ func (t *ResponsesWriter) WriteHeader(code int) {
 }
 
 func (t *ResponsesWriter) Write(data []byte) (int, error) {
+	t.completion = nil
 	n := len(data)
 	if t.passthrough {
 		if !t.httpHeadersSent {
@@ -747,7 +750,7 @@ func (t *ResponsesWriter) detectNativeResponsesSSE() bool {
 	if n == 0 {
 		return false
 	}
-	_, payload := sse.ParseEvent(event)
+	_, payload := sse.ParseJSONEvent(event)
 	t.nativeSSEClassification = gjson.ValidBytes(payload) && gjson.GetBytes(payload, "type").Str != ""
 	t.nativeSSEClassified = true
 	return t.nativeSSEClassification
@@ -829,7 +832,7 @@ func (t *ResponsesWriter) Finalize() error {
 			if err := t.closeOpenItems(); err != nil {
 				return err
 			}
-			if !t.hasUpstreamOutput {
+			if !responsesHasOutputOrCap(t.hasUpstreamOutput, t.finishReason) {
 				return emptyCompletionOpenAIError()
 			}
 			if err := t.lifecycle.Terminal(); err != nil {
@@ -851,29 +854,7 @@ func (t *ResponsesWriter) Finalize() error {
 		return nil
 	}
 
-	body := t.buf.Bytes()
-	if t.statusCode >= 400 {
-		t.inner.Header().Set("Content-Type", "application/json")
-		t.inner.WriteHeader(t.statusCode)
-		_, err := t.inner.Write(body)
-		return err
-	}
-
-	t.observeUsage(gjson.GetBytes(body, "usage"), usage.ParseOpenAI, nil)
-	translated, err := chatCompletionToResponse(body, t.responseID, t.model, t.createdAt, t.toolMappings, t.computeBadgeText(), t.footerText, t.UsageFacts())
-	if err != nil {
-		t.inner.Header().Set("Content-Type", "application/json")
-		t.inner.WriteHeader(http.StatusBadGateway)
-		_, _ = t.inner.Write([]byte(`{"error":{"message":"translation failed","type":"api_error"}}`))
-		return err
-	}
-	if !chatCompletionHasUsableOutput(body) {
-		return emptyCompletionOpenAIError()
-	}
-	t.inner.Header().Set("Content-Type", "application/json")
-	t.inner.WriteHeader(t.statusCode)
-	_, err = t.inner.Write(translated)
-	return err
+	return t.finalizeBufferedTranslatedCompletion()
 }
 
 type nativeResponsesBadgeRef struct {
@@ -1242,7 +1223,7 @@ func (t *ResponsesWriter) rewriteNativeHeldEvent(raw []byte) []byte {
 }
 
 func (t *ResponsesWriter) rewriteNativeEventWith(raw []byte, shiftFields bool) []byte {
-	_, data := sse.ParseEvent(raw)
+	_, data := sse.ParseJSONEvent(raw)
 	if len(data) == 0 {
 		return raw
 	}
@@ -1256,19 +1237,7 @@ func (t *ResponsesWriter) rewriteNativeEventWith(raw []byte, shiftFields bool) [
 	if !changed {
 		return raw
 	}
-	return replaceSSEEventData(raw, data, rewrittenData)
-}
-
-func replaceSSEEventData(raw, data, rewrittenData []byte) []byte {
-	offset := bytes.Index(raw, data)
-	if offset < 0 {
-		return raw
-	}
-	rewritten := make([]byte, 0, len(raw))
-	rewritten = append(rewritten, raw[:offset]...)
-	rewritten = append(rewritten, rewrittenData...)
-	rewritten = append(rewritten, raw[offset+len(data):]...)
-	return rewritten
+	return sse.ReplaceJSONData(raw, rewrittenData)
 }
 
 func (t *ResponsesWriter) writeNativeEvent(eventType string, sequence int64, payload map[string]any) error {
@@ -1344,7 +1313,7 @@ func (t *ResponsesWriter) emitNativeBadgeBeforeOutput(event []byte) error {
 	if t.nativeSyntheticBadgeEmitted || t.nativeBadgeTargetSelected || t.computeBadgeText() == "" {
 		return nil
 	}
-	_, data := sse.ParseEvent(event)
+	_, data := sse.ParseJSONEvent(event)
 	root := gjson.ParseBytes(data)
 	sequence := root.Get("sequence_number")
 	base := int64(0)
@@ -1355,7 +1324,7 @@ func (t *ResponsesWriter) emitNativeBadgeBeforeOutput(event []byte) error {
 }
 
 func (t *ResponsesWriter) writeNativeResponsesEvent(event, delimiter []byte) error {
-	_, data := sse.ParseEvent(event)
+	_, data := sse.ParseJSONEvent(event)
 	var eventType responsesEventType
 	var itemType responsesItemType
 	if gjson.ValidBytes(data) {
@@ -1368,7 +1337,7 @@ func (t *ResponsesWriter) writeNativeResponsesEvent(event, delimiter []byte) err
 		t.nativeDoneItems.Observe(root)
 		if eventType == responsesCompleted || eventType == responsesIncomplete {
 			if backfilled, changed := t.nativeDoneItems.Backfill(data, "response.output"); changed {
-				event = replaceSSEEventData(event, data, backfilled)
+				event = sse.ReplaceJSONData(event, backfilled)
 			}
 		}
 	}
@@ -1633,7 +1602,7 @@ func (t *ResponsesWriter) processFinalSSETail() error {
 }
 
 func (t *ResponsesWriter) translateChunk(raw []byte) error {
-	_, data := sse.ParseEvent(raw)
+	_, data := sse.ParseJSONEvent(raw)
 	if len(data) == 0 {
 		return nil
 	}
@@ -1641,7 +1610,7 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 		if err := t.closeOpenItems(); err != nil {
 			return err
 		}
-		if !t.lifecycle.OutputStarted() {
+		if !responsesHasOutputOrCap(t.lifecycle.OutputStarted(), t.finishReason) {
 			return nil
 		}
 		if t.completedEmitted {
@@ -1698,7 +1667,7 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 
 	if fr := choice.Get("finish_reason"); fr.Type == gjson.String && fr.Str != "" {
 		t.finishReason = fr.Str
-		if !t.hasUpstreamOutput {
+		if !responsesHasOutputOrCap(t.hasUpstreamOutput, t.finishReason) {
 			if len(t.toolMappings) > 0 && len(t.toolItems) > 0 {
 				if err := t.closeOpenItems(); err != nil {
 					return err
@@ -1835,7 +1804,7 @@ func (t *ResponsesWriter) computeBadgeText() string {
 }
 
 func (t *ResponsesWriter) closeOpenItems() error {
-	if t.hasUpstreamOutput && t.lifecycle.State() == StreamStarted {
+	if responsesHasOutputOrCap(t.hasUpstreamOutput, t.finishReason) && t.lifecycle.State() == StreamStarted {
 		if err := t.flushReasoning(); err != nil {
 			return err
 		}

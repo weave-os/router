@@ -3,6 +3,7 @@ package translate
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 
 	"github.com/tidwall/gjson"
@@ -131,7 +132,7 @@ func (s *protocolNoticeSink) EmitNotice(notice RouterNotice) error {
 }
 
 func noticeTerminal(format Format, event []byte) bool {
-	eventType, payload := sse.ParseEvent(event)
+	eventType, payload := sse.ParseJSONEvent(event)
 	switch format {
 	case FormatAnthropic:
 		return string(eventType) == "message_stop" || string(eventType) == "error"
@@ -157,14 +158,17 @@ func (s *protocolNoticeSink) Write(payload []byte) (int, error) {
 	s.Header().Set("X-Content-Type-Options", "nosniff")
 	s.Header().Del("Content-Length")
 	if s.format == FormatAnthropic {
-		eventType, _ := sse.ParseEvent(payload)
+		eventType, _ := sse.ParseJSONEvent(payload)
 		if string(eventType) == "message_start" {
 			s.messageStarted = true
 		}
 	}
 	var escaped bytes.Buffer
 	json.HTMLEscape(&escaped, payload)
-	_, err := s.ResponseWriter.Write(escaped.Bytes())
+	n, err := s.ResponseWriter.Write(escaped.Bytes())
+	if err == nil && n != escaped.Len() {
+		return 0, io.ErrShortWrite
+	}
 	if err == nil && s.responses != nil && !s.streaming && gjson.ValidBytes(s.responses.buf.Bytes()) {
 		err = s.responses.Finalize()
 	}
@@ -199,7 +203,7 @@ func (s *protocolNoticeSink) CommitNotice() error {
 }
 
 func noticeProviderContent(format Format, event []byte) bool {
-	eventType, payload := sse.ParseEvent(event)
+	eventType, payload := sse.ParseJSONEvent(event)
 	switch format {
 	case FormatAnthropic:
 		return string(eventType) == "content_block_start" || string(eventType) == "content_block_delta"
