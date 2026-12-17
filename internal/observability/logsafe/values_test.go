@@ -68,6 +68,9 @@ func TestLogHeaderAndJSONRedaction(t *testing.T) {
 		{"Set-Cookie: sid=synthetic; HttpOnly\r\nstatus: failed", "Set-Cookie: [REDACTED]\r\nstatus: failed"},
 		{`response: {\"api_key\":\"synthetic private\",\"status\":403}`, `response: {\"api_key\":\"[REDACTED]\",\"status\":403}`},
 		{`response: {\\\"api_key\\\":\\\"synthetic private\\\",\\\"status\\\":403}`, `response: {\\\"api_key\\\":\\\"[REDACTED]\\\",\\\"status\\\":403}`},
+		{"Authorization: Token synthetic (denied)", "Authorization: [REDACTED] (denied)"},
+		{"Proxy-Authorization: Custom-v2 synthetic-private, status=401", "Proxy-Authorization: [REDACTED], status=401"},
+		{"secret: temporary timeout", "secret: [REDACTED] timeout"},
 		{"Authorization: Negotiate synthetic-private (denied)", "Authorization: [REDACTED] (denied)"},
 		{"Proxy-Authorization: ApiKey synthetic-private", "Proxy-Authorization: [REDACTED]"},
 	} {
