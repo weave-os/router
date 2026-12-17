@@ -2,15 +2,28 @@ package httputil
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/trafficcapture"
 
 	"github.com/tidwall/gjson"
 )
+
+func RedactTransportError(err error) error {
+	return trafficcapture.RedactURLError(err)
+}
+
+func WrapTransportError(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", op, trafficcapture.RedactURLError(err))
+}
 
 func ReadCapped(r io.Reader, limit int) ([]byte, int64, error) {
 	prefix, err := io.ReadAll(io.LimitReader(r, int64(limit)))

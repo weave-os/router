@@ -90,3 +90,24 @@ func TestNewClientFailsTheCallOnARedirect(t *testing.T) {
 	require.Error(t, readErr, "the returned response body is closed")
 	_ = resp.Body.Close()
 }
+
+func TestNewClientRefusesMalformedRedirectWithoutLeakingQueryCredential(t *testing.T) {
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "https://bad host/callback?key=AIzaMalformedRedirectSecret&alt=sse")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	client := NewClient(NewTransport(time.Second, time.Second))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, redirector.URL+"/v1?key=AIzaInboundSecret", nil)
+	require.NoError(t, err)
+
+	resp, err := client.Do(req)
+	require.Error(t, err)
+	require.ErrorIs(t, err, ErrRefusedRedirect)
+	assert.NotContains(t, err.Error(), "AIzaMalformedRedirectSecret")
+	assert.NotContains(t, err.Error(), "AIzaInboundSecret")
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+}

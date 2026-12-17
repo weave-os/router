@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"weave-os/router/internal/providers/httputil"
 )
 
 const maxCodexModelCatalogBytes = 1 << 20
@@ -38,7 +40,7 @@ func (c *Client) FetchCodexModelCatalog(ctx context.Context, clientVersion strin
 	request.Header.Set(codexUserAgentHeader, codexUserAgentValue)
 	response, err := c.http.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("fetch Codex models: %w", err)
+		return nil, httputil.WrapTransportError("fetch Codex models", err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
