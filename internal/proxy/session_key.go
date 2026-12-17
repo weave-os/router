@@ -8,6 +8,7 @@ import (
 
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/sessionpin"
@@ -34,6 +35,10 @@ func sessionAffinityHint(key [sessionpin.SessionKeyLen]byte) string {
 	return sessionKeyHex(key)
 }
 
+func requestIDLogAttr(id string) slog.Attr {
+	return slog.String("request_id", logsafe.String(id))
+}
+
 func bindRequestLogger(
 	ctx context.Context,
 	env *translate.RequestEnvelope,
@@ -44,7 +49,7 @@ func bindRequestLogger(
 	key := deriveSessionKeyForRequest(ctx, env, apiKeyID)
 	log := observability.FromContext(ctx).With(
 		"session_key", shortKey(key),
-		"api_key_id", apiKeyID,
+		"api_key_id", logsafe.String(apiKeyID),
 		"ingress", ingress,
 	)
 	if observability.RequestIDFromContext(ctx) == "" {

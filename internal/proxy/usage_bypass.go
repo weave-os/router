@@ -17,6 +17,7 @@ import (
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/candidates"
@@ -369,8 +370,8 @@ func (s *Service) bypassToAnthropic(
 
 	servedCredentialSource, servedSubscriptionTier := s.servedCredentialLogValues(ctx)
 	log.Info("ProxyMessages usage-bypass complete",
-		"request_id", requestID,
-		"external_id", externalID,
+		requestIDLogAttr(requestID),
+		"external_id", logsafe.String(externalID),
 		"requested_model", feats.Model,
 		"decision_model", decision.Model,
 		"proxy_ms", s.clock.Now().Sub(proxyStart).Milliseconds(),

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/routingpolicy"
 
 	"weave-os/router/internal/dispatch"
@@ -73,7 +74,33 @@ func finishGeminiTurn(ctx context.Context, s *Service, t *geminiFinishedTurn) er
 	settleGeminiTurn(ctx, s, t, usage, geminiSubscriberTelemetry(ctx, s, t, usage, geminiObs))
 	demotionLogFields := strikeGeminiArms(ctx, s, t)
 	servedCredentialSource, servedSubscriptionTier := s.servedCredentialLogValues(ctx)
-	t.log.Info("ProxyGeminiGenerateContent complete", append(append([]any{"requested_model", t.feats.Model, "baseline_model", s.baselineFor(ctx, t.feats.Model), "decision_model", t.decision.Model, "decision_provider", t.decision.Provider, "decision_reason", t.decision.Reason, "embedded_tokens", len(t.promptText) / 4, "total_input_tokens", t.feats.Tokens, "has_tools", t.feats.HasTools, "embed_input", t.embedInput, "sticky_hit", t.stickyHit, "pin_tier", t.pinTier, "turn_type", string(t.tt), "route_ms", t.routeMs, "proxy_ms", t.proxyMs, "proxy_err", t.proxyErr, "error_class", classifyTurnError(t.proxyErr, "", 0), "failure_owner", turnFailureOwnerFor(ctx, t.proxyErr, classifyTurnError(t.proxyErr, "", 0)), "upstream_status", upstreamStatus(t.proxyErr), "credential_source", servedCredentialSource, "client_app", requestcontext.CompletionLogClientApp(t.facts.Client), "subscription_tier", servedSubscriptionTier}, demotionLogFields...), append(plannerLogFields(t.routeRes), t.rateLimit.CompletionLogFields()...)...)...)
+	fields := []any{
+		"requested_model", t.feats.Model,
+		"baseline_model", s.baselineFor(ctx, t.feats.Model),
+		"decision_model", t.decision.Model,
+		"decision_provider", t.decision.Provider,
+		"decision_reason", t.decision.Reason,
+		"embedded_tokens", len(t.promptText) / 4,
+		"total_input_tokens", t.feats.Tokens,
+		"has_tools", t.feats.HasTools,
+		"embed_input", t.embedInput,
+		"sticky_hit", t.stickyHit,
+		"pin_tier", t.pinTier,
+		"turn_type", string(t.tt),
+		"route_ms", t.routeMs,
+		"proxy_ms", t.proxyMs,
+		"proxy_err", t.proxyErr,
+		"error_class", classifyTurnError(t.proxyErr, "", 0),
+		"failure_owner", turnFailureOwnerFor(ctx, t.proxyErr, classifyTurnError(t.proxyErr, "", 0)),
+		"upstream_status", upstreamStatus(t.proxyErr),
+		"credential_source", servedCredentialSource,
+		"client_app", requestcontext.CompletionLogClientApp(t.facts.Client),
+		"subscription_tier", servedSubscriptionTier,
+	}
+	fields = append(fields, demotionLogFields...)
+	fields = append(fields, plannerLogFields(t.routeRes)...)
+	fields = append(fields, t.rateLimit.CompletionLogFields()...)
+	t.log.Info("ProxyGeminiGenerateContent complete", logsafe.Fields(fields)...)
 	s.reportPolicyOutcome(ctx, t.routeRes, t.decision, t.effortServed, t.decision.Provider, false, t.feats.Tokens, usage.in, usage.out, usage.cacheCreation, usage.cacheRead, usage.usageMods, t.routeMs, t.proxyMs, t.proxyErr, nil)
 	return t.proxyErr
 }

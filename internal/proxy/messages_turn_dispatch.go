@@ -10,6 +10,7 @@ import (
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/inference"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
@@ -149,13 +150,13 @@ func (t *messagesTurnDispatch) bindAndGate(ctx context.Context) (context.Context
 			released, ok := releaseUnservableLinkedFirst(ctx, t.decision)
 			if !ok {
 				t.log.Info("Subscription-only request cannot be served on the subscription; refusing",
-					"requested_model", t.feats.Model, "external_id", t.facts.ExternalID, "decision_provider", t.decision.Provider)
+					"requested_model", t.feats.Model, "external_id", logsafe.String(t.facts.ExternalID), "decision_provider", t.decision.Provider)
 				return ctx, credentials.SubscriptionOnlyUnavailable(ctx)
 			}
 			ctx = released
 		case !credentials.ServedOnCustomerKey(ctx) && t.s.anthropicSubscriptionObservedExhausted(ctx, t.r.Header) && !credentials.ClaudeSubscriptionSuppressed(ctx):
 			t.log.Info("Subscription-only request cannot be served on the subscription; refusing",
-				"requested_model", t.feats.Model, "external_id", t.facts.ExternalID, "decision_provider", t.decision.Provider)
+				"requested_model", t.feats.Model, "external_id", logsafe.String(t.facts.ExternalID), "decision_provider", t.decision.Provider)
 			return ctx, credentials.SubscriptionOnlyUnavailable(ctx)
 		default:
 			t.bindings = []catalog.ProviderBinding{{Provider: t.decision.Provider}}

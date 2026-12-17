@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/telemetry"
@@ -46,9 +47,9 @@ func (r Recorder) Fire(ctx context.Context, installationID string, servingStrate
 	applyServingMetadata(&base, serving.Metadata)
 
 	log := observability.FromContext(ctx).With(
-		"installation_id", base.InstallationID,
+		"installation_id", logsafe.String(base.InstallationID),
 		"serving_strategy", servingStrategy,
-		"shadow_strategy", shadowStrategy,
+		"shadow_strategy", logsafe.String(shadowStrategy),
 	)
 	observability.SafeGoContext(requestcontext.WithoutValues(ctx), log, decisionTimeout, "policyShadowDecision", func(shadowCtx context.Context) {
 		started := r.Now()

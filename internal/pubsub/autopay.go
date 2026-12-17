@@ -5,6 +5,7 @@ import (
 
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/observability/logsafe"
 
 	gcppubsub "cloud.google.com/go/pubsub/v2"
 )
@@ -45,7 +46,7 @@ func (n *AutopayNotifier) NotifyRechargeNeeded(owner billing.Owner) {
 	payload := []byte(owner.OrganizationID)
 	log := observability.Get().With("owner_kind", owner.Kind)
 	if owner.Kind == billing.OwnerKindOrganization {
-		log = log.With("organization_id", owner.OrganizationID)
+		log = log.With("organization_id", logsafe.String(owner.OrganizationID))
 	}
 	observability.SafeGo(log, notifyTimeout, "NotifyRechargeNeeded", func(ctx context.Context) {
 		result := n.publisher.Publish(ctx, &gcppubsub.Message{Data: payload})
