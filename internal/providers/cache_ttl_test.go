@@ -12,9 +12,9 @@ import (
 func TestCacheTTLFor(t *testing.T) {
 	t.Parallel()
 
-	// Anthropic sells a 1h extended cache; the pin TTL is sized to it.
-	assert.Equal(t, time.Hour, providers.CacheTTLFor(providers.ProviderAnthropic),
-		"anthropic should report the 1h extended-cache window")
+	// Router-injected Anthropic breakpoints are 5m; 1h is opt-in per request.
+	assert.Equal(t, 5*time.Minute, providers.CacheTTLFor(providers.ProviderAnthropic),
+		"anthropic should default to the 5m window the router injects")
 
 	// The OSS/compat providers cache best-effort on a minutes-scale window.
 	assert.Equal(t, 5*time.Minute, providers.CacheTTLFor(providers.ProviderFireworks),
