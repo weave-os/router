@@ -174,6 +174,10 @@ func writeRouteFailure(c *gin.Context, compact bool, shape routeInputShape, fail
 	case errors.Is(routeErr, router.ErrPolicyPinUnavailable):
 		log.Warn("Policy pin unavailable on route", "err", routeErr)
 		fail(http.StatusServiceUnavailable, "api_error", middleware.RouteErrorNoDecision, router.PolicyPinUnavailableReason)
+	case errors.Is(routeErr, router.ErrTranslationProviderUnavailable):
+		log.Warn("No compatible Gemini provider available on route", "err", routeErr)
+		c.Header("Retry-After", "1")
+		fail(http.StatusServiceUnavailable, "api_error", middleware.RouteErrorNoDecision, "No compatible provider is currently available for this request.")
 	case errors.Is(routeErr, credentials.ErrWeaveCreditsDisabled):
 		log.Warn("Route refused: Weave credits disabled and no customer funding source", "err", routeErr)
 		contract := refusal.WeaveCreditsDisabled.Contract()

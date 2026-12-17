@@ -156,3 +156,18 @@ func TestGeminiRouteHandler_FullFormatWeaveCreditsDisabledUsesAGeminiStatus(t *t
 	assert.Equal(t, "FAILED_PRECONDITION", errObj["status"])
 	assert.EqualValues(t, http.StatusPaymentRequired, errObj["code"])
 }
+
+func TestGeminiRouteHandler_UnavailableProviderReturnsRetryableServiceUnavailable(t *testing.T) {
+	svc := &capturingGeminiRouter{err: fmt.Errorf("%w: target family %q", router.ErrTranslationProviderUnavailable, "gemini")}
+	body := `{"model":"weave-auto","contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
+
+	for _, format := range []flags.RouteDecisionFormat{flags.RouteDecisionFormatFull, flags.RouteDecisionFormatCompact} {
+		rec, got := serveGeminiRouteInFormat(t, format, svc, body)
+
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code, format)
+		assert.Equal(t, "1", rec.Header().Get("Retry-After"), format)
+		errObj, ok := got["error"].(map[string]any)
+		require.True(t, ok, got)
+		assert.Equal(t, "No compatible provider is currently available for this request.", errObj["message"], format)
+	}
+}

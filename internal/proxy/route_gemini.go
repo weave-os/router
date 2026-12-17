@@ -29,7 +29,7 @@ func restrictToGeminiRouteProviders(enabled, configured map[string]struct{}, cro
 		narrowed[providers.ProviderGoogle] = struct{}{}
 	}
 	if len(configuredProviders(narrowed, configured)) == 0 {
-		return nil, fmt.Errorf("%w: target family %q", ErrTranslationCompatibleProviderUnavailable, familyName(providers.FamilyGemini))
+		return nil, fmt.Errorf("%w: %w: target family %q", ErrTranslationCompatibleProviderUnavailable, router.ErrTranslationProviderUnavailable, familyName(providers.FamilyGemini))
 	}
 	return narrowed, nil
 }
