@@ -532,6 +532,191 @@ refuse_if_symlink() {
   fi
 }
 
+# Inspect the repository on disk, not a caller's alternate index or worktree.
+credential_git() (
+  unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CEILING_DIRECTORIES
+  unset GIT_CONFIG GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+  unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+  LC_ALL=C GIT_DISCOVERY_ACROSS_FILESYSTEM=1 git "$@"
+)
+
+has_git_marker() {
+  local dir="$1"
+  while :; do
+    if [ -e "$dir/.git" ] || [ -L "$dir/.git" ]; then return 0; fi
+    [ "$dir" != / ] || return 1
+    dir="${dir%/*}"
+    dir="${dir:-/}"
+  done
+}
+
+# Project credential files must remain private even when .gitignore already
+# contains them: ignoring a tracked file does not remove it from the index.
+refuse_tracked_credential_files() {
+  local dir="$1" relative="$2" label="$3" git_output tracked magic=literal
+  if ! command -v git >/dev/null 2>&1; then
+    has_git_marker "$dir" || return 0
+    err "Cannot safely inspect the Git index for $label: Git is unavailable. Refusing to write."
+    exit 1
+  fi
+  if ! git_output="$(credential_git -C "$dir" rev-parse --show-toplevel 2>&1)"; then
+    if [ "$git_output" = 'fatal: not a git repository (or any of the parent directories): .git' ] && ! has_git_marker "$dir"; then
+      return 0
+    fi
+    err "Cannot safely inspect the Git index for $label; refusing to write."
+    exit 1
+  fi
+  [ "$(credential_git -C "$dir" config --bool core.ignorecase 2>/dev/null)" != true ] || magic="literal,icase"
+  if ! tracked="$(credential_git -C "$dir" ls-files -z -- ":($magic)$relative" 2>/dev/null | tr -d '\000')"; then
+    err "Cannot safely inspect the Git index for $label; refusing to write."
+    exit 1
+  fi
+  if [ -n "$tracked" ]; then
+    err "Credential file $label is already tracked by Git; refusing to write. Run git rm --cached on the file first (adding it to .gitignore alone does not untrack it)."
+    exit 1
+  fi
+}
+
+# User config may be deliberately linked into a dotfiles checkout. Resolve the
+# destination rather than treating a link as unsafe merely because it exists.
+refuse_repo_symlinked_credential_file() {
+  # A rename replaces a file link without following it, so its parent and
+  # the link's final destination must both be safe.
+  refuse_repo_symlinked_path "${1%/*}" "$2"
+  if [ -L "$1" ]; then refuse_repo_symlinked_path "$1" "$2"; fi
+}
+
+refuse_repo_symlinked_path() {
+  local path="$1" label="$2" rest component link physical=/ found=false hops=0 probe output
+  case "$path" in /*) rest="${path#/}" ;; *) rest="${PWD#/}/$path" ;; esac
+  while [ -n "$rest" ]; do
+    component="${rest%%/*}"
+    if [ "$component" = "$rest" ]; then rest=""; else rest="${rest#*/}"; fi
+    case "$component" in ''|.) continue ;; ..) physical="${physical%/*}"; physical="${physical:-/}"; continue ;; esac
+    probe="${physical%/}/$component"
+    if [ -L "$probe" ]; then
+      found=true
+      hops=$((hops + 1))
+      if [ "$hops" -gt 40 ] || ! link="$(readlink "$probe" 2>/dev/null && printf .)"; then
+        err "Cannot safely resolve symlink for $label; refusing to write."
+        exit 1
+      fi
+      link="${link%$'\n.'}"
+      case "$link" in /*) physical=/; link="${link#/}" ;; esac
+      rest="$link${rest:+/$rest}"
+    else
+      physical="$probe"
+    fi
+  done
+  [ "$found" = true ] || return 0
+  while [ ! -d "$physical" ]; do physical="${physical%/*}"; physical="${physical:-/}"; done
+  if command -v git >/dev/null 2>&1; then
+    if output="$(credential_git -C "$physical" rev-parse --show-toplevel 2>&1)"; then
+      err "Credential file $label resolves through a symlink into a Git repository; refusing to write. Move it outside the repository or remove the symlink."
+      exit 1
+    fi
+    if [ "$output" = 'fatal: not a git repository (or any of the parent directories): .git' ] && ! has_git_marker "$physical"; then
+      return 0
+    fi
+    err "Cannot safely inspect the Git index for symlinked credential file $label; refusing to write."
+    exit 1
+  fi
+  has_git_marker "$physical" || return 0
+  err "Cannot safely inspect the Git index for symlinked credential file $label: Git is unavailable. Refusing to write."
+  exit 1
+}
+
+check_credential_file() {
+  local base="$1" relative="$2" probe file_dir file_relative
+  # This complements the existing hostile-project symlink checks, which also
+  # protect non-credential files; uninstall retains its own containment rules.
+  refuse_repo_symlinked_credential_file "$base/$relative" "$relative"
+  probe="$base/$relative"
+  case "$probe" in /*) ;; *) probe="$PWD/$probe" ;; esac
+  file_dir="${probe%/*}"
+  file_relative="${probe##*/}"
+  while [ ! -d "${file_dir:-/}" ]; do file_relative="${file_dir##*/}/$file_relative"; file_dir="${file_dir%/*}"; done
+  if ! probe="$(cd -P "${file_dir:-/}" 2>/dev/null && pwd -P && printf .)"; then
+    err "Cannot safely inspect the Git index for $relative; refusing to write."
+    exit 1
+  fi
+  probe="${probe%$'\n.'}"
+  if [ "$scope" = project ] || [ -n "$install_dir" ]; then
+    refuse_tracked_credential_files "$probe" "$file_relative" "$relative"
+  fi
+  while :; do
+    if [ -e "$probe/.git" ] || [ -L "$probe/.git" ]; then
+      refuse_tracked_credential_files "$probe" "$file_relative" "$relative"
+    fi
+    [ "$probe" = / ] && break
+    file_relative="${probe##*/}/$file_relative"
+    probe="${probe%/*}"
+    probe="${probe:-/}"
+  done
+}
+
+check_target_credential_files() {
+  local selected="$1" base="$2"
+  case "$selected" in
+    claude)
+      if [ "$scope" = project ] && [ -z "$install_dir" ]; then
+        check_credential_file "$base" .claude/settings.local.json
+      else
+        check_credential_file "$base" .claude/settings.json
+      fi
+      check_credential_file "$base" .claude/.weave-parked.json
+      if [ "$scope" = user ]; then check_credential_file "$base" .claude/weave-beta.json; fi
+      ;;
+    codex) check_credential_file "$base" .codex/config.toml ;;
+    opencode)
+      if [ "$scope" = user ] && [ -z "$install_dir" ]; then
+        if [ -n "${XDG_CONFIG_HOME:-}" ]; then
+          check_credential_file "$XDG_CONFIG_HOME" opencode/opencode.json
+        else
+          check_credential_file "$base" .config/opencode/opencode.json
+        fi
+      else
+        check_credential_file "$base" opencode.json
+      fi ;;
+    pi)
+      if [ "$scope" = user ] && [ -z "$install_dir" ]; then
+        check_credential_file "$base" .pi/agent/models.json
+        check_credential_file "$base" .pi/agent/.weave_router_key
+      else
+        check_credential_file "$base" .pi/models.json
+        check_credential_file "$base" .pi/.weave_router_key
+      fi ;;
+    copilot)
+      if [ -z "$install_dir" ] && [ -n "${COPILOT_HOME:-}" ]; then
+        check_credential_file "$COPILOT_HOME" providers.json
+      else
+        check_credential_file "$base" .copilot/providers.json
+      fi ;;
+    antigravity) check_credential_file "$base" .weave/antigravity/router_key ;;
+    claude-desktop)
+      check_credential_file "$base" .weave-router/desktop-shim/config.json
+      check_credential_file "$base" .weave-router/desktop-shim/leaf-key.pem ;;
+  esac
+}
+
+credential_safety_preflight() {
+  local selected="$1" base="${2:-}"
+  if [ -z "$base" ]; then
+    if [ -n "$install_dir" ]; then
+      base="$install_dir"
+    elif [ "$scope" = project ]; then
+      base="$PWD"
+      base="$(credential_git -C "$base" rev-parse --show-toplevel 2>/dev/null)" || base="$PWD"
+    else
+      base="$HOME"
+    fi
+  fi
+  check_target_credential_files "$selected" "$base"
+  if [ "$scope" = user ] && [ -z "$install_dir" ] && { [ "$mode" = install ] || [ "$mode" = setup ]; }; then
+    check_credential_file "$HOME" .weave/router-keys
+  fi
+}
+
 # The marker is part of the installed script, so a user-owned script at the
 # same conventional path can be distinguished from one managed by the router.
 CLAUDE_STATUSLINE_MARKER="# Claude Code statusline for the Weave Router."
@@ -2048,6 +2233,8 @@ if [ "$mode" = "setup" ]; then
   [ "$quiet" = "true" ] && setup_args+=(--quiet)
   [ "$attribution" = "false" ] && setup_args+=(--no-attribution)
   [ "$rotate_key" = "true" ] && setup_args+=(--rotate-key)
+  [ "$setup_claude" != "true" ] || credential_safety_preflight claude
+  [ "$setup_codex" != "true" ] || credential_safety_preflight codex
   # With both clients, the Claude run leaves its key and identity in a private
   # handoff file so the Codex run doesn't ask again. The key travels by file
   # and environment, never argv.
@@ -2373,19 +2560,6 @@ if [ "$mode" != "install" ] && [ "$mode" != "update" ] && [ "$mode" != "models" 
   [ "$quiet" = "true" ] || info "mode=${C_BOLD}${mode}${C_RESET}  scope=${C_BOLD}${scope}${C_RESET}  target=${C_BOLD}${target}${C_RESET}"
 fi
 
-# Codex install only writes a TOML file (managed via awk) so jq isn't needed.
-# Claude Code's settings.json and opencode's opencode.json patching both use
-# jq to deep-merge / structurally rewrite JSON. Toggling those clients reads
-# and rewrites the same JSON, so jq is required there too.
-#
-# `models` is the exception for Codex: it renders and edits the router's JSON
-# payloads with jq regardless of which client's config supplied the endpoint,
-# so require it there too rather than dying mid-render on `jq: command not
-# found`. Installing Codex itself still needs no jq.
-if [ "$target" = "claude" ] || [ "$target" = "opencode" ] || [ "$target" = "pi" ] || [ "$target" = "copilot" ] || [ "$target" = "claude-desktop" ] \
-   || { [ "$mode" = "models" ] && [ "$target" = "codex" ]; }; then
-  ensure_jq
-fi
 # curl is used by the install/update paths' health/validate probes and by every
 # `models` call. The on/off toggles only ping the router best-effort after a
 # real state change (see report_client_event) and skip it when curl is absent.
@@ -2583,11 +2757,11 @@ else
       # preserved for --scope project passed on the command line).
       if [ -n "${project_dir:-}" ]; then
         settings_base="$project_dir"
-        if ! git_root="$(cd "$project_dir" && git rev-parse --show-toplevel 2>/dev/null)"; then
+        if ! git_root="$(credential_git -C "$project_dir" rev-parse --show-toplevel 2>/dev/null)"; then
           git_root=""
         fi
       else
-        if ! git_root="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+        if ! git_root="$(credential_git rev-parse --show-toplevel 2>/dev/null)"; then
           err "--scope project must be run inside a git repo, or pass --dir <path>. cd into your project first, or use --dir."
           exit 1
         fi
@@ -2595,6 +2769,22 @@ else
       fi
       ;;
   esac
+fi
+
+case "$mode" in
+  install|update) credential_safety_preflight "$target" "$settings_base" ;;
+  on|off)
+    [ "$target" = copilot ] || credential_safety_preflight "$target" "$settings_base"
+    ;;
+  beta)
+    [ "$beta_action" = status ] || check_credential_file "$settings_base" .claude/settings.json
+    ;;
+esac
+
+# Bootstrap jq only after checking credentials: downloading it can write to HOME.
+if [ "$target" = "claude" ] || [ "$target" = "opencode" ] || [ "$target" = "pi" ] || [ "$target" = "copilot" ] || [ "$target" = "claude-desktop" ] \
+   || { [ "$mode" = "models" ] && [ "$target" = "codex" ]; }; then
+  ensure_jq
 fi
 
 if [ "$target" = "claude" ]; then
