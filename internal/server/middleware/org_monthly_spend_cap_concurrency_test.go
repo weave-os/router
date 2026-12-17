@@ -33,9 +33,17 @@ const (
 	concurrencyRequests  = 200
 )
 
+const concurrencyBody = `{"model":"claude-haiku-4-5","max_tokens":4096,"messages":[{"role":"user","content":"hello"}]}`
+
 func concurrencyRequest(ctx context.Context) *http.Request {
-	body := []byte(`{"model":"claude-haiku-4-5","max_tokens":4096,"messages":[{"role":"user","content":"hello"}]}`)
-	return httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", bytes.NewReader(body))
+	return httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", bytes.NewReader([]byte(concurrencyBody)))
+}
+
+// concurrencyBoundMicros is the per-request cost bound the cap middleware
+// derives for concurrencyBody, computed through the same public estimator so
+// the assertions track the pricing instead of a hardcoded figure.
+func concurrencyBoundMicros() int64 {
+	return billing.EstimateOrgMonthlySpendBoundMicros("claude-haiku-4-5", 4096, len(concurrencyBody)/4)
 }
 
 func TestOrgMonthlySpendCap_ConcurrentAdmissionsStayWithinCap(t *testing.T) {
@@ -98,11 +106,18 @@ func TestOrgMonthlySpendCap_ConcurrentAdmissionsStayWithinCap(t *testing.T) {
 		"concurrent admissions must be bounded by the remaining budget, not all pass the check-then-act")
 	assert.Equal(t, concurrencyRequests, admittedN+rejectedN,
 		"every request is either admitted or refused")
-	// Claims clamp into the remaining headroom until it is exhausted, so the live
-	// reservations fill the cap exactly: one more and none is admitted, one fewer
-	// and the gate refused too much.
-	assert.Equal(t, concurrencyCapMicros, reserved,
-		"live reservations must fill the cap exactly, never exceed it")
+	// Each admitted claim holds the whole request bound, and a claim that could
+	// only be funded by clamping into the leftover headroom is refused while
+	// another hold is outstanding. So the peak live total is a whole multiple of
+	// the bound: it never exceeds the cap, and it never leaves a sliver that a
+	// later settlement could not back.
+	bound := concurrencyBoundMicros()
+	assert.LessOrEqual(t, reserved, concurrencyCapMicros,
+		"live reservations must never exceed the cap")
+	assert.Zero(t, reserved%bound,
+		"live reservations must be whole request bounds, not clamped slivers")
+	assert.Equal(t, (concurrencyCapMicros/bound)*bound, reserved,
+		"the burst admits whole bounds until the headroom can no longer fund one")
 	repo.mu.Lock()
 	assert.Zero(t, repo.orgMonthReserved, "every hold is released once the turn completes")
 	repo.mu.Unlock()
@@ -115,28 +130,35 @@ func TestOrgMonthlySpendCap_RecoveredPanicReleasesHold(t *testing.T) {
 	svc := billing.NewService(repo)
 
 	engine := gin.New()
-	// Recovery sits outside the cap middleware, exactly as in server.go, so a
-	// downstream panic unwinds past c.Next() and only the deferred release frees
-	// the hold.
+	// Recovery sits outside the cap middleware, exactly as in server.go. The cap
+	// middleware and the panicking handler are separate Gin handlers, so the
+	// panic unwinds through the middleware's c.Next() and only its deferred
+	// release frees the hold.
 	engine.Use(gin.Recovery())
 	engine.POST("/v1/messages",
 		func(c *gin.Context) {
 			withInstallation(c, "org-panic")
 			c.Next()
 		},
+		middleware.WithOrgMonthlySpendCap(svc, credentials.RequestHasCustomerFunding),
 		func(c *gin.Context) {
-			middleware.WithOrgMonthlySpendCap(svc, credentials.RequestHasCustomerFunding)(c)
-			if c.IsAborted() {
-				return
-			}
 			panic("downstream handler failed")
 		},
 	)
 
-	engine.ServeHTTP(httptest.NewRecorder(), concurrencyRequest(t.Context()))
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, concurrencyRequest(t.Context()))
+	assert.Equal(t, http.StatusInternalServerError, recorder.Code, "a panicking downstream handler returns 500")
 
 	repo.mu.Lock()
 	reserved := repo.orgMonthReserved
 	repo.mu.Unlock()
 	assert.Zero(t, reserved, "a recovered panic must still release the reservation")
+
+	// The released headroom must be claimable by a later turn.
+	follow, err := svc.ReserveOrgMonthlySpend(t.Context(), "org-panic", limit)
+	if err != nil {
+		t.Fatalf("reserve after the panic: %v", err)
+	}
+	assert.True(t, follow.Reserved, "a later turn must claim the capacity the panic released")
 }
