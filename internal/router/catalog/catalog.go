@@ -53,7 +53,7 @@ type Model struct {
 	Providers                 []ProviderBinding
 }
 
-var Models = withConcentrateBindings(append([]Model{
+var Models = withIONetBindings(withConcentrateBindings(append([]Model{
 	{ID: "claude-haiku-4-5", Source: SourceClosedSource, Tier: TierLow, AdvisorRank: 1, ContextWindow: 200_000, Providers: []ProviderBinding{
 		{Provider: providers.ProviderAnthropic, AcceptsCrossModelThinkingSignatures: true, Price: Pricing{InputUSDPer1M: 1.00, OutputUSDPer1M: 5.00, CacheReadMultiplier: 0.10}},
 		{Provider: providers.ProviderAnthropicGateway, Price: Pricing{InputUSDPer1M: 1.00, OutputUSDPer1M: 5.00}},
@@ -516,4 +516,4 @@ var Models = withConcentrateBindings(append([]Model{
 	{ID: "mistralai/mistral-small-2603", Source: SourceOpenSource, Tier: TierMid, ContextWindow: 262_144, Providers: []ProviderBinding{
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.200, OutputUSDPer1M: 0.600, CacheReadMultiplier: 0.10}},
 	}},
-}, append(append(append(append(qwenModels, openAIGPT6Models...), googleGemini4Models...), tencentModels...), forceOnlyModels...)...))
+}, append(append(append(append(qwenModels, openAIGPT6Models...), googleGemini4Models...), tencentModels...), forceOnlyModels...)...)))
