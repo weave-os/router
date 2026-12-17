@@ -338,7 +338,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 	var opts []httputil.StreamOption
 	var responseFrames []byte
 	var terminalResponseError error
-	if prep.Endpoint == providers.EndpointResponses {
+	if prep.Endpoint == providers.EndpointResponses && collector == nil {
 		opts = append(opts, httputil.WithOnChunk(func(chunk []byte, first bool) {
 			if debug && first {
 				log.Debug("OpenAI upstream first chunk", "bytes", len(chunk))
@@ -362,9 +362,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 				responseFrames = nil
 			}
 		}))
-	}
-
-	if debug && prep.Endpoint != providers.EndpointResponses {
+	} else if debug {
 		opts = append(opts, httputil.WithOnChunk(func(chunk []byte, first bool) {
 			if first {
 				log.Debug("OpenAI upstream first chunk",

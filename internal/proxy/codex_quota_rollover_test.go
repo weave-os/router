@@ -103,7 +103,7 @@ func TestModelQuotaRejectionLeavesOtherModelsOnSubscription(t *testing.T) {
 			_, _ = io.WriteString(w, `{"rate_limit":{"allowed":true,"limit_reached":false,"primary_window":{"used_percent":20}},"additional_rate_limits":[{"normal_model_slug":"gpt-6-astra","rate_limit":{"allowed":false,"limit_reached":true,"primary_window":{"used_percent":100}}}]}`)
 			return
 		}
-		_, _ = io.WriteString(w, `{"id":"synthetic"}`)
+		_, _ = io.WriteString(w, `{"id":"synthetic","status":"completed","output":[]}`)
 	}))
 	defer server.Close()
 	client := openai.NewClient("deployment-key", server.URL)
