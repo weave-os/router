@@ -233,8 +233,10 @@ SELECT
 -- consults it. The idempotency column and index are checked separately by
 -- postgres.BillingRepo.BillingIdempotencySchemaExists; a managed deployment
 -- refuses to boot without them rather than serving billed turns it cannot debit.
+-- The org monthly-spend reservation column and ledger are checked by the
+-- reservation-aware boot path.
 -- name: CheckBillingTablesExist :one
-SELECT (
+SELECT COALESCE((
     SELECT COUNT(*) FROM information_schema.tables
     WHERE table_schema = 'router'
       AND table_name IN (
@@ -243,12 +245,17 @@ SELECT (
         'organization_billing_overrides',
         'model_router_user_monthly_spend',
         'organization_monthly_spend',
+        'organization_monthly_spend_reservations',
         'organization_spend_limits',
         'model_router_user_spend_limits',
         'delegated_token_spend'
       )
-) = 8 AS billing_tables_exist;
-
+) = 9 AND EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'router'
+      AND table_name = 'organization_monthly_spend'
+      AND column_name = 'reserved_usd_micros'
+), false)::bool AS billing_tables_exist;
 
 -- Fresh per-request read of a delegated session's and task's spend-to-date
 -- for the delegated spend-cap gate. A missing row is zero spend.
