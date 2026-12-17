@@ -24,6 +24,25 @@ func TestToolDescriptorsPreserveExecutionFacts(t *testing.T) {
 	}, env.ToolDescriptors())
 }
 
+// Gemini names its function tools one level down, under functionDeclarations.
+func TestToolDescriptorsListGeminiFunctionDeclarations(t *testing.T) {
+	env, err := ParseGemini([]byte(`{
+		"tools":[
+			{"functionDeclarations":[{"name":"read_file","parameters":{"type":"OBJECT"}},{"name":"grep"}]},
+			{"function_declarations":[{"name":"run_tests"},{"name":""}]},
+			{"googleSearch":{}}
+		]
+	}`))
+	require.NoError(t, err)
+
+	assert.Equal(t, []router.ToolDescriptor{
+		{Name: "read_file"},
+		{Name: "grep"},
+		{Name: "run_tests"},
+		{Name: "googleSearch", Type: "googleSearch", ServerExecuted: true},
+	}, env.ToolDescriptors())
+}
+
 func TestNativeServerToolsRecognizeHostedToolsBySourceShape(t *testing.T) {
 	openAI, err := ParseOpenAI([]byte(`{
 		"tools":[
