@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/credentials"
@@ -33,6 +34,10 @@ type OpenAIRouter interface {
 	RouteOpenAIRequest(ctx context.Context, endpoint router.TranslationEndpoint, body []byte, headers http.Header) (router.RouteResult, error)
 }
 
+type GeminiRouter interface {
+	RouteGeminiRequest(ctx context.Context, endpoint router.TranslationEndpoint, body []byte, headers http.Header) (router.RouteResult, error)
+}
+
 type routeFunc func(ctx context.Context, body []byte, headers http.Header) (router.RouteResult, error)
 
 type routeInputShape struct {
@@ -40,6 +45,7 @@ type routeInputShape struct {
 	conversationName               string
 	reasoningOffPath               string
 	reasoningOff                   string
+	reasoningDisabledFn            func(body []byte) bool
 	writeError                     func(c *gin.Context, status int, errType, message string)
 	refusalErrorType               func(refusal.Contract) string
 	fullFormatRequiresConversation bool
@@ -51,6 +57,7 @@ var (
 		router.EndpointOpenAIChat:      {conversationPath: "messages", conversationName: "message", reasoningOffPath: "reasoning_effort", reasoningOff: "none", writeError: writeOpenAIRouteError, refusalErrorType: refusal.Contract.OpenAIType, fullFormatRequiresConversation: true},
 		router.EndpointOpenAIResponses: {conversationPath: "input", conversationName: "input item", reasoningOffPath: "reasoning.effort", reasoningOff: "none", writeError: writeOpenAIRouteError, refusalErrorType: refusal.Contract.OpenAIType, fullFormatRequiresConversation: true},
 	}
+	geminiRouteInput = routeInputShape{conversationPath: "contents", conversationName: "content", reasoningDisabledFn: geminiThinkingDisabled, writeError: writeGeminiRouteError, refusalErrorType: refusal.Contract.GeminiStatus, fullFormatRequiresConversation: true}
 )
 
 func (shape routeInputShape) hasConversation(body []byte) bool {
@@ -62,7 +69,33 @@ func (shape routeInputShape) hasConversation(body []byte) bool {
 }
 
 func (shape routeInputShape) reasoningDisabled(body []byte) bool {
+	if shape.reasoningDisabledFn != nil {
+		return shape.reasoningDisabledFn(body)
+	}
 	return gjson.GetBytes(body, shape.reasoningOffPath).String() == shape.reasoningOff
+}
+
+func geminiThinkingDisabled(body []byte) bool {
+	thinking := gjson.GetBytes(body, "generationConfig.thinkingConfig")
+	if level := thinking.Get("thinkingLevel"); level.Exists() {
+		return gjsonResultDisabled(level)
+	}
+	if budget := thinking.Get("thinkingBudget"); budget.Exists() && budget.Type == gjson.Number {
+		return budget.Int() == 0
+	}
+	return false
+}
+
+func gjsonResultDisabled(value gjson.Result) bool {
+	if value.Type != gjson.String {
+		return value.Type == gjson.Null
+	}
+	switch strings.ToLower(strings.TrimSpace(value.String())) {
+	case "", "none", "disabled":
+		return true
+	default:
+		return false
+	}
 }
 
 type CompactModelNamer func(routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string, provider, model string) string
@@ -80,6 +113,13 @@ func OpenAIRouteHandler(svc OpenAIRouter, endpoint router.TranslationEndpoint, a
 		return svc.RouteOpenAIRequest(ctx, endpoint, body, headers)
 	}
 	return routeHandler(route, shape, authSvc, compactModelName)
+}
+
+func GeminiRouteHandler(svc GeminiRouter, authSvc *auth.Service, compactModelName CompactModelNamer) gin.HandlerFunc {
+	route := func(ctx context.Context, body []byte, headers http.Header) (router.RouteResult, error) {
+		return svc.RouteGeminiRequest(ctx, router.EndpointGeminiGenerate, body, headers)
+	}
+	return routeHandler(route, geminiRouteInput, authSvc, compactModelName)
 }
 
 func routeHandler(route routeFunc, shape routeInputShape, authSvc *auth.Service, compactModelName CompactModelNamer) gin.HandlerFunc {
@@ -143,6 +183,10 @@ func writeRouteFailure(c *gin.Context, compact bool, shape routeInputShape, fail
 	case errors.Is(routeErr, router.ErrPolicyPinUnavailable):
 		log.Warn("Policy pin unavailable on route", "err", routeErr)
 		fail(http.StatusServiceUnavailable, "api_error", middleware.RouteErrorNoDecision, router.PolicyPinUnavailableReason)
+	case errors.Is(routeErr, router.ErrTranslationProviderUnavailable):
+		log.Warn("No compatible Gemini provider available on route", "err", routeErr)
+		c.Header("Retry-After", "1")
+		fail(http.StatusServiceUnavailable, "api_error", middleware.RouteErrorNoDecision, "No compatible provider is currently available for this request.")
 	case errors.Is(routeErr, credentials.ErrWeaveCreditsDisabled):
 		log.Warn("Route refused: Weave credits disabled and no customer funding source", "err", routeErr)
 		contract := refusal.WeaveCreditsDisabled.Contract()
@@ -166,6 +210,26 @@ func writeOpenAIRouteError(c *gin.Context, status int, errType, message string) 
 			"code":    nil,
 		},
 	})
+}
+
+func writeGeminiRouteError(c *gin.Context, status int, _, message string) {
+	c.AbortWithStatusJSON(status, gin.H{
+		"error": gin.H{
+			"code":    status,
+			"message": message,
+			"status":  geminiRouteErrorStatus(status),
+		},
+	})
+}
+
+func geminiRouteErrorStatus(status int) string {
+	if status == http.StatusRequestEntityTooLarge {
+		return "INVALID_ARGUMENT"
+	}
+	if status == http.StatusBadGateway {
+		return "UPSTREAM_ERROR"
+	}
+	return refusal.Contract{Status: status}.GeminiStatus()
 }
 
 func readRouteBody(c *gin.Context, fail func(status int, errType string, code middleware.RouteErrorCode, message string)) ([]byte, bool) {
