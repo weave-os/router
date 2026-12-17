@@ -11,6 +11,9 @@ func (t *ResponsesWriter) PreserveNativeConversationCompletion() {
 }
 
 func (t *ResponsesWriter) validateNativeResponsesEvent(event gjson.Result) error {
+	if !t.hasUpstreamOutput && nativeResponsesExplicitIncompleteFailure(event) {
+		return nil
+	}
 	if nativeResponsesEventHasUsableOutput(event) {
 		t.hasUpstreamOutput = true
 	}

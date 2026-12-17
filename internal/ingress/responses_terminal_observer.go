@@ -2,6 +2,7 @@ package ingress
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 
 	"weave-os/router/internal/sse"
@@ -17,12 +18,13 @@ const (
 )
 
 type ResponsesTerminalObserver struct {
-	inner    http.ResponseWriter
-	buf      bytes.Buffer
-	framing  sse.Scanner
-	signals  translate.ResponsesTerminalSignals
-	observed bool
-	state    StreamTerminalState
+	inner         http.ResponseWriter
+	buf           bytes.Buffer
+	framing       sse.Scanner
+	signals       translate.ResponsesTerminalSignals
+	observed      bool
+	incompleteErr error
+	state         StreamTerminalState
 }
 
 func NewResponsesTerminalObserver(inner http.ResponseWriter) *ResponsesTerminalObserver {
@@ -78,14 +80,41 @@ func (o *ResponsesTerminalObserver) Finalize() {
 	o.observeEvent(rest)
 }
 
-func (o *ResponsesTerminalObserver) observeEvent(event []byte) {
+func (o *ResponsesTerminalObserver) FinalizeStream() error {
+	rest := o.buf.Bytes()
+	o.buf.Reset()
+	o.framing.Reset()
+	if len(rest) != 0 && o.observeEvent(rest) {
+		boundary := "\n\n"
+		switch {
+		case bytes.HasSuffix(rest, []byte("\r\n")):
+			boundary = "\r\n"
+		case bytes.HasSuffix(rest, []byte("\n")):
+			boundary = "\n"
+		case bytes.HasSuffix(rest, []byte("\r")):
+			boundary = "\n\r\n"
+		}
+		n, err := o.inner.Write([]byte(boundary))
+		if err != nil {
+			return err
+		}
+		if n != len(boundary) {
+			return io.ErrShortWrite
+		}
+		o.Flush()
+	}
+	return o.incompleteErr
+}
+
+func (o *ResponsesTerminalObserver) observeEvent(event []byte) bool {
 	eventType, payload := sse.ParseJSONEvent(event)
+	framed := len(payload) > 0
 	o.state.NoteFrame(event, eventType, payload)
 	if len(payload) == 0 {
 		payload = event
 	}
 	if !CompleteTailPayload(payload) {
-		return
+		return false
 	}
 	kind := gjson.GetBytes(payload, "type").String()
 	if kind == "" {
@@ -99,10 +128,15 @@ func (o *ResponsesTerminalObserver) observeEvent(event []byte) {
 	default:
 		o.state.MarkStarted()
 	}
+	isIncomplete := kind == responsesIncompleteEvent && framed && gjson.GetBytes(payload, "response.status").Str == "incomplete"
+	if isIncomplete && o.incompleteErr == nil {
+		o.incompleteErr = translate.NativeResponsesIncompleteError(payload)
+	}
 	if signals, ok := translate.ResponsesTerminal(payload); ok {
 		o.signals = signals
 		o.observed = true
 	}
+	return isIncomplete
 }
 
 func (o *ResponsesTerminalObserver) Observed() bool { return o.observed }
