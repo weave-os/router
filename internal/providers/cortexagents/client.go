@@ -54,12 +54,11 @@ func WithTimeout(d time.Duration) Option {
 }
 
 type Client struct {
-	baseURL          string
-	role             string
-	hostSuffix       string
-	testLoopbackHost string
-	timeout          time.Duration
-	http             *http.Client
+	baseURL    string
+	role       string
+	hostSuffix string
+	timeout    time.Duration
+	http       *http.Client
 }
 
 func NewClient(baseURL string, opts ...Option) *Client {
@@ -145,9 +144,6 @@ func (c *Client) checkHost(baseURL string) error {
 	}
 	if u.Path != "" && u.Path != "/api/v2/cortex" {
 		return fmt.Errorf("cortexagents: unsupported gateway path")
-	}
-	if host == c.testLoopbackHost && u.Scheme == "http" {
-		return nil
 	}
 	if u.Scheme != "https" || (u.Port() != "" && u.Port() != "443") {
 		return fmt.Errorf("cortexagents: expected an HTTPS gateway on port 443")

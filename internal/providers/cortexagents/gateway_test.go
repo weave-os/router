@@ -1,20 +1,27 @@
 package cortexagents
 
 import (
-	"strings"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
-func WithLoopbackStub(host string) Option {
-	return func(c *Client) {
-		switch strings.ToLower(host) {
-		case "127.0.0.1", "localhost":
-			WithHostSuffix(host)(c)
-			c.testLoopbackHost = c.hostSuffix
-		default:
-			panic("expected a loopback stub")
-		}
-	}
+type stubTransport struct {
+	addr string
+	base http.RoundTripper
+}
+
+func (s stubTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	local := req.Clone(req.Context())
+	local.URL.Scheme = "http"
+	local.URL.Host = s.addr
+	return s.base.RoundTrip(local)
+}
+
+func NewStubClient(srv *httptest.Server, opts ...Option) *Client {
+	c := NewClient("", opts...)
+	c.http.Transport = stubTransport{addr: srv.Listener.Addr().String(), base: c.http.Transport}
+	return c
 }
 
 func TestAgentGatewayAllowlist(t *testing.T) {
