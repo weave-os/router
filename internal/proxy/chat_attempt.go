@@ -49,10 +49,20 @@ type chatAttemptDeps struct {
 	cyberRefusalSeen     *bool
 	responsesEndpointKey string
 	crossFormat          *bool
+	firstRouted          bool
 }
 
 func prepareResponsesTargetNotice(ctx context.Context, deps chatAttemptDeps, target router.Decision, targetMarker string, targetNotice translate.RouterNotice, fundingCtx context.Context) error {
-	if !deps.isResponses || targetMarker == "" || deps.responseSwitch.passthrough() && !requestcontext.SupportsResponsesTerminalSurfaces(deps.facts.Client.ClientApp) {
+	if !deps.isResponses || deps.responseSwitch.passthrough() && !deps.firstRouted && !requestcontext.SupportsResponsesTerminalSurfaces(deps.facts.Client.ClientApp) {
+		return nil
+	}
+	if targetMarker == "" && !deps.firstRouted {
+		if deps.responsesPreludeBuf == nil || deps.responsesPreludeBuf.PreludeSent() {
+			return nil
+		}
+		if _, err := deps.responsesNotices.prepare(ctx, deps.responsesPreludeBuf, deps.responsesPreludeBuf, translate.FormatOpenAIResponses, deps.env.Stream(), translate.RouterNotice{}); err != nil {
+			return fmt.Errorf("reset Responses router notice: %w", err)
+		}
 		return nil
 	}
 	if fundingPending(fundingCtx, seatAdmissionOf(deps.svc), target.Provider, target.Model) {
@@ -66,7 +76,7 @@ func prepareResponsesTargetNotice(ctx context.Context, deps chatAttemptDeps, tar
 
 func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.Decision, targetOpts translate.EmitOptions, targetMarker string, fundingCtx context.Context) (dispatch.UpstreamAttempt, error) {
 	targetNotice := routerNoticeForDecision(withOwnCodexRejectionNudge(ctx, deps.request.Header, deps.svc.credentials.UsageObserver), deps.request.Header, target, targetMarker)
-	targetNotice = addRoutingFundingSource(fundingCtx, seatAdmissionOf(deps.svc), target.Provider, target.Model, targetNotice)
+	targetNotice = withFirstRoutedPromptPrefix(addRoutingFundingSource(fundingCtx, seatAdmissionOf(deps.svc), target.Provider, target.Model, targetNotice), deps.firstRouted, deps.env.Stream(), deps.isResponses)
 	if err := prepareResponsesTargetNotice(ctx, deps, target, targetMarker, targetNotice, fundingCtx); err != nil {
 		return nil, err
 	}
@@ -191,18 +201,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 			if nativeTerminal != nil && nativeTerminal.Observed() && errors.Is(err, context.Canceled) {
 				err = nil
 			}
-			if seedToolCalls != nil {
-				err = finalizeAfterProxy(err, seedToolCalls.Finalize)
-				if n := seedToolCalls.ConvertedToolCalls(); n > 0 {
-					deps.log.Warn("Recovered tool calls from Seed text markup",
-						"model", d.Model,
-						"provider", d.Provider,
-						"tool_calls", n)
-				}
-			}
-			if err == nil && chatTerminal != nil {
-				err = chatTerminal.StreamErr()
-			}
+			err = finalizeChatStream(err, chatTerminal, seedToolCalls, deps.log, d)
 			if err != nil && surface != surfaceResponsesNative && deps.env.Stream() && deps.preludeBuf.Committed() {
 				_ = emitOpenAISSEErrorEvent(deps.sink, attributeStreamError(actx, d.Provider, err))
 			}
@@ -237,6 +236,9 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 			}
 			if releaseErr := refusalGate.finalizeAttempt(err); releaseErr != nil && (err == nil || providers.IsUpstreamCyberPolicyRefusal(releaseErr)) {
 				err = releaseErr
+			}
+			if delivery, ok := noticeSink.(*translate.NoticeDelivery); ok && err == nil && chatTerminal != nil {
+				err = finalizeNativeJSON(delivery, deps.preludeBuf, deps.responseWriter)
 			}
 			if err != nil && refusalGate.holdFailure && refusalGate.releaseEvent != "" {
 				deps.log.Warn("Held Responses stream released before upstream failure",
@@ -399,4 +401,20 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 	default:
 		return nil, fmt.Errorf("%w: %s (no translation path defined)", ErrProviderNotConfigured, target.Provider)
 	}
+}
+
+func finalizeChatStream(err error, chatTerminal *dispatch.StreamTerminalObserver, seedToolCalls *translate.SeedToolCallChatWriter, log *slog.Logger, d router.Decision) error {
+	if err == nil && chatTerminal != nil {
+		err = chatTerminal.Finalize()
+	}
+	if seedToolCalls != nil {
+		err = finalizeAfterProxy(err, seedToolCalls.Finalize)
+		if n := seedToolCalls.ConvertedToolCalls(); n > 0 {
+			log.Warn("Recovered tool calls from Seed text markup",
+				"model", d.Model,
+				"provider", d.Provider,
+				"tool_calls", n)
+		}
+	}
+	return err
 }

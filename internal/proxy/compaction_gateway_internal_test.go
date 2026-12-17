@@ -128,11 +128,11 @@ func TestServedBindingPrefersTheProviderThatServedTheTurn(t *testing.T) {
 	const model = "qwen/qwen3-235b-a22b-2507"
 	supportedProviders := map[string]struct{}{providers.ProviderBedrock: {}, providers.ProviderOpenRouter: {}}
 
-	binding, ok := servedBindingPreferring(model, providers.ProviderOpenRouter, supportedProviders, nil, "")
+	binding, ok := servedBindingPreferring(model, providers.ProviderOpenRouter, supportedProviders, nil, catalog.Preference{})
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderOpenRouter, binding.Provider)
 
-	binding, ok = servedBindingPreferring(model, providers.ProviderAnthropic, supportedProviders, nil, "")
+	binding, ok = servedBindingPreferring(model, providers.ProviderAnthropic, supportedProviders, nil, catalog.Preference{})
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderBedrock, binding.Provider)
 }

@@ -245,7 +245,7 @@ func (m *MessagesRescue) Finish(ctx context.Context) {
 	preludeBuf := m.PreludeBuf
 	m.ProxyErr = m.Overflow.AsCompactionUnservable(routeRes.TurnType, m.Decision, m.ProxyErr)
 	m.ProxyErr = m.Overflow.WithClientTrimCounts(ctx, m.ProxyErr, m.RescuedPrimaryErr)
-	if (m.SiblingRescueOwed || m.OverflowRescueOnly) && m.ProxyErr != nil && !preludeBuf.Committed() {
+	if (m.SiblingRescueOwed || m.OverflowRescueOnly || m.siblingRescueSkipped()) && m.ProxyErr != nil && !preludeBuf.Committed() {
 		m.FlushDeferredErr()
 	}
 	m.ProxyErr = m.Overflow.AsRequestedWindowOverflow(m.ProxyErr, m.RequestedWindowPassed, preludeBuf.Committed())

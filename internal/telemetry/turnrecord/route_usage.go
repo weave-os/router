@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/armid"
 	"weave-os/router/internal/router/candidates"
@@ -92,7 +91,11 @@ func BuildRouteUsageParams(in RouteUsageParamsInput) (InsertTelemetryParams, boo
 	servedModel, _ := armid.SplitEffort(in.Usage.ServedModel)
 	baselineModel := cmp.Or(tel.BaselineModel, tel.RequestedModel)
 	reqPricing, _ := catalog.PrimaryPriceFor(baselineModel)
-	actPricing, _ := catalog.PrimaryPriceFor(servedModel)
+	actPricing, ok := catalog.PriceFor(in.ServedProvider, servedModel)
+	if !ok {
+		actPricing, _ = catalog.PrimaryPriceFor(servedModel)
+		actPricing = actPricing.WithoutInferenceGeoPremium()
+	}
 	usageModifiers := catalog.UsageModifiers{
 		CacheCreation1h: in.Report.CacheCreation1hInputTokens,
 		InferenceGeo:    catalog.InferenceGeo(in.Report.InferenceGeo),
@@ -165,7 +168,7 @@ func routeUsageWarmPrefill(in RouteUsageParamsInput, tel RouteUsageTelemetry, se
 	if !ok {
 		return 0
 	}
-	if in.DecidedAt.Sub(time.UnixMicro(tel.PriorServedEndedAtMicros)) >= providers.CacheTTLFor(baseline.PrimaryProvider()) {
+	if in.DecidedAt.Sub(time.UnixMicro(tel.PriorServedEndedAtMicros)) >= catalog.PromptCacheTTLFor(baseline.ID, baseline.PrimaryProvider()) {
 		return 0
 	}
 	return min(in.Usage.CachedWriteTokens, max(tel.PriorPromptTokens-in.Usage.CachedReadTokens, 0))

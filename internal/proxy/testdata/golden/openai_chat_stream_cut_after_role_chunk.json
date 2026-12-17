@@ -73,23 +73,6 @@
               "choices": [
                 {
                   "delta": {
-                    "content": "✦ **Weave Router** → deepseek/deepseek-v4-pro · best pick for this turn\n\n",
-                    "role": "assistant"
-                  },
-                  "finish_reason": null,
-                  "index": 0
-                }
-              ],
-              "id": "chatcmpl-\u003cid\u003e",
-              "model": "deepseek/deepseek-v4-pro",
-              "object": "chat.completion.chunk"
-            }
-          },
-          {
-            "data": {
-              "choices": [
-                {
-                  "delta": {
                     "content": "",
                     "role": "assistant"
                   },

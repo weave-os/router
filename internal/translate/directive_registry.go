@@ -15,6 +15,6 @@ var routerDirectives = [...]routerDirective{
 		return found, stripped
 	}},
 	{names: []string{"router-session"}, parse: parseRouterSessionCommand},
-	{names: []string{"router-models", "models"}, parse: parseRouterModelsCommand},
+	{names: []string{"router-help"}, parse: parseRouterHelpCommand},
 	{names: []string{"list-models"}, parse: parseListModelsCommand},
 }

@@ -147,7 +147,7 @@ HOME="$home" PATH="$home/bin:$PATH" WEAVE_ROUTER_KEY="rk_test_key" NO_COLOR=1 \
 
 installed="$(cd "$home/.codex/skills" 2>/dev/null && ls -d */ 2>/dev/null | tr -d '/' | grep -vx build | sort | tr '\n' ' ' | sed 's/ $//')"
 check "the packed entrypoint installs every Codex skill" \
-  "disable-routing fm force-model force-parent list-models rf router-feedback router-models router-off router-on router-session router-status ufm unforce-model" "$installed"
+  "disable-routing fm force-model force-parent list-models rf router-feedback router-help router-off router-on router-session router-status ufm unforce-model" "$installed"
 
 mkdir -p "$work/packed-opencode/.weave"
 printf '%s\n' 'export default legacyPlugin' >"$work/packed-opencode/.weave/opencode-weave.ts"
@@ -194,11 +194,8 @@ cat >"$work/router-bin/weave-router" <<'ROUTER'
 printf '%s\n' "$PWD" "$*"
 ROUTER
 chmod +x "$home/bin/npx" "$work/router-bin/weave-router"
-for wrapper in router-on router-off router-status models router-models; do
-  case "$wrapper" in
-    router-on|router-off|router-status) verb="${wrapper#router-}" ;;
-    models|router-models) verb=models ;;
-  esac
+for wrapper in router-on router-off router-status; do
+  verb="${wrapper#router-}"
   command_file="$session_dir/.claude/commands/$wrapper.md"
   command="$(awk -F '`' '/`.*npx / {print $2; exit}' "$command_file")"
   if output="$(cd "$session_dir" && HOME="$home" PATH="$home/bin:$PATH" \

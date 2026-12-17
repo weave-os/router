@@ -212,7 +212,7 @@
               "content": [
                 {
                   "annotations": [],
-                  "text": "⁣⁠⁣⁠✦ **Weave Router** → deepseek/deepseek-v4-pro · switched after claude-opus-4-7 returned a 529\n\n↳ switched: Anthropic returned a 529 (provider issue)\n\nrescued",
+                  "text": "rescued",
                   "type": "output_text"
                 }
               ],
@@ -317,7 +317,6 @@
             "served_model": "deepseek/deepseek-v4-pro",
             "version": 1
           },
-          "CrossFormat": true,
           "DecisionModel": "deepseek/deepseek-v4-pro",
           "DecisionProvider": "fireworks",
           "DecisionReason": "sibling_failover",

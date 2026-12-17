@@ -102,7 +102,7 @@ func goldenNativeCommitScenarios() []goldenScenario {
 			upstreams: map[string][]goldenStep{
 				providers.ProviderAnthropic: {{status: http.StatusOK, headers: eventStreamHeaders, frames: native[:1], err: errGoldenUpstreamReset}},
 				providers.ProviderFireworks: {compatOK(true, "rescued")}},
-			requests: []goldenRequest{{body: goldenAnthropicBody(true)}}},
+			requests: []goldenRequest{{body: goldenAnthropicBody(true), decorateContext: goldenClaudeCodeCtx}}},
 		{name: prefix + "native_cut_after_content_with_rescue_candidates", ingress: ingressAnthropic, decisions: rescue,
 			upstreams: map[string][]goldenStep{
 				providers.ProviderAnthropic: {{status: http.StatusOK, headers: eventStreamHeaders, frames: native[:3], err: errGoldenUpstreamReset}},

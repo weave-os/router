@@ -19,4 +19,5 @@ func applyServingTelemetryParams(params *sqlc.InsertRequestTelemetryParams, p tu
 	params.ClassifierReleaseID = stringPtrOrNil(p.ServingRecipe.ClassifierReleaseID)
 	params.ClassifierEnabledVariants = stringPtrOrNil(p.ServingRecipe.ClassifierEnabledVariants)
 	params.FlagOverridesSha256 = stringPtrOrNil(p.ServingRecipe.FlagOverridesSHA256)
+	params.OrdinalTailShadow = p.OrdinalTailShadow
 }

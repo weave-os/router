@@ -54,6 +54,15 @@ func TestCatalog_BindingsReferenceCanonicalProviders(t *testing.T) {
 	}
 }
 
+func TestCatalog_OnlyFirstPartyAnthropicAcceptsCrossModelThinkingSignatures(t *testing.T) {
+	for _, m := range Models {
+		for _, b := range m.Providers {
+			assert.Equal(t, b.Provider == providers.ProviderAnthropic, b.AcceptsCrossModelThinkingSignatures,
+				"%s via %s: thinking signatures are platform-bound; only first-party Anthropic validates another Claude model's", m.ID, b.Provider)
+		}
+	}
+}
+
 func TestCatalog_CodexSubscriptionModelsUseOpenAI(t *testing.T) {
 	for _, model := range Models {
 		if !model.CodexSubscription {
@@ -326,6 +335,7 @@ func TestResolveBinding_MiniMaxUsesNativeModelIDs(t *testing.T) {
 	}{
 		{"gpt-6.2-sol", 2, 10, 4, 15, 4, 20, 8, 30},
 		{"gpt-6.2-astra", 8, 40, 16, 60, 16, 80, 32, 120},
+		{"gpt-6.3-astra", 8, 40, 16, 60, 16, 80, 32, 120},
 	}
 	for _, tc := range cases {
 		m, ok := ByID(tc.model)
@@ -351,8 +361,10 @@ func TestResolveBinding_MiniMaxUsesNativeModelIDs(t *testing.T) {
 
 	assert.True(t, SupportsFastMode("gpt-6.2-sol"))
 	assert.True(t, SupportsFastMode("gpt-6.2-astra"))
+	assert.True(t, SupportsFastMode("gpt-6.3-astra"))
 	assert.True(t, CodexSubscriptionCoversModel("gpt-6.2-sol"))
 	assert.False(t, CodexSubscriptionCoversModel("gpt-6.2-astra"))
+	assert.False(t, CodexSubscriptionCoversModel("gpt-6.3-astra"))
 }
 
 func TestValidateDeployed_FlagsMissingAndUntiered(t *testing.T) {
@@ -479,6 +491,7 @@ func TestGLM53FlashProviderPricing(t *testing.T) {
 func TestMaxCandidateProviders(t *testing.T) {
 	for _, model := range []string{
 		"inclusionai/ling-3.2-flash",
+		"tencent/hy4-flash",
 		"xiaomi/mimo-v2.6-flash",
 		"xiaomi/mimo-v2.6-pro",
 	} {
@@ -486,6 +499,14 @@ func TestMaxCandidateProviders(t *testing.T) {
 		require.True(t, ok, "DeepInfra should resolve %s", model)
 		assert.Equal(t, providers.ProviderDeepInfra, binding.Provider)
 	}
+
+	hy4Binding, ok := ResolveBinding("tencent/hy4-flash", map[string]struct{}{
+		providers.ProviderDeepInfra: {}, providers.ProviderFireworks: {},
+	})
+	require.True(t, ok)
+	assert.Equal(t, providers.ProviderFireworks, hy4Binding.Provider,
+		"Hy4 Flash is Fireworks-primary")
+	assert.Equal(t, "accounts/fireworks/models/hy4-flash", hy4Binding.UpstreamID)
 
 	deepSeekBinding, ok := ResolveBinding("deepseek/deepseek-v4.1-flash", map[string]struct{}{
 		providers.ProviderDeepInfra: {}, providers.ProviderFireworks: {},
@@ -679,5 +700,52 @@ func TestMiMoProModelsDeclareOutputCap(t *testing.T) {
 		m, ok := ByID(id)
 		require.True(t, ok, id)
 		assert.Equal(t, 131_072, m.MaxOutputTokens, id)
+	}
+}
+
+func TestReportingTierKeepsOwnTierAndOtherwiseBorrowsTheSuccessors(t *testing.T) {
+	for retired, successorID := range RetiredModels {
+		successor, ok := ByID(successorID)
+		require.True(t, ok, "successor %s of %s", successorID, retired)
+		assert.Equal(t, successor.Tier, ReportingTier(Model{ID: retired}), "untiered retired model %s", retired)
+		assert.Equal(t, TierMid, ReportingTier(Model{ID: retired, Tier: TierMid}), "retired model %s with its own tier", retired)
+	}
+	assert.Equal(t, TierUnknown, ReportingTier(Model{ID: "not-a-retired-model"}))
+}
+
+func TestRetiredModelsNameRoutableTieredSuccessors(t *testing.T) {
+	for retired, successorID := range RetiredModels {
+		successor, ok := ByID(successorID)
+		require.True(t, ok, "retired model %s names successor %s, which is not a routable catalog model", retired, successorID)
+		assert.NotEmpty(t, RoutableBindings(successor), "retired model %s names successor %s, which has no routable provider binding", retired, successorID)
+		assert.NotContains(t, RetiredModels, successorID, "retired model %s names successor %s, which is itself retired", retired, successorID)
+		assert.NotEqual(t, TierUnknown, successor.Tier, "retired model %s names successor %s, which has no tier", retired, successorID)
+	}
+}
+
+func TestRosterModelPrices(t *testing.T) {
+	for _, tc := range []struct {
+		id, provider          string
+		input, output, cached float64
+	}{
+		{"deepseek/deepseek-v4.1-flash-1214", providers.ProviderFireworks, 0.15, 0.60, 0.003},
+		{"qwen/qwen4-35b-a3b", providers.ProviderDeepInfra, 0.06, 0.36, 0.003},
+		{"qwen/qwen3.8-flash-next", providers.ProviderOpenRouter, 0.15, 0.50, 0.03},
+		{"z-ai/glm-5.4", providers.ProviderOpenRouter, 1.40, 4.40, 0.26},
+		{"inclusionai/ling-3.2-air", providers.ProviderOpenRouter, 0.50, 1.00, 0.05},
+		{"stepfun/step-5", providers.ProviderTogether, 1.00, 2.70, 0.10},
+		{"meta/muse-ember-1.1", providers.ProviderOpenRouter, 0.07, 0.35, 0.002},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			model, ok := ByID(tc.id)
+			require.True(t, ok)
+			assert.Equal(t, tc.provider != providers.ProviderOpenRouter, model.HMMTarget)
+			assert.Equal(t, tc.provider == providers.ProviderOpenRouter, model.ForceModelOnly)
+			price, ok := PriceFor(tc.provider, tc.id)
+			require.True(t, ok)
+			assert.InDelta(t, tc.input, price.InputUSDPer1M, 1e-9)
+			assert.InDelta(t, tc.output, price.OutputUSDPer1M, 1e-9)
+			assert.InDelta(t, tc.cached, price.CacheReadMultiplier*price.InputUSDPer1M, 1e-9)
+		})
 	}
 }

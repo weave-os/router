@@ -37,14 +37,13 @@ const (
 )
 
 type commandAcknowledgment struct {
-	outcome                               translate.CommandOutcome
-	force                                 forceAcknowledgment
-	sessionID                             string
-	clientApp                             string
-	routable, excluded, automaticExcluded map[string]struct{}
-	forceable                             []conversation.ForceableModel
-	feedback                              feedbackAcknowledgment
-	rating                                string
+	outcome   translate.CommandOutcome
+	force     forceAcknowledgment
+	sessionID string
+	clientApp string
+	forceable []conversation.ForceableModel
+	feedback  feedbackAcknowledgment
+	rating    string
 }
 
 func newCommandAcknowledgment(kind translate.CommandKind) commandAcknowledgment {
@@ -60,8 +59,8 @@ func (ack commandAcknowledgment) render(format translate.Format) string {
 		return ack.renderForce(format)
 	case translate.CommandRouterSession:
 		return conversation.RouterSessionMessage(ack.sessionID, requestcontext.DirectivePrefix(ack.clientApp), format)
-	case translate.CommandRouterModels:
-		return conversation.RouterModelsMessage(ack.routable, ack.excluded, ack.automaticExcluded, requestcontext.DirectivePrefix(ack.clientApp), format)
+	case translate.CommandRouterHelp:
+		return conversation.RouterHelpMessage(requestcontext.DirectivePrefix(ack.clientApp), format)
 	case translate.CommandListModels:
 		return conversation.ListModelsMessage(ack.forceable, requestcontext.DirectivePrefix(ack.clientApp), format)
 	case translate.CommandRouterFeedback:

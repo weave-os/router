@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,7 +27,6 @@ import (
 	"weave-os/router/internal/subscriptions/entitlement"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/telemetry/spans"
-	"weave-os/router/internal/telemetry/turnrecord"
 	"weave-os/router/internal/translate"
 
 	"github.com/google/uuid"
@@ -186,7 +186,7 @@ func (s *Service) bypassToAnthropic(
 	ctx context.Context,
 	env *translate.RequestEnvelope,
 	feats translate.RoutingFeatures,
-	modelSwitched bool,
+	stripThinkingHistory bool,
 	requestStart time.Time,
 	requestID, externalID string,
 	turnType turntype.TurnType,
@@ -205,12 +205,10 @@ func (s *Service) bypassToAnthropic(
 	}
 	setDecisionHeaders(w.Header(), decision)
 	setContextEstimateHeaders(w.Header(), env.ContextOverflowTokenEstimate(), max(contextWindowOutputReserve, feats.MaxTokens))
-
 	p, provErr := s.engine.Clients().Upstream(providers.ProviderAnthropic)
 	if provErr != nil {
 		return provErr
 	}
-
 	ctx, telemetryCtx := resolveBypassCredentialsForTelemetry(s, ctx, decision.Provider, decision.Model, r.Header)
 	if credentials.ClaudeEnterpriseOnly(ctx) && !credentials.ServedOnSubscription(ctx) {
 		return credentials.ClaudeEnterpriseRefusal(ctx)
@@ -223,7 +221,7 @@ func (s *Service) bypassToAnthropic(
 		IncludeStreamUsage:       s.usageRequired(),
 		EnableExtendedContext:    shouldEnableExtendedContext(env.FullTokenEstimate(), outputReserve),
 		EnableServerSideFallback: s.rescueConfig.AnthropicServerSideFallbackEnabled(ctx),
-		ModelSwitched:            modelSwitched,
+		StripThinkingHistory:     stripThinkingHistory,
 		FastMode:                 fastModeForAttempt(ctx, decision.Model, decision.Provider),
 	}
 	prep, emitErr := routingpolicy.PrepareAnthropicForTurn(env, r.Header, opts, turnType)
@@ -233,8 +231,9 @@ func (s *Service) bypassToAnthropic(
 	}
 	w, flushBuffered := bufferNonStreamBypassResponse(w, env.Stream(), log)
 	defer flushBuffered()
-
-	respW := http.ResponseWriter(w)
+	bypassAPIKeyID, _ := ctx.Value(requestcontext.APIKeyIDContextKey{}).(string)
+	firstRouted := claimFirstRoutedPrompt(ctx, s, log, bypassAPIKeyID, turnType, env.StructuredJSONOutput())
+	respW, firstRoutedDec := wrapFirstRoutedResponseSink(w, translate.FormatAnthropic, env.Stream(), firstRouted, "")
 	var streamCost *streamCostWriter
 	if env.Stream() {
 		streamCost = newStreamCostWriter(respW)
@@ -242,23 +241,20 @@ func (s *Service) bypassToAnthropic(
 		respW = streamCost
 	}
 	preludeBuf := newPreludeBuffer(respW)
-	notices := &requestNoticeStream{now: s.clock.Now}
-	notice := routerNoticeForRequest(ctx, r.Header, subscriptions.ProviderClaude, decision.Model, "")
-	respW, noticeErr := notices.prepare(ctx, preludeBuf, preludeBuf, translate.FormatAnthropic, env.Stream(), notice)
+	notices := &requestNoticeStream{now: s.clock.Now, client: w}
+	respW, noticeErr := notices.prepare(ctx, preludeBuf, preludeBuf, translate.FormatAnthropic, env.Stream(), withFirstRoutedPromptPrefix(routerNoticeForRequest(ctx, r.Header, subscriptions.ProviderClaude, decision.Model, ""), firstRouted, env.Stream(), false))
 	if noticeErr != nil {
+		releaseUndeliveredFirstRoutedPrompt(ctx, s, log, bypassAPIKeyID, firstRouted, false)
 		return fmt.Errorf("emit bypass funding notice: %w", noticeErr)
 	}
-
 	var extractor *telemetry.UsageExtractor
 	if s.usageRequired() || streamCost != nil {
 		extractor, respW = s.turnTelemetry.newUsageExtractor(respW, decision.Provider)
 		extractor.SetRequestCacheTTL1h(func() bool { return translate.AnthropicRequestCacheTTL1h(prep.Body) })
 	}
-
 	if streamCost != nil {
 		streamCost.source = extractor.UsageFacts
 	}
-
 	var terminal *dispatch.StreamTerminalObserver
 	if env.Stream() {
 		terminal = dispatch.NewStreamTerminalObserver(respW, dispatch.NativeStreamAnthropic)
@@ -274,10 +270,10 @@ func (s *Service) bypassToAnthropic(
 	decision, proxyErr := proxyClassifierWithRefusalRescue(ctx, func(d router.Decision, prep providers.PreparedRequest, out http.ResponseWriter) error {
 		return p.Proxy(ctx, d, prep, out, r)
 	}, decision, prep, newClassifierRefusalRescue(ctx, newClassifierRescuePolicy(ctx, s), turnType, decision, env, r.Header, opts), toolNames)
-	proxyErr = finalizeAfterProxy(proxyErr, toolNames.Finalize)
-	if proxyErr == nil && terminal != nil {
-		proxyErr = terminal.StreamErr()
-	}
+	proxyErr, deliveryErr := finalizeNativeMessages(finalizeAfterProxy(proxyErr, toolNames.Finalize), terminal, notices)
+	proxyErr = finalizeFirstRoutedDecorator(proxyErr, firstRoutedDec)
+	releaseUndeliveredFirstRoutedPrompt(ctx, s, log, bypassAPIKeyID, firstRouted, firstRoutedDelivered(env.Stream(), proxyErr, preludeBuf, firstRoutedDec))
+
 	spans.FinishInferenceSpan(inferenceSpan, decision, decision.Provider, 0, proxyErr)
 	ctx = spans.RestoreParentSpan(ctx, inferenceParentCtx)
 	var upstreamErr *providers.UpstreamErrorResponse
@@ -307,7 +303,6 @@ func (s *Service) bypassToAnthropic(
 	}
 	inputCost := catalog.EffectiveInputCost(in, cacheCreation, cacheRead, pricing, decision.Provider, usageMods)
 	outputCost := catalog.EffectiveOutputCost(catalog.PromptTokens(in, cacheCreation, cacheRead, decision.Provider), out, pricing, usageMods)
-
 	clientID := requestcontext.ClientIdentityFrom(ctx)
 	stopReason := passiveRefusal.StopReason(extractor)
 	outcomeErr := proxyErr
@@ -315,11 +310,8 @@ func (s *Service) bypassToAnthropic(
 		outcomeErr = upstreamErr
 	}
 	bypassBuilder := telemetry.NewAttrBuilder(18).
-		String("request_id", requestID).
-		String("external_id", externalID).
-		String("router_user_id", auth.UserIDFrom(ctx)).
-		String("client.app", clientID.TelemetryClientApp()).
-		String("client.session_id", clientID.SessionID).
+		String("request_id", requestID).String("external_id", externalID).String("router_user_id", auth.UserIDFrom(ctx)).
+		String("client.app", clientID.TelemetryClientApp()).String("client.session_id", clientID.SessionID).
 		String("requested.model", feats.Model).
 		String("decision.model", decision.Model).
 		String("decision.provider", decision.Provider).
@@ -351,54 +343,23 @@ func (s *Service) bypassToAnthropic(
 		credentialKeyPrefix, credentialKeySuffix, credSource := s.credentialKeyParts(ctx)
 		s.markServedExternalKeyUsed(ctx, outcomeErr)
 		sessionKey := deriveSessionKeyForRequest(ctx, env, requestcontext.APIKeyIDFromContext(ctx))
-		telemetryParams := turnrecord.InsertTelemetryParams{
-			InstallationID:         installationID.String(),
-			APIKeyID:               requestcontext.APIKeyIDFromContext(ctx),
-			RequestID:              requestID,
-			SpanType:               "router.upstream",
-			TraceID:                requestID,
-			Timestamp:              requestStart,
-			RequestedModel:         feats.Model,
-			DecisionModel:          decision.Model,
-			DecisionProvider:       decision.Provider,
-			DecisionReason:         telemetryDecisionReason(ctx, decision.Reason),
-			RequestedAllowedModels: requestedAllowedModelsForTelemetry(ctx),
-			EstimatedInputTokens:   int32(feats.Tokens),
-			ContextSnapshot:        contextSnapshotJSON(w.Header(), requestID, feats.Model, requestStart, s.clock.Now()),
-			InputTokens:            int32(in),
-			OutputTokens:           int32(out),
-			RequestedInputCostUSD:  inputCost,
-			RequestedOutputCostUSD: outputCost,
-			ActualInputCostUSD:     inputCost,
-			ActualOutputCostUSD:    outputCost,
-			UpstreamLatencyMs:      s.clock.Now().Sub(proxyStart).Milliseconds(),
-			TotalLatencyMs:         s.clock.Now().Sub(requestStart).Milliseconds(),
-			UpstreamStatusCode:     int32(upstreamStatus(outcomeErr)),
-			UpstreamFinishReason:   stringPtrOrEmpty(stopReason),
-			StopReason:             stringPtrOrEmpty(stopReason),
-			ErrorClass:             classifyTurnError(outcomeErr, stopReason, 0),
-			FailureOwner:           turnFailureOwnerFor(ctx, outcomeErr, classifyTurnError(outcomeErr, stopReason, 0)),
-			UserPrompt:             &userPrompt,
-			LatestToolCallCounts:   latestToolCallCountsJSON(env),
-			SessionKey:             sessionKey[:],
-			CaptureMode:            s.effectiveCaptureMode(ctx).String(),
-			TurnType:               string(turnType),
-			CacheCreationTokens:    cacheTokenPtr(cacheCreation),
-			CacheCreation1hTokens:  cacheCreation1hPtr(cacheCreation, usageMods.CacheCreation1h),
-			CacheReadTokens:        cacheTokenPtr(cacheRead),
-			Speed:                  string(extractor.Speed()),
-			InferenceGeo:           string(extractor.InferenceGeo()),
-			ReasoningTokens:        cacheTokenPtr(extractor.ReasoningTokens()),
-			DeviceID:               clientID.DeviceID,
-			SessionID:              clientID.SessionID,
-			RouterUserID:           auth.UserIDFrom(ctx),
-			ClientApp:              clientID.TelemetryClientApp(),
-			CredentialKeyPrefix:    credentialKeyPrefix,
-			CredentialKeySuffix:    credentialKeySuffix,
-			CredentialSource:       credSource,
-			UnifiedLimitHeaders:    credentials.UnifiedLimitHeadersJSON(ctx),
-			CodexLimitHeaders:      credentials.CodexLimitHeadersJSON(ctx),
-		}
+		telemetryParams := settlementTelemetryRow(ctx, s, settlementRowFacts{
+			installationID: installationID.String(), requestID: requestID, requestStart: requestStart,
+			requestedModel: feats.Model, decision: decision, decisionProvider: decision.Provider,
+			contextSnapshot:      contextSnapshotJSON(w.Header(), requestID, feats.Model, requestStart, s.clock.Now()),
+			estimatedInputTokens: int32(feats.Tokens),
+			usage:                settlementTurnUsage{in: in, out: out, cacheCreation: cacheCreation, cacheRead: cacheRead, usageMods: usageMods, requestedInputCost: inputCost},
+			reqPricing:           pricing, actPricing: pricing, upstreamLatencyMs: s.clock.Now().Sub(proxyStart).Milliseconds(),
+			statusErr: outcomeErr, captureMode: s.effectiveCaptureMode(ctx).String(), extractor: extractor,
+			includeCache1h: true, includeSpeedGeo: true, includeLimitHeaders: true, includeFinishReasons: true, includeToolBlocks: false, includeClassifier: true,
+			respSummary: translate.ResponseSummary{UpstreamFinishReason: stopReason, StopReason: stopReason},
+			sessionKey:  sessionKey[:], turnType: string(turnType), userPrompt: &userPrompt,
+			errorClass:           classifyTurnError(outcomeErr, stopReason, 0),
+			failureOwner:         turnFailureOwnerFor(ctx, outcomeErr, classifyTurnError(outcomeErr, stopReason, 0)),
+			latestToolCallCounts: latestToolCallCountsJSON(env),
+			deviceID:             clientID.DeviceID, clientSessionID: clientID.SessionID, clientApp: clientID.TelemetryClientApp(),
+			credentialKeyPrefix: credentialKeyPrefix, credentialKeySuffix: credentialKeySuffix, credentialSource: credSource,
+		})
 		applyBlindExperimentTelemetry(ctx, &telemetryParams, &routingpolicy.TurnRoute{Decision: decision, UsageBypass: true})
 		applyPolicyPinTelemetry(ctx, &telemetryParams, nil)
 		applySubscriberTelemetry(ctx, &telemetryParams)
@@ -415,9 +376,10 @@ func (s *Service) bypassToAnthropic(
 		"proxy_ms", s.clock.Now().Sub(proxyStart).Milliseconds(),
 		"total_ms", s.clock.Now().Sub(requestStart).Milliseconds(),
 		"proxy_err", proxyErr,
+		"stream_tail_delivery_err", deliveryErr,
 		"resp_stop_reason", stopReason, "resp_refusal", passiveRefusal.Scan.Refused, "resp_refusal_category", passiveRefusal.Scan.Category,
 		"credential_source", servedCredentialSource,
 		"subscription_tier", servedSubscriptionTier,
 	)
-	return proxyErr
+	return cmp.Or(deliveryErr, proxyErr)
 }

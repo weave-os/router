@@ -46,8 +46,7 @@ func upstreamErrorHTTPStatus(err error) (int, bool) {
 	return 0, false
 }
 
-func chatCompletionHasUsableOutput(body []byte) bool {
-	choice := gjson.GetBytes(body, "choices.0.message")
+func chatMessageHasUsableOutput(choice gjson.Result) bool {
 	if chatContentHasText(choice.Get("content")) {
 		return true
 	}

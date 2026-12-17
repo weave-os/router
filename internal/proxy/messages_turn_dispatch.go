@@ -90,6 +90,8 @@ type messagesTurnDispatch struct {
 	respSummary             translate.ResponseSummary
 	reqStats                providers.RequestMutationStats
 	marker                  string
+	firstRouted             bool
+	firstRoutedDecorator    *translate.NonStreamingTextDecorationWriter
 	toolValidator           *toolcheck.Validator
 	setExtractor            func(e *telemetry.UsageExtractor)
 	anthropicPrelude        *requestNoticeStream
@@ -109,13 +111,18 @@ func dispatchMessagesTurn(ctx, credentialCtx context.Context, t *messagesTurnDis
 	if err != nil {
 		return ctx, err
 	}
+	if !t.firstRouted {
+		t.firstRouted = claimFirstRoutedPrompt(ctx, t.s, t.log, t.facts.APIKeyID, t.routeRes.TurnType, t.agentShadowMode || t.env.StructuredJSONOutput())
+	}
 	clientSink := t.w
 	if t.env.Stream() && !t.agentShadowMode {
 		var closeKeepalive func()
 		clientSink, t.streamCost, closeKeepalive = anthropicStreamSink(t.w, t.s.ingress.Keepalive, func() string {
-			return t.s.feedbackFooter(ctx, requestcontext.ClientIdentityFrom(ctx).ClientApp, t.routeRes.TurnType, t.footerEchoed)
+			return combineFirstRoutedFooter(t.firstRouted, t.s.feedbackFooter(ctx, requestcontext.ClientIdentityFrom(ctx).ClientApp, t.routeRes.TurnType, t.footerEchoed))
 		})
 		defer closeKeepalive()
+	} else {
+		clientSink, t.firstRoutedDecorator = wrapFirstRoutedResponseSink(clientSink, translate.FormatAnthropic, t.env.Stream(), t.firstRouted, "")
 	}
 	t.prepareSinks(ctx, clientSink)
 	t.proxyStart = t.s.clock.Now()
@@ -124,6 +131,8 @@ func dispatchMessagesTurn(ctx, credentialCtx context.Context, t *messagesTurnDis
 	defer t.inferenceSpan.End()
 	fundingCtx := t.prepareAttempt(ctx, credentialCtx)
 	ctx, err = t.dispatchAttempts(ctx, fundingCtx)
+	t.proxyErr = finalizeFirstRoutedDecorator(t.proxyErr, t.firstRoutedDecorator)
+	releaseUndeliveredFirstRoutedPrompt(ctx, t.s, t.log, t.facts.APIKeyID, t.firstRouted, firstRoutedDelivered(t.env.Stream(), t.proxyErr, t.preludeBuf, t.firstRoutedDecorator))
 	if err != nil {
 		return ctx, err
 	}
@@ -191,7 +200,7 @@ func (t *messagesTurnDispatch) prepareAttempt(ctx, credentialCtx context.Context
 	t.marker = notice.Text
 	t.toolValidator = t.env.ToolValidator()
 	t.setExtractor = func(e *telemetry.UsageExtractor) { t.extractor = e }
-	t.anthropicPrelude = &requestNoticeStream{now: t.s.clock.Now}
+	t.anthropicPrelude = &requestNoticeStream{now: t.s.clock.Now, client: t.w}
 	t.setStreamCost = func(d router.Decision, inputIncludesCache bool, requestCacheTTL1h func() bool) {
 		if t.streamCost != nil {
 			t.streamCost.SetCostCalculator(routerCostCalculatorFor(d.Model, d.Provider, t.fastServed), inputIncludesCache, requestCacheTTL1h)
@@ -199,6 +208,7 @@ func (t *messagesTurnDispatch) prepareAttempt(ctx, credentialCtx context.Context
 		}
 	}
 	t.anthropicTierAttemptFor = func(targetOpts translate.EmitOptions, prep providers.PreparedRequest, targetNotice translate.RouterNotice) *anthropicTierAttempt {
+		targetNotice = withFirstRoutedPromptPrefix(targetNotice, t.firstRouted, t.env.Stream(), false)
 		return &anthropicTierAttempt{
 			s:             t.s,
 			log:           t.log,
@@ -242,13 +252,16 @@ func (t *messagesTurnDispatch) prepareAttempt(ctx, credentialCtx context.Context
 		streamCost:              t.streamCost,
 		extractor:               &t.extractor,
 		toolValidator:           t.toolValidator,
+		firstRouted:             t.firstRouted,
 	}
 	return fundingCtx
 }
 
 func (t *messagesTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context) (context.Context, error) {
 	buildAttempt := func(target router.Decision, targetOpts translate.EmitOptions, targetMarker string, fundingCtx context.Context) (dispatch.UpstreamAttempt, error) {
-		return buildMessagesAttempt(ctx, t.attemptDeps, target, routingpolicy.WithForcedTurnPlaceholderSignatures(targetOpts, t.routeRes), targetMarker, fundingCtx)
+		return dispatchByProvider(target, routingpolicy.WithForcedTurnPlaceholderSignatures(targetOpts, t.routeRes), &t.crossFormat, t.routeRes.TranslationEnabledProviders, func(d router.Decision, opts translate.EmitOptions) (dispatch.UpstreamAttempt, error) {
+			return buildMessagesAttempt(ctx, t.attemptDeps, d, opts, targetMarker, fundingCtx)
+		})
 	}
 	attempt, attemptBuildErr := buildAttempt(t.decision, t.opts, t.marker, fundingCtx)
 	if attemptBuildErr != nil && !translate.IsIntrinsicallyIncompatible(attemptBuildErr) {
@@ -283,13 +296,15 @@ func (t *messagesTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context)
 		Feats:           t.feats,
 		AgentShadowMode: t.agentShadowMode,
 
-		EarlyStop:            t.earlyStop,
-		NoteStreamCut:        t.streamCut.NoteCut,
-		AttemptBuildErr:      attemptBuildErr,
-		AnthropicTierAttempt: boundTierAttempt(t.anthropicTierAttemptFor, t.recordFastServed),
-		Extractor:            &t.extractor,
-		FastServed:           &t.fastServed,
-		CrossFormat:          &t.crossFormat,
+		EarlyStop:       t.earlyStop,
+		NoteStreamCut:   t.streamCut.NoteCut,
+		AttemptBuildErr: attemptBuildErr,
+		AnthropicTierAttempt: wrapAnthropicTierAttempt(boundTierAttempt(t.anthropicTierAttemptFor, t.recordFastServed), &t.crossFormat, t.routeRes.TranslationEnabledProviders, func(d router.Decision, opts translate.EmitOptions, marker string) (dispatch.UpstreamAttempt, error) {
+			return buildMessagesAttempt(ctx, t.attemptDeps, d, routingpolicy.WithForcedTurnPlaceholderSignatures(opts, t.routeRes), marker, fundingCtx)
+		}),
+		Extractor:   &t.extractor,
+		FastServed:  &t.fastServed,
+		CrossFormat: &t.crossFormat,
 	}
 	t.rescue.FlushErr = t.rescue.FlushErrAsAnthropic
 	t.rescue.ArmBaseline(ctx)

@@ -53,8 +53,9 @@ func TestBaselineWarmPrefillTokens_EffortOnlyChangeIsNotASwitch(t *testing.T) {
 	assert.Zero(t, baselineWarmPrefillTokens(turnResult, time.Now(), 100_000, 0, "gpt-5.6-sol", "claude-opus-5", false))
 }
 
-// The TTL that matters is the baseline's. The router injects plain 5m ephemeral
-// breakpoints on Anthropic, so Anthropic and OpenAI both default to five minutes.
+// The TTL that matters is the baseline's: the router injects plain 5m ephemeral
+// breakpoints on Anthropic, OpenAI's Responses API holds a GPT-5.6+ prefix for
+// thirty minutes.
 func TestBaselineWarmPrefillTokens_UsesBaselineProviderTTL(t *testing.T) {
 	turnResult := priorTurn("gpt-5.6-sol", 2*time.Minute)
 	assert.Equal(t, 100_000, baselineWarmPrefillTokens(turnResult, time.Now(), 100_000, 0, "claude-opus-5", "claude-opus-5", false),
@@ -64,9 +65,13 @@ func TestBaselineWarmPrefillTokens_UsesBaselineProviderTTL(t *testing.T) {
 	assert.Zero(t, baselineWarmPrefillTokens(turnResult, time.Now(), 100_000, 0, "claude-opus-5", "claude-opus-5", false),
 		"a 20m gap is past the Anthropic baseline's 5m cache TTL")
 
-	turnResult = priorTurn("claude-opus-5", 20*time.Minute)
+	turnResult = priorTurn("claude-opus-5", 40*time.Minute)
 	assert.Zero(t, baselineWarmPrefillTokens(turnResult, time.Now(), 100_000, 0, "gpt-5.6-sol", "gpt-5.6-sol", false),
-		"a 20m gap expires the OpenAI baseline's cache, so it would have re-primed too")
+		"a 40m gap expires the OpenAI baseline's cache, so it would have re-primed too")
+
+	turnResult = priorTurn("claude-opus-5", 20*time.Minute)
+	assert.Equal(t, 100_000, baselineWarmPrefillTokens(turnResult, time.Now(), 100_000, 0, "gpt-5.6-sol", "gpt-5.6-sol", false),
+		"a 20m gap is inside the OpenAI baseline's 30-minute Responses retention")
 }
 
 // A fresh HMM switch has no thread pin; the prior served turn lives only on

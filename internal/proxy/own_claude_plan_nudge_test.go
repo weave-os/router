@@ -38,7 +38,9 @@ func TestProxyMessages_SpentOwnClaudePlanNudgesToConnectASeat(t *testing.T) {
 	serve := func(body string) string {
 		rec := httptest.NewRecorder()
 		ctx := context.WithValue(authedCtx("11111111-1111-1111-1111-111111111111"), credentials.AnthropicSubscriptionContextKey{}, bypassSubToken)
-		require.NoError(t, svc.ProxyMessages(claudeCreditFallbackContext(ctx), []byte(body), rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
+		req.Header.Set("User-Agent", "claude-cli/2.1.302 (external, cli)")
+		require.NoError(t, svc.ProxyMessages(claudeCreditFallbackContext(ctx), []byte(body), rec, req))
 		return rec.Body.String()
 	}
 

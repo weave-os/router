@@ -75,23 +75,6 @@
               "choices": [
                 {
                   "delta": {
-                    "content": "✦ **Weave Router** → claude-haiku-4-5 · best pick for this turn\n\n",
-                    "role": "assistant"
-                  },
-                  "finish_reason": null,
-                  "index": 0
-                }
-              ],
-              "id": "chatcmpl-\u003cid\u003e",
-              "model": "claude-haiku-4-5",
-              "object": "chat.completion.chunk"
-            }
-          },
-          {
-            "data": {
-              "choices": [
-                {
-                  "delta": {
                     "content": "",
                     "role": "assistant"
                   },

@@ -110,7 +110,7 @@
           "X-Router-Context-Version": "1",
           "X-Router-Context-Window": "1050000",
           "X-Router-Decision": "golden_route",
-          "X-Router-Model": "gpt-5.6-sol",
+          "X-Router-Model": "gpt-6-sol",
           "X-Router-Provider": "openai"
         },
         "events": [
@@ -119,24 +119,7 @@
               "choices": [
                 {
                   "delta": {
-                    "content": "✦ **Weave Router** → gpt-5.6-sol · best pick for this turn · funded by Codex subscription\n\n",
-                    "role": "assistant"
-                  },
-                  "finish_reason": null,
-                  "index": 0
-                }
-              ],
-              "id": "chatcmpl-\u003cid\u003e",
-              "model": "gpt-5.6-sol",
-              "object": "chat.completion.chunk"
-            }
-          },
-          {
-            "data": {
-              "choices": [
-                {
-                  "delta": {
-                    "content": "✦ **Weave Router** → gpt-6-sol · switched after gpt-5.6-sol had no subscription capacity · funded by Codex subscription\n\n",
+                    "content": "",
                     "role": "assistant"
                   },
                   "finish_reason": null,

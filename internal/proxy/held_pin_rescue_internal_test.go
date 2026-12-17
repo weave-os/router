@@ -88,10 +88,11 @@ func heldPinRescueFixture() (*Service, context.Context, *heldPinGatewayClient) {
 	store := newStubPinStore()
 	store.getFound = true
 	store.getPin = sessionpin.Pin{
-		Provider:    providers.ProviderOpenAIGateway,
-		Model:       heldPinLunaModel,
-		Reason:      "hmm_policy(classifier 'fast' (p=0.60))",
-		PinnedUntil: time.Now().Add(time.Hour),
+		Provider:        providers.ProviderOpenAIGateway,
+		Model:           heldPinLunaModel,
+		Reason:          "hmm_policy(classifier 'fast' (p=0.60))",
+		LastTurnEndedAt: time.Now().Add(-time.Second),
+		PinnedUntil:     time.Now().Add(time.Hour),
 	}
 	policyRouter := &authoritativeTestRouter{decision: router.Decision{
 		Provider: providers.ProviderOpenAIGateway,

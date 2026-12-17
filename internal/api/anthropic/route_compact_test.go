@@ -16,6 +16,7 @@ import (
 
 	anthropicapi "weave-os/router/internal/api/anthropic"
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
@@ -159,6 +160,15 @@ func TestRouteHandler_CompactRoutingFailureIsNoDecision(t *testing.T) {
 	assert.Equal(t, map[string]any{"error": map[string]any{"code": "no_decision", "message": "Routing failed."}}, got)
 }
 
+func TestRouteHandler_CompactWeaveCreditsDisabledIsRefusal(t *testing.T) {
+	status, got := serveCompactRoute(t, &fakeRouter{err: credentials.ErrWeaveCreditsDisabled}, compactRouteBody)
+
+	require.Equal(t, http.StatusPaymentRequired, status)
+	errObj, ok := got["error"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "weave_credits_disabled", errObj["code"])
+}
+
 func TestRouteHandler_CompactInvalidKnobsIsInvalidRequest(t *testing.T) {
 	status, got := serveCompactRoute(t, &fakeRouter{err: router.ErrInvalidRoutingKnobs}, compactRouteBody)
 
@@ -198,7 +208,7 @@ func TestRouteHandler_CompactRejectsRequestsWithoutARoutingDecisionInput(t *test
 }
 
 func TestRouteHandler_CompactAcceptsEachRoutingModel(t *testing.T) {
-	for _, model := range []string{"weave-auto", "weave-auto-efficient", "weave-auto-beta"} {
+	for _, model := range []string{"auto", "weave-auto", "weave-auto-efficient", "weave-auto-beta"} {
 		body := `{"model":"` + model + `","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`
 
 		status, got := serveCompactRoute(t, &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-haiku-5-5"}}, body)
