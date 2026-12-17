@@ -166,7 +166,7 @@ mode.
   Keys must already be in the router's catalog and deployed roster; the map
   renames and selects models but cannot add a model the router does not
   serve. `effort` is the router's own effort when it chose one,
-  Otherwise the request's effort field for its route (`output_config.effort`,
+  otherwise the request's effort field for its route (`output_config.effort`,
   `reasoning_effort`, `reasoning.effort`, or the Gemini thinking level/budget
   above; even with thinking off)
   clamped to the model and mapped to `low`, `medium`, `high`, `xhigh` or
