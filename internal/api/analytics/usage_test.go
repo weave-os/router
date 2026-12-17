@@ -38,9 +38,9 @@ func serveUsage(t *testing.T, repo *capturingUsageRepo, rawQuery string) *httpte
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	engine.GET("/usage", analyticsapi.UsageHandler(analytics.NewUsageService(repo, func() time.Time { return usageTestNow })))
+	engine.GET("/internal/v1/analytics/usage", analyticsapi.UsageHandler(analytics.NewUsageService(repo, func() time.Time { return usageTestNow })))
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/usage?"+rawQuery, nil))
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/internal/v1/analytics/usage?"+rawQuery, nil))
 	return rec
 }
 
@@ -69,6 +69,24 @@ func TestUsageHandlerDefaultsToEveryGroup(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Len(t, repo.query.Groups, len(analytics.UsageGroups))
 	assert.Equal(t, analytics.UsageDefaultLimit+1, repo.query.Limit)
+}
+
+func TestUsageHandlerAcceptsAttributionOutsideDefaultGroups(t *testing.T) {
+	assert.NotContains(t, analytics.UsageGroups, analytics.UsageGroupAttribution)
+	repo := &capturingUsageRepo{rows: []analytics.UsageRow{{
+		Date: "2026-11-20", AttributionKind: "pipeline", AttributionLabel: "Build", Requests: 1,
+	}}}
+	rec := serveUsage(t, repo, "organization_id=o&start=2026-11-20&end=2026-11-20&group_by=attribution")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, map[analytics.UsageGroup]struct{}{analytics.UsageGroupAttribution: {}}, repo.query.Groups)
+	assert.JSONEq(t, `{"rows":[{"date":"2026-11-20","router_user_id":null,"email":null,"display_name":null,"api_key_id":null,"api_key_name":null,"served_model":null,"served_provider":null,"requested_model":null,"requests":1,"failed_requests":0,"subscription_requests":0,"input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0,"cost_usd_micros":0,"api_rate_cost_usd_micros":0,"attribution_kind":"pipeline","attribution_label":"Build"}],"next_cursor":null}`, rec.Body.String())
+}
+
+func TestUsageHandlerDefaultJSONStaysUnchanged(t *testing.T) {
+	repo := &capturingUsageRepo{rows: []analytics.UsageRow{{Date: "2026-11-20", Requests: 1}}}
+	rec := serveUsage(t, repo, "organization_id=o&start=2026-11-20&end=2026-11-20")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, `{"rows":[{"date":"2026-11-20","router_user_id":null,"email":null,"display_name":null,"api_key_id":null,"api_key_name":null,"served_model":null,"served_provider":null,"requested_model":null,"requests":1,"failed_requests":0,"subscription_requests":0,"input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0,"cost_usd_micros":0,"api_rate_cost_usd_micros":0}],"next_cursor":null}`, rec.Body.String())
 }
 
 func TestUsageHandlerRejectsBadRequests(t *testing.T) {

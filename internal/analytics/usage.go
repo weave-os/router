@@ -21,6 +21,7 @@ var (
 type UsageGroup string
 
 const (
+	UsageGroupAttribution    UsageGroup = "attribution"
 	UsageGroupUser           UsageGroup = "user"
 	UsageGroupAPIKey         UsageGroup = "api_key"
 	UsageGroupServedModel    UsageGroup = "served_model"
@@ -34,6 +35,8 @@ var UsageGroups = []UsageGroup{
 	UsageGroupRequestedModel,
 }
 
+var ValidUsageGroups = append(append([]UsageGroup(nil), UsageGroups...), UsageGroupAttribution)
+
 type UsageQuery struct {
 	OrganizationID string
 	Start          time.Time
@@ -46,6 +49,8 @@ type UsageQuery struct {
 }
 
 type UsageRow struct {
+	AttributionKind      string
+	AttributionLabel     string
 	Date                 string
 	RouterUserID         *string
 	Email                *string
