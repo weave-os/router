@@ -22,7 +22,7 @@ type DirectoryServingStore struct {
 }
 
 func NewDirectoryServingStore(dir string) (*DirectoryServingStore, error) {
-	payload, err := readLocalObject(filepath.Join(dir, directoryServingRootFile))
+	payload, err := readLocalObject(dir, directoryServingRootFile)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +77,7 @@ func (s *DirectoryServingStore) ReadServingState(_ context.Context, target Servi
 	if err != nil {
 		return ServingStateSnapshot{}, err
 	}
-	payload, err := readLocalObject(filepath.Join(s.dir, filepath.FromSlash(relative)))
+	payload, err := readLocalObject(s.dir, filepath.FromSlash(relative))
 	if err != nil {
 		return ServingStateSnapshot{}, err
 	}
@@ -99,7 +99,7 @@ func (s *DirectoryServingStore) ReadClassifierRuntimeBinding(_ context.Context, 
 	if !ValidDigest(releaseSHA256) {
 		return ResolvedClassifierRuntimeBinding{}, errors.New("classifier runtime binding requires a release digest")
 	}
-	payload, err := readLocalObject(filepath.Join(s.dir, filepath.FromSlash(ClassifierRuntimeBindingRelativeName(environment, releaseSHA256))))
+	payload, err := readLocalObject(s.dir, filepath.FromSlash(ClassifierRuntimeBindingRelativeName(environment, releaseSHA256)))
 	if err != nil {
 		return ResolvedClassifierRuntimeBinding{}, err
 	}
