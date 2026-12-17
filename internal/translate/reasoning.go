@@ -66,7 +66,7 @@ func ParseReasoningIntent(format Format, body []byte) ReasoningIntent {
 	if format == FormatGemini {
 		config := gjson.GetBytes(body, "generationConfig.thinkingConfig")
 		if level := config.Get("thinkingLevel"); level.Exists() {
-			return parseReasoningEffort(level, "gemini.thinkingConfig.thinkingLevel")
+			return parseGeminiThinkingLevel(level)
 		}
 		if budget := config.Get("thinkingBudget"); budget.Exists() && budget.Type == gjson.Number {
 			if budget.Int() == 0 {
@@ -79,16 +79,24 @@ func ParseReasoningIntent(format Format, body []byte) ReasoningIntent {
 }
 
 func parseReasoningEffort(value gjson.Result, source string) ReasoningIntent {
-	if !value.Exists() {
+	if !value.Exists() || value.Type != gjson.String {
 		return ReasoningIntent{}
 	}
-	if value.Type != gjson.String {
-		if value.Type == gjson.Null {
-			return ReasoningIntent{Kind: ReasoningDisabled, Source: source, Explicit: true}
-		}
+	return reasoningIntentForEffort(strings.ToLower(value.String()), source)
+}
+
+func parseGeminiThinkingLevel(level gjson.Result) ReasoningIntent {
+	const source = "gemini.thinkingConfig.thinkingLevel"
+	if level.Type == gjson.Null {
+		return ReasoningIntent{Kind: ReasoningDisabled, Source: source, Explicit: true}
+	}
+	if level.Type != gjson.String {
 		return ReasoningIntent{}
 	}
-	effort := strings.ToLower(strings.TrimSpace(value.String()))
+	return reasoningIntentForEffort(strings.ToLower(strings.TrimSpace(level.Str)), source)
+}
+
+func reasoningIntentForEffort(effort, source string) ReasoningIntent {
 	switch effort {
 	case "", "none", "disabled":
 		return ReasoningIntent{Kind: ReasoningDisabled, Source: source, Explicit: true}
