@@ -173,7 +173,7 @@ func (f Fallback) dispatchAlternatives(ctx context.Context, in FailoverInputs) (
 			}
 			return winner, nil
 		}
-		if preludeCommitted(in.Prelude) || ctx.Err() != nil {
+		if errors.Is(attemptErr, providers.ErrConversationOutcomeUnknown) || preludeCommitted(in.Prelude) || ctx.Err() != nil {
 			return winner, attemptErr
 		}
 	}

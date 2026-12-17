@@ -2,11 +2,13 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/translate"
@@ -87,16 +89,7 @@ func (s *Service) ProxyOpenAIResponses(ctx context.Context, body []byte, w http.
 	deferredLog.requestBody = body
 	proxyErr := s.ProxyOpenAIChatCompletion(ctx, chatBody, wrapper, r)
 	if proxyErr != nil {
-		if msg := TerminalErrorMessage(proxyErr); msg != upstreamCallFailedMessage {
-			wrapper.SetUpstreamFailureMessage(msg)
-		}
-		finalize := func() error { return wrapper.FinalizeError(proxyErr) }
-		if isContextOverflow(proxyErr) {
-			finalize = func() error {
-				return wrapper.FailContextOverflow(gjson.GetBytes(chatBody, "stream").Bool(), ingress.OpenAIContextOverflowCode, contextOverflowMessage)
-			}
-		}
-		if finErr := finalize(); finErr != nil {
+		if finErr := finalizeResponsesFailure(ctx, wrapper, chatBody, proxyErr); finErr != nil {
 			observability.FromContext(ctx).Error("Failed to finalize Responses error stream", "err", finErr)
 		}
 		if deferredLog.escalation != nil {
@@ -111,4 +104,27 @@ func (s *Service) ProxyOpenAIResponses(ctx context.Context, body []byte, w http.
 	}
 	deferredLog.run()
 	return finErr
+}
+
+func finalizeResponsesFailure(ctx context.Context, wrapper *translate.ResponsesWriter, chatBody []byte, err error) error {
+	if errors.Is(err, providers.ErrConversationOutcomeUnknown) {
+		observability.FromContext(ctx).Warn("Upstream conversation outcome unknown", "error_code", providers.ConversationOutcomeUnknownCode)
+		return finalizeConversationOutcome(wrapper, err)
+	}
+	if msg := TerminalErrorMessage(err); msg != upstreamCallFailedMessage {
+		wrapper.SetUpstreamFailureMessage(msg)
+	}
+	if isContextOverflow(err) {
+		return wrapper.FailContextOverflow(gjson.GetBytes(chatBody, "stream").Bool(), ingress.OpenAIContextOverflowCode, contextOverflowMessage)
+	}
+	return wrapper.FinalizeError(err)
+}
+
+func finalizeConversationOutcome(wrapper *translate.ResponsesWriter, err error) error {
+	return wrapper.FinalizeNativeFailure(providers.ConversationOutcomeUnknownCode, providers.ConversationOutcomeUnknownMessage, func(w http.ResponseWriter) {
+		for _, key := range []string{"Content-Type", "Content-Length", "Content-Encoding"} {
+			w.Header().Del(key)
+		}
+		flushUpstreamErrorAsOpenAI(w, err)
+	})
 }
