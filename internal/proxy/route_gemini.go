@@ -17,7 +17,7 @@ func (d GeminiRouteDecider) RouteGeminiRequest(ctx context.Context, endpoint rou
 	if endpoint != router.EndpointGeminiGenerate {
 		return router.RouteResult{}, fmt.Errorf("%w: unsupported Gemini endpoint %q", router.ErrRouteInputInvalid, endpoint)
 	}
-	return routeTurnDecision(ctx, d.s, endpoint, body, headers)
+	return routeTurnDecision(withoutCodexFundingForGeminiCrossFormat(ctx), d.s, endpoint, body, headers)
 }
 
 func restrictToGeminiRouteProviders(enabled, configured map[string]struct{}, crossFormat bool) (map[string]struct{}, error) {

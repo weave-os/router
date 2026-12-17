@@ -23,8 +23,8 @@ const routeServingParityBody = `{"model":"auto","max_tokens":64,"messages":[{"ro
 
 const routeServingParityGeminiBody = `{"contents":[{"role":"user","parts":[{"text":"design a lock-free work-stealing scheduler"}]}]}`
 
-func googleRouteDecision(model string, confidence float32) router.Decision {
-	return router.Decision{Provider: providers.ProviderGoogle, Model: model, Reason: "hmm_policy(classifier 'standard')", Metadata: &router.RoutingMetadata{Strategy: string(router.StrategyHMM), ChosenScore: confidence}}
+func googleRouteDecision() router.Decision {
+	return router.Decision{Provider: providers.ProviderGoogle, Model: "gemini-3-pro-preview", Reason: "hmm_policy(classifier 'standard')", Metadata: &router.RoutingMetadata{Strategy: string(router.StrategyHMM), ChosenScore: 0.9}}
 }
 
 func routeServingParitySvc(fr *fakeRouter) *proxy.Service {
@@ -48,12 +48,12 @@ func TestRouteGeminiRequest_BuildsTheSameProviderSetsAndExclusionsAsServing(t *t
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := tc.ctx(authedCtxWithExternalKey(uuid.New().String(), providers.ProviderConcentrateAnthropic, []byte("synthetic-aggregator-key")))
 
-			served := &fakeRouter{decision: googleRouteDecision("gemini-3-pro-preview", 0.9)}
+			served := &fakeRouter{decision: googleRouteDecision()}
 			servedSvc := routeServingParitySvc(served)
 			servedReq := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1beta/models/auto:generateContent", nil)
 			servedErr := servedSvc.ProxyGeminiGenerateContent(ctx, []byte(routeServingParityGeminiBody), httptest.NewRecorder(), servedReq)
 
-			routed := &fakeRouter{decision: googleRouteDecision("gemini-3-pro-preview", 0.9)}
+			routed := &fakeRouter{decision: googleRouteDecision()}
 			routeCtx := flags.WithOverrides(ctx, flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact)}})
 			_, routedErr := proxy.NewGeminiRouteDecider(routeServingParitySvc(routed)).RouteGeminiRequest(routeCtx, router.EndpointGeminiGenerate, []byte(routeServingParityGeminiBody), http.Header{})
 
@@ -101,7 +101,7 @@ func TestRouteAnthropicRequest_BuildsTheSameProviderSetsAndExclusionsAsServing(t
 			require.NotNil(t, served.capturedReq)
 			require.NotEmpty(t, served.capturedReq.EnabledProviders)
 
-			routed := &fakeRouter{decision: googleRouteDecision("gemini-3-pro-preview", 0.9)}
+			routed := &fakeRouter{decision: googleRouteDecision()}
 			routeCtx := flags.WithOverrides(ctx, flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact)}})
 			_, err := routeServingParitySvc(routed).RouteAnthropicRequest(routeCtx, []byte(routeServingParityBody), http.Header{})
 			require.NoError(t, err)
