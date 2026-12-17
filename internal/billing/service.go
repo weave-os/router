@@ -99,6 +99,8 @@ type OrgSpendDecisionRecord struct {
 	APIKeyID          string
 	RequestID         string
 	Kind              string
+	Month             time.Time
+	BoundUSDMicros    int64
 	UnitUSDMicros     int64
 	SpentUSDMicros    int64
 	ReservedUSDMicros int64
@@ -228,6 +230,7 @@ type OrgMonthlySpendReservation struct {
 	Reserved       bool
 	ClaimedMicros  int64
 	SpentMicros    int64
+	ReservedMicros int64
 	LimitMicros    int64
 	Bucket         time.Time
 	OrganizationID string
@@ -248,6 +251,7 @@ func (s *Service) ReserveOrgMonthlySpend(ctx context.Context, organizationID str
 		Reserved:       out.Reserved,
 		ClaimedMicros:  out.ClaimedMicros,
 		SpentMicros:    out.SpentMicros,
+		ReservedMicros: out.ReservedMicros,
 		Bucket:         out.Bucket,
 		OrganizationID: organizationID,
 		ReservationID:  out.ReservationID,

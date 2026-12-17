@@ -109,7 +109,10 @@ func TestOrgMonthlySpendCap_RecordsAdmittedWithHeadroom(t *testing.T) {
 	assert.Equal(t, billing.OrgSpendDecisionAdmitted, records[0].Kind)
 	assert.Equal(t, int64(100_000), records[0].SpentUSDMicros)
 	assert.Positive(t, records[0].UnitUSDMicros, "an admitted claim holds a positive amount")
-	assert.Equal(t, int64(1_000_000-100_000)-records[0].UnitUSDMicros, records[0].HeadroomUSDMicros)
+	assert.Zero(t, records[0].ReservedUSDMicros, "no other reservation was outstanding before this claim")
+	assert.Equal(t, int64(1_000_000-100_000), records[0].HeadroomUSDMicros,
+		"headroom is the space before this claim, not after it")
+	assert.Equal(t, records[0].LimitUSDMicros-records[0].SpentUSDMicros, records[0].HeadroomUSDMicros)
 }
 
 func TestOrgMonthlySpendCap_SubscriptionServedCapReachedRecordsNoRefusal(t *testing.T) {
@@ -163,4 +166,109 @@ func TestOrgMonthlySpendCap_UncappedRecordsNothing(t *testing.T) {
 	// immediate Empty check.
 	require.Never(t, func() bool { return len(recorder.snapshot()) > 0 }, waitForDecision, pollDecision,
 		"an uncapped org contributes no decision rows")
+}
+
+// runDecisionCap drives one request through the cap middleware against repo and
+// returns the single decision it recorded.
+func runDecisionCap(t *testing.T, repo *stubBillingRepo, recorder *capturingDecisionRecorder, orgID string) billing.OrgSpendDecisionRecord {
+	t.Helper()
+	svc := billing.NewService(repo).WithOrgSpendDecisionRecorder(recorder)
+	engine := gin.New()
+	engine.POST("/v1/messages", func(c *gin.Context) {
+		withInstallation(c, orgID)
+		middleware.WithOrgMonthlySpendCap(svc, credentials.RequestHasCustomerFunding)(c)
+		if c.IsAborted() {
+			return
+		}
+		c.Status(http.StatusOK)
+	})
+	engine.ServeHTTP(httptest.NewRecorder(), concurrencyRequest(t.Context()))
+	require.Eventually(t, func() bool { return len(recorder.snapshot()) == 1 }, waitForDecision, pollDecision)
+	return recorder.snapshot()[0]
+}
+
+// A decision row must describe the state admission was decided against: the
+// outstanding reservations and headroom *before* this request's claim, not the
+// post-claim totals. Logging ClaimedMicros as the org's outstanding reservations
+// reports a headroom the org never had, so a replay cannot tell how close the
+// cap actually was.
+func TestOrgMonthlySpendCap_DecisionRecordsPreAdmissionReservationsAndHeadroom(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const (
+		capMicros      = int64(1_000_000)
+		spentMicros    = int64(100_000)
+		reservedBefore = int64(600_000)
+	)
+	limit := capMicros
+	recorder := &capturingDecisionRecorder{}
+	repo := &stubBillingRepo{orgMonthSpent: spentMicros, orgMonthReserved: reservedBefore, orgMonthLimit: &limit}
+
+	record := runDecisionCap(t, repo, recorder, "org-outstanding-admitted")
+
+	require.Equal(t, billing.OrgSpendDecisionAdmitted, record.Kind)
+	assert.Equal(t, reservedBefore, record.ReservedUSDMicros,
+		"an admitted row records the reservations outstanding before its own claim")
+	assert.Equal(t, capMicros-spentMicros-reservedBefore, record.HeadroomUSDMicros,
+		"headroom is limit - spent - reservations outstanding before admission")
+	assert.Equal(t, record.LimitUSDMicros-record.SpentUSDMicros-record.ReservedUSDMicros, record.HeadroomUSDMicros,
+		"headroom must reconcile with the recorded limit, spend and reservations")
+}
+
+func TestOrgMonthlySpendCap_RefusedDecisionRecordsOutstandingReservations(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const (
+		capMicros      = int64(1_000_000)
+		spentMicros    = int64(900_000)
+		reservedBefore = int64(95_000)
+	)
+	limit := capMicros
+	recorder := &capturingDecisionRecorder{}
+	repo := &stubBillingRepo{orgMonthSpent: spentMicros, orgMonthReserved: reservedBefore, orgMonthLimit: &limit}
+
+	record := runDecisionCap(t, repo, recorder, "org-outstanding-refused")
+
+	require.Equal(t, billing.OrgSpendDecisionRefused, record.Kind)
+	assert.Equal(t, reservedBefore, record.ReservedUSDMicros,
+		"a refused row records the reservations still outstanding, not zero")
+	assert.Equal(t, capMicros-spentMicros-reservedBefore, record.HeadroomUSDMicros,
+		"a refused row's headroom reflects the holds that caused the refusal")
+}
+
+// Regression: a refused request's unit reservation is 0 (nothing was claimed),
+// so unit_usd_micros alone cannot tell a tuner what that request was estimated
+// to cost. The original cost bound must be preserved on every row, admitted or
+// refused, or the refused counterfactual is unusable.
+func TestOrgMonthlySpendCap_DecisionPreservesOriginalBound(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const capMicros = int64(1_000_000)
+	limit := capMicros
+	bound := concurrencyBoundMicros()
+
+	admittedRecorder := &capturingDecisionRecorder{}
+	admittedRepo := &stubBillingRepo{orgMonthSpent: 0, orgMonthLimit: &limit}
+	admitted := runDecisionCap(t, admittedRepo, admittedRecorder, "org-bound-admitted")
+	require.Equal(t, billing.OrgSpendDecisionAdmitted, admitted.Kind)
+	assert.Equal(t, bound, admitted.BoundUSDMicros, "the estimate is the bound the middleware computed")
+
+	refusedRecorder := &capturingDecisionRecorder{}
+	refusedRepo := &stubBillingRepo{orgMonthSpent: 900_000, orgMonthReserved: 95_000, orgMonthLimit: &limit}
+	refused := runDecisionCap(t, refusedRepo, refusedRecorder, "org-bound-refused")
+	require.Equal(t, billing.OrgSpendDecisionRefused, refused.Kind)
+	assert.Equal(t, bound, refused.BoundUSDMicros, "a refused row keeps the estimate even though its unit is 0")
+	assert.Zero(t, refused.UnitUSDMicros, "a refused claim reserved nothing")
+}
+
+// Regression: the decision row's month must be the reservation's own bucket, so
+// a decision admitted just before a UTC month rollover but written afterwards
+// (the write is asynchronous) is not misfiled into the next month.
+func TestOrgMonthlySpendCap_DecisionCarriesReservationMonth(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	limit := int64(1_000_000)
+	recorder := &capturingDecisionRecorder{}
+	repo := &stubBillingRepo{orgMonthSpent: 0, orgMonthLimit: &limit}
+	repo.orgMonthBucket = time.Date(2026, time.November, 1, 0, 0, 0, 0, time.UTC)
+
+	record := runDecisionCap(t, repo, recorder, "org-bucket")
+	assert.True(t, record.Month.Equal(repo.orgMonthBucket),
+		"the decision carries the reservation's bucket, not the write-time month")
 }

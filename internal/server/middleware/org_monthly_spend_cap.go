@@ -15,8 +15,6 @@ import (
 
 const reservationReleaseTimeout = 2 * time.Second
 
-const orgSpendDecisionWriteTimeout = 5 * time.Second
-
 func WithOrgMonthlySpendCap(svc *billing.Service, funding credentials.CustomerFunding) gin.HandlerFunc {
 	requireCustomerFunding(funding)
 	return func(c *gin.Context) {
@@ -68,7 +66,7 @@ func WithOrgMonthlySpendCap(svc *billing.Service, funding credentials.CustomerFu
 				c.Next()
 				return
 			}
-			recordOrgSpendDecision(c, svc, reservation, billing.OrgSpendDecisionRefused)
+			recordOrgSpendDecision(c, svc, reservation, boundMicros, billing.OrgSpendDecisionRefused)
 			log.Info("Request rejected: org monthly spend cap reached",
 				"organization_id", orgID,
 				"spent_usd_micros", reservation.SpentMicros,
@@ -83,7 +81,7 @@ func WithOrgMonthlySpendCap(svc *billing.Service, funding credentials.CustomerFu
 			return
 		}
 
-		recordOrgSpendDecision(c, svc, reservation, billing.OrgSpendDecisionAdmitted)
+		recordOrgSpendDecision(c, svc, reservation, boundMicros, billing.OrgSpendDecisionAdmitted)
 
 		orgID, amount, reservationID := reservation.OrganizationID, reservation.ClaimedMicros, reservation.ReservationID
 		defer func() {
@@ -118,19 +116,10 @@ func orgSpendRefusalFields(reservation billing.OrgMonthlySpendReservation) gin.H
 	}
 }
 
-func recordOrgSpendDecision(c *gin.Context, svc *billing.Service, reservation billing.OrgMonthlySpendReservation, kind string) {
+func recordOrgSpendDecision(c *gin.Context, svc *billing.Service, reservation billing.OrgMonthlySpendReservation, boundMicros int64, kind string) {
 	ctx := c.Request.Context()
 	installation := InstallationFrom(c)
-	record := billing.OrgSpendDecisionRecord{
-		OrganizationID:    reservation.OrganizationID,
-		RequestID:         observability.RequestIDFromContext(ctx),
-		Kind:              kind,
-		UnitUSDMicros:     reservation.ClaimedMicros,
-		SpentUSDMicros:    reservation.SpentMicros,
-		ReservedUSDMicros: reservation.ClaimedMicros,
-		LimitUSDMicros:    reservation.LimitMicros,
-		HeadroomUSDMicros: reservation.LimitMicros - reservation.SpentMicros - reservation.ClaimedMicros,
-	}
+	record := orgSpendDecisionFromReservation(c, reservation, boundMicros, kind)
 	if installation != nil {
 		record.InstallationID = installation.ID
 	}
@@ -138,9 +127,26 @@ func recordOrgSpendDecision(c *gin.Context, svc *billing.Service, reservation bi
 		record.APIKeyID = apiKey.ID
 	}
 	log := observability.FromGin(c)
-	observability.SafeGoContext(ctx, log, orgSpendDecisionWriteTimeout, "recordOrgSpendDecision", func(ctx context.Context) {
-		if err := svc.RecordOrgSpendDecision(ctx, record); err != nil {
+	orgSpendDecisionWrites.Submit(ctx, log, func(writeCtx context.Context) {
+		if err := svc.RecordOrgSpendDecision(writeCtx, record); err != nil {
 			log.Warn("Org spend decision record failed", "err", err, "organization_id", record.OrganizationID)
 		}
 	})
+}
+
+func orgSpendDecisionFromReservation(c *gin.Context, reservation billing.OrgMonthlySpendReservation, boundMicros int64, kind string) billing.OrgSpendDecisionRecord {
+	reservedBefore := reservation.ReservedMicros - reservation.ClaimedMicros
+	record := billing.OrgSpendDecisionRecord{
+		OrganizationID:    reservation.OrganizationID,
+		RequestID:         observability.RequestIDFromContext(c.Request.Context()),
+		Kind:              kind,
+		Month:             reservation.Bucket,
+		BoundUSDMicros:    boundMicros,
+		UnitUSDMicros:     reservation.ClaimedMicros,
+		SpentUSDMicros:    reservation.SpentMicros,
+		ReservedUSDMicros: reservedBefore,
+		LimitUSDMicros:    reservation.LimitMicros,
+		HeadroomUSDMicros: reservation.LimitMicros - reservation.SpentMicros - reservedBefore,
+	}
+	return record
 }

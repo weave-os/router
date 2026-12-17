@@ -45,6 +45,7 @@ type stubBillingRepo struct {
 	orgMonthLimit    *int64
 	orgMonthErr      error
 	orgMonthReserved int64
+	orgMonthBucket   time.Time
 	balanceOrgIDs    []string
 	orgMonthOrgIDs   []string
 }
@@ -84,7 +85,10 @@ func (r *stubBillingRepo) ReserveOrgMonthlySpend(_ context.Context, _ string, bo
 		return billing.OrgMonthlySpendReservationRow{HasCap: false}, nil
 	}
 	limit := *r.orgMonthLimit
-	bucket := time.Date(time.Now().UTC().Year(), time.Now().UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
+	bucket := r.orgMonthBucket
+	if bucket.IsZero() {
+		bucket = time.Date(time.Now().UTC().Year(), time.Now().UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
+	}
 	remaining := limit - r.orgMonthSpent - r.orgMonthReserved
 	if remaining <= 0 || (remaining < boundMicros && r.orgMonthReserved > 0) {
 		return billing.OrgMonthlySpendReservationRow{HasCap: true, SpentMicros: r.orgMonthSpent, ReservedMicros: r.orgMonthReserved, LimitUsdMicros: r.orgMonthLimit, Bucket: bucket}, nil
