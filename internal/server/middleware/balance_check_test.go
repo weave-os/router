@@ -70,8 +70,10 @@ func (r *stubBillingRepo) GetOrgMonthlySpendAndLimit(_ context.Context, organiza
 	return r.orgMonthSpent, r.orgMonthLimit, r.orgMonthErr
 }
 
-// ReserveOrgMonthlySpend mirrors the atomic clamp: under the lock it claims
-// min(bound, remaining) or refuses when there is no headroom left.
+// ReserveOrgMonthlySpend mirrors the atomic admission rule: under the lock it
+// claims the whole bound, or refuses when the remaining headroom cannot fund it
+// while another reservation is outstanding. Only a lone claim may clamp into
+// headroom smaller than the bound.
 func (r *stubBillingRepo) ReserveOrgMonthlySpend(_ context.Context, _ string, boundMicros int64) (billing.OrgMonthlySpendReservationRow, error) {
 	if r.orgMonthErr != nil {
 		return billing.OrgMonthlySpendReservationRow{}, r.orgMonthErr
@@ -84,7 +86,7 @@ func (r *stubBillingRepo) ReserveOrgMonthlySpend(_ context.Context, _ string, bo
 	limit := *r.orgMonthLimit
 	bucket := time.Date(time.Now().UTC().Year(), time.Now().UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
 	remaining := limit - r.orgMonthSpent - r.orgMonthReserved
-	if remaining <= 0 {
+	if remaining <= 0 || (remaining < boundMicros && r.orgMonthReserved > 0) {
 		return billing.OrgMonthlySpendReservationRow{HasCap: true, SpentMicros: r.orgMonthSpent, ReservedMicros: r.orgMonthReserved, LimitUsdMicros: r.orgMonthLimit, Bucket: bucket}, nil
 	}
 	claimed := min(boundMicros, remaining)

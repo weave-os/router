@@ -171,18 +171,19 @@ func assertBurst(b burstResult) error {
 	if b.admitted+b.refused != concurrentCalls {
 		return fmt.Errorf("admitted+refused=%d, want %d (no call may be silently dropped)", b.admitted+b.refused, concurrentCalls)
 	}
+	wantAdmitted := capMicros / boundMicros
+	wantReserved := wantAdmitted * boundMicros
+	if b.admitted != wantAdmitted {
+		return fmt.Errorf("admitted %d claims, want %d (whole bounds only)", b.admitted, wantAdmitted)
+	}
+	if b.refused != int64(concurrentCalls)-wantAdmitted {
+		return fmt.Errorf("refused %d claims, want %d", b.refused, int64(concurrentCalls)-wantAdmitted)
+	}
+	if b.reserved != wantReserved {
+		return fmt.Errorf("reserved %d micros, want %d (%d whole bounds)", b.reserved, wantReserved, wantAdmitted)
+	}
 	if b.reserved > capMicros {
 		return fmt.Errorf("reserved %d micros exceeds cap %d", b.reserved, capMicros)
-	}
-	if b.reserved != capMicros {
-		return fmt.Errorf("reserved %d micros, want the full cap %d", b.reserved, capMicros)
-	}
-	wantRefusedMin := int64(concurrentCalls) - (capMicros/boundMicros + 1)
-	if b.refused < wantRefusedMin {
-		return fmt.Errorf("refused %d claims, want at least %d (the excess over headroom)", b.refused, wantRefusedMin)
-	}
-	if b.admitted < capMicros/boundMicros || b.admitted > capMicros/boundMicros+1 {
-		return fmt.Errorf("admitted %d claims, want %d or %d (full bounds plus a possible clamped leftover)", b.admitted, capMicros/boundMicros, capMicros/boundMicros+1)
 	}
 	return nil
 }

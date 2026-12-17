@@ -133,7 +133,7 @@ func (r *fakeRepo) ReserveOrgMonthlySpend(_ context.Context, _ string, boundMicr
 	}
 	limit := *r.orgMonthLimit
 	remaining := limit - r.orgMonthSpent - r.orgMonthReserved
-	if remaining <= 0 {
+	if remaining <= 0 || (remaining < boundMicros && r.orgMonthReserved > 0) {
 		return billing.OrgMonthlySpendReservationRow{HasCap: true, SpentMicros: r.orgMonthSpent, LimitUsdMicros: r.orgMonthLimit}, nil
 	}
 	claimed := min(boundMicros, remaining)
