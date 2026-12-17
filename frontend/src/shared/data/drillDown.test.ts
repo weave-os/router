@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { drillDownRange } from "./drillDown";
 import { RouterMetricType } from "./metricSeries";
@@ -18,6 +18,28 @@ describe("drillDownRange", () => {
       from: "2026-10-03T00:00:00.000Z",
       to: "2026-10-04T00:00:00.000Z",
     });
+  });
+
+  it.each([
+    ["hour", "2026-03-08T06:00:00.000Z", "2026-03-08T07:00:00.000Z"],
+    ["day", "2026-03-08T00:00:00.000Z", "2026-03-09T00:00:00.000Z"],
+    ["week", "2026-10-26T00:00:00.000Z", "2026-11-02T00:00:00.000Z"],
+  ] as const)("keeps %s buckets in UTC across a local clock change", (granularity, from, to) => {
+    vi.stubEnv("TZ", "America/New_York");
+    try {
+      const bucketStart = Date.parse(from);
+      expect(new Date(bucketStart).getTimezoneOffset()).not.toBe(new Date(to).getTimezoneOffset());
+      expect(
+        drillDownRange({
+          ...BASE,
+          bucketStart,
+          granularity,
+          range: { from: "2026-01-01T00:00:00.000Z", to: "2026-12-31T00:00:00.000Z" },
+        }),
+      ).toEqual({ from, to });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("clips the bucket to the chart range", () => {
