@@ -16,6 +16,7 @@ import { RouterGroupedChartCard } from "../RouterCharts/RouterGroupedChartCard";
 import {
   ROUTER_BILLING_SERIES_CONFIGS,
   ROUTER_DECISION_TYPE_SERIES_CONFIGS,
+  ROUTER_TURN_TYPE_SERIES_CONFIGS,
   ROUTER_USER_LINK_SERIES_CONFIGS,
 } from "../RouterCharts/routerSeriesConfigs";
 import {
@@ -116,6 +117,18 @@ export function RouterOverviewTabPanel({
             range={range}
           />
           <RouterSpendByMakerChart className={ResponsiveGrid.Medium} range={range} />
+          <RouterGroupedChartCard
+            chartId="router_spend_by_activity"
+            className={ResponsiveGrid.Medium}
+            granularity={granularity}
+            group={RouterMetricGroup.TurnType}
+            metric={RouterMetricType.ModelSpend}
+            range={range}
+            seriesConfigs={ROUTER_TURN_TYPE_SERIES_CONFIGS}
+            seriesType={ChartSeriesType.Bar}
+            shareToggle
+            title="Spend by activity"
+          />
         </ResponsiveGrid>
       );
 

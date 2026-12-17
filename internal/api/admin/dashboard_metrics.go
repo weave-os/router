@@ -10,6 +10,7 @@ import (
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/policy"
+	"weave-os/router/internal/router/turntype"
 	"weave-os/router/internal/telemetry/turnrecord"
 
 	"github.com/gin-gonic/gin"
@@ -34,6 +35,7 @@ const (
 	dashboardGroupDecisionType dashboardMetricGroup = "decision_type"
 	dashboardGroupModel        dashboardMetricGroup = "model"
 	dashboardGroupRoutingState dashboardMetricGroup = "routing_state"
+	dashboardGroupTurnType     dashboardMetricGroup = "turn_type"
 	dashboardGroupUserLink     dashboardMetricGroup = "user_link"
 	dashboardGroupPerson       dashboardMetricGroup = "person"
 )
@@ -52,9 +54,31 @@ const (
 	billingAPI              = "api"
 	routingStateRouted      = "routed"
 	routingStatePassthrough = "passthrough"
+	turnTypeWork            = "work"
+	turnTypeSubAgents       = "sub_agents"
+	turnTypeBackground      = "background"
+	turnTypeUnclassified    = "unclassified"
 	userLinkLinked          = "linked"
 	userLinkUnlinked        = "unlinked"
 )
+
+var turnTypeLabels = map[turntype.TurnType]string{
+	turntype.MainLoop:         turnTypeWork,
+	turntype.ToolResult:       turnTypeWork,
+	turntype.SubAgentDispatch: turnTypeSubAgents,
+	turntype.Compaction:       turnTypeBackground,
+	turntype.Probe:            turnTypeBackground,
+	turntype.TitleGen:         turnTypeBackground,
+	turntype.Recap:            turnTypeBackground,
+	turntype.Classifier:       turnTypeBackground,
+}
+
+func turnTypeLabel(turnType string) string {
+	if label, ok := turnTypeLabels[turntype.TurnType(turnType)]; ok {
+		return label
+	}
+	return turnTypeUnclassified
+}
 
 const totalGranularity = "total"
 
@@ -204,7 +228,7 @@ func validDashboardSeries(metric dashboardMetricType, group dashboardMetricGroup
 		return group == dashboardGroupNone || group == dashboardGroupCostType || group == dashboardGroupRoutingState
 	case dashboardMetricModelUsage, dashboardMetricModelSpend, dashboardMetricAPIListPriceSpend:
 		switch group {
-		case dashboardGroupNone, dashboardGroupModel, dashboardGroupBilling, dashboardGroupDecisionType, dashboardGroupRoutingState:
+		case dashboardGroupNone, dashboardGroupModel, dashboardGroupBilling, dashboardGroupDecisionType, dashboardGroupRoutingState, dashboardGroupTurnType:
 			return true
 		case dashboardGroupCostType, dashboardGroupUserLink, dashboardGroupPerson:
 			return false
@@ -335,6 +359,8 @@ func factGroup(fact turnrecord.TelemetryDashboardFact, group dashboardMetricGrou
 		if dashboardDecisionType(fact.DecisionType) == dashboardDecisionPassthrough {
 			label = routingStatePassthrough
 		}
+	case dashboardGroupTurnType:
+		label = turnTypeLabel(fact.TurnType)
 	default:
 		return nil
 	}

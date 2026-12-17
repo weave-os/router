@@ -24,6 +24,19 @@ const (
 	Classifier TurnType = "classifier"
 )
 
+func All() []TurnType {
+	return []TurnType{
+		MainLoop,
+		ToolResult,
+		SubAgentDispatch,
+		Compaction,
+		Probe,
+		TitleGen,
+		Recap,
+		Classifier,
+	}
+}
+
 const probeMaxTokensThreshold = 4
 
 const compactionMarkerPhrase = "your task is to create a detailed summary"

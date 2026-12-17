@@ -41,6 +41,7 @@ const ROUTER_OVERVIEW_TAB_BY_CHART: ReadonlyMap<string, RouterOverviewTab> = new
   ["router_cumulative_savings", RouterOverviewTab.Spend],
   ["router_savings_rate", RouterOverviewTab.Spend],
   ["router_spend_by_maker", RouterOverviewTab.Spend],
+  ["router_spend_by_activity", RouterOverviewTab.Spend],
 ]);
 
 /** A chart deep link overrides the tab already in the URL; a hidden Subscriptions tab lands on Activity. */
