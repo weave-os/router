@@ -32,8 +32,5 @@ func requestedEffort(endpoint router.TranslationEndpoint, body []byte) string {
 }
 
 func geminiReasoningLevel(intent translate.ReasoningIntent) string {
-	if intent.Kind == translate.ReasoningLevel {
-		return intent.Level
-	}
-	return ""
+	return translate.GeminiReasoningLevel(intent)
 }

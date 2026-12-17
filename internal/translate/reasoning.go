@@ -194,3 +194,14 @@ func effortForBudget(budgetTokens int64) string {
 		return "high"
 	}
 }
+
+func GeminiReasoningLevel(intent ReasoningIntent) string {
+	switch intent.Kind {
+	case ReasoningLevel:
+		return intent.Level
+	case ReasoningBudget:
+		return effortForBudget(intent.BudgetTokens)
+	default:
+		return ""
+	}
+}
