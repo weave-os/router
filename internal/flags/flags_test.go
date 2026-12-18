@@ -68,6 +68,9 @@ func TestParseOverridesRejectsBadPayloads(t *testing.T) {
 		"int given a string":  `{"hmm_downgrade_hysteresis_turns": "25"}`,
 		"int given a float":   `{"hmm_downgrade_hysteresis_turns": 2.5}`,
 		"string given a bool": `{"cyber_refusal_fallback_model": true}`,
+		"bool given null":     `{"planner_enabled": null}`,
+		"int given null":      `{"hmm_downgrade_hysteresis_turns": null}`,
+		"string given null":   `{"cyber_refusal_fallback_model": null}`,
 		"not an object":       `[1, 2, 3]`,
 		"malformed json":      `{"turn_signal_capture_enabled":`,
 	} {

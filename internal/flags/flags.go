@@ -1,6 +1,7 @@
 package flags
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -346,6 +347,9 @@ func DecodeOverrides(raw []byte) (o Overrides, err error) {
 }
 
 func (o *Overrides) set(def Definition, rawValue []byte) (err error) {
+	if bytes.Equal(bytes.TrimSpace(rawValue), []byte("null")) {
+		return fmt.Errorf("flags: flag %q cannot be null", def.Key)
+	}
 	switch def.Kind {
 	case KindBool:
 		var v bool
