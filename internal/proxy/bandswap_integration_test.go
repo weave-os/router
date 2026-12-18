@@ -2,16 +2,17 @@ package proxy
 
 import (
 	"context"
+	"math"
 	"testing"
-	"weave-os/router/internal/routingpolicy"
 
 	"weave-os/router/internal/dispatch"
-
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/bandswap"
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/router/turntype"
+	"weave-os/router/internal/routingpolicy"
 )
 
 // Pin.OrderedBandPair must put the stronger-tier model in `large` regardless of which
@@ -38,6 +39,42 @@ func TestOrderBandPair_ByTier(t *testing.T) {
 	}
 	l, s = anchorSmall.OrderedBandPair()
 	want(l, s, "claude-opus-4-7", "claude-haiku-4-5")
+}
+
+// A numerically meaningless embedding (zero norm, NaN, Inf) must not drive a band
+// swap: the sticky turn serves the pin's anchor instead of an artifact-order pick.
+func TestBandSwapServed_InvalidEmbeddingServesAnchor(t *testing.T) {
+	clf, err := bandswap.New()
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	large := catalog.ModelIDClaudeOpus47.String()
+	small := catalog.ModelIDClaudeHaiku45.String()
+	s := &Service{
+		strategyServing: hmmPorts(),
+		routing:         routingpolicy.New(nil).WithAvailableModels(map[string]struct{}{large: {}, small: {}}),
+		engine:          dispatch.NewEngine(dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil})),
+	}
+	s.bandSwap = clf
+
+	invalid := map[string][]float32{
+		"zero_norm":       make([]float32, bandswap.EmbedDim),
+		"nan":             append(make([]float32, bandswap.EmbedDim-1), float32(math.NaN())),
+		"positive_inf":    append(make([]float32, bandswap.EmbedDim-1), float32(math.Inf(1))),
+		"negative_inf":    append(make([]float32, bandswap.EmbedDim-1), float32(math.Inf(-1))),
+		"wrong_dimension": make([]float32, bandswap.EmbedDim-1),
+	}
+	for name, emb := range invalid {
+		for _, pin := range []sessionpin.Pin{
+			{Provider: providers.ProviderAnthropic, Model: large, PairedProvider: providers.ProviderAnthropic, PairedModel: small, Reason: "cluster"},
+			{Provider: providers.ProviderAnthropic, Model: small, PairedProvider: providers.ProviderAnthropic, PairedModel: large, Reason: "cluster"},
+		} {
+			fresh := router.Decision{Metadata: &router.RoutingMetadata{Embedding: emb}}
+			if got := s.bandSwapServed(context.Background(), turntype.MainLoop, pin, fresh, false, 0, nil, nil); got.Model != pin.Model {
+				t.Errorf("%s (anchor %s): served %q, want anchor %q", name, pin.Model, got.Model, pin.Model)
+			}
+		}
+	}
 }
 
 // With the swap head disabled the sticky turn must serve the pin's anchor.

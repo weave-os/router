@@ -58,7 +58,15 @@ func (s *Service) bandSwapServed(ctx context.Context, turnType turntype.TurnType
 	if s.bandSwap == nil || pin.PairedModel == "" || turnType != turntype.MainLoop {
 		return anchor
 	}
-	if fresh.Metadata == nil || len(fresh.Metadata.Embedding) != bandswap.EmbedDim {
+	if fresh.Metadata == nil {
+		return anchor
+	}
+	if reason, valid := bandswap.ValidateEmbedding(fresh.Metadata.Embedding); !valid {
+		observability.FromContext(ctx).Warn("band swap rejected embedding",
+			"reason", string(reason),
+			"expected_dim", bandswap.EmbedDim,
+			"anchor_model", pin.Model,
+		)
 		return anchor
 	}
 	action, band, ok := s.bandSwap.PredictBand(fresh.Metadata.Embedding)

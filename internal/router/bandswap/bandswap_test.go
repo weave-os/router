@@ -2,6 +2,7 @@ package bandswap
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"testing"
 )
@@ -90,6 +91,62 @@ func TestPredictRejectsWrongWidth(t *testing.T) {
 	}
 	if _, _, ok := clf.PredictBand(nil); ok {
 		t.Fatal("expected ok=false for nil embedding")
+	}
+}
+
+func TestValidateEmbeddingRejectsNumericallyInvalidVectors(t *testing.T) {
+	base := func() []float32 {
+		emb := make([]float32, EmbedDim)
+		for i := range emb {
+			emb[i] = 0.01
+		}
+		return emb
+	}
+	withAt := func(index int, value float32) []float32 {
+		emb := base()
+		emb[index] = value
+		return emb
+	}
+	tiny := make([]float32, EmbedDim)
+	tiny[0] = 1e-20
+
+	cases := []struct {
+		name       string
+		emb        []float32
+		wantOK     bool
+		wantReason EmbeddingRejection
+	}{
+		{name: "all zero", emb: make([]float32, EmbedDim), wantReason: RejectedZeroNorm},
+		{name: "nan at start", emb: withAt(0, float32(math.NaN())), wantReason: RejectedNaN},
+		{name: "nan in middle", emb: withAt(EmbedDim/2, float32(math.NaN())), wantReason: RejectedNaN},
+		{name: "nan at end", emb: withAt(EmbedDim-1, float32(math.NaN())), wantReason: RejectedNaN},
+		{name: "positive inf", emb: withAt(0, float32(math.Inf(1))), wantReason: RejectedPositiveInf},
+		{name: "negative inf", emb: withAt(EmbedDim-1, float32(math.Inf(-1))), wantReason: RejectedNegativeInf},
+		{name: "wrong dimension", emb: make([]float32, EmbedDim-1), wantReason: RejectedWrongDimension},
+		{name: "valid finite", emb: base(), wantOK: true},
+		{name: "tiny nonzero finite", emb: tiny, wantOK: true},
+	}
+
+	clf, err := New()
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reason, ok := ValidateEmbedding(tc.emb)
+			if ok != tc.wantOK {
+				t.Fatalf("ValidateEmbedding ok=%v, want %v (reason %q)", ok, tc.wantOK, reason)
+			}
+			if reason != tc.wantReason {
+				t.Fatalf("ValidateEmbedding reason=%q, want %q", reason, tc.wantReason)
+			}
+			if _, predictOK := clf.PredictAction(tc.emb); predictOK != tc.wantOK {
+				t.Fatalf("PredictAction ok=%v, want %v", predictOK, tc.wantOK)
+			}
+			if _, _, predictOK := clf.PredictBand(tc.emb); predictOK != tc.wantOK {
+				t.Fatalf("PredictBand ok=%v, want %v", predictOK, tc.wantOK)
+			}
+		})
 	}
 }
 
