@@ -9,7 +9,6 @@ operator configured that same model.
 from __future__ import annotations
 
 import asyncio
-import math
 import os
 import random
 from typing import Any
@@ -21,6 +20,7 @@ from hmm_sidecar.classifier_package.gemini_embeddings import (
     EmbeddingError,
     EmbeddingRunInfo,
     EmbeddingVector,
+    has_finite_numeric_values,
 )
 
 PROVIDER = "openai-compatible"
@@ -91,8 +91,10 @@ def _validate_vector(vector: list[float], expected_dim: int | None) -> None:
             f"OpenAI-compatible endpoint returned a {len(vector)}-dimension vector;"
             f" expected {expected_dim}"
         )
-    if not all(math.isfinite(value) for value in vector):
-        raise EmbeddingError("OpenAI-compatible endpoint returned a non-finite vector")
+    if not has_finite_numeric_values(vector):
+        raise EmbeddingError(
+            "OpenAI-compatible embedding contains non-numeric or non-finite values"
+        )
 
 
 def _retryable(exc: BaseException) -> bool:

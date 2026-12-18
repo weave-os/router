@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from pathlib import Path
 from typing import Literal
 
@@ -14,10 +15,14 @@ from hmm_sidecar.classifier_api import (
     ClassifierFactsV5,
     ClassifierRequestV5,
     ClassifierVariantID,
+    ClassifierVariantUnavailable,
     ResolvedClassifierRelease,
     ResolvedClassifierSelection,
     ResolvedClassifierVariant,
     UnknownClassifierRelease,
+)
+from hmm_sidecar.classifier_package.gemini_embeddings import (
+    EmbeddingError as PackageEmbeddingError,
 )
 from hmm_sidecar.classifier_package.serving import PackageClassifier
 from hmm_sidecar.classifier_release import (
@@ -25,8 +30,11 @@ from hmm_sidecar.classifier_release import (
     embedded_embedding_contract_sha256,
     embedded_semantic_configuration_sha256,
 )
+from hmm_sidecar.embeddings import EmbeddingError as SidecarEmbeddingError
 from hmm_sidecar.package_policy import PackagePolicy
 from hmm_sidecar.schemas import FrozenModel
+
+log = logging.getLogger(__name__)
 
 MAX_LOCAL_MANIFEST_BYTES = 1 << 20
 
@@ -50,21 +58,30 @@ class LocalPackageClassifierRuntime:
     async def classify(
         self, request: ClassifierRequestV5, *, session_id: str | None
     ) -> ClassifierFactsV5:
-        readout, _ = await self._runtime.classify(
-            request.model_dump(
-                mode="json",
-                exclude={
-                    "schema_version",
-                    "classifier_selection_id",
-                    "classifier_release_id",
-                    "classifier_variant_id",
-                    "request_id",
-                    "session_id",
-                },
+        try:
+            readout, _ = await self._runtime.classify(
+                request.model_dump(
+                    mode="json",
+                    exclude={
+                        "schema_version",
+                        "classifier_selection_id",
+                        "classifier_release_id",
+                        "classifier_variant_id",
+                        "request_id",
+                        "session_id",
+                    },
+                )
+                | {"route_id": request.request_id},
+                session_id=session_id,
             )
-            | {"route_id": request.request_id},
-            session_id=session_id,
-        )
+        except (PackageEmbeddingError, SidecarEmbeddingError) as error:
+            # Provider exception messages can contain request data.
+            log.error(
+                "classifier embedding provider failed (%s)", type(error).__module__
+            )
+            raise ClassifierVariantUnavailable(
+                "classifier embedding provider failed"
+            ) from error
         return ClassifierFactsV5(
             predicted_label=readout.label,
             class_order=tuple(self._runtime.classes),
