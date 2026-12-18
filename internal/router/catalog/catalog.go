@@ -373,6 +373,22 @@ var Models = withConcentrateBindings(append([]Model{
 			Price: Pricing{InputUSDPer1M: 0.220, OutputUSDPer1M: 0.660, CacheReadMultiplier: 0.007 / 0.220}},
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.100, OutputUSDPer1M: 0.500, CacheReadMultiplier: 0.10}},
 	}},
+	{ID: "deepseek/deepseek-v4.1-flash-1017", Source: SourceOpenSource, Tier: TierLow, ContextWindow: 1_048_576, MaxOutputTokens: 131_072, Providers: []ProviderBinding{
+		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/deepseek-v4p1-flash-1017",
+			Price: Pricing{InputUSDPer1M: 0.300, OutputUSDPer1M: 1.200, CacheReadMultiplier: 0.006 / 0.300}},
+		{Provider: providers.ProviderDeepInfra, UpstreamID: "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+			Price: Pricing{InputUSDPer1M: 0.200, OutputUSDPer1M: 0.600, CacheReadMultiplier: 0.03}},
+	}},
+	{ID: "deepseek/deepseek-v4.1-flash-1214", Source: SourceOpenSource, HMMTarget: true, ContextWindow: 1_048_576, MaxOutputTokens: 131_072, Providers: []ProviderBinding{
+		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+			Price: Pricing{InputUSDPer1M: 0.15, OutputUSDPer1M: 0.60, CacheReadMultiplier: 0.003 / 0.15}},
+	}},
+	{ID: "stepfun/step-5", Source: SourceOpenSource, HMMTarget: true, ContextWindow: 1_000_000, MaxOutputTokens: 64_000, Providers: []ProviderBinding{
+		{Provider: providers.ProviderTogether, UpstreamID: "stepfun-ai/Step-5",
+			Price: Pricing{InputUSDPer1M: 1.00, OutputUSDPer1M: 2.70, CacheReadMultiplier: 0.10 / 1.00}},
+		{Provider: providers.ProviderOpenRouter,
+			Price: Pricing{InputUSDPer1M: 1.00, OutputUSDPer1M: 2.70, CacheReadMultiplier: 0.10 / 1.00}},
+	}},
 	{ID: "inclusionai/ling-3.2-flash", Source: SourceOpenSource, Tier: TierLow, ContextWindow: 262_144, MaxOutputTokens: 32_768, Providers: []ProviderBinding{
 		{Provider: providers.ProviderDeepInfra, UpstreamID: "inclusionAI/Ling-3.2-flash",
 			Price: Pricing{InputUSDPer1M: 0.300, OutputUSDPer1M: 0.900, CacheReadMultiplier: 0.20}},
@@ -500,25 +516,4 @@ var Models = withConcentrateBindings(append([]Model{
 	{ID: "mistralai/mistral-small-2603", Source: SourceOpenSource, Tier: TierMid, ContextWindow: 262_144, Providers: []ProviderBinding{
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.200, OutputUSDPer1M: 0.600, CacheReadMultiplier: 0.10}},
 	}},
-	{ID: "qwen/qwen3-30b-a3b-instruct-2507", Source: SourceOpenSource, Tier: TierMid, ContextWindow: 262_144, ImageInput: ImageInputUnsupported, Providers: []ProviderBinding{
-		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/qwen3-30b-a3b-instruct-2507",
-			Price: Pricing{InputUSDPer1M: 0.150, OutputUSDPer1M: 0.600, CacheReadMultiplier: 0.1684}},
-		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.100, OutputUSDPer1M: 0.300, CacheReadMultiplier: 0.10}},
-	}},
-	{ID: "qwen/qwen3-coder", Source: SourceOpenSource, Tier: TierHigh, ContextWindow: 262_144, ImageInput: ImageInputUnsupported, Providers: []ProviderBinding{
-		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/qwen3-coder-480b-a35b-instruct",
-			Price: Pricing{InputUSDPer1M: 0.900, OutputUSDPer1M: 2.700, CacheReadMultiplier: 0.1684}},
-		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 1.000, OutputUSDPer1M: 5.000, CacheReadMultiplier: 0.10}},
-	}},
-	{ID: "qwen/qwen3.5-flash-02-23", Source: SourceOpenSource, Tier: TierLow, ContextWindow: 1_000_000, MaxOutputTokens: 65_536, ImageInput: ImageInputUnsupported, Providers: []ProviderBinding{
-		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.050, OutputUSDPer1M: 0.150, CacheReadMultiplier: 0.10}},
-	}},
-	{ID: "qwen/qwen3.7-plus", Source: SourceOpenSource, ContextWindow: 262_144, Providers: []ProviderBinding{
-		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/qwen3p7-plus",
-			Price: Pricing{InputUSDPer1M: 0.400, OutputUSDPer1M: 1.600, CacheReadMultiplier: 0.20}},
-	}},
-	{ID: "qwen/qwen3.8-max", Source: SourceOpenSource, Tier: TierHigh, ContextWindow: 131_072, Providers: []ProviderBinding{
-		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/qwen3p8-max",
-			Price: Pricing{InputUSDPer1M: 2.000, OutputUSDPer1M: 6.000, CacheReadMultiplier: 0.125}},
-	}},
-}, append(append(append(openAIGPT6Models, googleGemini4Models...), tencentModels...), forceOnlyModels...)...))
+}, append(append(append(append(qwenModels, openAIGPT6Models...), googleGemini4Models...), tencentModels...), forceOnlyModels...)...))

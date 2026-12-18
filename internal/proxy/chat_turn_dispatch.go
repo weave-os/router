@@ -9,6 +9,7 @@ import (
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/inference"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
@@ -114,6 +115,9 @@ func dispatchChatTurn(ctx, credentialCtx context.Context, t *chatTurnDispatch) (
 	ctx, t.inferenceSpan = spans.StartInferenceSpan(ctx, t.decision, clientSessionIDForRequest(ctx, t.env))
 	defer t.inferenceSpan.End()
 	ctx, err = t.dispatchAttempts(ctx, fundingCtx)
+	if t.isResponses && err == nil && t.proxyErr == nil {
+		t.proxyErr = t.responsesWriter.ValidateBufferedTranslatedCompletion()
+	}
 	t.proxyErr = finalizeFirstRoutedDecorator(t.proxyErr, t.firstRoutedDecorator)
 	releaseUndeliveredFirstRoutedPrompt(ctx, t.s, t.log, t.facts.APIKeyID, t.firstRouted, firstRoutedDelivered(t.env.Stream(), t.proxyErr, t.preludeBuf, t.firstRoutedDecorator))
 	if err != nil {
@@ -130,7 +134,7 @@ func (t *chatTurnDispatch) bindAndGate(ctx context.Context) (context.Context, er
 			released, ok := releaseUnservableLinkedFirst(ctx, t.decision)
 			if !ok {
 				t.log.Info("Subscription-only request cannot be served on the subscription; refusing",
-					"requested_model", t.feats.Model, "external_id", t.facts.ExternalID, "decision_provider", t.decision.Provider)
+					"requested_model", t.feats.Model, logsafe.Attr("external_id", t.facts.ExternalID), "decision_provider", t.decision.Provider)
 				return ctx, credentials.SubscriptionOnlyUnavailable(ctx)
 			}
 			ctx = released
@@ -214,7 +218,9 @@ func (t *chatTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context) (co
 	}
 	buildProviderAttempt := func(target router.Decision, targetOpts translate.EmitOptions, targetMarker string, fundingCtx context.Context) (dispatch.UpstreamAttempt, error) {
 		targetOpts.StripThinkingHistory = targetOpts.StripThinkingHistory || targetOpts.ModelSwitched
-		return buildChatAttempt(ctx, attemptDeps, target, routingpolicy.WithForcedTurnPlaceholderSignatures(targetOpts, t.routeRes), targetMarker, fundingCtx)
+		return dispatchByProvider(target, routingpolicy.WithForcedTurnPlaceholderSignatures(targetOpts, t.routeRes), &t.crossFormat, t.routeRes.TranslationEnabledProviders, func(d router.Decision, opts translate.EmitOptions) (dispatch.UpstreamAttempt, error) {
+			return buildChatAttempt(ctx, attemptDeps, d, opts, targetMarker, fundingCtx)
+		})
 	}
 
 	t.buildAttempt = t.responseSwitch.wrapBuilder(buildProviderAttempt)
@@ -231,7 +237,7 @@ func (t *chatTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context) (co
 	}
 	t.rescue = &dispatch.ChatRescue{
 		RescueChain: &dispatch.RescueChain{
-			RescuePorts: rescuePortsFor(t.s), Markers: rescueMarkers{t.s.strategyPorts, t.r.Header, t.routeRes, t.s.credentials.UsageObserver, sessionLeftPlanOf(t.s)},
+			RescuePorts: rescuePortsFor(t.s), Markers: rescueMarkers{t.s.strategyPorts, t.r.Header, announcementTurnFor(t.routeRes, t.replayedModel), t.s.credentials.UsageObserver, sessionLeftPlanOf(t.s)},
 			HTTPRequest:      t.r,
 			Log:              t.log,
 			Env:              t.env,

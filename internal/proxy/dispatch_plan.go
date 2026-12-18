@@ -7,13 +7,14 @@ import (
 
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 )
 
 func afterSubscriptionRotationBudget(ctx context.Context, decision router.Decision, subscriptionAttempts int, rotationErr error) error {
-	observability.FromContext(ctx).Warn("Subscription admission budget spent; refusing unproven paid recovery", "model", decision.Model, "provider", decision.Provider, "budget_ms", credentials.SubscriptionRotationBudget.Milliseconds(), "subscription_account_attempt", subscriptionAttempts, "err", rotationErr)
+	observability.FromContext(ctx).Warn("Subscription admission budget spent; refusing unproven paid recovery", logsafe.Attr("model", decision.Model), "provider", decision.Provider, "budget_ms", credentials.SubscriptionRotationBudget.Milliseconds(), "subscription_account_attempt", subscriptionAttempts, "err", logsafe.Error(rotationErr))
 	if credentials.ForcedClaudeClientAppRefused(ctx, decision, nil) {
 		return errors.Join(credentials.SubscriptionClientAppRefusal(ctx), rotationErr)
 	}

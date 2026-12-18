@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -70,7 +71,16 @@ func TestInjectModelAndStream(t *testing.T) {
 
 func TestInjectModelAndStreamRejectsBodiesThatAreNotAJSONObject(t *testing.T) {
 	const model = "gemini-2.5-flash"
-	for _, body := range []string{`{"contents":`, `[]`, `"contents"`, ``} {
+	deep := `{"contents":` + strings.Repeat("[", 300) + `1` + strings.Repeat("]", 300) + `}`
+	for _, body := range []string{
+		`{"contents":`,
+		`[]`,
+		`"contents"`,
+		``,
+		deep,
+		`{"contents":[],"contents":[]}`,
+		`{"model":"a","\u006dodel":"b"}`,
+	} {
 		_, err := injectModelAndStream([]byte(body), model, false)
 		assert.Error(t, err, "body %q", body)
 	}

@@ -11,11 +11,11 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
 
@@ -79,7 +79,7 @@ func GenerateContentHandler(svc GenerateContent, authSvc *auth.Service, vocab in
 				return
 			}
 			if c.Writer.Written() {
-				log.Error("Proxy failed mid-stream", "err", err)
+				log.Error("Proxy failed mid-stream", "err", logsafe.Error(err))
 				return
 			}
 			if errors.Is(err, ingress.ErrGeminiCrossFormatUnsupported) {
@@ -97,7 +97,7 @@ func GenerateContentHandler(svc GenerateContent, authSvc *auth.Service, vocab in
 				writeGeminiError(c, cls.Status, geminiErrorStatus(cls), cls.Message)
 				return
 			}
-			log.Error("Gemini proxy failed", "err", err)
+			log.Error("Gemini proxy failed", "err", logsafe.Error(err))
 			writeGeminiError(c, http.StatusBadGateway, "UPSTREAM_ERROR", vocab.TerminalMessage(err))
 		}
 	}
@@ -119,11 +119,9 @@ func splitModelAction(modelAction string) (model string, stream bool, ok bool) {
 	return model, stream, true
 }
 
-var errBodyNotJSONObject = errors.New("request body is not a JSON object")
-
 func injectModelAndStream(body []byte, model string, stream bool) ([]byte, error) {
-	if !gjson.ValidBytes(body) || !gjson.ParseBytes(body).IsObject() {
-		return nil, errBodyNotJSONObject
+	if err := ingress.ValidateJSONObject(body); err != nil {
+		return nil, err
 	}
 	out, err := sjson.SetBytes(body, "model", model)
 	if err != nil {
@@ -145,7 +143,7 @@ func geminiErrorStatus(cls ingress.DispatchErrorClass) string {
 		return "UNIMPLEMENTED"
 	case ingress.DispatchErrorProviderNotConfigured:
 		return "FAILED_PRECONDITION"
-	case ingress.DispatchErrorRequestNotJSONObject, ingress.DispatchErrorContextWindowExceeded:
+	case ingress.DispatchErrorRequestNotJSONObject, ingress.DispatchErrorContextWindowExceeded, ingress.DispatchErrorToolSchemaTooLarge:
 		return "INVALID_ARGUMENT"
 	case ingress.DispatchErrorNoEligibleProvider:
 		return "FAILED_PRECONDITION"

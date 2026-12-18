@@ -176,7 +176,7 @@ func (t *GeminiToOpenAISSETranslator) processFinalSSETail() error {
 }
 
 func (t *GeminiToOpenAISSETranslator) translateEvent(raw []byte) error {
-	_, data := sse.ParseEvent(raw)
+	_, data := sse.ParseJSONEvent(raw)
 	if len(data) == 0 {
 		return nil
 	}

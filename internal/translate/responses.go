@@ -53,7 +53,7 @@ func ResponsesToChatCompletions(body []byte) ([]byte, bool, string, error) {
 var ErrResponsesChatCompletionsBody = errors.New("unsupported parameter: 'messages'. In the Responses API, this parameter has moved to 'input'")
 
 func validateResponsesRequest(body []byte) error {
-	if err := validateJSONObject(body); err != nil {
+	if err := ValidateJSONObject(body); err != nil {
 		return err
 	}
 	if gjson.GetBytes(body, "messages").Exists() {
@@ -267,97 +267,6 @@ const responsesTerminalBadgeSentinel = routerNoticeSentinel
 
 var responsesTerminalBadgePattern = regexp.MustCompile(`(?is)\A(?:` + regexp.QuoteMeta(routerNoticeSentinel) + `.*?\n\n` + rescueDetailExpression + `|` + firstRoutedPromptPrefixExpression + `)`)
 
-func StripFeedbackFooterFromResponsesInput(body []byte) ([]byte, error) {
-	input := gjson.GetBytes(body, "input")
-	if !input.IsArray() {
-		return body, nil
-	}
-	itemRaws := input.Array()
-	newItemRaws := make([]string, 0, len(itemRaws))
-	changed := false
-	for _, item := range itemRaws {
-		itemType := item.Get("type").Str
-		if itemType != "message" && (itemType != "" || item.Get("role").Str == "") {
-			newItemRaws = append(newItemRaws, item.Raw)
-			continue
-		}
-		if item.Get("role").Str != "assistant" {
-			newItemRaws = append(newItemRaws, item.Raw)
-			continue
-		}
-		content := item.Get("content")
-		if content.Type == gjson.String {
-			stripped := stripReplayedFooterText(content.Str)
-			if stripped == content.Str {
-				newItemRaws = append(newItemRaws, item.Raw)
-				continue
-			}
-			newItem, err := replaceResponsesField(item.Raw, "content", stripped)
-			if err != nil {
-				return nil, fmt.Errorf("strip Responses feedback footer from string content: %w", err)
-			}
-			newItemRaws = append(newItemRaws, newItem)
-			changed = true
-			continue
-		}
-		if !content.IsArray() {
-			newItemRaws = append(newItemRaws, item.Raw)
-			continue
-		}
-
-		parts := content.Array()
-		newPartRaws := make([]string, len(parts))
-		for i, part := range parts {
-			newPartRaws[i] = part.Raw
-		}
-		itemChanged := false
-		for partIndex, part := range parts {
-			switch part.Get("type").Str {
-			case "input_text", "output_text", "text":
-				text := part.Get("text").Str
-				stripped := stripReplayedFooterText(text)
-				if stripped == text {
-					continue
-				}
-				newPart, err := replaceResponsesField(part.Raw, "text", stripped)
-				if err != nil {
-					return nil, fmt.Errorf("strip Responses feedback footer from content part: %w", err)
-				}
-				newPartRaws[partIndex] = newPart
-				itemChanged = true
-				changed = true
-			}
-		}
-		if !itemChanged {
-			newItemRaws = append(newItemRaws, item.Raw)
-			continue
-		}
-		newContent := "[" + strings.Join(newPartRaws, ",") + "]"
-		newItem, err := replaceResponsesRawField([]byte(item.Raw), "content", []byte(newContent))
-		if err != nil {
-			return nil, fmt.Errorf("replace Responses content after feedback footer strip: %w", err)
-		}
-		newItemRaws = append(newItemRaws, string(newItem))
-	}
-	if !changed {
-		return body, nil
-	}
-	return replaceResponsesRawField(body, "input", []byte("["+strings.Join(newItemRaws, ",")+"]"))
-}
-
-func replaceResponsesField(raw, path, value string) (string, error) {
-	encoded, err := encodeJSONStringNoHTMLEscape(value)
-	if err != nil {
-		return "", err
-	}
-	updated, err := replaceResponsesRawField([]byte(raw), path, encoded)
-	return string(updated), err
-}
-
-func replaceResponsesRawField(raw []byte, path string, value []byte) ([]byte, error) {
-	return sjson.SetRawBytes(raw, path, value)
-}
-
 func StripRouterCommandsFromResponsesInput(body []byte) ([]byte, error) {
 	input := gjson.GetBytes(body, "input")
 	if !input.IsArray() {
@@ -417,23 +326,6 @@ func stripRouterCommandText(text string) (string, bool) {
 		return stripped, true
 	}
 	return text, false
-}
-
-func responsesContentHasBody(content []gjson.Result, skipIndex int) bool {
-	for i, part := range content {
-		if i == skipIndex {
-			continue
-		}
-		switch part.Get("type").Str {
-		case "input_text", "output_text", "text":
-			if part.Get("text").Str != "" {
-				return true
-			}
-		default:
-			return true
-		}
-	}
-	return false
 }
 
 func responsesContentToChatContent(content gjson.Result, role string) (string, []map[string]any) {
@@ -496,6 +388,7 @@ type ResponsesWriter struct {
 	passthrough      bool
 	passthroughBadge bool
 	buf              bytes.Buffer
+	completion       *bufferedChatCompletion
 
 	streamScanner           sse.Scanner
 	nativeStreamScanner     sse.Scanner
@@ -542,6 +435,8 @@ type ResponsesWriter struct {
 	lifecycle                   *StreamLifecycle
 	toolLedger                  *ToolCallLedger
 	toolMappings                map[string]ResponsesToolMapping
+
+	preserveConversationCompletion bool
 }
 
 type responsesTextItem struct {
@@ -666,6 +561,7 @@ func (t *ResponsesWriter) ResetAttempt() {
 		return
 	}
 	t.buf.Reset()
+	t.completion = nil
 	t.resetSSEScanState()
 	t.nativeStreamStarted = false
 	t.nativeResponseID = ""
@@ -767,6 +663,7 @@ func (t *ResponsesWriter) WriteHeader(code int) {
 }
 
 func (t *ResponsesWriter) Write(data []byte) (int, error) {
+	t.completion = nil
 	n := len(data)
 	if t.passthrough {
 		if !t.httpHeadersSent {
@@ -853,7 +750,7 @@ func (t *ResponsesWriter) detectNativeResponsesSSE() bool {
 	if n == 0 {
 		return false
 	}
-	_, payload := sse.ParseEvent(event)
+	_, payload := sse.ParseJSONEvent(event)
 	t.nativeSSEClassification = gjson.ValidBytes(payload) && gjson.GetBytes(payload, "type").Str != ""
 	t.nativeSSEClassified = true
 	return t.nativeSSEClassification
@@ -935,7 +832,7 @@ func (t *ResponsesWriter) Finalize() error {
 			if err := t.closeOpenItems(); err != nil {
 				return err
 			}
-			if !t.hasUpstreamOutput {
+			if !responsesHasOutputOrCap(t.hasUpstreamOutput, t.finishReason) {
 				return emptyCompletionOpenAIError()
 			}
 			if err := t.lifecycle.Terminal(); err != nil {
@@ -957,29 +854,7 @@ func (t *ResponsesWriter) Finalize() error {
 		return nil
 	}
 
-	body := t.buf.Bytes()
-	if t.statusCode >= 400 {
-		t.inner.Header().Set("Content-Type", "application/json")
-		t.inner.WriteHeader(t.statusCode)
-		_, err := t.inner.Write(body)
-		return err
-	}
-
-	t.observeUsage(gjson.GetBytes(body, "usage"), usage.ParseOpenAI, nil)
-	translated, err := chatCompletionToResponse(body, t.responseID, t.model, t.createdAt, t.toolMappings, t.computeBadgeText(), t.footerText, t.UsageFacts())
-	if err != nil {
-		t.inner.Header().Set("Content-Type", "application/json")
-		t.inner.WriteHeader(http.StatusBadGateway)
-		_, _ = t.inner.Write([]byte(`{"error":{"message":"translation failed","type":"api_error"}}`))
-		return err
-	}
-	if !chatCompletionHasUsableOutput(body) {
-		return emptyCompletionOpenAIError()
-	}
-	t.inner.Header().Set("Content-Type", "application/json")
-	t.inner.WriteHeader(t.statusCode)
-	_, err = t.inner.Write(translated)
-	return err
+	return t.finalizeBufferedTranslatedCompletion()
 }
 
 type nativeResponsesBadgeRef struct {
@@ -1348,7 +1223,7 @@ func (t *ResponsesWriter) rewriteNativeHeldEvent(raw []byte) []byte {
 }
 
 func (t *ResponsesWriter) rewriteNativeEventWith(raw []byte, shiftFields bool) []byte {
-	_, data := sse.ParseEvent(raw)
+	_, data := sse.ParseJSONEvent(raw)
 	if len(data) == 0 {
 		return raw
 	}
@@ -1362,19 +1237,7 @@ func (t *ResponsesWriter) rewriteNativeEventWith(raw []byte, shiftFields bool) [
 	if !changed {
 		return raw
 	}
-	return replaceSSEEventData(raw, data, rewrittenData)
-}
-
-func replaceSSEEventData(raw, data, rewrittenData []byte) []byte {
-	offset := bytes.Index(raw, data)
-	if offset < 0 {
-		return raw
-	}
-	rewritten := make([]byte, 0, len(raw))
-	rewritten = append(rewritten, raw[:offset]...)
-	rewritten = append(rewritten, rewrittenData...)
-	rewritten = append(rewritten, raw[offset+len(data):]...)
-	return rewritten
+	return sse.ReplaceJSONData(raw, rewrittenData)
 }
 
 func (t *ResponsesWriter) writeNativeEvent(eventType string, sequence int64, payload map[string]any) error {
@@ -1450,7 +1313,7 @@ func (t *ResponsesWriter) emitNativeBadgeBeforeOutput(event []byte) error {
 	if t.nativeSyntheticBadgeEmitted || t.nativeBadgeTargetSelected || t.computeBadgeText() == "" {
 		return nil
 	}
-	_, data := sse.ParseEvent(event)
+	_, data := sse.ParseJSONEvent(event)
 	root := gjson.ParseBytes(data)
 	sequence := root.Get("sequence_number")
 	base := int64(0)
@@ -1461,7 +1324,7 @@ func (t *ResponsesWriter) emitNativeBadgeBeforeOutput(event []byte) error {
 }
 
 func (t *ResponsesWriter) writeNativeResponsesEvent(event, delimiter []byte) error {
-	_, data := sse.ParseEvent(event)
+	_, data := sse.ParseJSONEvent(event)
 	var eventType responsesEventType
 	var itemType responsesItemType
 	if gjson.ValidBytes(data) {
@@ -1474,7 +1337,7 @@ func (t *ResponsesWriter) writeNativeResponsesEvent(event, delimiter []byte) err
 		t.nativeDoneItems.Observe(root)
 		if eventType == responsesCompleted || eventType == responsesIncomplete {
 			if backfilled, changed := t.nativeDoneItems.Backfill(data, "response.output"); changed {
-				event = replaceSSEEventData(event, data, backfilled)
+				event = sse.ReplaceJSONData(event, backfilled)
 			}
 		}
 	}
@@ -1560,9 +1423,21 @@ func (t *ResponsesWriter) flushBufferedNativeBody(upstreamErr error) error {
 	if t.finalized {
 		return nil
 	}
+	status := t.statusCode
+	if status == 0 {
+		status = http.StatusOK
+	}
+	if status < http.StatusBadRequest {
+		if resp, ok := upstreamErrorHTTPStatus(upstreamErr); ok {
+			status = resp
+		}
+	}
 	body := t.buf.Bytes()
 	if root := gjson.ParseBytes(body); nativeResponsesIsEmptyTerminal(root) {
-		return emptyCompletionOpenAIError()
+		okStatus := status >= http.StatusOK && status < http.StatusMultipleChoices
+		if !t.preserveConversationCompletion || nativeResponsesStatus(root.Get("status").Str) != nativeResponsesStatusCompleted || !okStatus || !gjson.ValidBytes(body) {
+			return emptyCompletionOpenAIError()
+		}
 	}
 	if len(body) == 0 {
 		return nil
@@ -1570,15 +1445,6 @@ func (t *ResponsesWriter) flushBufferedNativeBody(upstreamErr error) error {
 	t.resetSSEScanState()
 	if rewritten, changed := t.rewriteNativeNonStreamingBody(body); changed {
 		body = rewritten
-	}
-	status := t.statusCode
-	if status == 0 {
-		status = http.StatusOK
-	}
-	if status < 400 {
-		if resp, ok := upstreamErrorHTTPStatus(upstreamErr); ok && resp >= 400 {
-			status = resp
-		}
 	}
 	if !t.httpHeadersSent {
 		if t.inner.Header().Get("Content-Type") == "" {
@@ -1592,20 +1458,6 @@ func (t *ResponsesWriter) flushBufferedNativeBody(upstreamErr error) error {
 		t.finalized = true
 	}
 	return err
-}
-
-func (t *ResponsesWriter) processFinalPassthroughSSETail() error {
-	if t.buf.Len() > 0 {
-		event := append([]byte(nil), t.buf.Bytes()...)
-		t.buf.Reset()
-		t.nativeStreamScanner.Reset()
-		if err := t.writeNativeResponsesEvent(event, nil); err != nil {
-			return err
-		}
-	} else {
-		t.nativeStreamScanner.Reset()
-	}
-	return t.flushNativeHeldEvents(t.footerText != "" && !t.sawToolCall)
 }
 
 func (t *ResponsesWriter) sealInner() {
@@ -1750,7 +1602,7 @@ func (t *ResponsesWriter) processFinalSSETail() error {
 }
 
 func (t *ResponsesWriter) translateChunk(raw []byte) error {
-	_, data := sse.ParseEvent(raw)
+	_, data := sse.ParseJSONEvent(raw)
 	if len(data) == 0 {
 		return nil
 	}
@@ -1758,7 +1610,7 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 		if err := t.closeOpenItems(); err != nil {
 			return err
 		}
-		if !t.lifecycle.OutputStarted() {
+		if !responsesHasOutputOrCap(t.lifecycle.OutputStarted(), t.finishReason) {
 			return nil
 		}
 		if t.completedEmitted {
@@ -1815,7 +1667,7 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 
 	if fr := choice.Get("finish_reason"); fr.Type == gjson.String && fr.Str != "" {
 		t.finishReason = fr.Str
-		if !t.hasUpstreamOutput {
+		if !responsesHasOutputOrCap(t.hasUpstreamOutput, t.finishReason) {
 			if len(t.toolMappings) > 0 && len(t.toolItems) > 0 {
 				if err := t.closeOpenItems(); err != nil {
 					return err
@@ -1952,7 +1804,7 @@ func (t *ResponsesWriter) computeBadgeText() string {
 }
 
 func (t *ResponsesWriter) closeOpenItems() error {
-	if t.hasUpstreamOutput && t.lifecycle.State() == StreamStarted {
+	if responsesHasOutputOrCap(t.hasUpstreamOutput, t.finishReason) && t.lifecycle.State() == StreamStarted {
 		if err := t.flushReasoning(); err != nil {
 			return err
 		}

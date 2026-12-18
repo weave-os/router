@@ -12,6 +12,7 @@ import (
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
@@ -262,7 +263,7 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 			continue
 		}
 		includedFailure = includedFailureAfter(includedFailure, err, ownCodexLoginRejected(ctx, in.SubscriptionStateHeaders, s.credentials.UsageObserver))
-		observability.FromContext(ctx).Info("Subscription model unavailable; selecting another included target", "model", target.Model, "provider", target.Provider)
+		observability.FromContext(ctx).Info("Subscription model unavailable; selecting another included target", logsafe.Attr("model", target.Model), "provider", target.Provider)
 		credentials.StrikeModelUnlessFundingFailure(ctx, target.Model, err)
 		if !hasFixedTarget {
 			leaveFailedSubscriptionTarget(ctx, s, in.SubscriptionStateHeaders, target, err)
@@ -308,7 +309,7 @@ func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispat
 			target = fallback
 		}
 	}
-	observability.FromContext(ctx).Info("Included subscription targets unavailable; using exhausted model set", "model", target.Model, "provider", target.Provider)
+	observability.FromContext(ctx).Info("Included subscription targets unavailable; using exhausted model set", logsafe.Attr("model", target.Model), "provider", target.Provider)
 	return s.dispatchSubscriptionStateTarget(paidCtx, in, target, false)
 }
 
@@ -389,12 +390,12 @@ func (s *Service) dispatchSubscriptionStateTarget(ctx context.Context, in dispat
 	if !usesIncludedSubscription && in.OnSubscriptionStatePaidTarget != nil {
 		in.OnSubscriptionStatePaidTarget(target, resolvedTargetBindings)
 	}
+	if in.Prelude != nil {
+		in.Prelude.Discard()
+	}
 	attempt, err := in.BuildAlternative(target)
 	if err != nil {
 		return -1, err
-	}
-	if in.Prelude != nil {
-		in.Prelude.Discard()
 	}
 	in.InitialDecision = target
 	in.Attempt = attempt

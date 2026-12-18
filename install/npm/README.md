@@ -1,6 +1,6 @@
 # @weave-os/router
 
-One command to set up Weave Router for Claude Code, Codex, OpenCode, pi, or GitHub Copilot.
+One command to set up Weave Router for Claude Code, Codex, OpenCode, pi, GitHub Copilot, or Antigravity CLI.
 
 The package was renamed from `@workweave/router`. The old package remains
 published as a compatibility alias and continues to receive the same releases;
@@ -19,6 +19,7 @@ npx @weave-os/router status                 # connectivity, native configs, acco
 npx @weave-os/router --opencode            # install for opencode
 npx @weave-os/router --pi                  # install for pi + Loom UI
 npx @weave-os/router --copilot            # install for GitHub Copilot CLI
+npx @weave-os/router --antigravity        # install a router launcher for Antigravity CLI (agy)
 npx @weave-os/router --copilot --vscode   # add Weave Router to VS Code Copilot Chat
 npx @weave-os/router --copilot --app      # add Weave Router to the GitHub Copilot app (quit the app first)
 npx @weave-os/router --scope project       # per-repo install; key-bearing config stays out of git
@@ -35,10 +36,11 @@ then select **Weave Router** in the chat model picker. VS Code stores the key.
 See the [VS Code setup guide](https://github.com/weave-os/router/blob/main/install/README.md#github-copilot-chat-in-vs-code-using-npm)
 for custom profiles and self-hosted Routers.
 
-For Claude Code the installed statusline and `/force-model`, `/router-*` slash
-commands also refresh themselves in the background about once a week (never
-overwriting a wrapper you edited). Opt out with `WEAVE_STATUSLINE_UPDATE=0`, or
-just the commands with `WEAVE_COMMANDS_UPDATE=0`. Codex installs native `$` skills
+For Claude Code, helper and `/force-model`, `/router-*` slash-command updates
+are explicit by default (`npx @weave-os/router update`). Background self-refresh
+is off by default; opt in with `WEAVE_STATUSLINE_UPDATE=1` (and
+`WEAVE_COMMANDS_UPDATE=1` for slash-command wrappers, which never overwrite a
+wrapper you edited). Codex installs native `$` skills
 plus managed `SessionStart`/`Stop` hooks: the latest routed model is reflected in
 the terminal title and a compact `Weave Router · …` status message is shown when
 the router reports a new route. Existing Codex hooks are preserved. OpenCode and pi
@@ -90,6 +92,8 @@ npx @weave-os/router --uninstall                       # Claude Code, user scope
 npx @weave-os/router --uninstall --codex               # Codex, user scope
 npx @weave-os/router --uninstall --opencode            # opencode, user scope
 npx @weave-os/router --uninstall --pi                  # pi, user scope
+npx @weave-os/router --uninstall --copilot             # GitHub Copilot CLI, user scope
+npx @weave-os/router --uninstall --antigravity         # Antigravity CLI, user scope
 npx @weave-os/router --uninstall --scope project       # Claude Code, inside the repo
 npx @weave-os/router --uninstall --codex --scope project
 ```
@@ -101,7 +105,7 @@ Windows, it uses the full Bash installer when Git Bash is available and
 otherwise falls back to a native Node.js installer, so a fresh Windows machine
 does not need Git Bash, WSL, or jq for basic setup. The no-Bash path configures
 the client's router connection and supports uninstall for Claude Code, Codex,
-OpenCode, and pi. It does not yet install shell-based status displays, hooks, or
+OpenCode, pi, GitHub Copilot CLI, and Antigravity CLI. It does not yet install shell-based status displays, hooks, or
 slash-command assets; commands such as `status`, `update`, `models`,
 subscription login, and account management still require Git Bash or WSL.
 

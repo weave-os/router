@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check repository-local documentation links, symbols, and index drift."""
+"""Check repository-local documentation links, skill paths, symbols, and index drift."""
 
 from __future__ import annotations
 
@@ -9,16 +9,20 @@ import re
 import subprocess
 import sys
 from collections import defaultdict
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+
+from markdown_it import MarkdownIt
 
 
 INLINE_LINK_RE = re.compile(r"!?\[[^\]]*\]\((<[^>]+>|[^)\s]+)")
 REFERENCE_LINK_RE = re.compile(r"^\s*\[(?!\^)[^\]]+\]:\s*(<[^>]+>|\S+)", re.MULTILINE)
 HEADING_RE = re.compile(r"^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$", re.MULTILINE)
 CODE_SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
+INTERNAL_PATH_RE = re.compile(r"(?:\./)?internal/(?:[\w-]+/)*[\w-]+(?:\.[\w-]+)*/?")
 QUALIFIED_SYMBOL_RE = re.compile(r"\b([a-z][a-z0-9_]*)\.([A-Z][A-Za-z0-9_]*)\b(\*)?")
-FENCE_RE = re.compile(r"^ {0,3}(```|~~~).*?^ {0,3}\1\s*$", re.MULTILINE | re.DOTALL)
+MARKDOWN = MarkdownIt("commonmark").disable("inline")
 
 MODULE_ROOT = Path(__file__).resolve().parent.parent
 
@@ -40,12 +44,16 @@ def tracked(root: Path, pattern: str) -> list[Path]:
     return [Path(name.decode()) for name in output.split(b"\0") if name and (root / Path(name.decode())).is_file()]
 
 
+@lru_cache(maxsize=256)
 def without_fences(text: str) -> str:
-    """Mask fenced blocks while preserving every source character offset."""
-    return FENCE_RE.sub(
-        lambda match: "".join("\n" if char == "\n" else " " for char in match.group(0)),
-        text,
-    )
+    """Mask Markdown code blocks without shifting offsets used by diagnostics."""
+    lines = text.split("\n")
+    for token in MARKDOWN.parse(text):
+        if token.type in {"fence", "code_block"}:
+            start, end = token.map
+            for index in range(start, end):
+                lines[index] = " " * len(lines[index])
+    return "\n".join(lines)
 
 
 def line_number(text: str, offset: int) -> int:
@@ -122,6 +130,28 @@ def check_links(
     return errors, linked
 
 
+def check_skill_paths(root: Path, markdown: list[Path]) -> list[str]:
+    """Check standalone literal paths against the files a clean checkout contains."""
+    files = set(tracked(root, "internal/*"))
+    directories = {parent for path in files for parent in path.parents}
+    errors = []
+    for relative in markdown:
+        if not relative.is_relative_to(".agents/skills"):
+            continue
+        text = without_fences((root / relative).read_text())
+        for span in CODE_SPAN_RE.finditer(text):
+            literal = span.group(1).strip()
+            if not INTERNAL_PATH_RE.fullmatch(literal):
+                continue
+            path = Path(literal)
+            if path in directories or (not literal.endswith("/") and path in files):
+                continue
+            errors.append(
+                f"{relative}:{line_number(text, span.start())}: missing internal path {literal!r}"
+            )
+    return errors
+
+
 def repository_packages(root: Path) -> dict[str, set[str]]:
     """Map each Go package name to the identifiers its non-test sources declare."""
     sources = [
@@ -180,6 +210,7 @@ def main() -> int:
         link_errors, linked = check_links(root, markdown)
         errors = (
             link_errors
+            + check_skill_paths(root, markdown)
             + check_symbols(root, markdown)
             + check_docs_index(markdown, linked)
         )

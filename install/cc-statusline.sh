@@ -220,8 +220,9 @@ fi
 # A pricing-table miss also triggers a refresh off-schedule — see
 # weave_refresh_on_price_miss below.
 #
-# Opt out entirely with `export WEAVE_STATUSLINE_UPDATE=0`. Override the
-# source with `WEAVE_STATUSLINE_URL=...`, e.g. for self-hosters who fork.
+# Disabled by default; update explicitly with `npx @weave-os/router update`, or
+# opt into background self-refresh with `export WEAVE_STATUSLINE_UPDATE=1`.
+# Override the source with `WEAVE_STATUSLINE_URL=...`, e.g. for self-hosters who fork.
 #
 # $1 is an optional stamp suffix, so a caller refreshing for a reason other than
 # "the interval elapsed" rate-limits on its own clock rather than sharing the
@@ -232,7 +233,7 @@ weave_self_refresh() {
   local stamp_suffix="${1:-}"
   local retry_on_fail="${2:-0}"
 
-  [ "${WEAVE_STATUSLINE_UPDATE:-1}" = "0" ] && return 0
+  [ "${WEAVE_STATUSLINE_UPDATE:-0}" != "1" ] && return 0
   command -v curl >/dev/null 2>&1 || return 0
 
   local self="${BASH_SOURCE[0]:-$0}"
@@ -286,7 +287,8 @@ weave_self_refresh() {
     if curl -fsSL --max-time 15 "$url" -o "$tmp" 2>/dev/null \
        && [ -s "$tmp" ] \
        && head -n 1 "$tmp" | grep -q '^#!.*bash' \
-       && [ "$(wc -c < "$tmp")" -ge 1024 ]; then
+       && [ "$(wc -c < "$tmp")" -ge 1024 ] \
+       && bash -n "$tmp" 2>/dev/null; then
       # No-op when the download matches what's already on disk — keeps git
       # status clean for project-scope teammates during a routine refresh.
       if cmp -s "$tmp" "$self"; then
@@ -332,9 +334,9 @@ weave_self_refresh 2>/dev/null || true
 # surface as unexplained dirty files (and could ride along in someone's commit).
 # Only the installer changes tracked files, and only when a human runs it.
 #
-# Opt out with WEAVE_COMMANDS_UPDATE=0 (WEAVE_STATUSLINE_UPDATE=0 disables this
-# too, along with every other network path here). Override the source with
-# WEAVE_COMMANDS_URL_BASE=..., e.g. for self-hosters who fork.
+# Disabled by default; opt in with WEAVE_STATUSLINE_UPDATE=1 and
+# WEAVE_COMMANDS_UPDATE=1. Override the source with WEAVE_COMMANDS_URL_BASE=...,
+# e.g. for self-hosters who fork.
 
 # weave_command_tracked_by_git returns 0 when $1 is a file git tracks. Used to
 # leave repo-committed wrappers alone; no git (or no repo) means untracked.
@@ -370,8 +372,8 @@ weave_render_command() {
 }
 
 weave_sync_commands() {
-  [ "${WEAVE_STATUSLINE_UPDATE:-1}" = "0" ] && return 0
-  [ "${WEAVE_COMMANDS_UPDATE:-1}" = "0" ] && return 0
+  [ "${WEAVE_STATUSLINE_UPDATE:-0}" = "1" ] || return 0
+  [ "${WEAVE_COMMANDS_UPDATE:-0}" = "1" ] || return 0
   command -v curl >/dev/null 2>&1 || return 0
 
   local self="${BASH_SOURCE[0]:-$0}" self_dir cmd_dir install_base
@@ -856,6 +858,7 @@ prices='{
     "deepseek/deepseek-v4-pro-0813":         0.00174,
     "deepseek/deepseek-v4.1-flash":          0.0002,
     "deepseek/deepseek-v4.1-flash-1017":     0.0003,
+    "deepseek/deepseek-v4.1-flash-1214":     0.00015,
     "gemini-2.0-flash":                      0.0001,
     "gemini-2.0-flash-lite":                 0.000075,
     "gemini-2.5-flash":                      0.0003,
@@ -912,7 +915,9 @@ prices='{
     "grok-4.6":                              0.002,
     "grok-4.7":                              0.002,
     "inclusionai/ling-3.0-flash":            0.00006,
+    "inclusionai/ling-3.2-air":              0.0005,
     "inclusionai/ling-3.2-flash":            0.0003,
+    "meta/muse-ember-1.1":                   0.00007,
     "meta/muse-glimmer-30b":                 0.0003,
     "meta/muse-spark-open":                  0.00125,
     "minimax/minimax-m2.7":                  0.0003,
@@ -939,8 +944,11 @@ prices='{
     "qwen/qwen3.7-plus":                     0.0004,
     "qwen/qwen3.8-27b":                      0.0002,
     "qwen/qwen3.8-flash":                    0.000113,
+    "qwen/qwen3.8-flash-next":               0.00015,
     "qwen/qwen3.8-max":                      0.002,
+    "qwen/qwen4-35b-a3b":                    0.00006,
     "qwen/qwen4-max":                        0.001413,
+    "stepfun/step-5":                        0.001,
     "tencent/hy4-flash":                     0.00007,
     "xiaomi/mimo-v2.5-pro":                  0.001,
     "xiaomi/mimo-v2.6-flash":                0.00013,
@@ -949,7 +957,8 @@ prices='{
     "z-ai/glm-5.1":                          0.0014,
     "z-ai/glm-5.2":                          0.0014,
     "z-ai/glm-5.3":                          0.0014,
-    "z-ai/glm-5.3-flash":                    0.00015
+    "z-ai/glm-5.3-flash":                    0.00015,
+    "z-ai/glm-5.4":                          0.0014
   },
   "output": {
     "claude-fable-5":                        0.05,
@@ -977,6 +986,7 @@ prices='{
     "deepseek/deepseek-v4-pro-0813":         0.00348,
     "deepseek/deepseek-v4.1-flash":          0.00099,
     "deepseek/deepseek-v4.1-flash-1017":     0.0012,
+    "deepseek/deepseek-v4.1-flash-1214":     0.0006,
     "gemini-2.0-flash":                      0.0004,
     "gemini-2.0-flash-lite":                 0.0003,
     "gemini-2.5-flash":                      0.0012,
@@ -1033,7 +1043,9 @@ prices='{
     "grok-4.6":                              0.006,
     "grok-4.7":                              0.006,
     "inclusionai/ling-3.0-flash":            0.00018,
+    "inclusionai/ling-3.2-air":              0.001,
     "inclusionai/ling-3.2-flash":            0.0009,
+    "meta/muse-ember-1.1":                   0.00035,
     "meta/muse-glimmer-30b":                 0.0012,
     "meta/muse-spark-open":                  0.00425,
     "minimax/minimax-m2.7":                  0.0012,
@@ -1060,8 +1072,11 @@ prices='{
     "qwen/qwen3.7-plus":                     0.0016,
     "qwen/qwen3.8-27b":                      0.0025,
     "qwen/qwen3.8-flash":                    0.000382,
+    "qwen/qwen3.8-flash-next":               0.0005,
     "qwen/qwen3.8-max":                      0.006,
+    "qwen/qwen4-35b-a3b":                    0.00036,
     "qwen/qwen4-max":                        0.00424,
+    "stepfun/step-5":                        0.0027,
     "tencent/hy4-flash":                     0.00028,
     "xiaomi/mimo-v2.5-pro":                  0.003,
     "xiaomi/mimo-v2.6-flash":                0.00028,
@@ -1070,7 +1085,8 @@ prices='{
     "z-ai/glm-5.1":                          0.0044,
     "z-ai/glm-5.2":                          0.0044,
     "z-ai/glm-5.3":                          0.0044,
-    "z-ai/glm-5.3-flash":                    0.0005
+    "z-ai/glm-5.3-flash":                    0.0005,
+    "z-ai/glm-5.4":                          0.0044
   },
   "cache_read": {
     "claude-fable-5":                        0.1,
@@ -1098,6 +1114,7 @@ prices='{
     "deepseek/deepseek-v4-pro-0813":         0.0862,
     "deepseek/deepseek-v4.1-flash":          0.03,
     "deepseek/deepseek-v4.1-flash-1017":     0.02,
+    "deepseek/deepseek-v4.1-flash-1214":     0.02,
     "gemini-2.0-flash":                      0.25,
     "gemini-2.0-flash-lite":                 0.25,
     "gemini-2.5-flash":                      0.1,
@@ -1154,7 +1171,9 @@ prices='{
     "grok-4.6":                              0.25,
     "grok-4.7":                              0.25,
     "inclusionai/ling-3.0-flash":            0.2,
+    "inclusionai/ling-3.2-air":              0.1,
     "inclusionai/ling-3.2-flash":            0.2,
+    "meta/muse-ember-1.1":                   0.02857142857142857,
     "meta/muse-glimmer-30b":                 0.13333333333333333,
     "meta/muse-spark-open":                  0.12,
     "minimax/minimax-m2.7":                  0.2,
@@ -1181,8 +1200,11 @@ prices='{
     "qwen/qwen3.7-plus":                     0.2,
     "qwen/qwen3.8-27b":                      0.25,
     "qwen/qwen3.8-flash":                    0.12477876106194691,
+    "qwen/qwen3.8-flash-next":               0.2,
     "qwen/qwen3.8-max":                      0.125,
+    "qwen/qwen4-35b-a3b":                    0.05,
     "qwen/qwen4-max":                        0.05024769992922859,
+    "stepfun/step-5":                        0.1,
     "tencent/hy4-flash":                     0.04285714285714286,
     "xiaomi/mimo-v2.5-pro":                  0.1,
     "xiaomi/mimo-v2.6-flash":                0.015384615384615385,
@@ -1191,7 +1213,8 @@ prices='{
     "z-ai/glm-5.1":                          0.18571428571428572,
     "z-ai/glm-5.2":                          0.18571428571428572,
     "z-ai/glm-5.3":                          0.18571428571428572,
-    "z-ai/glm-5.3-flash":                    0.2
+    "z-ai/glm-5.3-flash":                    0.2,
+    "z-ai/glm-5.4":                          0.18571428571428572
   }
 }'
 # END_GENERATED_PRICES
@@ -1457,7 +1480,7 @@ weave_refresh_on_price_miss() {
   local candidates="" m
   for m in "$@"; do
     case "$m" in
-      "" | "?" | failure | weave-router | "<synthetic>") continue ;;
+      "" | "?" | failure | weave-router | weave-auto | "weave-auto[1m]" | "<synthetic>") continue ;;
     esac
     candidates="${candidates}${m}"$'\n'
   done

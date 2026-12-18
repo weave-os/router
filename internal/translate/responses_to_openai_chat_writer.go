@@ -231,7 +231,7 @@ func (t *ResponsesToOpenAIChatWriter) translateEvent(raw []byte) error {
 	if t.closed {
 		return nil
 	}
-	_, data := sse.ParseEvent(raw)
+	_, data := sse.ParseJSONEvent(raw)
 	if len(data) == 0 {
 		return nil
 	}
@@ -470,7 +470,7 @@ func (t *ResponsesToOpenAIChatWriter) finalizeBuffered() error {
 		t.log().Error("ResponsesToOpenAIChat: translate failed", "err", err)
 		return t.finalizeError()
 	}
-	if !chatCompletionHasUsableOutput(chat) && !chatCompletionHasReasoningOutput(chat) {
+	if !chatMessageHasUsableOutput(gjson.GetBytes(chat, "choices.0.message")) && !chatCompletionHasReasoningOutput(chat) {
 		t.log().Error("ResponsesToOpenAIChat: upstream returned an empty completion",
 			"request_model", t.requestModel)
 		recordOutputLimit(t.usageSink, responsesOutputLimitReached(resp))

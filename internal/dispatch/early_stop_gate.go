@@ -101,7 +101,7 @@ func (g *EarlyStopGate) classify(p []byte) {
 			break
 		}
 		consumed += n
-		_, payload := sse.ParseEvent(event)
+		_, payload := sse.ParseJSONEvent(event)
 		if len(payload) == 0 {
 			continue
 		}

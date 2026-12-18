@@ -48,14 +48,31 @@ SELECT EXISTS (
 -- the fee row holds Weave's platform charge. Both rows must land together or a
 -- crash between them would serve inference with no fee, so they share one CTE.
 -- name: DebitOrgCredits :one
-WITH updated AS (
-    UPDATE router.organization_credit_balance
-    SET balance_usd_micros = balance_usd_micros + @charged_usd_micros::bigint,
-        updated_at = NOW()
+-- Idempotency: the inference ledger row carries idempotency_key. A retry of a
+-- turn whose first debit committed conflicts on the partial unique index and
+-- inserts no row, so `updated` and every spend counter stay untouched. The
+-- final SELECT reports balance_exists plus whether this statement admitted a
+-- new debit; a losing retry sees debited=false and reads the committed
+-- balance instead of charging again.
+WITH locked_balance AS (
+    SELECT balance_usd_micros
+    FROM router.organization_credit_balance
     WHERE organization_id = @organization_id::varchar
-    RETURNING balance_usd_micros
+    FOR UPDATE
 ),
-ledger AS (
+ledger_balance AS (
+    SELECT balance_usd_micros FROM locked_balance
+    UNION ALL
+    -- Subscription-only organizations may have no prepaid account. Record
+    -- notional cost without creating a balance or admitting a fee.
+    SELECT 0::bigint AS balance_usd_micros
+    WHERE NOT EXISTS (SELECT 1 FROM locked_balance)
+      AND @entry_type::varchar = 'inference'
+      AND sqlc.narg('idempotency_key')::varchar IS NOT NULL
+      AND @delta_usd_micros::bigint = 0
+      AND @fee_usd_micros::bigint = 0
+),
+admitted AS (
     INSERT INTO router.organization_credit_ledger (
         organization_id,
         delta_usd_micros,
@@ -63,24 +80,37 @@ ledger AS (
         balance_after_micros,
         entry_type,
         router_request_id,
-        router_model
+        router_model,
+        idempotency_key
     )
     SELECT
         @organization_id::varchar,
         @delta_usd_micros::bigint,
         @notional_cost_micros::bigint,
-        -- The fee row is logically second, so this row records the balance as of
-        -- before the fee landed: final minus the fee's signed value.
-        updated.balance_usd_micros - @fee_usd_micros::bigint,
+        balance.balance_usd_micros + @delta_usd_micros::bigint,
         @entry_type::varchar,
         sqlc.narg('router_request_id')::varchar,
-        sqlc.narg('router_model')::varchar
-    FROM updated
-    RETURNING balance_after_micros
+        sqlc.narg('router_model')::varchar,
+        sqlc.narg('idempotency_key')::varchar
+    FROM ledger_balance balance
+    ON CONFLICT (organization_id, idempotency_key, entry_type)
+        WHERE idempotency_key IS NOT NULL
+        DO NOTHING
+    RETURNING id
+),
+updated AS (
+    UPDATE router.organization_credit_balance
+    SET balance_usd_micros = balance_usd_micros + @charged_usd_micros::bigint,
+        updated_at = NOW()
+    WHERE organization_id = @organization_id::varchar
+      AND EXISTS (SELECT 1 FROM admitted)
+    RETURNING balance_usd_micros
 ),
 fee_ledger AS (
     -- Weave's platform fee on a BYOK turn. No-ops when fee_usd_micros is 0,
-    -- which is every non-BYOK turn.
+    -- which is every non-BYOK turn. The fee row shares the turn's idempotency
+    -- key but has its own entry_type, so it cannot collide with the inference
+    -- row.
     INSERT INTO router.organization_credit_ledger (
         organization_id,
         delta_usd_micros,
@@ -88,7 +118,8 @@ fee_ledger AS (
         balance_after_micros,
         entry_type,
         router_request_id,
-        router_model
+        router_model,
+        idempotency_key
     )
     SELECT
         @organization_id::varchar,
@@ -97,7 +128,8 @@ fee_ledger AS (
         updated.balance_usd_micros,
         @fee_entry_type::varchar,
         sqlc.narg('router_request_id')::varchar,
-        sqlc.narg('router_model')::varchar
+        sqlc.narg('router_model')::varchar,
+        sqlc.narg('idempotency_key')::varchar
     FROM updated
     WHERE @fee_usd_micros::bigint <> 0
 ),
@@ -153,7 +185,7 @@ user_month_spend AS (
     INSERT INTO router.model_router_user_monthly_spend (router_user_id, month, spent_usd_micros, updated_at)
     SELECT
         sqlc.narg('router_user_id')::uuid,
-        DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date,
+        DATE_TRUNC('month', COALESCE(sqlc.narg('served_at')::timestamptz, NOW()) AT TIME ZONE 'utc')::date,
         -(@charged_usd_micros::bigint),
         NOW()
     WHERE sqlc.narg('router_user_id')::uuid IS NOT NULL
@@ -171,30 +203,36 @@ org_month_spend AS (
     INSERT INTO router.organization_monthly_spend (organization_id, month, spent_usd_micros, updated_at)
     SELECT
         @organization_id::varchar,
-        DATE_TRUNC('month', NOW() AT TIME ZONE 'utc')::date,
+        DATE_TRUNC('month', COALESCE(sqlc.narg('served_at')::timestamptz, NOW()) AT TIME ZONE 'utc')::date,
         -(@charged_usd_micros::bigint),
         NOW()
     WHERE EXISTS (SELECT 1 FROM updated)
     ON CONFLICT (organization_id, month) DO UPDATE
     SET spent_usd_micros = router.organization_monthly_spend.spent_usd_micros + EXCLUDED.spent_usd_micros,
         updated_at = NOW()
+), settled AS (
+    -- Commit acknowledgement with the debit. If an earlier attempt already
+    -- won the key, its ledger entry also settles this pending retry.
+    DELETE FROM router.pending_inference_debits
+    WHERE organization_id = @organization_id::varchar
+      AND idempotency_key = sqlc.narg('idempotency_key')::varchar
+      AND @entry_type::varchar = 'inference'
+      AND EXISTS (SELECT 1 FROM ledger_balance)
 )
--- Returns the TRUE post-debit balance (from `updated`, after both delta and
--- fee), not a ledger row's balance_after. The inference row deliberately
--- records the pre-fee balance for audit ordering, so returning it here would
--- hand callers a balance the org never actually had -- and
--- maybeSignalRecharge would reconstruct a bogus pre-debit balance from it and
--- miss autopay threshold crossings on BYOK fee turns.
-SELECT (SELECT balance_usd_micros FROM updated) AS balance_after_micros
-FROM ledger;
+SELECT
+    EXISTS (SELECT 1 FROM locked_balance) AS balance_exists,
+    EXISTS (SELECT 1 FROM ledger_balance) AS eligible,
+    EXISTS (SELECT 1 FROM admitted) AS debited,
+    COALESCE((SELECT balance_usd_micros FROM updated), 0)::bigint AS updated_balance;
 
--- Returns true if every table the billing debit path touches exists in the
--- router schema. Used by the router boot-time health check so a
--- missing-migration state disables billing rather than 500ing on every
--- request. Includes the monthly-spend counter and limit tables because
--- DebitOrgCredits writes the counters in the same statement as the debit,
--- and the subscriber autopay config because prepaid settlement reads it for
--- the recharge-signal crossing check.
+-- Returns true if every table the billing path touches exists in the router
+-- schema. Used by the boot-time health check so a missing-migration state falls
+-- back to BYOK-only instead of 500ing on every debit. Includes the
+-- monthly-spend counters and the limit tables because debit-time limit checks
+-- read them from the same path, and the override table because a prepaid debit
+-- consults it. The idempotency column and index are checked separately by
+-- postgres.BillingRepo.BillingIdempotencySchemaExists; a managed deployment
+-- refuses to boot without them rather than serving billed turns it cannot debit.
 -- name: CheckBillingTablesExist :one
 SELECT (
     SELECT COUNT(*) FROM information_schema.tables
@@ -207,10 +245,10 @@ SELECT (
         'organization_monthly_spend',
         'organization_spend_limits',
         'model_router_user_spend_limits',
-        'subscriber_autopay_config',
         'delegated_token_spend'
       )
-) = 9 AS billing_tables_exist;
+) = 8 AS billing_tables_exist;
+
 
 -- Fresh per-request read of a delegated session's and task's spend-to-date
 -- for the delegated spend-cap gate. A missing row is zero spend.
