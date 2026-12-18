@@ -325,7 +325,8 @@
             "ModelCaches": {
               "claude-haiku-4-5": {
                 "MessageCount": 1,
-                "PromptTokens": 12
+                "PromptTokens": 12,
+                "ServedProvider": "anthropic"
               }
             },
             "Provider": "anthropic",
@@ -541,7 +542,8 @@
             "ModelCaches": {
               "claude-haiku-4-5": {
                 "MessageCount": 3,
-                "PromptTokens": 12
+                "PromptTokens": 12,
+                "ServedProvider": "anthropic"
               }
             },
             "Provider": "anthropic",

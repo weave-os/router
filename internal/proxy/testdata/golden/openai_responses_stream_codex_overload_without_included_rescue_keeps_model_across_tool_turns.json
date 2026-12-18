@@ -1053,7 +1053,8 @@
             "ModelCaches": {
               "gpt-5.6-sol": {
                 "MessageCount": 3,
-                "PromptTokens": 12
+                "PromptTokens": 12,
+                "ServedProvider": "openai"
               }
             },
             "Provider": "openai",
@@ -1405,7 +1406,8 @@
             "ModelCaches": {
               "gpt-5.6-sol": {
                 "MessageCount": 3,
-                "PromptTokens": 12
+                "PromptTokens": 12,
+                "ServedProvider": "openai"
               }
             },
             "Provider": "openai",
@@ -1758,7 +1760,8 @@
             "ModelCaches": {
               "gpt-5.6-sol": {
                 "MessageCount": 3,
-                "PromptTokens": 12
+                "PromptTokens": 12,
+                "ServedProvider": "openai"
               }
             },
             "Provider": "openai",

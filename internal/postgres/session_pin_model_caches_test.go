@@ -46,7 +46,7 @@ func TestSessionPinRepo_UpdateUsageRecordsEachServedModelsCache(t *testing.T) {
 		InputTokens: 100, CachedReadTokens: 90_000, CachedWriteTokens: 9_900, PromptTokens: 100_000, MessageCount: 40, CacheWriteTTL: time.Hour,
 	}))
 	require.NoError(t, repo.UpdateUsage(ctx, key, pin.Role, sessionpin.Usage{
-		Strategy: router.StrategyHMMEmbedding, EndedAt: second, ServedModel: "claude-sonnet-4-6", ServedProvider: providers.ProviderAnthropic,
+		Strategy: router.StrategyHMMEmbedding, EndedAt: second, ServedModel: "claude-sonnet-4-6", ServedProvider: providers.ProviderOpenRouter,
 		InputTokens: 101_000, PromptTokens: 101_000, MessageCount: 42, CacheWriteTTL: 5 * time.Minute,
 	}))
 	require.NoError(t, repo.Upsert(ctx, pin))
@@ -55,8 +55,8 @@ func TestSessionPinRepo_UpdateUsageRecordsEachServedModelsCache(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, sessionpin.ModelCaches{
-		"claude-opus-4-8":   {ServedAt: first, PromptTokens: 100_000, MessageCount: 40, WriteTTLSeconds: 3600},
-		"claude-sonnet-4-6": {ServedAt: second, PromptTokens: 101_000, MessageCount: 42, WriteTTLSeconds: 300},
+		"claude-opus-4-8":   {ServedAt: first, ServedProvider: providers.ProviderAnthropic, PromptTokens: 100_000, MessageCount: 40, WriteTTLSeconds: 3600},
+		"claude-sonnet-4-6": {ServedAt: second, ServedProvider: providers.ProviderOpenRouter, PromptTokens: 101_000, MessageCount: 42, WriteTTLSeconds: 300},
 	}, got.ModelCaches)
 }
 
@@ -86,10 +86,11 @@ func TestSessionPinRepo_UpdateUsageKeepsTheNewestCacheUnderTheBareModel(t *testi
 	newer := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
 	older := newer.Add(-30 * time.Second)
 	for _, usage := range []sessionpin.Usage{
-		{EndedAt: newer, PromptTokens: 120_000, MessageCount: 50},
-		{EndedAt: older, PromptTokens: 100_000, MessageCount: 40},
+		{EndedAt: newer, ServedProvider: providers.ProviderAnthropic, PromptTokens: 120_000, MessageCount: 50},
+		{EndedAt: older, ServedProvider: providers.ProviderOpenRouter, PromptTokens: 100_000, MessageCount: 40},
 	} {
-		usage.Strategy, usage.ServedModel, usage.ServedProvider = router.StrategyHMMEmbedding, "claude-opus-4-8:high", providers.ProviderAnthropic
+		usage.Strategy = router.StrategyHMMEmbedding
+		usage.ServedModel = "claude-opus-4-8:high"
 		usage.InputTokens = usage.PromptTokens
 		require.NoError(t, repo.UpdateUsage(ctx, key, pin.Role, usage))
 	}
@@ -99,6 +100,6 @@ func TestSessionPinRepo_UpdateUsageKeepsTheNewestCacheUnderTheBareModel(t *testi
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, sessionpin.ModelCaches{
-		"claude-opus-4-8": {ServedAt: newer, PromptTokens: 120_000, MessageCount: 50},
+		"claude-opus-4-8": {ServedAt: newer, ServedProvider: providers.ProviderAnthropic, PromptTokens: 120_000, MessageCount: 50},
 	}, got.ModelCaches)
 }

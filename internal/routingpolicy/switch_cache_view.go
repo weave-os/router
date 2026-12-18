@@ -16,7 +16,7 @@ type SwitchCacheView struct {
 
 func FreshCacheView(input SwitchInput) SwitchCacheView {
 	state, ok := input.ModelCaches[input.Fresh]
-	if !ok {
+	if !ok || input.freshCacheFromOtherProvider(state.ServedProvider) {
 		return SwitchCacheView{}
 	}
 	if siblingThreadCache(state, input) {
@@ -30,4 +30,8 @@ func FreshCacheView(input SwitchInput) SwitchCacheView {
 		view.TTL = recordedCacheTTL(m, state)
 	}
 	return view
+}
+
+func (input SwitchInput) freshCacheFromOtherProvider(servedProvider string) bool {
+	return input.freshCacheProvider != "" && servedProvider != "" && input.freshCacheProvider != servedProvider
 }
