@@ -19,18 +19,18 @@ const earlyStopHoldCap = 1 << 20
 const earlyStopHoldMax = 60 * time.Second
 
 type EarlyStopGate struct {
-	inner   http.ResponseWriter
-	body    io.Writer
-	mu      sync.Mutex
+	inner    http.ResponseWriter
+	body     io.Writer
+	mu       sync.Mutex
 	holdMax  time.Duration
 	timer    *time.Timer
 	timerGen uint64
 	log      *slog.Logger
-	active  bool
-	armed   bool
-	holding bool
-	held    bytes.Buffer
-	status  int
+	active   bool
+	armed    bool
+	holding  bool
+	held     bytes.Buffer
+	status   int
 
 	scan    []byte
 	framing sse.Scanner
