@@ -45,3 +45,30 @@ func TestDashboardIndividualsSumsUsageAndRoutedModels(t *testing.T) {
 		t.Fatalf("last request = %v", ada.LastRequestAt)
 	}
 }
+
+func TestDashboardIndividualsPromptTokens(t *testing.T) {
+	claude := individualFact("claude-haiku-4-5", "router_pick", time.Time{}, 1, 0)
+	claude.DecisionProvider = "anthropic"
+	claude.InputTokens, claude.CacheCreationTokens, claude.CacheReadTokens = 30, 10, 60
+	gpt := individualFact("gpt-5", "router_pick", time.Time{}, 1, 0)
+	gpt.DecisionProvider = "openai"
+	gpt.InputTokens, gpt.CacheReadTokens = 100, 60
+	gemini := gpt
+	gemini.DecisionModel = "gemini-2.5-pro"
+	gemini.DecisionProvider = "google"
+	got := dashboardIndividuals([]turnrecord.TelemetryIndividualFact{claude, gpt, gemini}, nil)[0]
+	if got.PromptTokens == nil || *got.PromptTokens != 300 || got.CacheReadTokens != 180 {
+		t.Fatalf("expected 180 reads across 300 prompt tokens, got %+v", got)
+	}
+	gateway := gpt
+	gateway.DecisionProvider = "openai_gateway"
+	gateway.DecisionModel = claude.DecisionModel
+	mixed := dashboardIndividuals([]turnrecord.TelemetryIndividualFact{claude, gateway}, nil)[0]
+	if mixed.PromptTokens == nil || *mixed.PromptTokens != 200 {
+		t.Fatal("the same model can serve both fresh-only and inclusive input")
+	}
+	gpt.DecisionProvider = ""
+	if dashboardIndividuals([]turnrecord.TelemetryIndividualFact{gpt, claude}, nil)[0].PromptTokens != nil {
+		t.Fatal("unknown cache input convention should hide the share")
+	}
+}
