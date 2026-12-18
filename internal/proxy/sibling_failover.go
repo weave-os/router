@@ -352,11 +352,10 @@ func siblingFitsContext(cortexGateways map[string]struct{}, model, provider stri
 	if est <= 0 {
 		return true
 	}
-	needed := est + outputReserve
 	if sigSavings > 0 && candidatefilter.StripsAnthropicSignatures(model) {
-		needed -= sigSavings
+		est -= sigSavings
 	}
-	return needed <= gatewayContextWindow(cortexGateways, model, provider)
+	return catalog.FitsContextBudget(model, est, outputReserve, gatewayContextWindow(cortexGateways, model, provider))
 }
 
 func siblingCandidateOrder(md *router.RoutingMetadata) []string {

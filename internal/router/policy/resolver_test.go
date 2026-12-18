@@ -641,3 +641,44 @@ func TestManagedResolverPreferredProviderAdmitsOpenRouterOverflowBindings(t *tes
 	assert.Equal(t, providers.ProviderOpenRouter, resolved.Candidates[0].Provider)
 	assert.Equal(t, "anthropic/claude-haiku-4.5", resolved.Candidates[0].UpstreamID)
 }
+
+func TestResolverEnforcesDocumentedInputLimit(t *testing.T) {
+	for _, model := range []struct {
+		id  string
+		cap int
+	}{
+		{id: "gpt-5", cap: 272_000},
+		{id: "gpt-5-mini", cap: 272_000},
+		{id: "gpt-5-nano", cap: 272_000},
+		{id: "gpt-6.2-sol", cap: 922_000},
+		{id: "gpt-6.2-astra", cap: 922_000},
+		{id: "gpt-6.3-astra", cap: 922_000},
+	} {
+		t.Run(model.id, func(t *testing.T) {
+			resolver := policy.NewResolver(set(model.id), set(providers.ProviderOpenAI), catalogRosterID, policy.ManagedProviderPolicy())
+			for _, tc := range []struct {
+				name     string
+				input    int
+				output   int
+				eligible bool
+			}{
+				{name: "exact input and context fit", input: model.cap, output: 128_000, eligible: true},
+				{name: "input over cap with context to spare", input: model.cap + 1, output: 1_000},
+				{name: "context over cap with legal input", input: model.cap, output: 128_001},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					req := router.Request{EstimatedInputTokens: tc.input, RoutingKnobs: &router.Overrides{ExpectedOutputTokens: &tc.output}}
+					resolved := resolver.Resolve(req)
+					if tc.eligible {
+						assert.Equal(t, []string{model.id}, resolved.CandidateModels())
+						return
+					}
+					assert.Empty(t, resolved.CandidateModels())
+					assert.Contains(t, resolved.Diagnostics, policy.Diagnostic{
+						CatalogID: model.id, RosterID: model.id, Reason: policy.ExclusionContextWindow,
+					})
+				})
+			}
+		})
+	}
+}

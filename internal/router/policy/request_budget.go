@@ -11,15 +11,11 @@ func estimatedCostUSD(req router.Request, pricing catalog.Pricing) float64 {
 		float64(expectedOutputTokens(req))*pricing.OutputUSDPer1M) / 1_000_000
 }
 
-func requiredContextTokens(req router.Request) int {
-	return max(req.EstimatedInputTokens, 0) + expectedOutputTokens(req)
-}
-
 func exceedsContextWindow(req router.Request, catalogID string, contextWindow int) bool {
 	if _, admitted := req.Candidates.OverflowAdmittedModels[catalogID]; admitted {
 		return false
 	}
-	return requiredContextTokens(req) > contextWindow
+	return !catalog.FitsContextBudget(catalogID, req.EstimatedInputTokens, expectedOutputTokens(req), contextWindow)
 }
 
 func expectedOutputTokens(req router.Request) int {
