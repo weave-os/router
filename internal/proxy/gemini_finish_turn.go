@@ -69,6 +69,7 @@ func geminiTurnUsageFor(ctx context.Context, s *Service, t *geminiFinishedTurn) 
 }
 
 func finishGeminiTurn(ctx context.Context, s *Service, t *geminiFinishedTurn) error {
+	ctx = settlementCredentialsContext(ctx, func(c context.Context) context.Context { return c })
 	usage := geminiTurnUsageFor(ctx, s, t)
 	geminiObs := recordGeminiUpstream(ctx, s, t, usage)
 	settleGeminiTurn(ctx, s, t, usage, geminiSubscriberTelemetry(ctx, s, t, usage, geminiObs))
