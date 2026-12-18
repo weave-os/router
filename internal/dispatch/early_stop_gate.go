@@ -22,9 +22,10 @@ type EarlyStopGate struct {
 	inner   http.ResponseWriter
 	body    io.Writer
 	mu      sync.Mutex
-	holdMax time.Duration
-	timer   *time.Timer
-	log     *slog.Logger
+	holdMax  time.Duration
+	timer    *time.Timer
+	timerGen uint64
+	log      *slog.Logger
 	active  bool
 	armed   bool
 	holding bool
@@ -71,7 +72,8 @@ func (g *EarlyStopGate) Write(p []byte) (int, error) {
 		return g.body.Write(p)
 	}
 	if g.held.Len() == 0 && g.timer == nil {
-		g.timer = time.AfterFunc(g.holdMax, g.releaseOnTimeout)
+		gen := g.timerGen
+		g.timer = time.AfterFunc(g.holdMax, func() { g.releaseOnTimeout(gen) })
 	}
 	g.held.Write(p)
 	switch {
@@ -140,14 +142,14 @@ func (g *EarlyStopGate) ReleaseReason() string {
 	return g.releaseCause
 }
 
-func (g *EarlyStopGate) releaseOnTimeout() {
+func (g *EarlyStopGate) releaseOnTimeout(gen uint64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if !g.holding {
+	if !g.holding || g.timerGen != gen {
 		return
 	}
 	g.releaseCause = "hold_timeout"
-	if err := g.release(); err != nil {
+	if err := g.release(); err != nil && g.log != nil {
 		g.log.Warn("Early-stop gate failed to release a withheld turn on timeout", "err", err)
 	}
 }
@@ -191,6 +193,7 @@ func (g *EarlyStopGate) release() error {
 }
 
 func (g *EarlyStopGate) stopTimer() {
+	g.timerGen++
 	if g.timer != nil {
 		g.timer.Stop()
 		g.timer = nil
