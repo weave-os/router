@@ -354,6 +354,19 @@ run bash "$uninstaller" --profile wizard >/dev/null 2>&1 || fail "a bare --unins
 run bash "$uninstaller" --hermes --profile wizard >/dev/null 2>&1 || fail "second --profile uninstall failed"
 run bash "$uninstaller" --hermes >/dev/null 2>&1 || fail "uninstall of the default profile failed"
 
+# --- a failed model read never parks an empty model ---
+for field in model.provider model.default; do
+  seed_profile "$hh/profiles/parkfail"
+  rm -f "$hh/profiles/parkfail/.weave-router-parked"
+  if run env FAKE_HERMES_FAIL="get $field" WEAVE_ROUTER_KEY=rk_park bash "$installer" --hermes --profile parkfail \
+    --quiet --non-interactive --base-url http://127.0.0.1:9 --email dev@example.com >/dev/null 2>&1; then
+    fail "install reported success after reading $field failed"
+  fi
+  [ ! -f "$hh/profiles/parkfail/.weave-router-parked" ] || fail "a failed $field read still parked a model"
+  [ "$(get "$hh/profiles/parkfail/config.yaml" .model.provider)" = "nvidia" ] || fail "a failed $field read still switched the provider"
+done
+rm -rf "$hh/profiles/parkfail"
+
 # --- setup stays Claude Code + Codex only, without breaking its own flags ---
 setup_out="$work/setup.out"
 status=0

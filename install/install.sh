@@ -2706,8 +2706,8 @@ write_hermes_key() {
 hermes_park_model() {
   local provider default tmp
   [ -f "$hermes_parked_file" ] && return 0
-  provider="$(hermes_config_get model.provider)"
-  default="$(hermes_config_get model.default)"
+  provider="$(hermes_config_get model.provider)" || return 1
+  default="$(hermes_config_get model.default)" || return 1
   [ "$provider" = "custom:weave" ] && return 0
   # Every step is checked: this runs with errexit suppressed (its caller is
   # invoked under ||), so a failure must return 1 to be noticed.
@@ -2757,9 +2757,9 @@ hermes_set_model() {
 # they started with; the change lands in the next one.
 toggle_hermes() {
   local provider default has_weave direct_provider direct_default router_default
-  provider="$(hermes_config_get model.provider)"
-  default="$(hermes_config_get model.default)"
-  has_weave="$(hermes_config_get providers.weave.api)"
+  provider="$(hermes_config_get model.provider)" || return 1
+  default="$(hermes_config_get model.default)" || return 1
+  has_weave="$(hermes_config_get providers.weave.api)" || return 1
   direct_provider="$(hermes_parked_get model.provider)"
   direct_default="$(hermes_parked_get model.default)"
   router_default="$(hermes_parked_get router.default)"
