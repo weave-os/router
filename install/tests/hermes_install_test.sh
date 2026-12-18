@@ -354,4 +354,21 @@ run bash "$uninstaller" --profile wizard >/dev/null 2>&1 || fail "a bare --unins
 run bash "$uninstaller" --hermes --profile wizard >/dev/null 2>&1 || fail "second --profile uninstall failed"
 run bash "$uninstaller" --hermes >/dev/null 2>&1 || fail "uninstall of the default profile failed"
 
+# --- setup stays Claude Code + Codex only, without breaking its own flags ---
+setup_out="$work/setup.out"
+status=0
+run bash "$installer" setup --hermes --non-interactive >"$setup_out" 2>&1 || status=$?
+[ "$status" = "2" ] || fail "setup --hermes was not refused (exit $status)"
+grep -q "setup configures Claude Code and Codex CLI only" "$setup_out" || fail "setup --hermes refused without saying why: $(cat "$setup_out")"
+status=0
+run bash "$installer" setup --profile wizard --non-interactive >"$setup_out" 2>&1 || status=$?
+[ "$status" = "2" ] || fail "setup --profile was not refused (exit $status)"
+for client in --claude --codex; do
+  run bash "$installer" setup "$client" --non-interactive --base-url http://127.0.0.1:9 \
+    --email dev@example.com --dir "$work/setup-dir$client" >"$setup_out" 2>&1 || true
+  if grep -q "setup configures Claude Code and Codex CLI only" "$setup_out"; then
+    fail "setup $client was refused by the Hermes guard"
+  fi
+done
+
 echo "PASS: hermes install lifecycle"

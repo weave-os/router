@@ -149,6 +149,7 @@ router_key_header="X-Weave-Router-Key"
 # --profile NAME: the Hermes Agent profile --hermes configures (default: the
 # active one). Hermes-only.
 hermes_profile=""
+hermes_requested="false"
 # Target tool whose config we patch. "claude" (default) writes Claude Code
 # settings.json; "codex" writes ~/.codex/config.toml; "opencode" merges a
 # provider block into opencode.json. Each target carries its own
@@ -1945,7 +1946,7 @@ while [ $# -gt 0 ]; do
       target="antigravity"; target_explicit="true"; shift
       ;;
     --hermes)
-      target="hermes"; target_explicit="true"; shift
+      target="hermes"; target_explicit="true"; hermes_requested="true"; shift
       ;;
     --profile)
       hermes_profile="${2:-}"
@@ -2043,7 +2044,10 @@ if [ -n "$context_window" ]; then
 fi
 
 if [ "$mode" = "setup" ]; then
-  if [ "${target_explicit:-false}" = "true" ] || [ -n "$hermes_profile" ]; then
+  # setup only ever runs Claude Code and Codex CLI. --claude/--codex pick
+  # between them; --hermes or --profile here would be silently dropped, so
+  # refuse them instead of pretending Hermes was configured.
+  if [ "${hermes_requested:-false}" = "true" ] || [ -n "$hermes_profile" ]; then
     err "setup configures Claude Code and Codex CLI only. Use --claude or --codex to pick one, or install --hermes for Hermes Agent."
     exit 2
   fi
