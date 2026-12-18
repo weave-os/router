@@ -376,9 +376,15 @@ grep -q "setup configures Claude Code and Codex CLI only" "$setup_out" || fail "
 status=0
 run bash "$installer" setup --profile wizard --non-interactive >"$setup_out" 2>&1 || status=$?
 [ "$status" = "2" ] || fail "setup --profile was not refused (exit $status)"
+# No key is available here, so each client run stops at its key check (exit
+# 1). What matters is that it got that far: past the parser and the guard
+# (exit 2), and into its own client's install path.
 for client in --claude --codex; do
+  status=0
   run bash "$installer" setup "$client" --non-interactive --base-url http://127.0.0.1:9 \
-    --email dev@example.com --dir "$work/setup-dir$client" >"$setup_out" 2>&1 || true
+    --email dev@example.com --dir "$work/setup-dir$client" >"$setup_out" 2>&1 || status=$?
+  [ "$status" != "2" ] || fail "setup $client was refused as a usage error: $(cat "$setup_out")"
+  grep -q "target=${client#--} " "$setup_out" || fail "setup $client never reached the ${client#--} install: $(cat "$setup_out")"
   if grep -q "setup configures Claude Code and Codex CLI only" "$setup_out"; then
     fail "setup $client was refused by the Hermes guard"
   fi
