@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"maps"
 	"strings"
 	"sync"
@@ -465,4 +466,35 @@ func TestIssueScopedAPIKey_RefusesSessionIssuerScope(t *testing.T) {
 	svc, _ := makeService(t)
 	_, _, err := svc.IssueScopedAPIKey(context.Background(), "inst-1", auth.ScopeSessionIssuer, nil, nil)
 	require.ErrorIs(t, err, auth.ErrInvalidKeyScope)
+}
+
+func TestVerifySessionToken_ExternalKeyFetchErrorSkipsCache(t *testing.T) {
+	f := newSessionIssuerFixture(t)
+	externalKey := &auth.ExternalAPIKey{
+		ID:             "ext-session-skip-1",
+		InstallationID: f.inst.ID,
+		Provider:       "openai",
+		Plaintext:      []byte("sk-openai-test"),
+	}
+
+	cache := newRecordingAPIKeyCache()
+	fakeExternal := &fakeExternalAPIKeyRepo{err: errors.New("external key repo unavailable")}
+	repo := &fakeAPIKeyRepository{byHash: map[string]fakeKeyRow{f.apiKey.KeyHash: {apiKey: f.apiKey, installation: f.inst}}}
+	svc := auth.NewService(&fakeInstallationRepository{}, repo, fakeExternal, nil, cache, nil, func() time.Time { return sessionClock })
+
+	token := f.sign(t, f.claims(), nil)
+	_, _, externalKeys, _, _, err := svc.VerifySessionToken(context.Background(), token, true)
+
+	require.NoError(t, err)
+	assert.Nil(t, externalKeys)
+	assert.Empty(t, cache.setSnapshot(), "transient external-key fetch error must not be cached")
+
+	fakeExternal.err = nil
+	fakeExternal.keys = []*auth.ExternalAPIKey{externalKey}
+
+	_, _, externalKeys, _, _, err = svc.VerifySessionToken(context.Background(), token, true)
+
+	require.NoError(t, err)
+	require.Len(t, externalKeys, 1)
+	assert.Equal(t, externalKey.ID, externalKeys[0].ID)
 }
