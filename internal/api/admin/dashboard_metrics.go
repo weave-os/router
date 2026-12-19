@@ -309,7 +309,10 @@ func catalogCost(modelID string, fact turnrecord.TelemetryDashboardFact) (float6
 		return 0, false
 	}
 	binding := model.Providers[0]
-	provider := string(binding.Provider)
+	provider := fact.DecisionProvider
+	if provider == "" {
+		provider = string(binding.Provider)
+	}
 	price := binding.Price
 	price.LongContext = nil
 	input, cacheCreation, cacheRead := int(fact.InputTokens), int(fact.CacheCreationTokens), int(fact.CacheReadTokens)

@@ -261,6 +261,7 @@ type TelemetryBucket struct {
 type TelemetryDashboardFact struct {
 	Bucket                 time.Time
 	DecisionModel          string
+	DecisionProvider       string
 	SubscriptionServed     bool
 	DecisionType           string
 	ComparisonRoutingModel string
@@ -274,16 +275,17 @@ type TelemetryDashboardFact struct {
 
 type TelemetryDrillDownRow struct {
 	TelemetryDashboardFact
-	PersonID       string
-	Linked         bool
-	DisplayName    string
-	Email          string
-	SessionID      string
-	ClientApp      string
-	RequestedModel string
-	Providers      []string
-	StartedAt      time.Time
-	FinishedAt     time.Time
+	PersonID          string
+	Linked            bool
+	DisplayName       string
+	Email             string
+	SessionID         string
+	ClientApp         string
+	RequestedModel    string
+	Providers         []string
+	ProvidersRecorded bool
+	StartedAt         time.Time
+	FinishedAt        time.Time
 }
 
 type TelemetryIndividualFact struct {
