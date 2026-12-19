@@ -35,6 +35,18 @@ func openRouterForcesToolTemperatureZero(model string) bool {
 	return strings.HasPrefix(model, "deepseek/")
 }
 
+func reasoningDisabledForTarget(opts EmitOptions) bool {
+	if isGLM51(opts.TargetModel) {
+		return true
+	}
+	reasoning := openRouterReasoningHint(opts.TargetModel)
+	if reasoning == nil || !targetIsOpenRouter(opts) {
+		return false
+	}
+	enabled, ok := reasoning["enabled"].(bool)
+	return ok && !enabled
+}
+
 func isGLM51(model string) bool {
 	return model == "z-ai/glm-5.1"
 }

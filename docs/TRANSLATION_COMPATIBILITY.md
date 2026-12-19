@@ -114,5 +114,14 @@ rules; each is pinned by a translate unit test that fails when it is broken.
 - Anthropic thinking reaches Chat clients as `reasoning_content`, streamed as
   `delta.reasoning_content`. The thinking signature and `redacted_thinking`
   have no Chat field and are dropped.
+- In the other direction, an Anthropic client's `thinking` text on assistant
+  turns of the current tool loop (after the latest user prompt) is sent to Chat
+  upstreams as `reasoning_content`, so interleaved-thinking models keep their
+  own reasoning between tool calls. Only unsigned thinking (what a Chat
+  upstream produced) is replayed; signed Anthropic or Responses thinking is
+  not. Earlier turns are not replayed, and none is sent to OpenAI, OpenAI
+  gateway or xAI targets, to turns with reasoning effort `none`, to models that
+  reason in `<think>` tags, or where the router turns reasoning off (GLM-5.1,
+  OpenRouter models with `reasoning.enabled: false`).
 - Gemini 3.x signs only the first function call in a turn; that signature is
   replayed on every later call, carried in the OpenAI tool-call id.
