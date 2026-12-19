@@ -185,6 +185,13 @@ run bash "$installer" --update --hermes --quiet --non-interactive >/dev/null 2>&
 [ "$(sed -n 's/^WEAVE_ROUTER_API_KEY=//p' "$env_file")" = "rk_hermes_two" ] || fail "update lost the key"
 [ "$(get "$cfg" .providers.weave.api)" = "http://127.0.0.1:9/v1" ] || fail "update lost the endpoint"
 
+# --- update never guesses the endpoint after a failed read ---
+# An empty read would send update to the hosted default and quietly retarget
+# a self-hosted install.
+run env FAKE_HERMES_FAIL="get providers.weave.api" bash "$installer" --update --hermes --quiet --non-interactive \
+  >/dev/null 2>&1 && fail "update succeeded without reading the installed endpoint"
+[ "$(get "$cfg" .providers.weave.api)" = "http://127.0.0.1:9/v1" ] || fail "update retargeted the endpoint after a failed read: $(get "$cfg" .providers.weave.api)"
+
 # --- off / on ---
 toggle() { run bash "$installer" "$1" --hermes --quiet --non-interactive "${@:2}" >/dev/null 2>&1; }
 toggle off || fail "off failed"
@@ -341,6 +348,36 @@ grep -q "wasn't written by the installer" "$work/hw.out" || fail "no ownership w
 [ "$(get "$hh/profiles/handwritten/config.yaml" .model.default)" = "mine" ] || fail "uninstall changed a hand-written profile's model"
 run env WEAVE_UNINSTALL_ALL_CHILD=1 bash "$uninstaller" --hermes --profile handwritten >/dev/null 2>&1 && status=0 || status=$?
 [ "$status" = "3" ] || fail "a bare uninstall treated a hand-written provider as its own (exit $status)"
+
+# --- a hand-written provider using the README's key name is still left alone ---
+# The top-level README suggests WEAVE_ROUTER_API_KEY, so a hand-wired profile
+# may hold that line; it is not proof the installer wrote the provider.
+hk="$hh/profiles/handkey"
+seed_profile "$hk"
+jq '.providers.weave = {"api":"https://own.invalid/v1","key_env":"WEAVE_ROUTER_API_KEY"} | .model = {"provider":"custom:weave","default":"mine"}' "$hk/config.yaml" >"$work/hk.json"
+mv "$work/hk.json" "$hk/config.yaml"
+printf 'WEAVE_ROUTER_API_KEY=rk_mine\n' >>"$hk/.env"
+toggle off --profile handkey || fail "off over a hand-written provider failed"
+[ "$(get "$hk/config.yaml" .model.provider)" = "custom:weave" ] || fail "off toggled a hand-written provider"
+[ ! -e "$hk/.weave-router-parked" ] || fail "off parked a hand-written profile's model"
+run env WEAVE_UNINSTALL_ALL_CHILD=1 bash "$uninstaller" --hermes --profile handkey >/dev/null 2>&1 && status=0 || status=$?
+[ "$status" = "3" ] || fail "a bare uninstall claimed a hand-written provider with a key line (exit $status)"
+run bash "$uninstaller" --hermes --profile handkey >/dev/null 2>&1 || fail "uninstall over a hand-written keyed provider failed"
+[ "$(get "$hk/config.yaml" .providers.weave.api)" = "https://own.invalid/v1" ] || fail "uninstall deleted a hand-written keyed provider"
+[ "$(get "$hk/config.yaml" .model.default)" = "mine" ] || fail "uninstall changed a hand-written keyed profile's model"
+grep -qx 'WEAVE_ROUTER_API_KEY=rk_mine' "$hk/.env" || fail "uninstall removed a hand-written key line"
+
+# --- an install claims the provider; re-runs over it stay quiet; uninstall releases it ---
+install_with_key rk_claim --profile handkey >"$work/claim.out" 2>&1 || fail "install over the hand-written keyed provider failed"
+grep -q 'Replacing the existing providers.weave' "$work/claim.out" || fail "no warning before replacing a keyed provider"
+[ -f "$hk/.weave-router-owned" ] || fail "install did not leave its ownership marker"
+install_with_key rk_claim --profile handkey >"$work/claim2.out" 2>&1 || fail "re-install over the claimed provider failed"
+grep -q 'Replacing the existing' "$work/claim2.out" && fail "re-install warned about its own provider when no model was parked"
+run bash "$uninstaller" --hermes --profile handkey >/dev/null 2>&1 || fail "uninstall of the claimed provider failed"
+[ "$(get "$hk/config.yaml" '.providers.weave // empty')" = "" ] || fail "uninstall left the provider it wrote"
+[ ! -e "$hk/.weave-router-owned" ] || fail "uninstall left the ownership marker"
+grep -q '^WEAVE_ROUTER_API_KEY=' "$hk/.env" && fail "uninstall left the router key it wrote"
+rm -rf "$hk"
 
 # --- --profile only ever means one Hermes profile ---
 run bash "$uninstaller" --codex --profile wizard >/dev/null 2>&1 && fail "--profile was accepted with --codex"

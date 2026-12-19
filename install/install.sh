@@ -2717,6 +2717,14 @@ hermes_park_model() {
   mv "$tmp" "$hermes_parked_file" || { rm -f "$tmp"; return 1; }
 }
 
+# hermes_installer_owned: did the installer write this profile's weave
+# provider? Its marks are the ownership marker and the parked model. A
+# WEAVE_ROUTER_API_KEY line is not one: the top-level README suggests that
+# name, so a hand-wired provider may well use it.
+hermes_installer_owned() {
+  [ -f "$hermes_owned_file" ] || [ -f "$hermes_parked_file" ]
+}
+
 # hermes_parked_get prints one key from the parked file, or nothing.
 hermes_parked_get() {
   [ -f "$hermes_parked_file" ] || return 0
@@ -2764,10 +2772,9 @@ toggle_hermes() {
   direct_default="$(hermes_parked_get model.default)"
   router_default="$(hermes_parked_get router.default)"
   # Only toggle state the installer wrote: a hand-written providers.weave (no
-  # parked marker, no router key) is the user's own; toggling it would park
-  # their model and let a later uninstall remove their provider.
-  if [ -n "$has_weave" ] && [ ! -f "$hermes_parked_file" ] \
-    && ! grep -q '^WEAVE_ROUTER_API_KEY=' "$hermes_env_file" 2>/dev/null; then
+  # ownership marker, no parked model) is the user's own; toggling it would
+  # park their model and let a later uninstall remove their provider.
+  if [ -n "$has_weave" ] && ! hermes_installer_owned; then
     info "Hermes${hermes_profile:+ profile $hermes_profile} has a weave provider the installer didn't write; leaving it alone."
     return 0
   fi
@@ -2800,7 +2807,7 @@ toggle_hermes() {
 # (Hermes handles slash commands itself, so the router's /force-model never
 # reaches it).
 write_hermes_config() {
-  local provider_json
+  local provider_json existing_api
   provider_json="$(jq -cn --arg api "${base_url%/}/v1" '{
     name: "Weave Router",
     api: $api,
@@ -2814,7 +2821,8 @@ write_hermes_config() {
   [ -n "$provider_json" ] || { err "Could not build the weave provider definition."; return 1; }
   # A first install over a hand-written `weave` provider replaces it; say so,
   # since the uninstall then removes it rather than restoring the old one.
-  if [ ! -f "$hermes_parked_file" ] && [ -n "$(hermes_config_get providers.weave.api)" ]; then
+  existing_api="$(hermes_config_get providers.weave.api)" || return 1
+  if [ -n "$existing_api" ] && ! hermes_installer_owned; then
     warn "Replacing the existing providers.weave in $hermes_config_file with the router's."
   fi
   # Each write is checked: this function is called under || (errexit is
@@ -2824,6 +2832,9 @@ write_hermes_config() {
   hermes_cli config set providers.weave "$provider_json" >/dev/null || return 1
   hermes_cli config set model.provider custom:weave >/dev/null || return 1
   hermes_cli config set model.default auto >/dev/null || return 1
+  # Claim the provider only once it is written, so an interrupted install
+  # never marks a hand-written provider as the installer's.
+  printf 'installer=weave-router\n' >"$hermes_owned_file" || return 1
 }
 
 # Resolve the base directory. User scope always uses $HOME. Project scope uses
@@ -3028,9 +3039,11 @@ elif [ "$target" = "hermes" ]; then
     done
   fi
   hermes_parked_file="$(dirname "$hermes_config_file")/.weave-router-parked"
+  hermes_owned_file="$(dirname "$hermes_config_file")/.weave-router-owned"
   refuse_if_symlink "$hermes_config_file"
   refuse_if_symlink "$hermes_env_file"
   refuse_if_symlink "$hermes_parked_file"
+  refuse_if_symlink "$hermes_owned_file"
 elif [ "$target" = "antigravity" ]; then
   # agy reads its Gemini API key and base URL only from the environment, so a
   # launcher named agy sets them per session and passes modelProvider through
@@ -4120,7 +4133,9 @@ resolve_installed_endpoint() {
       found="${found%/antigravity}"
       ;;
     hermes)
-      found="$(hermes_config_get providers.weave.api)"
+      # Fail rather than print nothing: an empty result sends `update` to the
+      # hosted default and would retarget a self-hosted install.
+      found="$(hermes_config_get providers.weave.api)" || return 1
       found="${found%/}"
       found="${found%/v1}"
       ;;
@@ -6232,7 +6247,10 @@ fi
 installed_base=""
 installed_base_source=""
 if [ "$mode" = "update" ] && [ "$base_url_explicit" != "true" ]; then
-  installed_base="$(resolve_installed_endpoint)"
+  if ! installed_base="$(resolve_installed_endpoint)"; then
+    err "Could not read the installed router endpoint; not updating against a guessed one. Pass --base-url to choose it."
+    exit 1
+  fi
   if [ -n "$installed_base" ]; then
     base_url="${installed_base%/}"
     if [ "$target" = "claude" ]; then

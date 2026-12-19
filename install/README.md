@@ -319,6 +319,7 @@ The Antigravity App and IDE sign in with Google and are not routed by this launc
 | `model.provider` / `model.default` | Set to `custom:weave` / `auto`. Fallback providers are left alone. |
 | `WEAVE_ROUTER_API_KEY` in the profile's `.env` | The router key, mode `0600`, written directly so it never appears on a command line. Other lines are kept. Re-running the installer rotates it in place. |
 | `.weave-router-parked` beside `config.yaml` | The `model.provider` / `model.default` you had before, so `off` and `--uninstall --hermes` can put them back, plus the router model `on` returns to. A re-run never overwrites it. |
+| `.weave-router-owned` beside `config.yaml` | Marks `providers.weave` as the installer's. `off`, `on` and `--uninstall` touch only a provider with this marker or a parked model; a hand-written `weave` provider is left alone, even one that reads `WEAVE_ROUTER_API_KEY`. |
 
 `--profile NAME` configures one [Hermes profile](https://github.com/NousResearch/hermes-agent) instead of the active one; pass it to `--uninstall` too.
 
