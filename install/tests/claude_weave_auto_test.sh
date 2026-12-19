@@ -4,7 +4,12 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 installer="${INSTALLER:-$script_dir/../install.sh}"
 uninstaller="${UNINSTALLER:-$script_dir/../uninstall.sh}"
+# Resolve the temp dir physically: on macOS mktemp returns /var/folders/...,
+# a symlink to /private/var/folders/..., and the installer reports the repo it
+# finds with git rev-parse, which resolves symlinks. Both sides of the path
+# comparisons below must name the same directory.
 work="$(mktemp -d)"
+work="$(cd "$work" && pwd -P)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin"
 printf '%s\n' '#!/usr/bin/env bash' 'exit 22' >"$work/bin/curl"
