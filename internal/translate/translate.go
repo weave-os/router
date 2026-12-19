@@ -268,7 +268,7 @@ func writeAnthropicContentFromOpenAI(jw *jsonWriter, reasoning, text string, cal
 	if reasoning != "" {
 		writeAnthropicThinkingBlock(jw, reasoning)
 	}
-	if text != "" {
+	if text != "" && (len(calls) == 0 || strings.TrimSpace(text) != "") {
 		jw.Obj()
 		jw.Key("type")
 		jw.Str("text")
