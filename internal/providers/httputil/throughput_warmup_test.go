@@ -79,3 +79,23 @@ func TestThroughputWatchdogCountsFirstMarkAtWarmupDeadline(t *testing.T) {
 		require.ErrorIs(t, context.Cause(ctx), ErrUpstreamSlowThroughput)
 	})
 }
+
+// A real timer wakes slightly late. Virtual time alone hides the resulting rate error.
+func TestWallClockThroughputFloor(t *testing.T) {
+	const window = 80 * time.Millisecond
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	mark, stop := StartThroughputWatchdog(ctx, cancel, window, 0, 8, ErrUpstreamSlowThroughput)
+	defer stop()
+	start := time.Now()
+	for i := range 3 {
+		time.Sleep(time.Until(start.Add(time.Duration(i)*window + window/2)))
+		for range 8 {
+			mark()
+		}
+	}
+	time.Sleep(time.Until(start.Add(3*window + window/3)))
+	if ctx.Err() != nil {
+		t.Fatalf("eight marks per window cancelled: %v", context.Cause(ctx))
+	}
+}
