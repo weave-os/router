@@ -145,7 +145,7 @@ WHERE id = @id::uuid
 -- Stamps first_request_served_at the first time this installation routes a
 -- request. WHERE IS NULL makes the update a no-op after the first write, so
 -- the timestamp records the *first* request and rotation never resets it.
--- name: MarkModelRouterInstallationFirstRequestServed :exec
+-- name: MarkModelRouterInstallationFirstRequestServed :execrows
 UPDATE router.model_router_installations
 SET first_request_served_at = NOW()
 WHERE id = @id::uuid

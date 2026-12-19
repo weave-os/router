@@ -63,7 +63,7 @@ type InstallationRepository interface {
 	Get(ctx context.Context, externalID, id string) (*Installation, error)
 	ListForExternalID(ctx context.Context, externalID string) ([]*Installation, error)
 	SoftDelete(ctx context.Context, externalID, id string) error
-	MarkFirstRequestServed(ctx context.Context, id string) error
+	MarkFirstRequestServed(ctx context.Context, id string) (wrote bool, err error)
 	UpdateFastModeModels(ctx context.Context, externalID, id string, models []string) error
 	UpdateRouteDecisionModelAliases(ctx context.Context, externalID, id string, aliases map[string]string) error
 	UpdateRouteRequestsPerMinute(ctx context.Context, id string, perMinute *int) error

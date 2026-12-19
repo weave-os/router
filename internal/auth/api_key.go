@@ -73,6 +73,7 @@ type APIKeyRepository interface {
 	Create(ctx context.Context, params CreateAPIKeyParams) (*APIKey, error)
 	GetActiveByHashWithInstallation(ctx context.Context, keyHash string) (*APIKey, *Installation, error)
 	ListForInstallation(ctx context.Context, installationID string) ([]*APIKey, error)
-	MarkUsed(ctx context.Context, id string) (firstUse bool, err error)
+	MarkUsed(ctx context.Context, id string) (firstUse bool, wrote bool, err error)
+	RefreshLastUsed(ctx context.Context, id string) (wrote bool, err error)
 	SoftDelete(ctx context.Context, installationID, id string) (int64, error)
 }
