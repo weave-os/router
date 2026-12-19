@@ -47,8 +47,8 @@ func (r *recordingCommandHandlers) record(name string) error {
 	return r.err
 }
 
-func (r *recordingCommandHandlers) ApplyForceModel(context.Context, translate.ForceModelResult) (string, error) {
-	return "agent-model", r.record("apply-force-model")
+func (r *recordingCommandHandlers) ApplyForceModel(context.Context, translate.ForceModelResult) (string, bool, error) {
+	return "agent-model", false, r.record("apply-force-model")
 }
 
 func (r *recordingCommandHandlers) AcknowledgeForceModel(context.Context, translate.ForceModelResult) error {
@@ -91,7 +91,7 @@ func TestCommandDispatchToolResultCommandsContinueTheTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := conversation.CommandOutcome{Handled: true, AgentForceModel: "agent-model", BodyChanged: true}
+	want := conversation.CommandOutcome{Handled: true, AgentForceModel: "agent-model", BodyChanged: true, ForceModelContinued: true}
 	if out != want {
 		t.Fatalf("outcome = %+v, want %+v", out, want)
 	}
