@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 // ----- OpenAI → Gemini request -----
@@ -103,6 +104,82 @@ func TestPrepareGemini_AssistantToolCallsRoundTripsThoughtSignature(t *testing.T
 	fr := mustAs[map[string]any](t, mustAs[map[string]any](t, tps[0])["functionResponse"])
 	assert.Equal(t, "bash", fr["name"])
 	assert.Equal(t, "f1\nf2", mustAs[map[string]any](t, fr["response"])["result"])
+}
+
+func TestPrepareGemini_ParallelSameNameToolResultsKeepCallIDs(t *testing.T) {
+	signature := "OPAQUE_SIG_BYTES"
+	carriedID := "call_paris__thought__" + base64.RawURLEncoding.EncodeToString([]byte(signature))
+	body := []byte(fmt.Sprintf(`{
+		"messages":[
+			{"role":"user","content":"Look up Paris and Tokyo"},
+			{"role":"assistant","tool_calls":[
+				{"id":%q,"type":"function","function":{"name":"lookup","arguments":"{\"city\":\"Paris\"}"}},
+				{"id":"call_tokyo","type":"function","function":{"name":"lookup","arguments":"{\"city\":\"Tokyo\"}","thought_signature":%q}}
+			]},
+			{"role":"tool","tool_call_id":"call_tokyo","content":"22 C"},
+			{"role":"tool","tool_call_id":%q,"content":"12 C"}
+		]
+	}`, carriedID, signature, carriedID))
+
+	env, err := translate.ParseOpenAI(body)
+	require.NoError(t, err)
+	prep, err := env.PrepareGemini(nil, translate.EmitOptions{TargetModel: "gemini-3.1-pro-preview"})
+	require.NoError(t, err)
+
+	gemini := gjson.ParseBytes(prep.Body)
+	assert.Equal(t, "call_paris", gemini.Get("contents.1.parts.0.functionCall.id").Str)
+	assert.Equal(t, signature, gemini.Get("contents.1.parts.0.thoughtSignature").Str)
+	assert.Equal(t, "call_tokyo", gemini.Get("contents.1.parts.1.functionCall.id").Str)
+	assert.Equal(t, "call_tokyo", gemini.Get("contents.2.parts.0.functionResponse.id").Str)
+	assert.Equal(t, "call_paris", gemini.Get("contents.2.parts.1.functionResponse.id").Str)
+
+	replay, err := translate.ParseGemini(prep.Body)
+	require.NoError(t, err)
+	chat, err := replay.PrepareOpenAI(nil, translate.EmitOptions{})
+	require.NoError(t, err)
+
+	messages := gjson.GetBytes(chat.Body, "messages").Array()
+	require.Len(t, messages, 4)
+	citiesByCallID := make(map[string]string)
+	for _, call := range messages[1].Get("tool_calls").Array() {
+		citiesByCallID[call.Get("id").Str] = gjson.Get(call.Get("function.arguments").Str, "city").Str
+	}
+	resultsByCity := make(map[string]string)
+	for _, result := range messages[2:] {
+		city := citiesByCallID[result.Get("tool_call_id").Str]
+		resultsByCity[city] = gjson.Get(result.Get("content").Str, "result").Str
+	}
+	assert.Equal(t, map[string]string{"Paris": "12 C", "Tokyo": "22 C"}, resultsByCity)
+}
+
+func TestPrepareGemini_DistinctToolIDsStayUniqueWithoutSignatureCarrier(t *testing.T) {
+	signature := "OPAQUE_SIG_BYTES"
+	carriedID := "call_lookup__thought__" + base64.RawURLEncoding.EncodeToString([]byte(signature))
+	body := []byte(fmt.Sprintf(`{"messages":[
+		{"role":"user","content":"Run two lookups"},
+		{"role":"assistant","tool_calls":[
+			{"id":%q,"type":"function","function":{"name":"lookup","arguments":"{}"}},
+			{"id":"call_lookup","type":"function","function":{"name":"lookup","arguments":"{}"}}
+		]},
+		{"role":"tool","tool_call_id":"call_lookup","content":"second"},
+		{"role":"tool","tool_call_id":%q,"content":"first"}
+	]}`, carriedID, carriedID))
+	env, err := translate.ParseOpenAI(body)
+	require.NoError(t, err)
+	prep, err := env.PrepareGemini(nil, translate.EmitOptions{})
+	require.NoError(t, err)
+
+	gemini := gjson.ParseBytes(prep.Body)
+	first := gemini.Get("contents.1.parts.0")
+	second := gemini.Get("contents.1.parts.1")
+	assert.Equal(t, "call_lookup", first.Get("functionCall.id").Str)
+	assert.Equal(t, signature, first.Get("thoughtSignature").Str)
+	assert.Equal(t, signature, second.Get("thoughtSignature").Str)
+	secondID := second.Get("functionCall.id").Str
+	require.NotEmpty(t, secondID)
+	assert.NotEqual(t, first.Get("functionCall.id").Str, secondID)
+	assert.Equal(t, secondID, gemini.Get("contents.2.parts.0.functionResponse.id").Str)
+	assert.Equal(t, first.Get("functionCall.id").Str, gemini.Get("contents.2.parts.1.functionResponse.id").Str)
 }
 
 func TestPrepareGemini_ToolsMappedToFunctionDeclarations(t *testing.T) {
