@@ -164,12 +164,20 @@ func (k *KeySet) fetch(ctx context.Context, issuerURL string) (map[string]crypto
 	if parsed, err := url.Parse(discovery.JWKSURI); err != nil || parsed.Scheme != "https" || parsed.Host == "" {
 		return nil, fmt.Errorf("%w: jwks_uri must be an https URL", errUntrustedDiscovery)
 	}
-	var set jose.JSONWebKeySet
-	if err := k.getJSON(ctx, discovery.JWKSURI, &set); err != nil {
+	var document struct {
+		Keys []json.RawMessage `json:"keys"`
+	}
+	if err := k.getJSON(ctx, discovery.JWKSURI, &document); err != nil {
 		return nil, err
 	}
-	keys := make(map[string]crypto.PublicKey, len(set.Keys))
-	for _, key := range set.Keys {
+	keys := make(map[string]crypto.PublicKey, len(document.Keys))
+	for i, member := range document.Keys {
+		var key jose.JSONWebKey
+		if err := json.Unmarshal(member, &key); err != nil {
+			observability.FromContext(ctx).Info("OIDC issuer JWKS member skipped",
+				"issuer", issuerURL, "index", i, "err", err)
+			continue
+		}
 		if key.KeyID == "" || key.Use == "enc" || !key.IsPublic() || !key.Valid() {
 			continue
 		}
