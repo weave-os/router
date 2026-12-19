@@ -28,6 +28,9 @@ func stripCommandReference(text string) string {
 }
 
 func (e *RequestEnvelope) StripCommandOutcomes() error {
+	if !bodyMayContainCommandOutcome(e.body) {
+		return nil
+	}
 	body, err := stripCommandOutcomes(e.body, "messages")
 	if err != nil {
 		return err
@@ -37,6 +40,9 @@ func (e *RequestEnvelope) StripCommandOutcomes() error {
 }
 
 func StripCommandOutcomesFromResponsesInput(body []byte) ([]byte, error) {
+	if !bodyMayContainCommandOutcome(body) {
+		return body, nil
+	}
 	return stripCommandOutcomes(body, "input")
 }
 
@@ -45,9 +51,10 @@ func stripCommandOutcomes(body []byte, collection string) ([]byte, error) {
 	if !items.IsArray() {
 		return body, nil
 	}
-	rebuilt := make([]string, 0, len(items.Array()))
+	itemList := items.Array()
+	rebuilt := make([]string, 0, len(itemList))
 	changed := false
-	for _, item := range items.Array() {
+	for _, item := range itemList {
 		if item.Get("role").String() != "assistant" {
 			rebuilt = append(rebuilt, item.Raw)
 			continue
@@ -73,9 +80,10 @@ func stripCommandOutcomes(body []byte, collection string) ([]byte, error) {
 				raw, err = sjson.SetBytes(raw, "content", stripped)
 			}
 		} else if content.IsArray() {
-			blocks := make([]string, 0, len(content.Array()))
+			partList := content.Array()
+			blocks := make([]string, 0, len(partList))
 			blocksChanged := false
-			for _, part := range content.Array() {
+			for _, part := range partList {
 				switch part.Get("type").String() {
 				case "text", "output_text", "input_text":
 					text := part.Get("text").String()
