@@ -362,10 +362,6 @@ func (s *Service) DeleteAPIKey(ctx context.Context, installationID, id string) e
 	return nil
 }
 
-func (s *Service) ListExternalAPIKeys(ctx context.Context, installationID string) ([]*ExternalAPIKey, error) {
-	return s.externalKeys.GetForInstallation(ctx, installationID)
-}
-
 type UpsertExternalAPIKeyParams struct {
 	Provider               string
 	RawKey                 string
@@ -504,19 +500,6 @@ func (s *Service) UpsertExternalAPIKey(ctx context.Context, installationID strin
 	return key, nil
 }
 
-func (s *Service) SetExternalAPIKeyModelAliases(ctx context.Context, installationID, id string, aliases map[string]string, allowed map[string]struct{}) (*ExternalAPIKey, error) {
-	normalized, err := NormalizeModelAliases(aliases, allowed)
-	if err != nil {
-		return nil, err
-	}
-	key, err := s.externalKeys.UpdateModelAliases(ctx, installationID, id, normalized)
-	if err != nil {
-		return nil, err
-	}
-	s.invalidateInstallation(installationID)
-	return key, nil
-}
-
 func (s *Service) upsertFundingPriority(ctx context.Context, installationID, provider string, requested FundingPriority) (FundingPriority, error) {
 	if requested != "" {
 		return NormalizeFundingPriority(requested)
@@ -526,22 +509,6 @@ func (s *Service) upsertFundingPriority(ctx context.Context, installationID, pro
 		return "", err
 	}
 	return NormalizeFundingPriority(activePriority)
-}
-
-func (s *Service) SetExternalAPIKeyFundingPriority(ctx context.Context, installationID, id string, priority FundingPriority) (*ExternalAPIKey, error) {
-	if priority == "" {
-		return nil, ErrInvalidFundingPriority
-	}
-	normalized, err := NormalizeFundingPriority(priority)
-	if err != nil {
-		return nil, err
-	}
-	key, err := s.externalKeys.UpdateFundingPriority(ctx, installationID, id, normalized)
-	if err != nil {
-		return nil, err
-	}
-	s.invalidateInstallation(installationID)
-	return key, nil
 }
 
 func (s *Service) DeleteExternalAPIKey(ctx context.Context, installationID, id string) error {
