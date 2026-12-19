@@ -1081,7 +1081,7 @@ func (s *Service) fireTelemetry(ctx context.Context, p turnrecord.InsertTelemetr
 	if s.turnTelemetry.repo == nil {
 		return
 	}
-	log := observability.Get().With("request_id", p.RequestID)
+	log := observability.Get().With(requestIDLogAttr(p.RequestID))
 	observability.SafeGoContext(ctx, log, 5*time.Second, "fireTelemetry", func(ctx context.Context) {
 		s.turnTelemetry.applyUserPromptGap(ctx, log, &p)
 		if err := s.turnTelemetry.repo.InsertRequestTelemetry(ctx, p); err != nil {

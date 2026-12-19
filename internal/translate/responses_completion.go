@@ -11,13 +11,22 @@ import (
 )
 
 func applyResponsesCompletionStatus(env map[string]any, finishReason string, hasToolCalls bool) string {
-	if finishReason == "length" && !hasToolCalls {
-		env["status"] = "incomplete"
-		env["incomplete_details"] = map[string]any{"reason": "max_output_tokens"}
-		return "response.incomplete"
+	var reason string
+	switch finishReason {
+	case string(chatFinishFiltered):
+		reason = string(chatFinishFiltered)
+	case string(chatFinishLength):
+		if !hasToolCalls {
+			reason = "max_output_tokens"
+		}
 	}
-	env["status"] = "completed"
-	return "response.completed"
+	if reason == "" {
+		env["status"] = "completed"
+		return "response.completed"
+	}
+	env["status"] = "incomplete"
+	env["incomplete_details"] = map[string]any{"reason": reason}
+	return "response.incomplete"
 }
 
 func shouldAppendResponsesChatFooter(footer, text, finishReason string, hasToolCalls bool) bool {

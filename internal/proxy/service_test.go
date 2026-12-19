@@ -1438,12 +1438,19 @@ func TestService_WithByokOnly_FiltersUnauthedProvidersFromScorer(t *testing.T) {
 
 	t.Run("byok-on with no creds yields empty eligible set", func(t *testing.T) {
 		fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-haiku-4-5"}}
-		svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(providerMap), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts()).
+		anthropic := &fakeProvider{}
+		clients := map[string]providers.Client{
+			providers.ProviderAnthropic:  anthropic,
+			providers.ProviderOpenRouter: &fakeProvider{},
+		}
+		svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(clients), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts()).
 			WithByokOnly(true)
 
 		rec := httptest.NewRecorder()
 		httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
-		require.NoError(t, svc.ProxyMessages(context.Background(), body, rec, httpReq))
+		// The fake router still selects Anthropic despite the empty set.
+		require.ErrorContains(t, svc.ProxyMessages(t.Context(), body, rec, httpReq), "not translation-eligible")
+		assert.Empty(t, anthropic.proxyBodies)
 
 		require.NotNil(t, fr.capturedReq)
 		assert.Empty(t, fr.capturedReq.EnabledProviders, "BYOK-only: registered providers ineligible without creds")
