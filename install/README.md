@@ -569,6 +569,10 @@ The same three pieces map onto standard device-management payloads:
 | `--non-interactive`        | off                           | Fail if `$WEAVE_ROUTER_KEY` isn't set instead of prompting, and exit with status 3 when the router rejects the key. Defaults target to Claude Code so existing CI pipelines don't shift semantics. |
 | `--no-attribution`         | off                           | Don't add the `Co-Authored-By: Weave Router` commit trailer or PR line to Claude Code's settings. Reinstalls keep the choice; an `attribution` you set yourself is never replaced. |
 | `--rotate-key`             | off                           | Ignore the key already installed and prompt for a new one (or take `$WEAVE_ROUTER_KEY`). Use when rotating a key. |
+| `--quiet`                  | off                           | Suppress the banner and trailing tips, and skip the connectivity ping unless `--return-url` is set (the return URL still verifies). |
+| `--json`                   | off                           | With `models`, print the raw API payload instead of the formatted list. |
+| `--version` (`-V`)         | off                           | Print `@weave-os/router <version>` for the build, then exit; a `(<commit> <built-date>)` parenthetical is appended when a git checkout or packed build metadata is available. Offline: no key, network, or `jq` needed. |
+| `--help` (`-h`)            | off                           | Print the short, task-grouped help. |
 
 Override the default base URL globally by setting `$WEAVE_ROUTER_URL` before
 running the installer.

@@ -14,6 +14,9 @@ commands/
 codex-skills/
 skills/
 pi-router/
+# Written by scripts/copy-installer.js (prepack hook) from the build's git
+# commit; regenerated on every pack, never committed.
+build-info.json
 LICENSE
 NOTICE
 

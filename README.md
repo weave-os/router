@@ -46,7 +46,9 @@ Weave Router to the model picker; you can also start it with
 
 For example, to switch Codex back to its previous provider, run
 `npx @weave-os/router off --codex`. Use `on --codex` to switch back to Weave,
-or `--uninstall --codex` to remove the configuration. See the [installation guide](install/README.md) for
+or `--uninstall --codex` to remove the configuration. Run
+`npx @weave-os/router --version` to print the installer version, commit, and
+build date you have (useful when deciding whether to re-run `update`). See the [installation guide](install/README.md) for
 what changes for each tool, project-level setup, and all available options.
 
 For client-specific setup, connection checks, switching back, and uninstall, see the
