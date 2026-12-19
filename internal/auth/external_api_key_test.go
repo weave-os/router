@@ -34,20 +34,22 @@ func TestNormalizeBaseURL(t *testing.T) {
 
 	t.Run("rejects values that cannot address an upstream", func(t *testing.T) {
 		for name, in := range map[string]string{
-			"no scheme":          "gateway.example.com",
-			"relative path":      "/v1/messages",
-			"no host":            "https://",
-			"unsupported ftp":    "ftp://gateway.example.com",
-			"userinfo":           "https://user:secret@gateway.example.com/v1",
-			"opaque":             "https:gateway.example.com/v1",
-			"bare query":         "https://gateway.example.com/v1?",
-			"populated query":    "https://gateway.example.com/v1?target=internal",
-			"bare fragment":      "https://gateway.example.com/v1#",
-			"populated fragment": "https://gateway.example.com/v1#hidden",
-			"empty port":         "https://gateway.example.com:",
-			"zero port":          "https://gateway.example.com:0",
-			"oversized port":     "https://gateway.example.com:65536",
-			"non-numeric port":   "https://gateway.example.com:not-a-port",
+			"no scheme":           "gateway.example.com",
+			"relative path":       "/v1/messages",
+			"no host":             "https://",
+			"unsupported ftp":     "ftp://gateway.example.com",
+			"userinfo":            "https://user:secret@gateway.example.com/v1",
+			"opaque":              "https:gateway.example.com/v1",
+			"bare query":          "https://gateway.example.com/v1?",
+			"populated query":     "https://gateway.example.com/v1?target=internal",
+			"bare fragment":       "https://gateway.example.com/v1#",
+			"populated fragment":  "https://gateway.example.com/v1#hidden",
+			"empty port":          "https://gateway.example.com:",
+			"zero port":           "https://gateway.example.com:0",
+			"oversized port":      "https://gateway.example.com:65536",
+			"non-numeric port":    "https://gateway.example.com:not-a-port",
+			"cleartext http host": "http://gateway.example.com",
+			"cleartext http ip":   "http://192.0.2.10:8080/custom/path",
 		} {
 			_, err := auth.NormalizeBaseURL(ptr(in))
 			require.ErrorIs(t, err, auth.ErrInvalidBaseURL, name)
@@ -57,7 +59,8 @@ func TestNormalizeBaseURL(t *testing.T) {
 
 	t.Run("accepts conventional literal addresses and custom paths", func(t *testing.T) {
 		for _, in := range []string{
-			"http://192.0.2.10:8080/custom/path",
+			"http://localhost:8080/custom/path",
+			"http://127.0.0.1:8080/custom/path",
 			"https://[2001:db8::1]/gateway/v1",
 		} {
 			got, err := auth.NormalizeBaseURL(ptr(in))
