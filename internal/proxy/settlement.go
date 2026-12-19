@@ -134,6 +134,12 @@ func recordSettlementDeferredCallLog(ctx context.Context, s *Service, f settleme
 }
 
 type settlementBillingFacts struct {
+	forcedCluster  bool
+	responseWriter http.ResponseWriter
+	requestStart   time.Time
+	finalProvider  string
+	extractor      *telemetry.UsageExtractor
+	taskArm        taskArmTurn
 	requestID      string
 	externalID     string
 	requestedModel string
@@ -149,7 +155,7 @@ func settlementBilling(ctx context.Context, s *Service, f settlementBillingFacts
 	billable := turnUsageBillable(ctx, f.proxyErr, f.usage.in, f.usage.out, f.usage.cacheCreation, f.usage.cacheRead)
 	var state subscriberSettlementState
 	if billable && !f.shadowMode {
-		state = s.emitBilling(ctx, f.requestID, f.externalID, f.requestedModel, f.decision, f.actPricing, f.routeRes, f.usage.in, f.usage.out, f.usage.cacheCreation, f.usage.cacheRead, f.usage.usageMods)
+		state = s.emitBilling(ctx, f)
 	}
 	return state, billable
 }

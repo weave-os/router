@@ -54,6 +54,13 @@ func (r *BillingRepo) DebitInference(ctx context.Context, p billing.DebitParams)
 			return 0, err
 		}
 	}
+	if p.Settlement != nil {
+		return r.debitWithSettlement(ctx, p)
+	}
+	return r.applyDebit(ctx, p)
+}
+
+func (r *BillingRepo) applyDebit(ctx context.Context, p billing.DebitParams) (int64, error) {
 	q := dbbudget.Queries(r.tx)
 	feeEntryType := p.FeeEntryType
 	if p.FeeUsdMicros == 0 {

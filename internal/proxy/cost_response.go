@@ -24,6 +24,7 @@ type responseCostBuffer struct {
 	writeHeader bool
 	wrote       bool
 	flushed     bool
+	flushErr    error
 }
 
 func newResponseCostBuffer(inner http.ResponseWriter) *responseCostBuffer {
@@ -50,11 +51,16 @@ func (b *responseCostBuffer) Write(p []byte) (int, error) {
 
 func (b *responseCostBuffer) FlushToClient() error {
 	if b.flushed || !b.wrote {
-		return nil
+		return b.flushErr
 	}
 	b.flushed = true
 	b.inner.WriteHeader(b.status)
-	if _, err := b.inner.Write(b.body.Bytes()); err != nil {
+	n, err := b.inner.Write(b.body.Bytes())
+	if err == nil && n != b.body.Len() {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		b.flushErr = err
 		return err
 	}
 	if flusher, ok := b.inner.(http.Flusher); ok {

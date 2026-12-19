@@ -46,6 +46,7 @@ var ErrInvalidOwner = errors.New("billing: invalid prepaid owner")
 var ErrOwnerKindUnsupported = errors.New("billing: prepaid owner kind unsupported")
 
 type PrepaidDebit struct {
+	Settlement         *ServiceSettlement
 	Owner              Owner
 	DeltaUsdMicros     int64
 	NotionalCostMicros int64
@@ -133,6 +134,7 @@ func (b organizationBook) Debit(ctx context.Context, debit PrepaidDebit) (int64,
 	}
 	return b.repo.DebitInference(ctx, DebitParams{
 		OrganizationID:     debit.Owner.OrganizationID,
+		Settlement:         debit.Settlement,
 		DeltaUsdMicros:     debit.DeltaUsdMicros,
 		NotionalCostMicros: debit.NotionalCostMicros,
 		EntryType:          debit.EntryType,

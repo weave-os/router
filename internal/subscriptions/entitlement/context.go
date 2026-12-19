@@ -7,6 +7,31 @@ import (
 	"time"
 )
 
+type admissionKey struct{}
+
+type AdmissionSnapshot struct {
+	SubscriberID       SubscriberID
+	AdmittedAt         time.Time
+	Outcome            AdmissionOutcome
+	Plan               Plan
+	EntitlementVersion int64
+}
+
+func WithAdmission(ctx context.Context, id SubscriberID, admission Admission) context.Context {
+	if admission.ProjectionUncertain {
+		admission.Outcome = "unknown"
+	}
+	return context.WithValue(ctx, admissionKey{}, AdmissionSnapshot{
+		SubscriberID: id, AdmittedAt: admission.AdmittedAt, Outcome: admission.Outcome,
+		Plan: admission.Plan, EntitlementVersion: admission.EntitlementVersion,
+	})
+}
+
+func AdmissionFromContext(ctx context.Context) AdmissionSnapshot {
+	snapshot, _ := ctx.Value(admissionKey{}).(AdmissionSnapshot)
+	return snapshot
+}
+
 type coverageContextKey struct{}
 
 type coverageBinding struct {

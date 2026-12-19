@@ -583,3 +583,21 @@ func TestWithSubscriberAllowance_InternalTestIgnoresInstallationPool(t *testing.
 	require.True(t, reached)
 	assert.Empty(t, coverage.SubscriberID)
 }
+
+func TestServiceAdmissionPersistsExhaustedSeatWithoutCoverage(t *testing.T) {
+	current := activeSubscriberEntitlement()
+	svc := entitlement.NewService(&stubEntitlements{current: current, found: true}, &stubAllowances{billingConsumed: monthlyAllowance}).WithClock(func() time.Time { return allowanceNow })
+	engine := gin.New()
+	engine.POST("/v1/messages", func(c *gin.Context) {
+		c.Set("router_api_key", subscriberAPIKey())
+	}, middleware.WithSubscriberAllowance(svc, credentials.RequestPresentsCoveringSubscription), func(c *gin.Context) {
+		ctx := c.Request.Context()
+		_, covered := entitlement.CoverageFromContext(ctx)
+		require.False(t, covered)
+		require.Equal(t, entitlement.AdmissionSnapshot{SubscriberID: current.SubscriberID, AdmittedAt: allowanceNow, Outcome: entitlement.AdmissionExhausted, Plan: current.Plan, EntitlementVersion: current.Version}, entitlement.AdmissionFromContext(ctx))
+		c.Status(http.StatusNoContent)
+	})
+	w := httptest.NewRecorder()
+	engine.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil))
+	require.Equal(t, http.StatusNoContent, w.Code)
+}
