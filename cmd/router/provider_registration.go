@@ -35,6 +35,17 @@ func registerDeploymentKeyedProvider(
 	}
 }
 
+func registerProviderExtensions(
+	providerMap map[string]providers.Client,
+	envKeyedProviders map[string]struct{},
+	logger *slog.Logger,
+	byokOnly bool,
+	discoveryHTTPClient *http.Client,
+) {
+	registerConcentrateProviders(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
+	registerNodecodeProvider(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
+}
+
 func registerConcentrateProviders(
 	providerMap map[string]providers.Client,
 	envKeyedProviders map[string]struct{},
@@ -96,4 +107,19 @@ func registerWaferAnthropicProvider(
 			logger.Info("Wafer Anthropic provider registered (BYOK only — set WAFER_API_KEY for deployment-level use)", "base_url", waferMessagesBaseURL)
 		}
 	}
+}
+
+func registerNodecodeProvider(
+	providerMap map[string]providers.Client,
+	envKeyedProviders map[string]struct{},
+	logger *slog.Logger,
+	byokOnly bool,
+	discoveryHTTPClient *http.Client,
+) {
+	nodecodeBaseURL := config.GetOr("NODECODE_BASE_URL", openaiCompatProvider.NodecodeBaseURL)
+	registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
+		providers.ProviderNodecode, "Nodecode", providers.APIKeyEnvVar(providers.ProviderNodecode), nodecodeBaseURL, byokOnly,
+		func(key, baseURL string) providers.Client {
+			return openaiCompatProvider.NewClientWithModelIDMap(key, baseURL, upstreamIDsForProvider(providers.ProviderNodecode), openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
+		})
 }

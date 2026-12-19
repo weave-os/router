@@ -44,6 +44,7 @@ var providerDisplayNames = map[string]string{
 	providers.ProviderWafer:                "Wafer",
 	providers.ProviderWaferAnthropic:       "Wafer",
 	providers.ProviderConcentrate:          "Concentrate",
+	providers.ProviderNodecode:             "Nodecode",
 	providers.ProviderConcentrateAnthropic: "Concentrate",
 }
 
