@@ -4175,9 +4175,81 @@ apply_claude_context_window() {
   fi
 }
 
+# The attribution block Weave Router writes into Claude Code settings.
+# Ownership follows the exact rule install/uninstall.sh uses: the block is
+# ours only when the commit trailer is one of the three Weave Router trailers
+# AND the PR line is one of the two Weave Router PR lines. A user-written or
+# partly customised attribution is never ours, so we never touch it.
+# shellcheck disable=SC2016 # jq variables, expanded by jq.
+CLAUDE_ATTRIBUTION_OURS_JQ='((.attribution | if type == "object" then . else {} end) as $a
+   | (($a.commit == "Co-Authored-By: Weave Router <router@weaveos.com>"
+       or $a.commit == "Co-Authored-By: Weave Router <router@workweave.ai>"
+       or $a.commit == "Co-Authored-By: Weave Router <noreply@workweave.ai>")
+      and ($a.pr == "🤖 Generated with [Weave Router](https://router.weaveos.com)"
+       or $a.pr == "🤖 Generated with [Weave Router](https://router.workweave.ai)")))'
+
+# claude_attribution_is_ours reports whether a settings file carries the
+# attribution block Weave Router wrote.
+claude_attribution_is_ours() {
+  [ -f "$1" ] || return 1
+  jq -e "$CLAUDE_ATTRIBUTION_OURS_JQ" "$1" >/dev/null 2>&1
+}
+
+# claude_attribution_present reports whether a settings file carries any
+# attribution block at all (an explicit null counts as absent).
+claude_attribution_present() {
+  [ -f "$1" ] || return 1
+  jq -e 'has("attribution") and (.attribution != null)' "$1" >/dev/null 2>&1
+}
+
+# claude_attribution_override_is_ours reports whether settings.local.json holds
+# the empty attribution override that project-scope `off` wrote, as recorded in
+# the parked sidecar. A user who blanked their own attribution has no marker.
+claude_attribution_override_is_ours() { # <parked> <local settings>
+  [ -f "$1" ] && [ -f "$2" ] || return 1
+  jq -e '.attribution_override == true' "$1" >/dev/null 2>&1 \
+    && jq -e '.attribution == {"commit":"","pr":""}' "$2" >/dev/null 2>&1
+}
+
+# drop_claude_attribution_override removes that override, and only that one.
+drop_claude_attribution_override() { # <parked> <local settings>
+  local merged
+  claude_attribution_override_is_ours "$1" "$2" || return 0
+  merged="$(jq 'del(.attribution)' "$2")"
+  printf '%s\n' "$merged" >"$2"
+}
+
+# park_claude_attribution stops Claude Code crediting Weave Router while it is
+# off, and is safe to repeat (an install turned off before this existed still
+# carries the credit, and running `off` again must clear it). User scope and
+# --dir: our block moves into the sidecar. Project scope: the committed
+# settings.json is never edited, so an empty override in settings.local.json
+# hides the credit, marked in the sidecar so `on` removes only what we wrote.
+park_claude_attribution() { # <proj> <parked>
+  local merged parked_attribution
+  if [ "$1" = "true" ]; then
+    claude_attribution_present "$local_settings_file" && return 0
+    if claude_attribution_is_ours "$settings_file" \
+       || { ! claude_attribution_present "$settings_file" && claude_attribution_is_ours "$HOME/.claude/settings.json"; }; then
+      merged="$(jq '.attribution = {"commit":"","pr":""}' "$local_settings_file")"
+      printf '%s\n' "$merged" >"$local_settings_file"
+      merged="$(jq '.attribution_override = true' "$2")"
+      printf '%s\n' "$merged" >"$2"
+    fi
+  elif claude_attribution_is_ours "$settings_file"; then
+    parked_attribution="$(jq -c '.attribution' "$settings_file")"
+    merged="$(jq --argjson a "$parked_attribution" '.attribution = $a' "$2")"
+    printf '%s\n' "$merged" >"$2"
+    chmod 600 "$2"
+    merged="$(jq 'del(.attribution)' "$settings_file")"
+    printf '%s\n' "$merged" >"$settings_file"
+  fi
+}
+
 toggle_claude() {
   local parked="$settings_dir/.weave-parked.json"
   local proj="false" active committed_base local_base parked_env merged
+  local parked_attribution=""
   if [ "$scope" = "project" ] && [ -z "$install_dir" ]; then
     proj="true"
     active="$local_settings_file"
@@ -4227,6 +4299,7 @@ toggle_claude() {
       ;;
     off)
       if [ "$parked_present" = "true" ]; then
+        park_claude_attribution "$proj" "$parked"
         ok "Claude Code is already off — nothing to do."
         return 0
       fi
@@ -4258,6 +4331,7 @@ toggle_claude() {
           merged="$(jq '.off_pin = "opus"' "$parked")"
           printf '%s\n' "$merged" >"$parked"
         fi
+        park_claude_attribution "$proj" "$parked"
         chmod 600 "$local_settings_file" "$parked"
         gitignore_add ".claude/.weave-parked.json"
       else
@@ -4268,6 +4342,7 @@ toggle_claude() {
         merged="$(jq '(.env // {}) |= del(.ANTHROPIC_BASE_URL, .ANTHROPIC_CUSTOM_HEADERS, .ENABLE_TOOL_SEARCH, .CLAUDE_CODE_AUTO_MODE_SERVER)
                       | (if (.env // {} | length) == 0 then del(.env) else . end) | '"$CLAUDE_WEAVE_AUTO_STRIP_JQ" "$settings_file")"
         printf '%s\n' "$merged" >"$settings_file"
+        park_claude_attribution "$proj" "$parked"
       fi
       ok "Claude Code is ${C_BOLD}off${C_RESET} (direct to Anthropic). Restart Claude Code for it to take effect."
       report_client_event off
@@ -4343,6 +4418,20 @@ toggle_claude() {
         apply_claude_weave_auto "$active" true
       else
         apply_claude_weave_auto "$active" false
+      fi
+      # Restore the attribution we parked in `off`. User scope: the parked
+      # block goes back into the settings file, but only when the settings
+      # carry no attribution of their own now. Project scope: the committed
+      # file still has the credit, so only our empty local override is removed.
+      if [ "$proj" = "true" ]; then
+        drop_claude_attribution_override "$parked" "$active"
+      else
+        parked_attribution="$(jq -c '.attribution // empty' "$parked")"
+        if [ -n "$parked_attribution" ] && [ "$parked_attribution" != "null" ] \
+           && ! claude_attribution_present "$active"; then
+          merged="$(jq --argjson a "$parked_attribution" '.attribution = $a' "$active")"
+          printf '%s\n' "$merged" >"$active"
+        fi
       fi
       apply_claude_context_window on "$active"
       rm -f "$parked"
@@ -10778,6 +10867,11 @@ write_claude_settings() {
 write_claude_settings "$api_key"
 
 if [ "$target" = "claude" ] && [ -f "$settings_dir/.weave-parked.json" ]; then
+  # The router is back on, so the attribution override `off` wrote (project
+  # scope) must go before the marker that identifies it does.
+  if [ "$scope" = "project" ] && [ -z "$install_dir" ]; then
+    drop_claude_attribution_override "$settings_dir/.weave-parked.json" "$local_settings_file"
+  fi
   rm -f "$settings_dir/.weave-parked.json"
 fi
 # A fresh install points settings.json at the endpoint it was given, so a

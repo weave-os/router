@@ -31,6 +31,15 @@ install() { local home="$1"; shift; run_env "$home" WEAVE_ROUTER_KEY=rk_test bas
 uninstall() { local home="$1"; shift; run_env "$home" bash "$uninstaller" "$@"; }
 attribution() { jq -c '.attribution // "none"' "$1/.claude/settings.json"; }
 weave_attribution() { attribution "$1" | grep -q 'Co-Authored-By: Weave Router'; }
+# The toggle (off/on) paths, in user scope.
+toggle() { local home="$1"; shift; run_env "$home" bash "$installer" "$@" --claude --scope user --non-interactive --base-url http://127.0.0.1:9; }
+# set_attribution <home> <json>: an installed (routed) settings file whose attribution the user changed.
+set_attribution() { local f="$1/.claude/settings.json" merged; merged="$(jq --argjson a "$2" '.attribution = $a' "$f")"; printf '%s\n' "$merged" >"$f"; }
+# The same paths in project scope: run from the repo root, which is where the
+# installer looks for the git root.
+project_toggle() { # project_toggle <repo> <mode>
+  (cd "$1" && run_env "$2" bash "$installer" "$3" --claude --scope project --non-interactive --base-url http://127.0.0.1:9)
+}
 
 echo "commit attribution"
 
@@ -82,6 +91,128 @@ mkdir -p "$home/.claude"
 jq -n --arg pr "$legacy_pr" '{env:{ANTHROPIC_BASE_URL:"x"},attribution:{commit:"Co-Authored-By: Me <me@example.com>",pr:$pr}}' >"$home/.claude/settings.json"
 uninstall "$home" --claude >/dev/null
 check "uninstall keeps attribution whose commit line is the user's" test "$(jq -r '.attribution.commit' "$home/.claude/settings.json")" = "Co-Authored-By: Me <me@example.com>"
+
+echo "attribution while the router is off"
+
+# User scope: while off, Claude Code talks to Anthropic directly, so it must
+# not credit Weave Router either — and `on` puts the credit back.
+home="$work/off-attr"
+install "$home" --claude >/dev/null
+before="$(attribution "$home")"
+settings_before="$(jq -S . "$home/.claude/settings.json")"
+toggle "$home" off >/dev/null
+check "off keeps the rest of settings.json" test "$(jq -c '.statusLine.command // "none"' "$home/.claude/settings.json")" = "$(jq -c '.statusLine.command // "none"' <<<"$settings_before")"
+check "off drops the Weave Router credit" test "$(attribution "$home")" = '"none"'
+check "off really turned routing off" test "$(jq -r '.env.ANTHROPIC_BASE_URL // "direct"' "$home/.claude/settings.json")" = direct
+toggle "$home" on >/dev/null
+check "on restores the Weave Router credit exactly" test "$(attribution "$home")" = "$before"
+check "off then on restores settings.json" test "$(jq -S . "$home/.claude/settings.json")" = "$settings_before"
+
+# An attribution the user sets while off is theirs: on must not replace it.
+home="$work/off-attr-replaced"
+install "$home" --claude >/dev/null
+toggle "$home" off >/dev/null
+set_attribution "$home" '{"commit":"Co-Authored-By: Me <me@example.com>","pr":"made by me"}'
+toggle "$home" on >/dev/null
+check "on keeps an attribution the user set while off" test "$(attribution "$home")" = '{"commit":"Co-Authored-By: Me <me@example.com>","pr":"made by me"}'
+
+# An install turned off before off parked attribution still carries the
+# credit; running off again must clear it, and on must bring it back.
+home="$work/off-attr-legacy"
+install "$home" --claude >/dev/null
+before="$(attribution "$home")"
+toggle "$home" off >/dev/null
+set_attribution "$home" "$before"
+legacy_parked="$(jq 'del(.attribution)' "$home/.claude/.weave-parked.json")"
+printf '%s\n' "$legacy_parked" >"$home/.claude/.weave-parked.json"
+toggle "$home" off >/dev/null
+check "off again drops the credit from an install that was already off" test "$(attribution "$home")" = '"none"'
+toggle "$home" on >/dev/null
+check "on then restores that credit" test "$(attribution "$home")" = "$before"
+
+# A custom attribution is the user's, not ours: off/on must not touch it.
+home="$work/off-attr-custom"
+install "$home" --claude >/dev/null
+set_attribution "$home" '{"commit":"Co-Authored-By: Me <me@example.com>","pr":"made by me"}'
+toggle "$home" off >/dev/null
+check "off keeps a custom attribution" test "$(attribution "$home")" = '{"commit":"Co-Authored-By: Me <me@example.com>","pr":"made by me"}'
+toggle "$home" on >/dev/null
+check "on keeps a custom attribution" test "$(attribution "$home")" = '{"commit":"Co-Authored-By: Me <me@example.com>","pr":"made by me"}'
+
+# A partly customised attribution (ours commit line, user's PR line) is the
+# user's too — the ownership rule requires both halves to be ours.
+home="$work/off-attr-mixed"
+install "$home" --claude >/dev/null
+set_attribution "$home" '{"commit":"Co-Authored-By: Weave Router <router@weaveos.com>","pr":"made by me"}'
+toggle "$home" off >/dev/null
+check "off keeps a partly customised attribution" test "$(attribution "$home")" = '{"commit":"Co-Authored-By: Weave Router <router@weaveos.com>","pr":"made by me"}'
+
+# An install that opted out of the credit stays without one.
+home="$work/off-attr-none"
+install "$home" --claude --no-attribution >/dev/null
+toggle "$home" off >/dev/null
+check "off keeps an opted-out install without a credit" test "$(attribution "$home")" = '"none"'
+toggle "$home" on >/dev/null
+check "on keeps an opted-out install without a credit" test "$(attribution "$home")" = '"none"'
+
+# Project scope: the committed settings.json is never modified by off; the
+# gitignored settings.local.json carries an empty override instead.
+project="$work/project"
+project_home="$work/project-home"
+mkdir -p "$project" "$project_home"
+git -C "$project" init -q
+(cd "$project" && run_env "$project_home" WEAVE_ROUTER_KEY=rk_test bash "$installer" --claude --scope project --non-interactive --base-url http://127.0.0.1:9 >/dev/null 2>&1)
+committed="$project/.claude/settings.json"
+local_settings="$project/.claude/settings.local.json"
+check "a project install credits Weave Router" test "$(jq -c '.attribution' "$committed")" = '{"commit":"Co-Authored-By: Weave Router <router@weaveos.com>","pr":"🤖 Generated with [Weave Router](https://router.weaveos.com)"}'
+committed_before="$(cat "$committed")"
+project_toggle "$project" "$project_home" off >/dev/null
+check "off leaves the committed settings.json untouched" test "$(cat "$committed")" = "$committed_before"
+check "off writes an empty attribution to settings.local.json" test "$(jq -c '.attribution' "$local_settings")" = '{"commit":"","pr":""}'
+check "off records the override in the parked sidecar" test "$(jq -r '.attribution_override' "$project/.claude/.weave-parked.json")" = true
+project_toggle "$project" "$project_home" on >/dev/null
+check "on removes the empty override" test "$(jq -c '.attribution // "none"' "$local_settings")" = '"none"'
+check "on leaves the committed settings.json untouched" test "$(cat "$committed")" = "$committed_before"
+
+# The override is matched as JSON, so an editor reordering its keys while off
+# does not strand it.
+project_toggle "$project" "$project_home" off >/dev/null
+reordered="$(jq '.attribution = {"pr":"","commit":""}' "$local_settings")"
+printf '%s\n' "$reordered" >"$local_settings"
+project_toggle "$project" "$project_home" on >/dev/null
+check "on removes the override even with its keys reordered" test "$(jq -c '.attribution // "none"' "$local_settings")" = '"none"'
+
+# Reinstalling while off turns routing back on, so the override must go too.
+project_toggle "$project" "$project_home" off >/dev/null
+(cd "$project" && run_env "$project_home" WEAVE_ROUTER_KEY=rk_test bash "$installer" --claude --scope project --non-interactive --base-url http://127.0.0.1:9 >/dev/null 2>&1)
+check "reinstall while off removes the override" test "$(jq -c '.attribution // "none"' "$local_settings")" = '"none"'
+
+# A blank attribution the user wrote themselves carries no marker: kept.
+blank="$(jq '.attribution = {"commit":"","pr":""}' "$local_settings")"
+printf '%s\n' "$blank" >"$local_settings"
+project_toggle "$project" "$project_home" off >/dev/null
+project_toggle "$project" "$project_home" on >/dev/null
+check "on keeps a blank attribution the user wrote" test "$(jq -c '.attribution' "$local_settings")" = '{"commit":"","pr":""}'
+blank="$(jq 'del(.attribution)' "$local_settings")"
+printf '%s\n' "$blank" >"$local_settings"
+
+# Uninstalling while off must not leave the credit suppressed either.
+project_toggle "$project" "$project_home" off >/dev/null
+(cd "$project" && run_env "$project_home" bash "$uninstaller" --claude --scope project >/dev/null 2>&1)
+check "uninstall while off removes the override" test "$(jq -c '.attribution // "none"' "$local_settings" 2>/dev/null || echo '"none"')" = '"none"'
+
+# Project scope also hides a credit it inherits from a user-scope install.
+project="$work/project-inherit"
+project_home="$work/project-inherit-home"
+mkdir -p "$project"
+git -C "$project" init -q
+install "$project_home" --claude >/dev/null
+(cd "$project" && run_env "$project_home" WEAVE_ROUTER_KEY=rk_test bash "$installer" --claude --scope project --no-attribution --non-interactive --base-url http://127.0.0.1:9 >/dev/null 2>&1)
+local_settings="$project/.claude/settings.local.json"
+project_toggle "$project" "$project_home" off >/dev/null
+check "off hides a credit inherited from user scope" test "$(jq -c '.attribution' "$local_settings")" = '{"commit":"","pr":""}'
+project_toggle "$project" "$project_home" on >/dev/null
+check "on removes that override" test "$(jq -c '.attribution // "none"' "$local_settings")" = '"none"'
 
 echo "bare uninstall"
 

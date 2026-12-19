@@ -161,8 +161,10 @@ npx @weave-os/router off --claude --scope project
 
 Fully quit and reopen Claude Code: it reads the configuration at launch. Requests
 then go directly to Anthropic and bypass Weave Router; they are not routed,
-measured, or governed by Weave Router. The toggle preserves the Router endpoint
-and key for restoration. Weave Router does not proxy Remote Control or
+measured, or governed by Weave Router, and Claude Code stops adding Weave
+Router's default credit to commits and PR descriptions (an attribution you
+customised is left as is). The toggle preserves the Router endpoint,
+key and credit for restoration. Weave Router does not proxy Remote Control or
 automatically switch routing for it.
 
 When finished, run the matching command and fully quit and reopen Claude Code
