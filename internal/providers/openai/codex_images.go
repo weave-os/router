@@ -46,6 +46,9 @@ func (c *Client) ForwardCodexImageRequest(ctx context.Context, operation string,
 
 func (c *Client) codexImageUpstream(ctx context.Context, operation string, body []byte) (*http.Request, error) {
 	creds := requestcontext.CredentialsFromContext(ctx)
+	if creds != nil && creds.CredentialError != nil {
+		return nil, creds.CredentialError
+	}
 	if creds == nil || len(creds.APIKey) == 0 {
 		return nil, errors.New("codex image requests require the caller's own OpenAI credential")
 	}
