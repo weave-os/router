@@ -45,6 +45,20 @@ func geminiNativeWireCases() []conformanceCase {
 			},
 		},
 		{
+			name:            "gemini_native/gemma4_output_cap",
+			provider:        providers.ProviderGoogle,
+			model:           "google/gemma-4-26b-a4b-it",
+			newClient:       geminiClient,
+			inbound:         `{"model":"google/gemma-4-26b-a4b-it","stream":true,"max_tokens":32769,"messages":[{"role":"user","content":"Say hi."}]}`,
+			stream:          true,
+			upstreamFixture: "gemini_native/basic_text.upstream.sse",
+			wantUpstream: func(t *testing.T, path string, body []byte, _ http.Header) {
+				t.Helper()
+				assert.Contains(t, path, "gemma-4-26b-a4b-it:streamGenerateContent")
+				assert.Equal(t, int64(32_768), gjson.GetBytes(body, "generationConfig.maxOutputTokens").Int())
+			},
+		},
+		{
 			name:            "gemini_native/toolcall",
 			provider:        providers.ProviderGoogle,
 			model:           "gemini-3.1-pro-preview",

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"testing"
 
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/translate"
 
@@ -170,6 +171,31 @@ func TestOpenAISameFormat_DefaultUsesModelCapAboveGlobalFallback(t *testing.T) {
 	}
 	out := parseAndEmit(t, body, "openai", opts)
 	assert.InDelta(t, float64(32768), out["max_tokens"], 1e-9)
+}
+
+func TestOpenAISameFormat_Gemma4DefaultUsesBindingOutputCap(t *testing.T) {
+	const model = "google/gemma-4-26b-a4b-it"
+	for _, tc := range []struct {
+		provider string
+		want     int
+	}{
+		{provider: providers.ProviderGoogle, want: 32_768},
+		{provider: providers.ProviderConcentrate, want: 16_384},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			body := []byte(`{"model":"` + model + `","messages":[{"role":"user","content":"hi"}]}`)
+			capabilities := router.Lookup(model)
+			out := parseAndEmit(t, body, "openai", translate.EmitOptions{
+				TargetModel: model, TargetProvider: tc.provider, Capabilities: capabilities,
+			})
+			key, absentKey := "max_tokens", "max_completion_tokens"
+			if capabilities.Supports(router.CapReasoning) {
+				key, absentKey = absentKey, key
+			}
+			assert.InDelta(t, float64(tc.want), out[key], 1e-9)
+			assert.NotContains(t, out, absentKey)
+		})
+	}
 }
 
 func TestOpenAISameFormat_DefaultNotInjectedWhenMaxTokensPresent(t *testing.T) {

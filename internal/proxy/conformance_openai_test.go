@@ -20,6 +20,12 @@ func openRouterClient(baseURL string) providers.Client {
 	return openaicompat.NewClient("test-key", baseURL)
 }
 
+func concentrateClient(baseURL string) providers.Client {
+	return openaicompat.NewClientWithModelIDMap("test-key", baseURL, map[string]string{
+		"google/gemma-4-26b-a4b-it": "gemma-4-26b",
+	})
+}
+
 const weatherTool = `[{"name":"get_weather","description":"Get the weather","input_schema":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}]`
 
 // readTool mirrors the Claude Code Read tool shape: required param, optional
@@ -102,6 +108,23 @@ func openAIChatTranslationCases() []conformanceCase {
 				t.Helper()
 				assert.Equal(t, "deepseek", gjson.GetBytes(body, "provider.order.0").String(), "deepseek/* must pin the deepseek upstream on OpenRouter")
 				assert.False(t, gjson.GetBytes(body, "reasoning.enabled").Bool(), "reasoning must be disabled to avoid burning max_tokens on hidden thinking")
+			},
+		},
+		{
+			// Concentrate chooses the upstream host per request; DeepInfra's
+			// active 16,384 output ceiling is the safe cross-host cap.
+			name:            "openai_chat/gemma4_concentrate_output_cap",
+			provider:        providers.ProviderConcentrate,
+			model:           "google/gemma-4-26b-a4b-it",
+			newClient:       concentrateClient,
+			inbound:         `{"model":"google/gemma-4-26b-a4b-it","stream":true,"max_tokens":32768,"messages":[{"role":"user","content":"Say hi."}]}`,
+			stream:          true,
+			upstreamFixture: "openai_chat/basic_text.upstream.sse",
+			wantUpstream: func(t *testing.T, _ string, body []byte, _ http.Header) {
+				t.Helper()
+				assert.Equal(t, "gemma-4-26b", gjson.GetBytes(body, "model").String(), "Concentrate must receive its upstream alias")
+				assert.Equal(t, int64(16_384), gjson.GetBytes(body, "max_tokens").Int())
+				assert.False(t, gjson.GetBytes(body, "max_completion_tokens").Exists())
 			},
 		},
 		{

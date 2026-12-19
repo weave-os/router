@@ -266,7 +266,7 @@ func (e *RequestEnvelope) buildResponsesFromAnthropic(opts EmitOptions) ([]byte,
 	if mt := gjson.GetBytes(body, "max_tokens"); mt.Exists() && mt.Type == gjson.Number {
 		want := reasoningOutputFloor(mt.Int(), opts.Capabilities.Supports(router.CapReasoning))
 		jw.Key("max_output_tokens")
-		jw.Int(clampToModelOutputCap(want, opts.TargetModel))
+		jw.Int(clampToModelOutputCap(want, opts.TargetModel, opts.TargetProvider))
 	}
 	if samplersAccepted(opts) {
 		for _, key := range []string{"temperature", "top_p"} {
