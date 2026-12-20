@@ -14,6 +14,7 @@ import (
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/refusal"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
@@ -328,18 +329,18 @@ func PreviewRouteHandler(svc RoutePreviewer) gin.HandlerFunc {
 				return
 			}
 			if errors.Is(previewErr, credentials.ErrWeaveCreditsDisabled) {
-				log.Warn("Route preview refused: Weave credits disabled and no customer funding source", "err", previewErr)
+				log.Warn("Route preview refused: Weave credits disabled and no customer funding source", "err", logsafe.Error(previewErr))
 				contract := refusal.WeaveCreditsDisabled.Contract()
 				middleware.SetRefusalHeaders(c, contract)
 				writeAnthropicError(c, contract.Status, contract.AnthropicType(), contract.Message)
 				return
 			}
 			if errors.Is(previewErr, router.ErrPolicyPinUnavailable) {
-				log.Warn("Policy pin unavailable on route preview", "err", previewErr)
+				log.Warn("Policy pin unavailable on route preview", "err", logsafe.Error(previewErr))
 				writeAnthropicError(c, http.StatusServiceUnavailable, "api_error", router.PolicyPinUnavailableReason)
 				return
 			}
-			log.Error("Route preview failed", "err", previewErr)
+			log.Error("Route preview failed", "err", logsafe.Error(previewErr))
 			writeAnthropicError(c, http.StatusBadGateway, "api_error", "Route preview failed.")
 			return
 		}
