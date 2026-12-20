@@ -216,7 +216,7 @@ func TestListModels_FundingAndGateways(t *testing.T) {
 				return credentials.WithWeaveCreditsFunding(billing.WithWeaveCreditsDenied(ctx), http.Header{})
 			},
 			want:   map[string]string{"gpt-5.6-sol": "credits"},
-			footer: []string{"refused (credits): Weave credits are off and no eligible key or subscription covers this model."},
+			footer: []string{"refused (credits): Weave credits are off and no funded provider is reachable for this model."},
 		},
 		"gateway without an alias": {
 			providers: []string{providers.ProviderAnthropicGateway},
@@ -263,7 +263,8 @@ func TestListModels_PolicySnapshotKeepsProviderCause(t *testing.T) {
 // A model can pass the per-model funding check and still be refused when no
 // funded provider is reachable on this request.
 func TestListModels_CreditsOffWhenNoFundedProviderIsReachable(t *testing.T) {
-	svc := refusalCauseService(&panicOnCallProvider{}, providers.ProviderAnthropic)
+	upstream := &panicOnCallProvider{}
+	svc := refusalCauseService(upstream, providers.ProviderAnthropic)
 	ctx := context.WithValue(refusalCauseContext(requestcontext.ClientAppCodex), credentials.ManagedSubscriptionProvidersContextKey{},
 		map[auth.SubscriptionProvider]struct{}{auth.SubscriptionProviderCodex: {}})
 	ctx = credentials.WithWeaveCreditsFunding(billing.WithWeaveCreditsDenied(credentials.WithCodexChatEndpoint(ctx)), http.Header{})
@@ -275,12 +276,22 @@ func TestListModels_CreditsOffWhenNoFundedProviderIsReachable(t *testing.T) {
 
 	require.NotNil(t, refusal)
 	assert.Equal(t, conversation.RefusedUnfunded, refusal.Cause)
+	assert.Contains(t, codexListModelsReply(t, ctx, svc), "refused (credits): Weave credits are off and no funded provider is reachable for this model.")
+	assert.Zero(t, upstream.calls.Load())
 }
 
 func TestListModels_CodexSaysWhyModelsAreRefused(t *testing.T) {
 	upstream := &panicOnCallProvider{}
 	svc := refusalCauseService(upstream, providers.ProviderAnthropic)
 	ctx := refusalCauseContext(requestcontext.ClientAppCodex)
+	reply := codexListModelsReply(t, ctx, svc)
+	assert.Contains(t, reply, "Weave Router: models you can force.")
+	assert.Contains(t, reply, "refused (no access): this key can't reach a provider for the model.")
+	assert.Zero(t, upstream.calls.Load())
+}
+
+func codexListModelsReply(t *testing.T, ctx context.Context, svc *Service) string {
+	t.Helper()
 	body, err := json.Marshal(map[string]any{
 		"model":  "gpt-5.6-sol",
 		"stream": false,
@@ -294,9 +305,7 @@ func TestListModels_CodexSaysWhyModelsAreRefused(t *testing.T) {
 	require.NoError(t, svc.ProxyOpenAIResponses(ctx, body, rec, httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/responses", nil)))
 
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), "Weave Router: models you can force.")
-	assert.Contains(t, rec.Body.String(), "refused (no access): this key can't reach a provider for the model.")
-	assert.Zero(t, upstream.calls.Load())
+	return rec.Body.String()
 }
 
 // The list names the plan, while the direct refusal keeps its wording.

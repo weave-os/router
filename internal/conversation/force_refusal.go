@@ -32,7 +32,7 @@ var forceRefusalHelp = []struct {
 	{RefusedByOrgList, "not on your organization's allowed-model list. Ask an admin to add the model."},
 	{RefusedByPlan, "not included in your plan. Pick a model your plan covers."},
 	{RefusedByInstallation, "excluded on this installation. Ask the router operator to check model and provider restrictions."},
-	{RefusedUnfunded, "Weave credits are off and no eligible key or subscription covers this model. Check your funding settings."},
+	{RefusedUnfunded, "Weave credits are off and no funded provider is reachable for this model. Check your provider access and funding settings."},
 	{RefusedNoGatewayAlias, "no gateway alias is configured for this model. Ask an admin to add one."},
 	{RefusedByGateway, "the gateway reports this model is unavailable. Check the alias or pick another model."},
 	{RefusedUnreachable, "this key can't reach a provider for the model. Check provider keys, subscriptions and usage limits."},
