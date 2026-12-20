@@ -28,7 +28,7 @@ var forceRefusalHelp = []struct {
 	cause ForceRefusalCause
 	help  string
 }{
-	{RefusedByRequestList, "not in this request's x-weave-allowed-models header. Add the model to the header."},
+	{RefusedByRequestList, "not in this request's x-weave-allowed-models header. Ask the client or gateway operator to review the list."},
 	{RefusedByOrgList, "not on your organization's allowed-model list. Ask an admin to add the model."},
 	{RefusedByPlan, "not included in your plan. Pick a model your plan covers."},
 	{RefusedByInstallation, "excluded on this installation. Ask the router operator to check model and provider restrictions."},

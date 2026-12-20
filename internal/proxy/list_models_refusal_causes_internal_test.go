@@ -145,7 +145,7 @@ func TestListModels_SaysWhyModelsAreRefused(t *testing.T) {
 				return ctxWithRequestSubset(ctx, "claude-opus-4-8")
 			},
 			want:   map[string]string{"claude-opus-4-8": listedForceable, "claude-opus-5-5": "request list"},
-			footer: []string{"refused (request list): not in this request's x-weave-allowed-models header. Add the model to the header."},
+			footer: []string{"refused (request list): not in this request's x-weave-allowed-models header. Ask the client or gateway operator to review the list."},
 		},
 		"organization allowlist": {
 			providers: []string{providers.ProviderAnthropic},

@@ -62,7 +62,7 @@ func (s *Service) forcedModelBinding(ctx context.Context, model, provider string
 			return !ok
 		})
 		if len(bindings) == 0 {
-			return "", &ForcedModelExcludedError{Model: model, Reason: credentials.ForcedModelUnfundedReason, Cause: conversation.RefusedUnfunded, CreditsDisabled: true, FundingError: credentials.WeaveCreditsRefusal(ctx)}
+			return "", &ForcedModelExcludedError{Model: model, Reason: credentials.ForcedModelUnfundedReason, CreditsDisabled: true, FundingError: credentials.WeaveCreditsRefusal(ctx)}
 		}
 	}
 	if len(excluded) == 0 {

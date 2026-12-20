@@ -471,7 +471,11 @@ func (forceModelResolver) Suggest(input string) string { return suggestForceMode
 func (r forceModelResolver) Binding(ctx context.Context, model, provider string) (string, *conversation.ForceRefusal) {
 	binding, refusal := r.reachableForcedBinding(ctx, model, provider)
 	if refusal != nil {
-		return "", &conversation.ForceRefusal{Cause: refusal.Cause, Reason: refusal.Reason}
+		cause := refusal.Cause
+		if refusal.CreditsDisabled {
+			cause = conversation.RefusedUnfunded
+		}
+		return "", &conversation.ForceRefusal{Cause: cause, Reason: refusal.Reason}
 	}
 	return binding, nil
 }
