@@ -18,7 +18,7 @@ func TestRouteThinkingOffMatchesTheServedAnthropicBody(t *testing.T) {
 		"disabled":      router.RouteThinkingDisabled,
 		"adaptive":      router.RouteThinkingDefault,
 	}
-	for _, model := range []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"} {
+	for _, model := range []string{"claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"} {
 		for _, effort := range []string{"", "medium", "high"} {
 			body := `{"model":"` + model + `","max_tokens":16,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`
 			if effort != "" {
