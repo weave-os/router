@@ -126,7 +126,7 @@ func (b *Brokerage) keyedProviders(req EligibilityRequest) map[string]struct{} {
 		}
 	}
 	for _, k := range req.ExternalKeys {
-		if len(k.Plaintext) == 0 && k.CredentialError == nil {
+		if !usableExternalKey(k) {
 			continue
 		}
 		out[k.Provider] = struct{}{}

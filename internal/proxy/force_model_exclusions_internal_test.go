@@ -14,6 +14,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/router/turntype"
 	"weave-os/router/internal/routingpolicy"
@@ -495,16 +496,26 @@ func TestForcedModelBinding_NoAllowlistLeavesPassthroughForcingUnchanged(t *test
 }
 
 func TestForcedModelBinding_RefreshesRetiredProviderOnSavedPin(t *testing.T) {
-	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
-		WithDeploymentKeyedProviders(keyed(providers.ProviderOpenRouter))
+	for _, tc := range []struct {
+		model    string
+		provider string
+	}{
+		{"deepseek/deepseek-v4-flash", providers.ProviderOpenRouter},
+		{"deepseek/deepseek-v4.1-flash", providers.ProviderFireworks},
+		{catalog.ModelMiMoV26Flash, providers.ProviderDeepInfra},
+		{"z-ai/glm-5.3-flash", providers.ProviderDeepInfra},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false,
+				providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
+				WithDeploymentKeyedProviders(keyed(tc.provider))
 
-	binding, refusal := svc.forcedModelBinding(
-		context.Background(), "deepseek/deepseek-v4-flash", providers.ProviderMakora)
+			binding, refusal := svc.forcedModelBinding(context.Background(), tc.model, providers.ProviderMakora)
 
-	assert.Nil(t, refusal)
-	assert.Equal(t, providers.ProviderOpenRouter, binding,
-		"a saved force pin must move off Makora after its V4 binding is retired")
+			assert.Nil(t, refusal)
+			assert.Equal(t, tc.provider, binding)
+		})
+	}
 }
 
 func gatewayKeyCtx(model string) context.Context {
