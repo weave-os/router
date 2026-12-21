@@ -27,7 +27,7 @@ func ContainsCyberPolicyRefusal(b []byte) bool {
 		if n == 0 {
 			event, n = b, len(b)
 		}
-		eventType, payload := sse.ParseEvent(event)
+		eventType, payload := sse.ParseJSONEvent(event)
 		if (string(eventType) == "error" && namesCyberPolicyRefusal(string(payload))) || cyberPolicyRefusalPayload(payload) {
 			return true
 		}

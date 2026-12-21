@@ -13,8 +13,8 @@ jobs:
     permissions:
       contents: read
     env:
-      TAG: v1.0.2
-      PINNED_SHA: 671f4698b80c8a593b768488533de320b8cf36b6
+      TAG: v1.0.3
+      PINNED_SHA: b8e3ff3946d47804698f18bc17b64ac327889dc3
     steps:
       - name: Verify release tag commit
         run: |
@@ -43,7 +43,7 @@ jobs:
     # verify-pin detects a tag that is already retargeted before this job receives
     # secrets or OIDC. A retag after that check remains possible; OIDC's
     # job_workflow_sha allowlist is the final guard.
-    uses: weave-os/checks/.github/workflows/weave-checks.yml@v1.0.2
+    uses: weave-os/checks/.github/workflows/weave-checks.yml@v1.0.3
     permissions:
       id-token: write
     with:

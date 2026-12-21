@@ -241,7 +241,7 @@ func (t *ResponsesToAnthropicWriter) translateResponsesEvent(raw []byte) error {
 	if t.closed {
 		return nil
 	}
-	_, data := sse.ParseEvent(raw)
+	_, data := sse.ParseJSONEvent(raw)
 	if len(data) == 0 {
 		return nil
 	}
@@ -726,7 +726,7 @@ func extractFinalResponseObject(sseBytes []byte) []byte {
 			break
 		}
 		rest = rest[n:]
-		_, data := sse.ParseEvent(event)
+		_, data := sse.ParseJSONEvent(event)
 		if len(data) == 0 || !gjson.ValidBytes(data) {
 			continue
 		}

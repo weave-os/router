@@ -393,11 +393,13 @@ func TestUsageBypass_WorksWithoutSubsidyDiscount(t *testing.T) {
 // not dispatch to Anthropic even under threshold — routing runs so the
 // exclusion is honored.
 func TestUsageBypass_ExcludedProvider_EngagesRouting(t *testing.T) {
-	svc, fr, _ := bypassFixture(t, 0.20)
+	svc, fr, provider := bypassFixture(t, 0.20)
 	rec, req, body := bypassRequest(t)
 	ctx := context.WithValue(bypassCtx(0.80), requestcontext.InstallationExcludedProvidersContextKey{}, []string{providers.ProviderAnthropic})
 
-	require.NoError(t, svc.ProxyMessages(ctx, body, rec, req))
+	// The fake scorer returns the excluded provider even after routing.
+	require.ErrorContains(t, svc.ProxyMessages(ctx, body, rec, req), "not translation-eligible")
+	assert.Empty(t, provider.proxyBodies)
 
 	assert.Equal(t, 1, fr.routeCalls, "an excluded Anthropic provider must force routing even under threshold")
 }
