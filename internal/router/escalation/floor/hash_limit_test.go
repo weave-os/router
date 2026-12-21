@@ -11,7 +11,7 @@ import (
 	"weave-os/router/internal/translate"
 )
 
-func TestHashJSONWithinLimitMatchesMarshalAndStopsEarly(t *testing.T) {
+func TestHashJSONWithinLimitMatchesMarshalAndRejectsOversize(t *testing.T) {
 	obs := translate.EscalationObservation{
 		Messages: []translate.EscalationMessage{
 			{Role: translate.EscalationRoleUser, Blocks: []translate.EscalationBlock{{Type: translate.EscalationBlockText, Text: "check <html> & \"quotes\""}}},

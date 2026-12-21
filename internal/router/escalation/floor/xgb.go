@@ -73,10 +73,6 @@ func (h *Helper) beginXGB(ctx context.Context, facts Facts, req router.Request) 
 	}
 	observation.Messages = translate.WithDeveloperRolesAsSystem(observation.Messages)
 	encodedObservation, _ := json.Marshal(observation)
-	if len(encodedObservation) > HistoryMaxBytes {
-		log.Info("Escalation skipped", "reason", "history_too_large")
-		return nil
-	}
 	turn := &xgbTurn{activation: activation, scope: scope, boundary: sha256.Sum256(encodedObservation), token: uuid.NewString(), active: active}
 	claimCtx, cancel := context.WithTimeout(ctx, xgbTimeout)
 	defer cancel()
@@ -127,10 +123,6 @@ func (h *Helper) beginXGB(ctx context.Context, facts Facts, req router.Request) 
 		observation.ContinuationID = ""
 		scope, turn.scope = priorScope, priorScope
 		encodedObservation, _ = json.Marshal(observation)
-		if len(encodedObservation) > HistoryMaxBytes {
-			log.Info("Escalation skipped", "reason", "history_too_large")
-			return nil
-		}
 	}
 	turn.observation = observation
 	session, claimed, err := h.store.Claim(claimCtx, scope, facts.InstallationID.String(), turn.token, turn.boundary)
@@ -159,15 +151,7 @@ func (h *Helper) beginXGB(ctx context.Context, facts Facts, req router.Request) 
 		return turn
 	}
 	nextOrdinal := session.Ordinal + 1
-	observed, err := h.observer.ObserveEscalation(claimCtx, escalation.ObserveRequest{Observation: encodedObservation, State: session.FeatureState, PreviousOutcome: session.PreviousOutcome, PredictDue: (session.FeatureTurns+1)%5 == 0})
-	if err == nil {
-		var state struct {
-			ObservedTurns int64 `json:"observed_turns"`
-		}
-		if json.Unmarshal(observed.State, &state) != nil || state.ObservedTurns != session.FeatureTurns+1 {
-			err = errors.New("escalation feature ordinal mismatch")
-		}
-	}
+	observed, err := h.observeXGB(claimCtx, encodedObservation, session)
 	if err != nil {
 		turn.session.Ordinal = nextOrdinal
 		turn.session.FeatureTurns = 0
@@ -185,6 +169,23 @@ func (h *Helper) beginXGB(ctx context.Context, facts Facts, req router.Request) 
 	turn.session.PackageSHA256 = observed.PackageSHA256
 	turn.checkpoint = escalation.Checkpoint{Ordinal: nextOrdinal, Prediction: observed.Prediction}
 	return turn
+}
+
+func (h *Helper) observeXGB(ctx context.Context, observation []byte, session escalation.Session) (escalation.ObserveResponse, error) {
+	if len(observation) > HistoryMaxBytes {
+		return escalation.ObserveResponse{}, errHistoryTooLarge
+	}
+	observed, err := h.observer.ObserveEscalation(ctx, escalation.ObserveRequest{Observation: observation, State: session.FeatureState, PreviousOutcome: session.PreviousOutcome, PredictDue: (session.FeatureTurns+1)%5 == 0})
+	if err != nil {
+		return observed, err
+	}
+	var state struct {
+		ObservedTurns int64 `json:"observed_turns"`
+	}
+	if json.Unmarshal(observed.State, &state) != nil || state.ObservedTurns != session.FeatureTurns+1 {
+		return observed, errors.New("escalation feature ordinal mismatch")
+	}
+	return observed, nil
 }
 
 func ActivationID(ctx context.Context, installationID uuid.UUID, material string) [32]byte {

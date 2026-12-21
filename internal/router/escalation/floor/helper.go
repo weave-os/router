@@ -1,11 +1,11 @@
 package floor
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"hash"
 	"time"
 
 	"weave-os/router/internal/flags"
@@ -31,60 +31,23 @@ const (
 var errHistoryTooLarge = errors.New("escalation history exceeds max bytes")
 
 type boundedHashWriter struct {
-	hash     hash.Hash
-	n        int
-	limit    int
-	pending  byte
-	hasByte  bool
+	limit int
+	sum   [32]byte
 }
 
-func (w *boundedHashWriter) Write(p []byte) (int, error) {
-	if len(p) == 0 {
-		return 0, nil
+func (w *boundedHashWriter) Write(encoded []byte) (int, error) {
+	body := bytes.TrimSuffix(encoded, []byte("\n"))
+	if len(body) > w.limit {
+		return 0, errHistoryTooLarge
 	}
-	origLen := len(p)
-	if w.hasByte {
-		if w.n+1 > w.limit {
-			return 0, errHistoryTooLarge
-		}
-		w.n++
-		if _, err := w.hash.Write([]byte{w.pending}); err != nil {
-			return 0, err
-		}
-		w.hasByte = false
-	}
-	if len(p) > 1 {
-		body := p[:len(p)-1]
-		if w.n+len(body) > w.limit {
-			return 0, errHistoryTooLarge
-		}
-		w.n += len(body)
-		if _, err := w.hash.Write(body); err != nil {
-			return 0, err
-		}
-	}
-	w.pending = p[len(p)-1]
-	w.hasByte = true
-	return origLen, nil
+	w.sum = sha256.Sum256(body)
+	return len(encoded), nil
 }
 
 func hashJSONWithinLimit(v any, limit int) ([32]byte, error) {
-	var sum [32]byte
-	hw := &boundedHashWriter{hash: sha256.New(), limit: limit}
-	enc := json.NewEncoder(hw)
-	if err := enc.Encode(v); err != nil {
-		return sum, err
-	}
-	// Match json.Marshal byte-for-byte: omit the trailing '\n' added by Encode.
-	if hw.hasByte && hw.pending != '\n' {
-		if hw.n+1 > hw.limit {
-			return sum, errHistoryTooLarge
-		}
-		hw.n++
-		_, _ = hw.hash.Write([]byte{hw.pending})
-	}
-	hw.hash.Sum(sum[:0])
-	return sum, nil
+	hashed := &boundedHashWriter{limit: limit}
+	err := json.NewEncoder(hashed).Encode(v)
+	return hashed.sum, err
 }
 
 type JudgeRecorder func(ctx context.Context, installationID, requestID string, mode llmescalation.Mode, job llmescalation.Job, judgment llmescalation.Judgment, failure llmescalation.FailureCode)
