@@ -52,6 +52,7 @@ func writeOpenAIMessageFromGemini(jw *jsonWriter, candidate gjson.Result) (hasTo
 	parts := candidate.Get("content.parts")
 
 	var texts []string
+	var thoughts []string
 	var firstTextSig string
 	type toolCallEntry struct {
 		id   string
@@ -81,7 +82,11 @@ func writeOpenAIMessageFromGemini(jw *jsonWriter, candidate gjson.Result) (hasTo
 			if sig == "" {
 				sig = inheritedSig
 			}
-			call := ledger.Close(sourceIndex, generateToolCallID(), name, args).Accept(nil)
+			callID := fc.Get("id").String()
+			if callID == "" {
+				callID = generateToolCallID()
+			}
+			call := ledger.Close(sourceIndex, callID, name, args).Accept(nil)
 			sourceIndex++
 			if call.Suppression != ToolCallNotSuppressed {
 				return true
@@ -91,7 +96,11 @@ func writeOpenAIMessageFromGemini(jw *jsonWriter, candidate gjson.Result) (hasTo
 			return true
 		}
 		if t := part.Get("text").String(); t != "" {
-			texts = append(texts, t)
+			if part.Get("thought").Bool() {
+				thoughts = append(thoughts, t)
+			} else {
+				texts = append(texts, t)
+			}
 			if firstTextSig == "" {
 				if sig := part.Get("thoughtSignature").String(); sig != "" {
 					firstTextSig = sig
@@ -115,6 +124,10 @@ func writeOpenAIMessageFromGemini(jw *jsonWriter, candidate gjson.Result) (hasTo
 		jw.Str(text)
 	} else {
 		jw.Null()
+	}
+	if reasoning := strings.Join(thoughts, ""); reasoning != "" {
+		jw.Key("reasoning_content")
+		jw.Str(reasoning)
 	}
 	if hasToolCalls {
 		jw.Key("tool_calls")

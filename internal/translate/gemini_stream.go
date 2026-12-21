@@ -198,7 +198,11 @@ func (t *GeminiToOpenAISSETranslator) translateEvent(raw []byte) error {
 				} else if sig != "" {
 					t.pendingSig = sig
 				}
-				call := t.toolLedger.Close(t.toolSourceIndex, generateToolCallID(), name, argsRaw).Accept(nil)
+				callID := fc.Get("id").String()
+				if callID == "" {
+					callID = generateToolCallID()
+				}
+				call := t.toolLedger.Close(t.toolSourceIndex, callID, name, argsRaw).Accept(nil)
 				t.toolSourceIndex++
 				if call.Suppression != ToolCallNotSuppressed {
 					return true
@@ -213,6 +217,13 @@ func (t *GeminiToOpenAISSETranslator) translateEvent(raw []byte) error {
 			if text := part.Get("text"); text.Exists() && text.String() != "" {
 				if sig := part.Get("thoughtSignature").String(); sig != "" && t.pendingSig == "" {
 					t.pendingSig = sig
+				}
+				if part.Get("thought").Bool() {
+					if err := t.emitReasoningDelta(text.String()); err != nil {
+						emitErr = err
+						return false
+					}
+					return true
 				}
 				if err := t.emitTextDelta(text.String()); err != nil {
 					emitErr = err
@@ -256,6 +267,22 @@ func (t *GeminiToOpenAISSETranslator) emitTextDelta(text string) error {
 	t.writeChunkHeader()
 	t.bw.WriteString(`"choices":[{"index":0,"delta":{"content":`)
 	sse.WriteJSONString(t.bw, text)
+	t.bw.WriteString(`},"finish_reason":null}]}`)
+	t.bw.WriteString("\n\n")
+	return t.flushEvent()
+}
+
+func (t *GeminiToOpenAISSETranslator) emitReasoningDelta(reasoning string) error {
+	if err := t.ensureStarted(); err != nil {
+		return err
+	}
+	if err := t.lifecycle.Output(0); err != nil {
+		return err
+	}
+	t.markOutputProgress()
+	t.writeChunkHeader()
+	t.bw.WriteString(`"choices":[{"index":0,"delta":{"reasoning_content":`)
+	sse.WriteJSONString(t.bw, reasoning)
 	t.bw.WriteString(`},"finish_reason":null}]}`)
 	t.bw.WriteString("\n\n")
 	return t.flushEvent()
