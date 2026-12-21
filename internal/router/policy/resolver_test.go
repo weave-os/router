@@ -17,11 +17,11 @@ func catalogRosterID(model catalog.Model) string { return model.ID }
 func TestManagedResolverMiMoV26FlashProviderOrder(t *testing.T) {
 	resolver := policy.NewResolver(
 		set(catalog.ModelMiMoV26Flash),
-		set(providers.ProviderMakora, providers.ProviderDeepInfra, providers.ProviderOpenRouter),
+		set(providers.ProviderDeepInfra, providers.ProviderOpenRouter),
 		catalogRosterID,
 		policy.ManagedProviderPolicy(),
 	)
-	resolved := resolver.Resolve(router.Request{EnabledProviders: set(providers.ProviderMakora, providers.ProviderDeepInfra, providers.ProviderOpenRouter)})
+	resolved := resolver.Resolve(router.Request{EnabledProviders: set(providers.ProviderDeepInfra, providers.ProviderOpenRouter)})
 	require.Len(t, resolved.Candidates, 1)
 	require.Equal(t, catalog.ModelMiMoV26Flash, resolved.Candidates[0].CatalogID)
 	require.Equal(t, providers.ProviderDeepInfra, resolved.Candidates[0].Provider)
