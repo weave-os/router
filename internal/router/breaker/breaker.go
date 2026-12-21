@@ -274,17 +274,21 @@ func (r *Registry) sweepLocked(now time.Time) {
 	cutoff := now.Add(-r.cfg.Window)
 	recent := func(at time.Time) bool { return at.After(cutoff) }
 	for key, c := range r.circuits {
+		if len(c.orgFailures) > 0 {
+			orgCutoff := r.cutoffLocked(c, now)
+			for org, failures := range c.orgFailures {
+				kept := recentFailures(failures, orgCutoff, r.cfg.OrgConfirmations)
+				if len(kept) == 0 {
+					delete(c.orgFailures, org)
+				} else {
+					c.orgFailures[org] = kept
+				}
+			}
+		}
 		if c.state != StateClosed || slices.ContainsFunc(c.failures, recent) {
 			continue
 		}
-		stale := true
-		for _, failures := range c.orgFailures {
-			if slices.ContainsFunc(failures, recent) {
-				stale = false
-				break
-			}
-		}
-		if stale {
+		if len(c.orgFailures) == 0 {
 			delete(r.circuits, key)
 		}
 	}
