@@ -15,6 +15,7 @@ import (
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/sessionpin"
@@ -49,17 +50,21 @@ func (e *captureSpanEmitter) spansByName(name string) []telemetry.Span {
 
 type captureSpanRecorder struct {
 	emitter *captureSpanEmitter
+	pending []telemetry.Span
 }
 
 func (r *captureSpanRecorder) Record(sp telemetry.Span) {
-	r.emitter.mu.Lock()
-	r.emitter.spans = append(r.emitter.spans, sp)
-	r.emitter.mu.Unlock()
+	r.pending = append(r.pending, sp)
 }
 
 func (r *captureSpanRecorder) RecordLog(telemetry.LogRecord) {}
 
-func (r *captureSpanRecorder) Flush() {}
+func (r *captureSpanRecorder) Flush() {
+	r.emitter.mu.Lock()
+	defer r.emitter.mu.Unlock()
+	r.emitter.spans = append(r.emitter.spans, r.pending...)
+	r.pending = nil
+}
 
 func spanStringAttr(sp telemetry.Span, key string) string {
 	for _, attr := range sp.Attrs {
@@ -114,6 +119,7 @@ func TestRouteObservability_CompactRouteEmitsDecisionSpanAndUsageRecordsTelemetr
 	svc := newObservabilityRouteSvc(&fakeRouter{decision: hmmRouteDecision("claude-sonnet-5-5", 0.9)}, store, emitter, telem)
 
 	baseCtx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
+	baseCtx = context.WithValue(baseCtx, requestcontext.ExternalIDContextKey{}, "test-org")
 	routeCtx := context.WithValue(baseCtx, auth.UserIDContextKey{}, "router-user-1")
 
 	routed, err := svc.RouteAnthropicRequest(routeCtx, []byte(pinTestBody), headers)
@@ -165,6 +171,27 @@ func TestRouteObservability_CompactRouteEmitsDecisionSpanAndUsageRecordsTelemetr
 	require.Len(t, telem.rows, 1, "repeated /v1/route/usage callback must not duplicate telemetry rows")
 
 	row := telem.rows[0]
+	upstreams := emitter.spansByName("router.upstream")
+	require.Len(t, upstreams, 1)
+	upstream := upstreams[0]
+	assert.Equal(t, row.Timestamp, upstream.Start)
+	assert.Equal(t, "test-org", spanStringAttr(upstream, "external_id"))
+	assert.Equal(t, spanRequestID, spanStringAttr(upstream, "request_id"))
+	assert.Equal(t, row.RouterUserID, spanStringAttr(upstream, "router_user_id"))
+	assert.Equal(t, row.APIKeyID, spanStringAttr(upstream, "api_key_id"))
+	assert.Equal(t, row.SessionID, spanStringAttr(upstream, "client.session_id"))
+	assert.Equal(t, row.DecisionModel, spanStringAttr(upstream, "decision.model"))
+	attrs := make(map[string]telemetry.AttrValue)
+	for _, attr := range upstream.Attrs {
+		attrs[attr.Key] = attr.Value
+	}
+	assert.Equal(t, int64(row.InputTokens), attrs["usage.input_tokens"].GetIntValue())
+	assert.Equal(t, int64(row.OutputTokens), attrs["usage.output_tokens"].GetIntValue())
+	assert.Equal(t, int64(9000), attrs["usage.cache_read_input_tokens"].GetIntValue())
+	assert.Equal(t, int64(300), attrs["usage.cache_creation_input_tokens"].GetIntValue())
+	assert.Equal(t, int64(200), attrs["usage.cache_creation_1h_input_tokens"].GetIntValue())
+	assert.Equal(t, row.ActualInputCostUSD, attrs["cost.actual_input_usd"].GetDoubleValue())
+	assert.Equal(t, row.RequestedOutputCostUSD, attrs["cost.requested_output_usd"].GetDoubleValue())
 	assert.Equal(t, "router.upstream", row.SpanType)
 	assert.Equal(t, spanRequestID, row.RequestID)
 	assert.Equal(t, "key-1", row.APIKeyID)
@@ -222,6 +249,9 @@ func TestRouteObservability_FallbackServedModelReflectedInTelemetry(t *testing.T
 	telem.mu.Lock()
 	defer telem.mu.Unlock()
 	assert.Equal(t, "claude-opus-5-5", telem.rows[0].DecisionModel)
+	upstreams := emitter.spansByName("router.upstream")
+	require.Len(t, upstreams, 1)
+	assert.Equal(t, "claude-opus-5-5", spanStringAttr(upstreams[0], "decision.model"))
 	assert.Greater(t, telem.rows[0].ActualOutputCostUSD, 0.0)
 }
 
@@ -247,6 +277,7 @@ func TestRouteObservability_LateCallbackStillRecordsTelemetry(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.False(t, applied1, "superseded turn should not overwrite latest history row")
+	require.Len(t, emitter.spansByName("router.upstream"), 1)
 
 	require.Eventually(t, func() bool {
 		telem.mu.Lock()
