@@ -317,8 +317,6 @@ func Prefilter(req PrefilterRequest) Prefiltered {
 	out.OverflowEstimate = env.ContextOverflowTokenEstimate()
 	signatureSavings := env.SignatureTokenSavings()
 
-	// Run each exclusion check once against the full available set so both
-	// out.Excluded and out.Safety reuse the same results instead of scanning twice.
 	_, unsignedAll := ExcludeGemini3xOnUnsignedHistory(env, nil, WithModel(available, req.RequestedModel))
 	_, safetyAdvisor := req.AdvisorExclusions(nil)
 	_, imageLimitedAll := ExcludeImageLimitModels(req.ImageCount, enabled, customBindings, nil, available)
