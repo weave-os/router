@@ -26,7 +26,7 @@ func TestHashJSONWithinLimitMatchesMarshalAndRejectsOversize(t *testing.T) {
 	assert.Equal(t, sha256.Sum256(raw), got)
 
 	_, err = hashJSONWithinLimit(obs, len(raw)-1)
-	assert.ErrorIs(t, err, errHistoryTooLarge)
+	require.ErrorIs(t, err, errHistoryTooLarge)
 
 	huge := translate.EscalationObservation{
 		Messages: []translate.EscalationMessage{
