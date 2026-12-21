@@ -45,6 +45,7 @@ func TestFastPriceFor_NoFastTier(t *testing.T) {
 		{"gateway anthropic", providers.ProviderAnthropicGateway, "claude-opus-5"},
 		{"gateway openai", providers.ProviderOpenAIGateway, "gpt-5"},
 		{"pro has no priority tier", providers.ProviderOpenAI, "gpt-5.4-pro"},
+		{"direct opus 5.6 rejects speed", providers.ProviderAnthropic, "claude-opus-5-6"},
 		{"opus 4.7 rejects speed", providers.ProviderAnthropic, "claude-opus-4-7"},
 		{"opus 4.6 ignores speed", providers.ProviderAnthropic, "claude-opus-4-6"},
 		{"nano has no priority tier", providers.ProviderOpenAI, "gpt-5.4-nano"},

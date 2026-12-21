@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:b7ba2ba593899bda",
+  "pricing_version": "catalog-sha256:792aebc0014e6d6a",
   "models": {
     "claude-fable-5": {
       "input_usd_per_million": 10,
@@ -85,6 +85,12 @@
       "cache_read_multiplier": 0.05,
       "cache_write_multiplier": 1.25
     },
+    "claude-opus-5-6": {
+      "input_usd_per_million": 4,
+      "output_usd_per_million": 20,
+      "cache_read_multiplier": 0.05,
+      "cache_write_multiplier": 1.25
+    },
     "claude-sonnet-4-5": {
       "input_usd_per_million": 3,
       "output_usd_per_million": 15,
@@ -104,6 +110,12 @@
       "cache_write_multiplier": 1.25
     },
     "claude-sonnet-5-5": {
+      "input_usd_per_million": 2,
+      "output_usd_per_million": 10,
+      "cache_read_multiplier": 0.05,
+      "cache_write_multiplier": 1.25
+    },
+    "claude-sonnet-5-6": {
       "input_usd_per_million": 2,
       "output_usd_per_million": 10,
       "cache_read_multiplier": 0.05,
