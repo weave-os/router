@@ -47,7 +47,6 @@ const (
 	ProviderFireworks            = "fireworks"
 	ProviderDeepInfra            = "deepinfra"
 	ProviderBedrock              = "bedrock"
-	ProviderMakora               = "makora"
 	ProviderMiniMax              = "minimax"
 	ProviderTogether             = "together"
 	ProviderXAI                  = "xai"
@@ -96,10 +95,6 @@ func FamilyFor(provider string) TranslationFamily {
 
 func IsOpenAICompat(provider string) bool {
 	return FamilyFor(provider) == FamilyOpenAICompat
-}
-
-func IsRetired(provider string) bool {
-	return provider == ProviderMakora
 }
 
 func IsGateway(provider string) bool {
