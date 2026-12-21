@@ -1,7 +1,8 @@
 package policy
 
 import (
-	"sort"
+	"maps"
+	"slices"
 
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
@@ -201,14 +202,9 @@ type Resolver struct {
 }
 
 func NewResolver(deployed, available map[string]struct{}, mapper RosterMapper, providerPolicy ProviderPolicy) *Resolver {
-	deployedIDs := make([]string, 0, len(deployed))
-	for id := range deployed {
-		deployedIDs = append(deployedIDs, id)
-	}
-	sort.Strings(deployedIDs)
 	return &Resolver{
 		deployed:       deployed,
-		deployedIDs:    deployedIDs,
+		deployedIDs:    slices.Sorted(maps.Keys(deployed)),
 		available:      available,
 		mapper:         mapper,
 		providerPolicy: providerPolicy,
@@ -506,18 +502,7 @@ func gatewayBindings(id string, gateways map[string]struct{}, custom map[string]
 
 func (r *Resolver) providerBindings(id string, providerSet, baseAllowed map[string]struct{}, req router.Request) ([]catalog.IndexedBinding, ExclusionReason) {
 	preference := catalog.PreferredProviderFor(id, req.PreferredProvider, req.PlanProviders)
-	allowedSet := baseAllowed
-	if pref := preference.Provider; pref != "" {
-		if _, inSet := providerSet[pref]; inSet {
-			if _, alreadyAllowed := baseAllowed[pref]; !alreadyAllowed {
-				allowedSet = make(map[string]struct{}, len(baseAllowed)+1)
-				for provider := range baseAllowed {
-					allowedSet[provider] = struct{}{}
-				}
-				allowedSet[pref] = struct{}{}
-			}
-		}
-	}
+	allowedSet := withPreferredProvider(baseAllowed, providerSet, preference.Provider)
 	allowed := catalog.EnumerateBindingsWithCustomPreferring(id, allowedSet, req.CustomBindings, preference)
 	if len(allowed) > 0 {
 		return allowed, ""
