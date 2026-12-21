@@ -401,12 +401,11 @@ func TestSweepPrunesExpiredOrgFailures(t *testing.T) {
 	c := newClock()
 	r := newRegistry(c)
 
-	// Record failures from an old org on a closed shared circuit.
 	r.RecordOverload("old-org", overloadedModel, false)
-	c.Advance(r.cfg.Window + time.Second)
-
-	// A new org keeps the shared circuit alive while old-org has expired.
+	c.Advance(r.cfg.Window / 2)
 	r.RecordOverload(weaveOrg, overloadedModel, false)
+	c.Advance(r.cfg.Window/2 + time.Second)
+	r.RecordOverload(weaveOrg, otherModel, false)
 
 	r.mu.Lock()
 	circuit := r.circuits[circuitKey(weaveOrg, overloadedModel, false)]
@@ -423,14 +422,15 @@ func TestSweepPrunesPreEpisodeExpiredOrgFailuresWhenOpen(t *testing.T) {
 	c := newClock()
 	r := newRegistry(c)
 
-	// old-org fails well before the episode starts.
 	r.RecordOverload("old-org", overloadedModel, false)
-	c.Advance(r.cfg.Window + time.Second)
+	c.Advance(r.cfg.Window / 2)
+	r.RecordOverload(weaveOrg, overloadedModel, false)
+	c.Advance(r.cfg.Window/2 + time.Second)
+	strike(r, weaveOrg, overloadedModel, false, 2)
+	require.Equal(t, StateOpen, circuitStateOf(r, weaveOrg, false))
 
-	// Open the circuit with weaveOrg.
-	openShared(t, r)
-	// Trigger another sweep while the circuit is open.
-	r.RecordOverload(musinsaOrg, otherModel, false)
+	c.Advance(r.cfg.Window + time.Second)
+	r.RecordOverload(weaveOrg, otherModel, false)
 
 	r.mu.Lock()
 	circuit := r.circuits[circuitKey(weaveOrg, overloadedModel, false)]
