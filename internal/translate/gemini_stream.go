@@ -186,51 +186,8 @@ func (t *GeminiToOpenAISSETranslator) translateEvent(raw []byte) error {
 	if parts.IsArray() {
 		var emitErr error
 		parts.ForEach(func(_, part gjson.Result) bool {
-			if fc := part.Get("functionCall"); fc.Exists() {
-				name := fc.Get("name").String()
-				argsRaw := fc.Get("args").Raw
-				if argsRaw == "" || argsRaw == "null" {
-					argsRaw = "{}"
-				}
-				sig := part.Get("thoughtSignature").String()
-				if sig == "" && t.pendingSig != "" {
-					sig = t.pendingSig
-				} else if sig != "" {
-					t.pendingSig = sig
-				}
-				callID := fc.Get("id").String()
-				if callID == "" {
-					callID = generateToolCallID()
-				}
-				call := t.toolLedger.Close(t.toolSourceIndex, callID, name, argsRaw).Accept(nil)
-				t.toolSourceIndex++
-				if call.Suppression != ToolCallNotSuppressed {
-					return true
-				}
-				if err := t.emitToolCallChunk(t.toolIdx, call.ID, call.Name, call.Arguments, sig); err != nil {
-					emitErr = err
-					return false
-				}
-				t.toolIdx++
-				return true
-			}
-			if text := part.Get("text"); text.Exists() && text.String() != "" {
-				if sig := part.Get("thoughtSignature").String(); sig != "" && t.pendingSig == "" {
-					t.pendingSig = sig
-				}
-				if part.Get("thought").Bool() {
-					if err := t.emitReasoningDelta(text.String()); err != nil {
-						emitErr = err
-						return false
-					}
-					return true
-				}
-				if err := t.emitTextDelta(text.String()); err != nil {
-					emitErr = err
-					return false
-				}
-			}
-			return true
+			emitErr = t.translatePart(part)
+			return emitErr == nil
 		})
 		if emitErr != nil {
 			return emitErr
@@ -253,6 +210,42 @@ func (t *GeminiToOpenAISSETranslator) translateEvent(raw []byte) error {
 			return err
 		}
 	}
+	return nil
+}
+
+func (t *GeminiToOpenAISSETranslator) translatePart(part gjson.Result) error {
+	if fc := part.Get("functionCall"); fc.Exists() {
+		return t.translateFunctionCall(part, fc)
+	}
+	text := part.Get("text").String()
+	if text == "" {
+		return nil
+	}
+	if sig := part.Get("thoughtSignature").String(); sig != "" && t.pendingSig == "" {
+		t.pendingSig = sig
+	}
+	if part.Get("thought").Bool() {
+		return t.emitReasoningDelta(text)
+	}
+	return t.emitTextDelta(text)
+}
+
+func (t *GeminiToOpenAISSETranslator) translateFunctionCall(part, fc gjson.Result) error {
+	sig := part.Get("thoughtSignature").String()
+	if sig == "" {
+		sig = t.pendingSig
+	} else {
+		t.pendingSig = sig
+	}
+	call := t.toolLedger.Close(t.toolSourceIndex, geminiCallID(fc), fc.Get("name").String(), geminiCallArgs(fc)).Accept(nil)
+	t.toolSourceIndex++
+	if call.Suppression != ToolCallNotSuppressed {
+		return nil
+	}
+	if err := t.emitToolCallChunk(t.toolIdx, call.ID, call.Name, call.Arguments, sig); err != nil {
+		return err
+	}
+	t.toolIdx++
 	return nil
 }
 

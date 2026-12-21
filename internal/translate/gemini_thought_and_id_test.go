@@ -47,5 +47,6 @@ func TestGeminiThoughtPartsRouteToReasoningContentAndPreserveCallID(t *testing.T
 	out := rec.Body.String()
 	assert.Contains(t, out, `"reasoning_content":"thinking step"`)
 	assert.Contains(t, out, `"content":"final answer"`)
+	assert.NotContains(t, out, `"content":"thinking step"`)
 	assert.Contains(t, out, `"id":"call_native_42"`)
 }
