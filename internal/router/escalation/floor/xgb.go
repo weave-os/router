@@ -73,6 +73,10 @@ func (h *Helper) beginXGB(ctx context.Context, facts Facts, req router.Request) 
 	}
 	observation.Messages = translate.WithDeveloperRolesAsSystem(observation.Messages)
 	encodedObservation, _ := json.Marshal(observation)
+	if len(encodedObservation) > HistoryMaxBytes {
+		log.Info("Escalation skipped", "reason", "history_too_large")
+		return nil
+	}
 	turn := &xgbTurn{activation: activation, scope: scope, boundary: sha256.Sum256(encodedObservation), token: uuid.NewString(), active: active}
 	claimCtx, cancel := context.WithTimeout(ctx, xgbTimeout)
 	defer cancel()
@@ -123,6 +127,10 @@ func (h *Helper) beginXGB(ctx context.Context, facts Facts, req router.Request) 
 		observation.ContinuationID = ""
 		scope, turn.scope = priorScope, priorScope
 		encodedObservation, _ = json.Marshal(observation)
+		if len(encodedObservation) > HistoryMaxBytes {
+			log.Info("Escalation skipped", "reason", "history_too_large")
+			return nil
+		}
 	}
 	turn.observation = observation
 	session, claimed, err := h.store.Claim(claimCtx, scope, facts.InstallationID.String(), turn.token, turn.boundary)
