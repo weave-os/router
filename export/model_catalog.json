@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:7a8ffd9394cded60",
+  "pricing_version": "catalog-sha256:7b2c3cb79440592f",
   "models": [
     {
       "id": "claude-fable-5",
@@ -368,6 +368,42 @@
       }
     },
     {
+      "id": "claude-opus-5-6",
+      "routable": true,
+      "tier": "high",
+      "provider": "anthropic",
+      "vendor": "anthropic",
+      "roster_id": "anthropic/claude-opus-5.6",
+      "price": {
+        "input_pico_usd_per_token": 4000000,
+        "output_pico_usd_per_token": 20000000,
+        "cache_read_pico_usd_per_token": 200000,
+        "cache_write_pico_usd_per_token": 5000000,
+        "cache_write_1h_pico_usd_per_token": 8000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 4400000,
+          "output_pico_usd_per_token": 22000000,
+          "cache_read_pico_usd_per_token": 220000,
+          "cache_write_pico_usd_per_token": 5500000,
+          "cache_write_1h_pico_usd_per_token": 8800000
+        }
+      },
+      "fast_price": {
+        "input_pico_usd_per_token": 8000000,
+        "output_pico_usd_per_token": 40000000,
+        "cache_read_pico_usd_per_token": 400000,
+        "cache_write_pico_usd_per_token": 10000000,
+        "cache_write_1h_pico_usd_per_token": 16000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 8800000,
+          "output_pico_usd_per_token": 44000000,
+          "cache_read_pico_usd_per_token": 440000,
+          "cache_write_pico_usd_per_token": 11000000,
+          "cache_write_1h_pico_usd_per_token": 17600000
+        }
+      }
+    },
+    {
       "id": "claude-sonnet-4",
       "routable": false,
       "tier": "mid",
@@ -448,6 +484,28 @@
       "provider": "anthropic",
       "vendor": "anthropic",
       "roster_id": "anthropic/claude-sonnet-5.5",
+      "price": {
+        "input_pico_usd_per_token": 2000000,
+        "output_pico_usd_per_token": 10000000,
+        "cache_read_pico_usd_per_token": 100000,
+        "cache_write_pico_usd_per_token": 2500000,
+        "cache_write_1h_pico_usd_per_token": 4000000,
+        "us_inference_geo": {
+          "input_pico_usd_per_token": 2200000,
+          "output_pico_usd_per_token": 11000000,
+          "cache_read_pico_usd_per_token": 110000,
+          "cache_write_pico_usd_per_token": 2750000,
+          "cache_write_1h_pico_usd_per_token": 4400000
+        }
+      }
+    },
+    {
+      "id": "claude-sonnet-5-6",
+      "routable": true,
+      "tier": "mid",
+      "provider": "anthropic",
+      "vendor": "anthropic",
+      "roster_id": "anthropic/claude-sonnet-5.6",
       "price": {
         "input_pico_usd_per_token": 2000000,
         "output_pico_usd_per_token": 10000000,
@@ -3092,8 +3150,10 @@
     "opus-4.8": "claude-opus-4-8",
     "opus-5": "claude-opus-5",
     "opus-5.5": "claude-opus-5-5",
+    "opus-5.6": "claude-opus-5-6",
     "opus5": "claude-opus-5",
     "opus5.5": "claude-opus-5-5",
+    "opus5.6": "claude-opus-5-6",
     "qwen3.6-27b-nvfp4": "qwen/qwen3.6-27b",
     "qwen3.6-35b-a3b-fp8": "qwen/qwen3.6-35b-a3b",
     "qwen3.8-max-0902": "qwen/qwen3.8-max",

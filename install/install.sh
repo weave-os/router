@@ -4135,7 +4135,7 @@ prepare_claude_context_window() {
   model="${model:-sonnet}"
   case "$model" in
     *'[1m]') context_window=""; return 0 ;;
-    sonnet|opus|fable|claude-sonnet-4-6|claude-sonnet-5|claude-sonnet-5-5|claude-haiku-5-5|claude-opus-4-6|claude-opus-4-7|claude-opus-4-8|claude-opus-5|claude-opus-5-5|claude-fable-5|claude-fable-5-1|claude-fable-5-2) ;;
+    sonnet|opus|fable|claude-sonnet-4-6|claude-sonnet-5|claude-sonnet-5-5|claude-sonnet-5-6|claude-haiku-5-5|claude-opus-4-6|claude-opus-4-7|claude-opus-4-8|claude-opus-5|claude-opus-5-5|claude-opus-5-6|claude-fable-5|claude-fable-5-1|claude-fable-5-2) ;;
     *) err "Cannot assert 1M support for '$model'. Select a supported Sonnet/Opus/Fable model first; leaving it unchanged."; return 1 ;;
   esac
   context_managed_model="${model}[1m]"
@@ -9754,10 +9754,12 @@ prices='{
     "claude-opus-4-8":                       0.005,
     "claude-opus-5":                         0.005,
     "claude-opus-5-5":                       0.004,
+    "claude-opus-5-6":                       0.004,
     "claude-sonnet-4-5":                     0.003,
     "claude-sonnet-4-6":                     0.003,
     "claude-sonnet-5":                       0.002,
     "claude-sonnet-5-5":                     0.002,
+    "claude-sonnet-5-6":                     0.002,
     "deepseek/deepseek-v4-flash":            0.00014,
     "deepseek/deepseek-v4-flash-0731":       0.00006,
     "deepseek/deepseek-v4-flash-vision-exp": 0.00044,
@@ -9882,10 +9884,12 @@ prices='{
     "claude-opus-4-8":                       0.025,
     "claude-opus-5":                         0.025,
     "claude-opus-5-5":                       0.02,
+    "claude-opus-5-6":                       0.02,
     "claude-sonnet-4-5":                     0.015,
     "claude-sonnet-4-6":                     0.015,
     "claude-sonnet-5":                       0.01,
     "claude-sonnet-5-5":                     0.01,
+    "claude-sonnet-5-6":                     0.01,
     "deepseek/deepseek-v4-flash":            0.00028,
     "deepseek/deepseek-v4-flash-0731":       0.00018,
     "deepseek/deepseek-v4-flash-vision-exp": 0.00132,
@@ -10010,10 +10014,12 @@ prices='{
     "claude-opus-4-8":                       0.1,
     "claude-opus-5":                         0.1,
     "claude-opus-5-5":                       0.05,
+    "claude-opus-5-6":                       0.05,
     "claude-sonnet-4-5":                     0.1,
     "claude-sonnet-4-6":                     0.1,
     "claude-sonnet-5":                       0.1,
     "claude-sonnet-5-5":                     0.05,
+    "claude-sonnet-5-6":                     0.05,
     "deepseek/deepseek-v4-flash":            0.1,
     "deepseek/deepseek-v4-flash-0731":       0.25,
     "deepseek/deepseek-v4-flash-vision-exp": 0.031818181818181815,

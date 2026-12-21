@@ -83,7 +83,7 @@ func TestForceModelCommand_RejectsExcludedModel(t *testing.T) {
 		WithDeploymentKeyedProviders(keyed(providers.ProviderAnthropic))
 
 	ctx := context.WithValue(context.Background(),
-		requestcontext.InstallationExcludedModelsContextKey{}, []string{"claude-opus-5-5"})
+		requestcontext.InstallationExcludedModelsContextKey{}, []string{"claude-opus-5-6"})
 	env := forceCommandEnv(t)
 	rec := httptest.NewRecorder()
 	require.NoError(t, (forceModelCommands{s: svc}).handle(ctx, rec, env,
@@ -196,7 +196,7 @@ func TestForceModelHeader_UnfencedInstallationUnaffected(t *testing.T) {
 		context.Background(), "", req, uuid.New(), DeriveSessionKey(env, "key-1"))
 
 	require.NoError(t, forceErr)
-	assert.Equal(t, "claude-opus-5-5", model)
+	assert.Equal(t, "claude-opus-5-6", model)
 	require.Len(t, store.upserts, 1)
 }
 
@@ -217,7 +217,7 @@ func TestForceModelHeader_EffortSuffixLandsOnReturnedContext(t *testing.T) {
 		context.Background(), "", req, uuid.New(), DeriveSessionKey(env, "key-1"))
 
 	require.NoError(t, forceErr)
-	assert.Equal(t, "claude-opus-5-5:xhigh", model)
+	assert.Equal(t, "claude-opus-5-6:xhigh", model)
 	knobs := routingKnobsForRequest(ctx)
 	require.NotNil(t, knobs)
 	assert.Equal(t, "xhigh", knobs.ForceEffort)
@@ -312,7 +312,7 @@ func TestForceModelCommand_RejectsDeploymentExcludedModel(t *testing.T) {
 	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false,
 		providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
 		WithDeploymentKeyedProviders(keyed(providers.ProviderAnthropic)).
-		WithExcludedModelsOverride([]string{"claude-opus-5-5"})
+		WithExcludedModelsOverride([]string{"claude-opus-5-6"})
 
 	env := forceCommandEnv(t)
 	rec := httptest.NewRecorder()
