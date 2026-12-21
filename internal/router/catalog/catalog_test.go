@@ -34,7 +34,6 @@ func TestCatalog_BindingsReferenceCanonicalProviders(t *testing.T) {
 		providers.ProviderFireworks:            {},
 		providers.ProviderDeepInfra:            {},
 		providers.ProviderBedrock:              {},
-		providers.ProviderMakora:               {},
 		providers.ProviderMiniMax:              {},
 		providers.ProviderTogether:             {},
 		providers.ProviderXAI:                  {},
@@ -390,7 +389,7 @@ func TestResolveBinding_WaferTrailingBindings(t *testing.T) {
 		providers.ProviderMakora: {}, providers.ProviderTogether: {}, providers.ProviderFireworks: {},
 	})
 	require.True(t, ok)
-	assert.Equal(t, providers.ProviderMakora, b.Provider)
+	assert.Equal(t, providers.ProviderTogether, b.Provider)
 	assert.Equal(t, "zai-org/GLM-5.3-Flash", b.UpstreamID)
 
 	b, ok = ResolveBinding("z-ai/glm-5.3-flash", map[string]struct{}{providers.ProviderFireworks: {}})
@@ -477,7 +476,7 @@ func TestResolveBinding_WaferTrailingBindings(t *testing.T) {
 }
 
 func TestGLM53FlashProviderPricing(t *testing.T) {
-	for _, provider := range []string{providers.ProviderDeepInfra, providers.ProviderMakora, providers.ProviderFireworks} {
+	for _, provider := range []string{providers.ProviderDeepInfra, providers.ProviderTogether, providers.ProviderFireworks} {
 		t.Run(provider, func(t *testing.T) {
 			p, ok := PriceFor(provider, "z-ai/glm-5.3-flash")
 			require.True(t, ok)

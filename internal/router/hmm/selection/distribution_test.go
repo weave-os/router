@@ -148,7 +148,7 @@ func TestRoutingDistributionFiltersForceModelOnlyFallbackProviderAndPlanBoundary
 	// Open-source plan boundary excludes closed-source claude-haiku-5-5, leaving deepseek-v4.1-flash.
 	// Also excluding deepseek's primary provider still allows it via its fallback provider binding.
 	maxPoints, err := selection.RoutingDistributionWithOptions(roster, 2, selection.DistributionOptions{
-		ExcludedProviders: map[string]struct{}{"makora": {}},
+		ExcludedProviders: map[string]struct{}{"fireworks": {}},
 		Boundary:          eligibility.MaxOpenSourceOnly,
 	})
 	require.NoError(t, err)
