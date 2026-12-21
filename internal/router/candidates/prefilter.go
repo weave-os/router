@@ -92,18 +92,23 @@ func AdmitWidestOnTotalOverflow(ruledOut map[string]struct{}, overflowed []strin
 		}
 	}
 	widest := 0
-	var servable []string
+	type servableEntry struct {
+		model  string
+		window int
+	}
+	var servable []servableEntry
 	for _, model := range overflowed {
 		if !servableUnder(model, enabledProviders, bindings) {
 			continue
 		}
-		servable = append(servable, model)
-		widest = max(widest, MinContextWindow(model, enabledProviders))
+		window := MinContextWindow(model, enabledProviders)
+		servable = append(servable, servableEntry{model: model, window: window})
+		widest = max(widest, window)
 	}
 	var admitted []string
-	for _, model := range servable {
-		if MinContextWindow(model, enabledProviders) == widest {
-			admitted = append(admitted, model)
+	for _, entry := range servable {
+		if entry.window == widest {
+			admitted = append(admitted, entry.model)
 		}
 	}
 	return admitted
@@ -309,19 +314,59 @@ func Prefilter(req PrefilterRequest) Prefiltered {
 	env, available := req.Envelope, req.Available
 	enabled, customBindings := req.Eligibility.EnabledProviders, req.Eligibility.CustomBindings
 	var out Prefiltered
-	excluded, unsigned := ExcludeGemini3xOnUnsignedHistory(env, req.Excluded, WithModel(available, req.RequestedModel))
-	out.UnsignedHistory = unsigned
-	if req.ExcludeAdvisorOutranking {
-		excluded, out.AdvisorOutranking = req.AdvisorExclusions(excluded)
-	}
-	excluded, out.ImageLimited = ExcludeImageLimitModels(req.ImageCount, enabled, customBindings, excluded, available)
 	out.OverflowEstimate = env.ContextOverflowTokenEstimate()
-	excluded, out.ContextOverflowed = ExcludeContextOverflowModels(out.OverflowEstimate, env.SignatureTokenSavings(), req.OutputReserve, enabled, excluded, available)
+	signatureSavings := env.SignatureTokenSavings()
+
+	// Run each exclusion check once against the full available set so both
+	// out.Excluded and out.Safety reuse the same results instead of scanning twice.
+	_, unsignedAll := ExcludeGemini3xOnUnsignedHistory(env, nil, WithModel(available, req.RequestedModel))
+	_, safetyAdvisor := req.AdvisorExclusions(nil)
+	_, imageLimitedAll := ExcludeImageLimitModels(req.ImageCount, enabled, customBindings, nil, available)
+	_, overflowedAll := ExcludeContextOverflowModels(out.OverflowEstimate, signatureSavings, req.OutputReserve, enabled, nil, available)
+
+	excluded := req.Excluded
+	cloned := false
+	filterNew := func(candidates []string) []string {
+		var added []string
+		for _, m := range candidates {
+			if _, already := excluded[m]; already {
+				continue
+			}
+			if !cloned {
+				next := make(map[string]struct{}, len(excluded)+len(candidates))
+				for k := range excluded {
+					next[k] = struct{}{}
+				}
+				excluded = next
+				cloned = true
+			}
+			excluded[m] = struct{}{}
+			added = append(added, m)
+		}
+		return added
+	}
+
+	out.UnsignedHistory = filterNew(unsignedAll)
+	if req.ExcludeAdvisorOutranking {
+		out.AdvisorOutranking = filterNew(safetyAdvisor)
+	}
+	out.ImageLimited = filterNew(imageLimitedAll)
+	out.ContextOverflowed = filterNew(overflowedAll)
+
 	out.OverflowAdmitted = AdmitWidestOnTotalOverflow(excluded, out.ContextOverflowed, available, enabled, router.RequestBindings{Custom: customBindings, Gateways: req.Eligibility.GatewayProviders})
 	out.Excluded = WithoutModels(excluded, out.OverflowAdmitted)
 	hardExcluded := append(append(append([]string(nil), out.UnsignedHistory...), out.AdvisorOutranking...), out.ImageLimited...)
-	_, safetyAdvisor := req.AdvisorExclusions(nil)
-	out.Safety = WithoutModelsKeep(SafetyExcludedModels(env, req.OutputReserve, enabled, customBindings, available, safetyAdvisor), out.OverflowAdmitted, hardExcluded)
+
+	var safety map[string]struct{}
+	if len(overflowedAll) > 0 || len(imageLimitedAll) > 0 || len(unsignedAll) > 0 || len(safetyAdvisor) > 0 {
+		safety = make(map[string]struct{}, len(overflowedAll)+len(imageLimitedAll)+len(unsignedAll)+len(safetyAdvisor))
+		for _, models := range [][]string{overflowedAll, imageLimitedAll, unsignedAll, safetyAdvisor} {
+			for _, m := range models {
+				safety[m] = struct{}{}
+			}
+		}
+	}
+	out.Safety = WithoutModelsKeep(safety, out.OverflowAdmitted, hardExcluded)
 	out.ContextWindowOnly = ContextWindowOnlyExclusions(out.ContextOverflowed, out.OverflowAdmitted, hardExcluded)
 	return out
 }
