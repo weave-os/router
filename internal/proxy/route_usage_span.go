@@ -7,38 +7,38 @@ import (
 	"weave-os/router/internal/telemetry/turnrecord"
 )
 
-func routeUsageSpan(externalID string, p turnrecord.InsertTelemetryParams, warmPrefill int, end time.Time) telemetry.Span {
+func routeUsageSpan(externalID string, params turnrecord.InsertTelemetryParams, warmPrefill int, end time.Time) telemetry.Span {
 	attrs := telemetry.NewAttrBuilder(26).
 		String("external_id", externalID).
-		String("request_id", p.RequestID).
-		String("router_user_id", p.RouterUserID).
-		String("api_key_id", p.APIKeyID).
-		String("client.app", p.ClientApp).
-		String("client.session_id", p.SessionID).
-		String("client.device_id", p.DeviceID).
-		String("requested.model", p.RequestedModel).
-		String("decision.model", p.DecisionModel).
-		String("decision.provider", p.DecisionProvider).
-		String("decision.reason", p.DecisionReason).
-		String("routing.turn_type", p.TurnType).
-		Int64("usage.input_tokens", int64(p.InputTokens)).
-		Int64("usage.output_tokens", int64(p.OutputTokens)).
-		String("usage.inference_geo", p.InferenceGeo).
+		String("request_id", params.RequestID).
+		String("router_user_id", params.RouterUserID).
+		String("api_key_id", params.APIKeyID).
+		String("client.app", params.ClientApp).
+		String("client.session_id", params.SessionID).
+		String("client.device_id", params.DeviceID).
+		String("requested.model", params.RequestedModel).
+		String("decision.model", params.DecisionModel).
+		String("decision.provider", params.DecisionProvider).
+		String("decision.reason", params.DecisionReason).
+		String("routing.turn_type", params.TurnType).
+		Int64("usage.input_tokens", int64(params.InputTokens)).
+		Int64("usage.output_tokens", int64(params.OutputTokens)).
+		String("usage.inference_geo", params.InferenceGeo).
 		Int64("cost.baseline_warm_prefill_tokens", int64(warmPrefill)).
-		Float64("cost.requested_input_usd", p.RequestedInputCostUSD).
-		Float64("cost.requested_output_usd", p.RequestedOutputCostUSD).
-		Float64("cost.actual_input_usd", p.ActualInputCostUSD).
-		Float64("cost.actual_output_usd", p.ActualOutputCostUSD).
-		Int64("latency.total_ms", p.TotalLatencyMs).
-		Int64("upstream.status_code", int64(p.UpstreamStatusCode))
-	if p.CacheCreationTokens != nil {
-		attrs.Int64("usage.cache_creation_input_tokens", int64(*p.CacheCreationTokens))
+		Float64("cost.requested_input_usd", params.RequestedInputCostUSD).
+		Float64("cost.requested_output_usd", params.RequestedOutputCostUSD).
+		Float64("cost.actual_input_usd", params.ActualInputCostUSD).
+		Float64("cost.actual_output_usd", params.ActualOutputCostUSD).
+		Int64("latency.total_ms", params.TotalLatencyMs).
+		Int64("upstream.status_code", int64(params.UpstreamStatusCode))
+	if params.CacheCreationTokens != nil {
+		attrs.Int64("usage.cache_creation_input_tokens", int64(*params.CacheCreationTokens))
 	}
-	if p.CacheCreation1hTokens != nil {
-		attrs.Int64("usage.cache_creation_1h_input_tokens", int64(*p.CacheCreation1hTokens))
+	if params.CacheCreation1hTokens != nil {
+		attrs.Int64("usage.cache_creation_1h_input_tokens", int64(*params.CacheCreation1hTokens))
 	}
-	if p.CacheReadTokens != nil {
-		attrs.Int64("usage.cache_read_input_tokens", int64(*p.CacheReadTokens))
+	if params.CacheReadTokens != nil {
+		attrs.Int64("usage.cache_read_input_tokens", int64(*params.CacheReadTokens))
 	}
-	return telemetry.Span{Name: p.SpanType, Start: p.Timestamp, End: end, Attrs: attrs.Build()}
+	return telemetry.Span{Name: params.SpanType, Start: params.Timestamp, End: end, Attrs: attrs.Build()}
 }
