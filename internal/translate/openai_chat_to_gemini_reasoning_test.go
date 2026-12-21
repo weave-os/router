@@ -27,3 +27,17 @@ func TestOpenAIChatToGeminiNonStreamingReasoningFallback(t *testing.T) {
 	assert.Equal(t, "fallback thought", gjson.GetBytes(resp, "candidates.0.content.parts.0.text").String())
 	assert.Equal(t, "hello", gjson.GetBytes(resp, "candidates.0.content.parts.1.text").String())
 }
+
+func TestResponsesFinalSignatureAfterFunctionCall(t *testing.T) {
+	writer := &ResponsesToAnthropicWriter{reasoningSignatures: make(map[int]string)}
+	writer.captureFinalResponse([]byte(`{"response":{"output":[
+		{"type":"function_call","call_id":"call_1","name":"lookup","arguments":"{}"},
+		{"type":"reasoning","id":"rs_1","encrypted_content":"enc_1"}
+	]}}`))
+
+	assert.Equal(t, "tool_use", writer.finalStopReason)
+	sig, ok := decodeOpenAIReasoningSignature(writer.reasoningSignatures[1])
+	require.True(t, ok)
+	assert.Equal(t, "rs_1", sig.ID)
+	assert.Equal(t, "enc_1", sig.Enc)
+}
