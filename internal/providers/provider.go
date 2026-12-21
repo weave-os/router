@@ -98,6 +98,10 @@ func IsOpenAICompat(provider string) bool {
 	return FamilyFor(provider) == FamilyOpenAICompat
 }
 
+func IsRetired(provider string) bool {
+	return provider == ProviderMakora
+}
+
 func IsGateway(provider string) bool {
 	switch provider {
 	case ProviderAnthropicGateway, ProviderOpenAIGateway:
