@@ -16,14 +16,16 @@ let baseUrl;
 const server = http.createServer((request, response) => {
   const keyIsAccepted = request.headers["x-weave-router-key"] !== "rk_rejected";
   const routerIsDown = request.url.startsWith("/down/");
+  const routerRedirects = request.url.startsWith("/redirect/");
   const hideWeaveAuto = request.url.startsWith("/hide-weave-auto/");
-  const route = request.url.replace(/^\/(down|hide-weave-auto)/, "");
+  const route = request.url.replace(/^\/(down|hide-weave-auto|redirect)/, "");
+  if (routerRedirects) { response.writeHead(302, { Location: "/landing" }); response.end("{}"); return; }
   if (route === "/validate" && !keyIsAccepted) response.writeHead(401);
   else if (route === "/v1/display-settings") {
     response.writeHead(200, { "Content-Type": "application/json" });
     response.end(JSON.stringify({ hide_weave_auto: hideWeaveAuto }));
     return;
-  } else response.writeHead((route === "/health" && !routerIsDown) || route === "/validate" ? 200 : 404);
+  } else response.writeHead((route === "/health" && !routerIsDown) || route === "/validate" || route === "/landing" ? 200 : 404);
   response.end("{}");
 });
 
@@ -725,10 +727,15 @@ test("--require-ready leaves the Codex provider unchanged when validation fails"
     (error) => error.code === 1 && error.stderr.includes("--require-ready"));
   assert.equal(TOML.parse(fs.readFileSync(codexConfigPath, "utf8")).model_provider, "openai");
 
+  await assert.rejects(
+    runInstallerAt(home, ["--codex", "--non-interactive", "--require-ready", "--base-url", `${baseUrl}/redirect`]),
+    (error) => error.code === 1 && error.stderr.includes("--require-ready"));
+  assert.equal(TOML.parse(fs.readFileSync(codexConfigPath, "utf8")).model_provider, "openai");
+
   await runInstallerAt(home, ["--codex", "--non-interactive", "--require-ready", "--base-url", baseUrl]);
   assert.equal(TOML.parse(fs.readFileSync(codexConfigPath, "utf8")).model_provider, "weave");
 
   await assert.rejects(
     runInstallerAt(home, ["--claude", "--non-interactive", "--require-ready", "--base-url", baseUrl]),
-    (error) => error.stderr.includes("--require-ready only applies to --codex"));
+    (error) => error.code === 2 && error.stderr.includes("--require-ready only applies to --codex"));
 });

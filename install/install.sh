@@ -2238,6 +2238,10 @@ if [ "$require_ready" = "true" ] && [ "$target" != "codex" ]; then
   err "--require-ready only applies to --codex."
   exit 2
 fi
+if [ "$require_ready" = "true" ] && [ "$mode" != "install" ] && [ "$mode" != "update" ]; then
+  err "--require-ready is supported only for install or update."
+  exit 2
+fi
 # Copilot CLI reads providers.json from the user's COPILOT_HOME only, and the
 # file holds the router key in plain text, so there is no project scope.
 if [ "$target" = "copilot" ] && [ "$scope" = "project" ]; then
@@ -6935,13 +6939,19 @@ rewrite_installed_key() {
 # switch, not a best-effort note. On any failure the install exits 1 before
 # the provider is touched, so a setup script never sees a flipped provider
 # pointing at an unreachable router or carrying a refused key.
+ready_health() {
+  local status
+  status="$(curl -fsS --max-time 5 -o /dev/null -w '%{http_code}' "$base_url/health")" || return 1
+  [[ "$status" == 2[0-9][0-9] ]]
+}
+
 require_router_ready() {
   local health_verified="false" key_verified="false" problem=""
-  if spin "Pinging $base_url/health" curl -fsS --max-time 5 "$base_url/health"; then
+  if spin "Pinging $base_url/health" ready_health; then
     health_verified="true"
   fi
   [ -n "$validate_status_file" ] || validate_status_file="$(mktemp -t weave-validate.XXXXXX)"
-  if spin "Validating API key" validate_key; then
+  if spin "Validating API key" validate_key && [[ "$(validate_status)" == 2[0-9][0-9] ]]; then
     key_verified="true"
   fi
   if [ "$health_verified" = "true" ] && [ "$key_verified" = "true" ]; then
