@@ -27,7 +27,7 @@ func (e *RequestEnvelope) NativeServerTools() []NativeServerTool {
 	if e == nil {
 		return nil
 	}
-	return nativeServerToolsFromBody(e.body, e.format)
+	return nativeServerToolsFromBody(e.structuralBody(), e.format)
 }
 
 func (e *RequestEnvelope) AdvisorToolModel() string {

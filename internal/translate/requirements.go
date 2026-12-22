@@ -17,13 +17,14 @@ func (e *RequestEnvelope) TranslationRequirements(endpoint router.TranslationEnd
 	}
 	switch e.format {
 	case FormatAnthropic:
+		body := e.structuralBody()
 		req.SourceFormat = router.WireFormatAnthropic
-		req.RestrictedToolCallers = anthropicRestrictedToolCallers(e.body)
-		req.ReasoningReplay = gjson.GetBytes(e.body, "thinking").Exists() || hasContentType(e.body, "thinking")
-		req.ReasoningSignature = gjson.GetBytes(e.body, "messages.#(content.#.signature!=\"\")").Exists()
+		req.RestrictedToolCallers = anthropicRestrictedToolCallers(body)
+		req.ReasoningReplay = gjson.GetBytes(body, "thinking").Exists() || hasContentType(body, "thinking")
+		req.ReasoningSignature = gjson.GetBytes(body, "messages.#(content.#.signature!=\"\")").Exists()
 		req.PromptCacheControl = containsKey(e.body, "cache_control")
-		req.StructuredOutput = gjson.GetBytes(e.body, "output_config.format").Exists()
-		req.Audio, req.Files = anthropicMediaRequirements(e.body)
+		req.StructuredOutput = gjson.GetBytes(body, "output_config.format").Exists()
+		req.Audio, req.Files = anthropicMediaRequirements(body)
 		req.CitationsOrSearch = len(e.NativeServerTools()) > 0
 	case FormatOpenAI:
 		req.SourceFormat = router.WireFormatOpenAI

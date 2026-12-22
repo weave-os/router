@@ -69,7 +69,7 @@ func (e *RequestEnvelope) routerReasoningTransportBytes() (signatureBytes, idByt
 		}
 		return 0
 	}
-	gjson.GetBytes(e.body, "messages").ForEach(func(_, message gjson.Result) bool {
+	gjson.GetBytes(e.structuralBody(), "messages").ForEach(func(_, message gjson.Result) bool {
 		message.Get("content").ForEach(func(_, block gjson.Result) bool {
 			switch block.Get("type").String() {
 			case "thinking":
@@ -122,9 +122,9 @@ func (e *RequestEnvelope) RoutingFeatures() RoutingFeatures {
 
 func (e *RequestEnvelope) anthropicRoutingFeatures() RoutingFeatures {
 	var b strings.Builder
-	appendText(&b, systemTextGJSON(gjson.GetBytes(e.body, "system")))
+	appendText(&b, systemTextGJSON(gjson.GetBytes(e.structuralBody(), "system")))
 
-	msgs := gjson.GetBytes(e.body, "messages")
+	msgs := gjson.GetBytes(e.structuralBody(), "messages")
 	var (
 		msgCount               int
 		assistantToolCallCount int
@@ -158,7 +158,7 @@ func (e *RequestEnvelope) anthropicRoutingFeatures() RoutingFeatures {
 		PromptText:             text,
 		MessageCount:           msgCount,
 		AssistantToolCallCount: assistantToolCallCount,
-		MaxTokens:              intGJSON(gjson.GetBytes(e.body, "max_tokens")),
+		MaxTokens:              intGJSON(gjson.GetBytes(e.structuralBody(), "max_tokens")),
 	}
 
 	if msgCount > 0 {
@@ -209,15 +209,15 @@ func previewText(text string) string {
 	return observability.Preview(strings.Join(strings.Fields(text), " "), previewMaxChars)
 }
 
-func anthropicLastUserMessage(body []byte) LastUserMessageInfo {
-	msgs := gjson.GetBytes(body, "messages")
+func (e *RequestEnvelope) anthropicLastUserMessage() LastUserMessageInfo {
+	msgs := gjson.GetBytes(e.structuralBody(), "messages")
 	if !msgs.IsArray() {
 		return LastUserMessageInfo{}
 	}
 	var lastUser gjson.Result
-	msgs.ForEach(func(_, msg gjson.Result) bool {
+	msgs.ForEach(func(index, msg gjson.Result) bool {
 		if msg.Get("role").String() == "user" {
-			lastUser = msg
+			lastUser = e.originalMessage(int(index.Int()), msg)
 		}
 		return true
 	})

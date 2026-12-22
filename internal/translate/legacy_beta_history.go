@@ -13,7 +13,7 @@ func (e *RequestEnvelope) StripRetiredBetaHistory() int {
 	default:
 		return 0
 	}
-	msgs := gjson.GetBytes(e.body, "messages")
+	msgs := gjson.GetBytes(e.structuralBody(), "messages")
 	if !msgs.IsArray() {
 		return 0
 	}
@@ -44,7 +44,7 @@ func (e *RequestEnvelope) StripRetiredBetaHistory() int {
 				continue
 			}
 		}
-		rebuilt = append(rebuilt, msg.Raw)
+		rebuilt = append(rebuilt, e.originalMessage(idx, msg).Raw)
 	}
 	if removed == 0 {
 		return 0
@@ -130,12 +130,12 @@ func (e *RequestEnvelope) StripRetiredBetaNotices() int {
 	default:
 		return 0
 	}
-	messages := gjson.GetBytes(e.body, "messages").Array()
+	messages := gjson.GetBytes(e.structuralBody(), "messages").Array()
 	removed := 0
 	rebuilt := make([]string, 0, len(messages))
 	for idx := 0; idx < len(messages); idx++ {
 		msg := messages[idx]
-		rebuilt = append(rebuilt, msg.Raw)
+		rebuilt = append(rebuilt, e.originalMessage(idx, msg).Raw)
 		if idx+1 < len(messages) && isMixedBetaPrompt(msg) {
 			if reply := messages[idx+1]; !carriesToolCall(reply) && betaReplyOnlyContent(reply, isRetiredBetaReplyText) {
 				removed++

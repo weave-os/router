@@ -34,7 +34,7 @@ func (e *RequestEnvelope) ReasoningIntent() ReasoningIntent {
 	if e == nil {
 		return ReasoningIntent{}
 	}
-	return ParseReasoningIntent(e.format, e.body)
+	return ParseReasoningIntent(e.format, e.structuralBody())
 }
 
 func ParseReasoningIntent(format Format, body []byte) ReasoningIntent {
