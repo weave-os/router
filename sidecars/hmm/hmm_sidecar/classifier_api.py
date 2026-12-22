@@ -17,6 +17,7 @@ from hmm_sidecar.classifier_release import (
     ClassifierVariantID,
     is_classifier_release_id,
 )
+from hmm_sidecar.logging_config import configure_logging
 
 
 class ClassifierAPIError(RuntimeError):
@@ -340,6 +341,7 @@ def create_classifier_router(resolver: ClassifierReleaseResolver) -> APIRouter:
     """Build the versioned classifier API around an injected release resolver."""
     if resolver is None:
         raise ValueError("classifier release resolver is required")
+    configure_logging()
     api_router = APIRouter()
 
     @api_router.get("/v5/capabilities", response_model=ClassifierCapabilitiesV5)

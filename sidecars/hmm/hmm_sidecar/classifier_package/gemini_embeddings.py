@@ -11,15 +11,24 @@ import asyncio
 import os
 import random
 from array import array
+from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import StrEnum
+from itertools import batched
 from typing import Any, TypeAlias
+from weakref import WeakValueDictionary
 
 EmbeddingVector: TypeAlias = list[float] | array
 
 DEFAULT_VERTEX_LOCATION = "global"
 DEFAULT_VERTEX_OUTPUT_DIMENSIONALITY = 3072
 RETRY_BASE_DELAY_SECONDS = 0.5
+# A serving worker runs one event loop. Keep the previous aggregate budget of
+# eight concurrent classifications with six provider calls each.
+WORKER_CONCURRENCY = 48
+_worker_slots: WeakValueDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    WeakValueDictionary()
+)
 
 
 class EmbeddingError(RuntimeError):
@@ -116,6 +125,7 @@ def _retryable(exc: BaseException) -> bool:
 async def _embed_one(
     client: Any,
     *,
+    slots: asyncio.Semaphore,
     model: str,
     text: str,
     config: Any,
@@ -125,10 +135,11 @@ async def _embed_one(
     attempt = 0
     while True:
         try:
-            call = client.aio.models.embed_content(
-                model=model, contents=text, config=config
-            )
-            response = await (asyncio.wait_for(call, timeout) if timeout else call)
+            async with slots:
+                call = client.aio.models.embed_content(
+                    model=model, contents=text, config=config
+                )
+                response = await (asyncio.wait_for(call, timeout) if timeout else call)
             embeddings = response.embeddings or []
             if len(embeddings) != 1 or not embeddings[0].values:
                 raise EmbeddingError("Gemini embedding response lacks one vector")
@@ -159,6 +170,7 @@ async def embed_texts_uncached(
     vertex_task_type: str | None = None,
     vertex_request_timeout: float | None = None,
     vertex_request_concurrency: int = 1,
+    vertex_fixed_batches: bool = False,
     return_info: bool = False,
     **_unused_provider_options: Any,
 ) -> dict[str, list[float]] | tuple[dict[str, list[float]], EmbeddingRunInfo]:
@@ -185,24 +197,43 @@ async def embed_texts_uncached(
     config = types.EmbedContentConfig(**config_args)
     client = _client(transport, project, location)
     unique_texts = list(dict.fromkeys(texts))
-    concurrency = vertex_request_concurrency
-    vectors: dict[str, list[float]] = {}
-    for start in range(0, len(unique_texts), concurrency):
-        chunk = unique_texts[start : start + concurrency]
-        results = await asyncio.gather(
-            *(
-                _embed_one(
-                    client,
-                    model=resolved_model,
-                    text=text,
-                    config=config,
-                    max_retries=max_retries,
-                    timeout=vertex_request_timeout,
-                )
-                for text in chunk
+    if vertex_request_concurrency < 1:
+        raise ValueError("vertex_request_concurrency must be positive")
+    slots = _worker_slots.setdefault(
+        asyncio.get_running_loop(), asyncio.Semaphore(WORKER_CONCURRENCY)
+    )
+    completed: dict[str, list[float]] = {}
+
+    async def fetch(pending: Iterator[str]) -> None:
+        for text in pending:
+            completed[text] = await _embed_one(
+                client,
+                slots=slots,
+                model=resolved_model,
+                text=text,
+                config=config,
+                max_retries=max_retries,
+                timeout=vertex_request_timeout,
             )
-        )
-        vectors.update(zip(chunk, results, strict=True))
+
+    batches = (
+        batched(unique_texts, vertex_request_concurrency)
+        if vertex_fixed_batches
+        else (unique_texts,)
+    )
+    for batch in batches:
+        pending = iter(batch)
+        concurrency = min(vertex_request_concurrency, len(batch))
+        tasks = [asyncio.create_task(fetch(pending)) for _ in range(concurrency)]
+        try:
+            await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+    # Preserve input order for the FIFO cache even when calls finish out of order.
+    vectors = {text: completed[text] for text in unique_texts}
     if not return_info:
         return vectors
     task = vertex_task_type or "default"
