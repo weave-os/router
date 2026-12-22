@@ -21,15 +21,15 @@ func testBenchmarkProfile(t *testing.T, store *servingMemoryStore, rosterProposa
 	profilePinProjection := policyregistry.AdmissionProjection{Target: rosterSet.Target, ProfileKey: profileKeyOne, AssignmentGeneration: 1}
 	withoutProfile := rosterSet
 	withoutProfile.Profiles = map[string]policyregistry.PolicyObject{}
-	drop := rosterProposal
-	drop.RequestID = "synthetic-profile-removal"
-	drop.Scope = policyregistry.ChangeFull
-	drop.SelectionSet = store.publishArtifact(t, policyregistry.ServingSelectionSet, withoutProfile)
-	drop.PreviousSelectionSet = &rosterProposal.SelectionSet
-	dropped, err := policyregistry.NextServingActivation(snapshot, servingPayload(t, drop), store.publishArtifact(t, policyregistry.ServingProposal, drop), testRegistryRoot, "test-operator", pinnedAt)
+	profileRemoval := rosterProposal
+	profileRemoval.RequestID = "synthetic-profile-removal"
+	profileRemoval.Scope = policyregistry.ChangeFull
+	profileRemoval.SelectionSet = store.publishArtifact(t, policyregistry.ServingSelectionSet, withoutProfile)
+	profileRemoval.PreviousSelectionSet = &rosterProposal.SelectionSet
+	dropped, err := policyregistry.NextServingActivation(snapshot, servingPayload(t, profileRemoval), store.publishArtifact(t, policyregistry.ServingProposal, profileRemoval), testRegistryRoot, "test-operator", pinnedAt)
 	require.NoError(t, err)
 	dropped.Snapshot.Generation++
-	store.states[drop.Target] = dropped.Snapshot
+	store.states[profileRemoval.Target] = dropped.Snapshot
 	retained, err := policyregistry.ReadBenchmarkPin(ctx, store, captured.Activation.ID, pinnedAt)
 	require.NoError(t, err)
 	require.Equal(t, rosterSet.Profiles[profileKeyOne], retained.SelectionSet.Profiles[profileKeyOne])
