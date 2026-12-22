@@ -143,6 +143,9 @@ email=""
 email_explicit="false"
 return_url=""
 non_interactive="false"
+# --require-ready (Codex only): validate the router and key before switching
+# the active provider; exit 1 leaving the Codex config untouched on failure.
+require_ready="false"
 quiet="false"
 attribution="true"
 router_key_header="X-Weave-Router-Key"
@@ -448,6 +451,7 @@ Options
   --scope project | --dir <path>   install for a repo or a throwaway dir
   --base-url <url> | --local       self-hosted or local router
   --rotate-key                     replace the saved key
+  --require-ready                  Codex: validate before switching providers
   --no-attribution                 don't credit Weave Router in commits
   --uninstall                      remove the router from every tool
 
@@ -1908,6 +1912,9 @@ while [ $# -gt 0 ]; do
     --non-interactive)
       non_interactive="true"; shift
       ;;
+    --require-ready)
+      require_ready="true"; shift
+      ;;
     --quiet)
       quiet="true"; shift
       ;;
@@ -2037,10 +2044,15 @@ if [ "$mode" = "setup" ]; then
   # remain interactive unless the caller requested otherwise.
   setup_args=(--scope "$scope")
   [ "$non_interactive" = "true" ] && setup_args+=(--non-interactive)
+  [ "$require_ready" = "true" ] && setup_args+=(--require-ready)
   [ "$base_url_explicit" = "true" ] && setup_args+=(--base-url "$base_url")
   [ "$email_explicit" = "true" ] && setup_args+=(--email "$email")
   if [ -n "$return_url" ] && [ "$setup_claude" = "true" ] && [ "$setup_codex" = "true" ]; then
     err "--return-url with setup requires a single target: use setup --claude or setup --codex."
+    exit 2
+  fi
+  if [ "$require_ready" = "true" ] && [ "$setup_claude" = "true" ]; then
+    err "--require-ready with setup requires --codex only: use setup --codex."
     exit 2
   fi
   [ -n "$return_url" ] && setup_args+=(--return-url "$return_url")
@@ -2220,6 +2232,10 @@ fi
 
 if [ "$copilot_wire_explicit" = "true" ] && [ "$target" != "copilot" ]; then
   err "--wire only applies to --copilot."
+  exit 2
+fi
+if [ "$require_ready" = "true" ] && [ "$target" != "codex" ]; then
+  err "--require-ready only applies to --codex."
   exit 2
 fi
 # Copilot CLI reads providers.json from the user's COPILOT_HOME only, and the
@@ -6914,6 +6930,34 @@ rewrite_installed_key() {
   esac
 }
 
+# require_router_ready is the pre-write gate behind --require-ready (Codex
+# only). Both probes run even under --quiet: the caller asked for a verified
+# switch, not a best-effort note. On any failure the install exits 1 before
+# the provider is touched, so a setup script never sees a flipped provider
+# pointing at an unreachable router or carrying a refused key.
+require_router_ready() {
+  local health_verified="false" key_verified="false" problem=""
+  if spin "Pinging $base_url/health" curl -fsS --max-time 5 "$base_url/health"; then
+    health_verified="true"
+  fi
+  [ -n "$validate_status_file" ] || validate_status_file="$(mktemp -t weave-validate.XXXXXX)"
+  if spin "Validating API key" validate_key; then
+    key_verified="true"
+  fi
+  if [ "$health_verified" = "true" ] && [ "$key_verified" = "true" ]; then
+    install_verification_succeeded="true"
+    key_verdict="valid"
+    return 0
+  fi
+  if [ "$key_verified" = "true" ]; then
+    problem="health check at $base_url/health failed"
+  else
+    problem="$(key_problem)"
+  fi
+  err "--require-ready: router validation failed ($problem); leaving the Codex provider unchanged."
+  exit 1
+}
+
 verify_install() {
   local health_verified="false"
   install_verification_succeeded="false"
@@ -8358,6 +8402,9 @@ if [ "$target" = "codex" ]; then
   # not off an exit status.
   install_codex_directive_script
   codex_hide_weave_auto="$(codex_experiment_hide_setting)"
+  if [ "$require_ready" = "true" ]; then
+    require_router_ready
+  fi
   write_codex_config "$codex_config_file" "$base_url" "$api_key" "$user_email" "$user_name" "${codex_hide_weave_auto:-false}"
   ok "Codex config written to $codex_config_file"
   remove_obsolete_codex_prompt_wrappers "$codex_dir/prompts"

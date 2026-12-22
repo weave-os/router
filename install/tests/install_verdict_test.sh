@@ -116,6 +116,32 @@ check "a rejected key still exits zero without --non-interactive" test $? -eq 0
 install "$work/offline-scripted" 000 WEAVE_ROUTER_KEY=rk_secret_offline -- --claude --non-interactive >/dev/null
 check "an unreachable router does not fail a non-interactive install" test $? -eq 0
 
+mkdir -p "$work/require-ready-home/.codex"
+printf 'model_provider = "openai"\n' > "$work/require-ready-home/.codex/config.toml"
+out="$(install "$work/require-ready-home" 000 WEAVE_ROUTER_KEY=rk_ready -- --codex --non-interactive --require-ready)"
+check "--require-ready fails when the router is unreachable" test $? -eq 1
+check "--require-ready is a known flag" lacks "$out" "Unknown flag"
+check "--require-ready explains the refusal" has "$out" "--require-ready"
+check "--require-ready leaves the active Codex provider unchanged" \
+  grep -Fq 'model_provider = "openai"' "$work/require-ready-home/.codex/config.toml"
+check "--require-ready writes no Weave provider on failure" \
+  lacks "$(cat "$work/require-ready-home/.codex/config.toml")" "model_providers.weave"
+
+out="$(install "$work/require-ready-home" 401 WEAVE_ROUTER_KEY=rk_ready -- --codex --non-interactive --require-ready)"
+check "--require-ready fails when the router rejects the key" test $? -eq 1
+check "--require-ready leaves the provider unchanged on a rejected key" \
+  grep -Fq 'model_provider = "openai"' "$work/require-ready-home/.codex/config.toml"
+
+install "$work/require-ready-ok" 200 WEAVE_ROUTER_KEY=rk_ready -- --codex --non-interactive --require-ready >/dev/null
+check "--require-ready passes when the router validates the key" test $? -eq 0
+check "--require-ready switches the provider once validated" \
+  grep -Fq 'model_providers.weave' "$work/require-ready-ok/.codex/config.toml"
+
+install "$work/require-ready-claude" 200 WEAVE_ROUTER_KEY=rk_ready -- --claude --require-ready >/dev/null
+check "--require-ready is rejected for the Claude target" test $? -eq 2
+install "$work/require-ready-setup" 200 WEAVE_ROUTER_KEY=rk_ready -- setup --require-ready >/dev/null
+check "--require-ready with setup requires --codex only" test $? -eq 2
+
 out="$(install "$work/offline" 000 WEAVE_ROUTER_KEY=rk_secret_offline -- --codex)"
 check "an unreachable router is not announced as installed" lacks "$out" "Weave Router installed"
 check "an unreachable router says so" has "$out" "not working yet: could not reach http://127.0.0.1:9"

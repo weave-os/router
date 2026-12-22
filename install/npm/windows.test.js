@@ -708,3 +708,27 @@ test("native Antigravity agy.cmd launcher routes to the real agy on PATH and rea
     (error) => error.code === 127 && error.stderr.includes("not on PATH"),
   );
 });
+
+test("--require-ready leaves the Codex provider unchanged when validation fails", async () => {
+  const home = path.join(temporaryHome, "require-ready");
+  const codexConfigPath = path.join(home, ".codex", "config.toml");
+  fs.mkdirSync(path.dirname(codexConfigPath), { recursive: true });
+  fs.writeFileSync(codexConfigPath, 'model_provider = "openai"\n');
+
+  await assert.rejects(
+    runInstallerAt(home, ["--codex", "--non-interactive", "--require-ready", "--base-url", `${baseUrl}/down`]),
+    (error) => error.code === 1 && error.stderr.includes("--require-ready"));
+  assert.equal(TOML.parse(fs.readFileSync(codexConfigPath, "utf8")).model_provider, "openai");
+
+  await assert.rejects(
+    runInstallerAt(home, ["--codex", "--non-interactive", "--require-ready", "--base-url", baseUrl], { envOverrides: { WEAVE_ROUTER_KEY: "rk_rejected" } }),
+    (error) => error.code === 1 && error.stderr.includes("--require-ready"));
+  assert.equal(TOML.parse(fs.readFileSync(codexConfigPath, "utf8")).model_provider, "openai");
+
+  await runInstallerAt(home, ["--codex", "--non-interactive", "--require-ready", "--base-url", baseUrl]);
+  assert.equal(TOML.parse(fs.readFileSync(codexConfigPath, "utf8")).model_provider, "weave");
+
+  await assert.rejects(
+    runInstallerAt(home, ["--claude", "--non-interactive", "--require-ready", "--base-url", baseUrl]),
+    (error) => error.stderr.includes("--require-ready only applies to --codex"));
+});
