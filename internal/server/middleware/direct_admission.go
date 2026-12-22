@@ -54,20 +54,31 @@ func directAssertion(ctx context.Context, cfg *ServingAdmissionConfig, installat
 		return *assertion, nil
 	}
 	session := directConversationID(r, body)
+	pin, _ := ctx.Value(benchmarkKey{}).(*policyregistry.BenchmarkPin)
+	if pin != nil && session != "" {
+		session = "benchmark:" + pin.Activation.ID + ":" + session
+	}
 	decider := policyregistry.ServingAdmission{Store: cfg.Store}
+	decide := decider.Decide
+	if pin != nil {
+		decide = pin.Admission(decide)
+	}
 	var scope policyregistry.AdmissionScope
 	var binding policyregistry.SessionReleaseBinding
 	var err error
 	if model, selectsRouter := directRoutingModel(r, body); selectsRouter {
-		scope, binding, err = cfg.Decisions.AdmitRoutingModel(ctx, installationID, keyID, session, model, decider.Decide)
+		scope, binding, err = cfg.Decisions.AdmitRoutingModel(ctx, installationID, keyID, session, model, decide)
 	} else {
-		scope, binding, err = cfg.Decisions.Admit(ctx, installationID, keyID, session, decider.Decide)
+		scope, binding, err = cfg.Decisions.Admit(ctx, installationID, keyID, session, decide)
 	}
 	if err != nil {
 		return policyregistry.ServingAssertion{}, err
 	}
 	if binding.Target != cfg.Identity.Target {
 		return policyregistry.ServingAssertion{}, errServingFleetMismatch
+	}
+	if pin != nil && (binding.ActivationID != pin.Activation.ID || binding.Selection.Binding != pin.Activation.SelectionSet) {
+		return policyregistry.ServingAssertion{}, errors.New("benchmark admission changed")
 	}
 	if _, err := policyregistry.ResolveAdmissionBinding(ctx, cfg.Store, binding); err != nil {
 		return policyregistry.ServingAssertion{}, err
