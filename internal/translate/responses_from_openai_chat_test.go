@@ -223,8 +223,8 @@ func TestPrepareOpenAIResponses_FromChatCompletions_AllowedToolsChoice(t *testin
 	assert.Equal(t, "required", choice["mode"])
 	tools, _ := choice["tools"].([]any)
 	require.Len(t, tools, 2)
-	assert.Equal(t, "bash", tools[0].(map[string]any)["name"])
-	assert.Equal(t, "search", tools[1].(map[string]any)["name"])
+	assert.Equal(t, "bash", mustAs[map[string]any](t, tools[0])["name"])
+	assert.Equal(t, "search", mustAs[map[string]any](t, tools[1])["name"])
 }
 
 func TestPrepareOpenAI_FromChatCompletions_AllowedToolsChoicePreserved(t *testing.T) {
