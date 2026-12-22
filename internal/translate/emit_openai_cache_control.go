@@ -132,14 +132,14 @@ func sanitizedOpenRouterCacheControl(cc gjson.Result) string {
 		return ""
 	}
 	typ := cc.Get("type")
-	if typ.Type != gjson.String || typ.String() == "" {
+	if typ.Type != gjson.String || typ.String() != "ephemeral" {
 		return ""
 	}
 	inner := newJSONWriter()
 	inner.Obj()
 	inner.Key("type")
 	inner.Str(typ.String())
-	if ttl := cc.Get("ttl"); ttl.Type == gjson.String && ttl.String() != "" {
+	if ttl := cc.Get("ttl"); ttl.Type == gjson.String && (ttl.String() == anthropicCacheTTLWire5m || ttl.String() == anthropicCacheTTLWire1h) {
 		inner.Key("ttl")
 		inner.Str(ttl.String())
 	}

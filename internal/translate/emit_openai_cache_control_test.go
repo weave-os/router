@@ -55,6 +55,15 @@ func TestPrepareOpenAI_OpenRouterSystemPartsPreserveBlockSeparators(t *testing.T
 	assert.Equal(t, "ephemeral", content.Get("1.cache_control.type").String())
 }
 
+func TestPrepareOpenAI_OpenRouterDropsInvalidCacheControlValues(t *testing.T) {
+	body := prepareOpenAIFromAnthropic(t, `{"model":"claude-opus-4-7","max_tokens":64,"system":[{"type":"text","text":"bad type","cache_control":{"type":"bogus","ttl":"1h"}},{"type":"text","text":"bad ttl","cache_control":{"type":"ephemeral","ttl":"9x"}}],"messages":[{"role":"user","content":"hi"}]}`, providers.ProviderOpenRouter)
+	content := body.Get("messages.0.content")
+	require.True(t, content.IsArray(), "body=%s", body.Raw)
+	assert.False(t, content.Get("0.cache_control").Exists(), "non-ephemeral type must be dropped; body=%s", body.Raw)
+	assert.Equal(t, "ephemeral", content.Get("1.cache_control.type").String())
+	assert.False(t, content.Get("1.cache_control.ttl").Exists(), "unsupported ttl must be dropped; body=%s", body.Raw)
+}
+
 func TestPrepareOpenAI_NonOpenRouterStillFlattensCacheControl(t *testing.T) {
 	body := prepareOpenAIFromAnthropic(t, `{"model":"claude-opus-4-7","max_tokens":64,"system":[{"type":"text","text":"cached prefix","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":[{"type":"text","text":"cached context","cache_control":{"type":"ephemeral"}}]}]}`, providers.ProviderFireworks)
 	assert.NotContains(t, body.Raw, "cache_control")
