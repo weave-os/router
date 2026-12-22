@@ -114,7 +114,7 @@ func (e *RequestEnvelope) extractLeadingCommandWithSource(parse func(text string
 	default:
 		return false, false
 	}
-	msgs := gjson.GetBytes(e.body, "messages")
+	msgs := gjson.GetBytes(e.structuralBody(), "messages")
 	if !msgs.IsArray() {
 		return false, false
 	}
@@ -131,7 +131,7 @@ func (e *RequestEnvelope) extractLeadingCommandWithSource(parse func(text string
 		}
 		switch role {
 		case "user", "tool":
-			lastIdx, lastRole, lastContent = i, role, all[i].Get("content")
+			lastIdx, lastRole, lastContent = i, role, e.originalMessage(i, all[i]).Get("content")
 		}
 		if lastIdx >= 0 {
 			break
