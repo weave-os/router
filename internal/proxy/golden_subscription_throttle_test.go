@@ -90,11 +90,51 @@ func goldenClaudeBYOKRescues() []goldenScenario {
 		ctx: chainCtx(goldenSubscriptionOnlyCtx, goldenSubscriptionCtx,
 			withBYOK(byokKey(providers.ProviderOpenAI, goldenBYOKOpenAI, auth.FundingPriorityPlanFirst))),
 	}
-	live := c.scenario()
-	live.requests[0].body = strings.Replace(live.requests[0].body, "claude-sonnet-4-5", "weave-auto", 1)
+	unknownQuota := c.scenario()
+	unknownQuota.configure = func(s *proxy.Service, _ *goldenHarness) *proxy.Service {
+		return s.WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderAnthropic: {}})
+	}
+	unknownQuota.requests[0].body = strings.Replace(unknownQuota.requests[0].body, "claude-sonnet-4-5", "weave-auto", 1)
 	c.name = "claude_known_quota_openai_byok"
 	c.configure = exhaustSubscription
-	known := c.scenario()
-	known.requests[0].body = live.requests[0].body
-	return []goldenScenario{live, known}
+	knownQuota := c.scenario()
+	knownQuota.requests[0].body = unknownQuota.requests[0].body
+	return []goldenScenario{unknownQuota, knownQuota}
+}
+
+func TestExhaustedClaudeKeepsExplicitPick(t *testing.T) {
+	sc := goldenClaudeBYOKRescues()[1]
+	sc.requests[0].body = goldenPickedModelBody("", true)
+	sc.requests[0].decorateContext = chainCtx(sc.requests[0].decorateContext, goldenPickedModelCtx)
+	sc.upstreams[providers.ProviderAnthropic] = []goldenStep{anthropicOK(true, "ok")}
+	h := newGoldenHarness(t, sc)
+	trace := h.serve(t, sc.ingress, sc.requests[0])
+	require.Len(t, trace.Attempts, 1, "response: %+v", trace.Response)
+	require.Equal(t, providers.ProviderAnthropic, trace.Attempts[0].Provider)
+	require.Equal(t, "subscription", trace.Attempts[0].Credential)
+	require.Len(t, trace.Billing, 1)
+}
+
+func TestManagedClaudeQuotaUsesCustomerBinding(t *testing.T) {
+	sc := goldenClaudeBYOKRescues()[0]
+	sc.configure = withTwoClaudeSeats
+	sc.credentials["golden-seat-claude-seat-a"] = "claude-seat-a"
+	sc.credentials["golden-seat-claude-seat-b"] = "claude-seat-b"
+	sc.decisions[0].Metadata.CandidateProviders[goldenCodexChatModel] = providers.ProviderConcentrate
+	sc.requests[0].decorateContext = chainCtx(goldenSubscriptionOnlyCtx,
+		withBYOK(byokKey(providers.ProviderOpenAI, goldenBYOKOpenAI, auth.FundingPriorityPlanFirst)),
+		func(ctx context.Context) context.Context {
+			return credentials.WithManagedSubscriptionCandidates(ctx, []*auth.SubscriptionAccount{
+				{ID: "claude-seat-a", Provider: auth.SubscriptionProviderClaude, Enabled: true, State: auth.SubscriptionAccountStateActive},
+				{ID: "claude-seat-b", Provider: auth.SubscriptionProviderClaude, Enabled: true, State: auth.SubscriptionAccountStateActive},
+			})
+		})
+	h := newGoldenHarness(t, sc)
+	trace := h.serve(t, sc.ingress, sc.requests[0])
+	require.Len(t, trace.Attempts, 3, "response: %+v", trace.Response)
+	require.Equal(t, "claude-seat-a", trace.Attempts[0].Resolved.Label)
+	require.Equal(t, "claude-seat-b", trace.Attempts[1].Resolved.Label)
+	require.Equal(t, providers.ProviderOpenAI, trace.Attempts[2].Provider)
+	require.Equal(t, goldenCredentialLabels[goldenBYOKOpenAI], trace.Attempts[2].Resolved.Label)
+	require.Len(t, trace.Billing, 1)
 }

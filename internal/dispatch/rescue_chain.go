@@ -172,6 +172,7 @@ func (c *RescueChain) SiblingRescue(ctx context.Context) {
 		rescueOrder = c.OverflowRescue
 	}
 	c.SiblingRescueOwed = (c.SiblingViable || overflowRescued) && !c.BaselineAttempted && !c.DeferredErrFlushed &&
+		c.Funding.SiblingFundingAllowedAfterPrimary(ctx) &&
 		(!c.ExplicitRequestedModel || !c.Credentials.IsSubscriptionPoolError(c.ProxyErr)) &&
 		(!c.SubscriptionOnlySibling || c.Credentials.SubscriptionPoolUnavailable(ctx, c.Decision.Provider, c.Decision.Model))
 	if c.SiblingRescueOwed && c.ProxyErr != nil && !preludeBuf.Committed() &&
