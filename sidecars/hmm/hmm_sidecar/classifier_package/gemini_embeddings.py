@@ -18,6 +18,8 @@ from itertools import batched
 from typing import Any, TypeAlias
 from weakref import WeakValueDictionary
 
+from hmm_sidecar.inference_deadline import queue_deadline
+
 EmbeddingVector: TypeAlias = list[float] | array
 
 DEFAULT_VERTEX_LOCATION = "global"
@@ -122,6 +124,22 @@ def _retryable(exc: BaseException) -> bool:
     return isinstance(exc, (asyncio.TimeoutError, httpx.TransportError, OSError))
 
 
+async def _acquire_slot(slots: asyncio.Semaphore) -> bool:
+    deadline = queue_deadline.get()
+    if deadline is None or not slots.locked():
+        return await slots.acquire()
+    try:
+        async with asyncio.timeout_at(deadline):
+            await slots.acquire()
+    except TimeoutError:
+        return False
+    # A permit and its timeout can become ready in the same loop iteration.
+    if asyncio.get_running_loop().time() >= deadline:
+        slots.release()
+        return False
+    return True
+
+
 async def _embed_one(
     client: Any,
     *,
@@ -131,15 +149,19 @@ async def _embed_one(
     config: Any,
     max_retries: int,
     timeout: float | None,
-) -> list[float]:
+) -> list[float] | None:
     attempt = 0
     while True:
+        if not await _acquire_slot(slots):
+            return None
         try:
-            async with slots:
+            try:
                 call = client.aio.models.embed_content(
                     model=model, contents=text, config=config
                 )
                 response = await (asyncio.wait_for(call, timeout) if timeout else call)
+            finally:
+                slots.release()
             embeddings = response.embeddings or []
             if len(embeddings) != 1 or not embeddings[0].values:
                 raise EmbeddingError("Gemini embedding response lacks one vector")
@@ -197,24 +219,38 @@ async def embed_texts_uncached(
     config = types.EmbedContentConfig(**config_args)
     client = _client(transport, project, location)
     unique_texts = list(dict.fromkeys(texts))
-    if vertex_request_concurrency < 1:
-        raise ValueError("vertex_request_concurrency must be positive")
     slots = _worker_slots.setdefault(
         asyncio.get_running_loop(), asyncio.Semaphore(WORKER_CONCURRENCY)
     )
     completed: dict[str, list[float]] = {}
+    request = asyncio.current_task()
+    wait_expired = False
 
     async def fetch(pending: Iterator[str]) -> None:
-        for text in pending:
-            completed[text] = await _embed_one(
-                client,
-                slots=slots,
-                model=resolved_model,
-                text=text,
-                config=config,
-                max_retries=max_retries,
-                timeout=vertex_request_timeout,
-            )
+        nonlocal wait_expired
+        try:
+            for text in pending:
+                if wait_expired:
+                    return
+                vector = await _embed_one(
+                    client,
+                    slots=slots,
+                    model=resolved_model,
+                    text=text,
+                    config=config,
+                    max_retries=max_retries,
+                    timeout=vertex_request_timeout,
+                )
+                if vector is None:
+                    wait_expired = True
+                    return
+                completed[text] = vector
+        except asyncio.CancelledError:
+            # TaskGroup ignores a cancelled child. A cancelled provider call
+            # must also stop its siblings and prevent a partial cache result.
+            if not request.cancelling():
+                request.cancel()
+            raise
 
     batches = (
         batched(unique_texts, vertex_request_concurrency)
@@ -224,14 +260,17 @@ async def embed_texts_uncached(
     for batch in batches:
         pending = iter(batch)
         concurrency = min(vertex_request_concurrency, len(batch))
-        tasks = [asyncio.create_task(fetch(pending)) for _ in range(concurrency)]
         try:
-            await asyncio.gather(*tasks)
-        except BaseException:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            raise
+            async with asyncio.TaskGroup() as group:
+                for _ in range(concurrency):
+                    group.create_task(fetch(pending))
+        except* EmbeddingError as errors:
+            raise errors.exceptions[0]
+        # Let active siblings finish before failing the fetch as a unit.
+        if wait_expired:
+            raise TimeoutError(
+                "inference deadline expired waiting for embedding capacity"
+            )
     # Preserve input order for the FIFO cache even when calls finish out of order.
     vectors = {text: completed[text] for text in unique_texts}
     if not return_info:

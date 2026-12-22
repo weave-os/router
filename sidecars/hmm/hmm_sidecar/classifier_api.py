@@ -17,6 +17,7 @@ from hmm_sidecar.classifier_release import (
     ClassifierVariantID,
     is_classifier_release_id,
 )
+from hmm_sidecar.inference_deadline import bound_queue_waits
 from hmm_sidecar.logging_config import configure_logging
 
 
@@ -430,8 +431,9 @@ async def _classify(
             status_code=403, detail="classifier variant is disabled for selection"
         )
     try:
-        async with asyncio.timeout(budget_seconds):
-            facts = await variant.runtime.classify(request, session_id=session_id)
+        async with asyncio.timeout(budget_seconds) as budget:
+            with bound_queue_waits(budget.when()):
+                facts = await variant.runtime.classify(request, session_id=session_id)
     except TimeoutError:
         return JSONResponse({"error": ClassifierErrorCode.UNAVAILABLE}, status_code=503)
     except ClassifierWarmingError:

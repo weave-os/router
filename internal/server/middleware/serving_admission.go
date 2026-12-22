@@ -68,10 +68,9 @@ func WithServingAdmission(cfg *ServingAdmissionConfig) gin.HandlerFunc {
 			abortRefusal(c, refusal.InvalidKey, nil)
 			return
 		}
-		var timing directAdmissionTiming
-		assertion, err := directAssertion(c.Request.Context(), cfg, installation.ID, key.ID, c.Request, body, &timing)
+		assertion, decisionTime, bindingTime, err := directAssertion(c.Request.Context(), cfg, installation.ID, key.ID, c.Request, body)
 		if err != nil {
-			observability.FromGin(c).Warn("Worker admission rejected", "err", err, "decision_ms", timing.decision.Milliseconds(), "resolve_binding_ms", timing.binding.Milliseconds())
+			observability.FromGin(c).Warn("Worker admission rejected", "err", err, "decision_ms", decisionTime.Milliseconds(), "resolve_binding_ms", bindingTime.Milliseconds())
 			abortAdmissionRejected(c, cfg, err)
 			return
 		}
@@ -109,8 +108,8 @@ func WithServingAdmission(cfg *ServingAdmissionConfig) gin.HandlerFunc {
 		cancelRecord()
 		log.Info("Worker admission timing",
 			"body_read_ms", bodyRead.Milliseconds(),
-			"decision_ms", timing.decision.Milliseconds(),
-			"resolve_binding_ms", timing.binding.Milliseconds(),
+			"decision_ms", decisionTime.Milliseconds(),
+			"resolve_binding_ms", bindingTime.Milliseconds(),
 			"snapshot_ms", snapshotTime.Milliseconds(),
 			"attribution_ms", time.Since(recordStart).Milliseconds(),
 			"total_ms", time.Since(started).Milliseconds(),
