@@ -37,7 +37,6 @@ type RequestEnvelope struct {
 
 	stats atomic.Pointer[envelopeBodyStats]
 }
-
 type envelopeBodyStats struct {
 	imageBytes           int
 	imageCount           int
@@ -365,16 +364,16 @@ func freshCodexResponsesUserText(input gjson.Result) (string, bool) {
 }
 
 type EmitOverrides struct {
-	Model                   string
-	DeleteKeys              []string
-	SetMaxCompletionTokens  *int64
-	ClampMaxTokensKey       string
-	ClampMaxTokensValue     int64
-	ClampMaxCompTokensValue int64
-	DefaultMaxTokensKey     string
-	DefaultMaxTokensValue   int64
-	InjectStreamUsage       bool
-	StripThinkingBlocks     bool
+	Model                                string
+	DeleteKeys                           []string
+	SetMaxCompletionTokens, SetMaxTokens *int64
+	ClampMaxTokensKey                    string
+	ClampMaxTokensValue                  int64
+	ClampMaxCompTokensValue              int64
+	DefaultMaxTokensKey                  string
+	DefaultMaxTokensValue                int64
+	InjectStreamUsage                    bool
+	StripThinkingBlocks                  bool
 
 	StripUnsignedThinkingBlocks bool
 
@@ -515,9 +514,7 @@ func resolveOpenAIOverrides(body []byte, opts EmitOptions) EmitOverrides {
 		}
 	}
 
-	hasMaxTokens := gjson.GetBytes(body, "max_tokens").Exists()
-	hasMaxComp := gjson.GetBytes(body, "max_completion_tokens").Exists()
-
+	hasMaxTokens, hasMaxComp := gjson.GetBytes(body, "max_tokens").Exists(), gjson.GetBytes(body, "max_completion_tokens").Exists()
 	if hasMaxTokens && supportsReasoning {
 		if !hasMaxComp {
 			val := gjson.GetBytes(body, "max_tokens").Int()
@@ -525,8 +522,8 @@ func resolveOpenAIOverrides(body []byte, opts EmitOptions) EmitOverrides {
 		}
 		ov.DeleteKeys = append(ov.DeleteKeys, "max_tokens")
 	}
-
 	tokenCap := modelOutputTokenLimit(opts.TargetModel)
+	applyMaxCompletionTokensConversion(body, supportsReasoning, hasMaxComp, hasMaxTokens, tokenCap, &ov)
 	maxTokensDeleted := hasMaxTokens && supportsReasoning
 	if hasMaxTokens && !maxTokensDeleted {
 		ov.ClampMaxTokensKey = "max_tokens"
