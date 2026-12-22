@@ -165,14 +165,28 @@ both.
 
 - **Seats.** Traffic on a shared key draws from the organization's shared pool
   whenever sharing is on. No seat, including its creator's, gets priority.
-- **Payment.** A shared key has no subscriber, so no per-person allowance or
-  prepaid balance applies; its spend belongs to the organization.
+- **Payment.** A shared key has no subscriber of its own. When the client
+  reports an email that resolves to a projected member of the same
+  installation, that member's included subscription allowance funds the
+  turn; with no email, or an email with no projected member, no included
+  allowance applies and the organization's prepaid balance funds it.
+  Personal keys are unchanged: the key's own subscriber funds the turn and
+  the reported email is ignored for payment.
 - **Client identity.** The email or Claude account UUID a client reports
   becomes a router user id. On any key it is self-declared and unverified: it
   labels telemetry and attribution and keys soft per-user controls (spend-limit
   overrides, model lists, routing policy, experiments). It never establishes
-  subscription ownership, seat management or billing ownership. On a shared key
-  anyone can report any email, so treat those controls as advisory.
+  subscription ownership or seat management. Billing ownership has one
+  exception, on shared keys only: the reported email selects whose included
+  allowance funds the turn (see Payment). That selection is a deliberate
+  intra-organization trust trade-off — within one organization the email is
+  trusted, so any holder of the shared key, including a leaked copy, can
+  name another member's email and spend that member's allowance. Because an
+  included allowance rather than prepaid credit funds a covered turn, the
+  prepaid balance check, the per-key spend cap, the organization monthly
+  spend cap, and the delegated-session spend cap are skipped for it; the
+  named member's allowance exhaustion is the binding limit. Treat the
+  per-user controls above as advisory on shared keys.
 - **Connecting a seat.** A seat belongs to the person signed in to Weave, not
   to a key. On the hosted router, `login claude|codex` opens the Weave
   subscriptions page, which connects the seat to whoever is signed in. A
