@@ -1,35 +1,59 @@
-package policyregistry
+package policyregistry_test
 
 import (
 	"context"
-	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	"weave-os/router/internal/policyregistry"
 )
 
-func TestBenchmarkAdmissionKeepsProfileAcrossPromotion(t *testing.T) {
-	pin := BenchmarkPin{Activation: Activation{ID: "first", SelectionSet: ObjectRef{SHA256: "original"}}, Set: &SelectionSetV4{
-		Code:     CandidateCodeV4{Candidate: ObjectRef{SHA256: "pinned-code"}},
-		Profiles: map[string]PolicyObject{"assigned": {}},
-	}}
-	live := SessionReleaseBinding{Target: TargetInternal, ActivationID: "second", ProfileKey: "assigned", BindingGeneration: 4}
-	decide := pin.Admission(func(context.Context, SerializedAdmission) (SessionReleaseBinding, error) { return live, nil })
-	got, err := decide(t.Context(), SerializedAdmission{})
+func testBenchmarkProfile(t *testing.T, store *servingMemoryStore, rosterProposal policyregistry.DeploymentProposalV2, rosterSet policyregistry.SelectionSetV4, pinnedAt time.Time) {
+	t.Helper()
+	ctx := t.Context()
+	snapshot, err := store.ReadServingState(ctx, rosterSet.Target)
 	require.NoError(t, err)
-	require.Equal(t, "first", got.ActivationID)
-	require.Equal(t, "pinned-code", got.Selection.Release.SHA256)
-	require.Equal(t, &pin.Activation.SelectionSet, got.Selection.Profile)
-	require.Equal(t, live.BindingGeneration, got.BindingGeneration)
-	live.ProfileKey = "missing"
-	_, err = decide(t.Context(), SerializedAdmission{})
-	require.ErrorIs(t, err, ErrAssignedProfileUnserved)
-	live.Target = TargetStable
-	_, err = decide(t.Context(), SerializedAdmission{})
-	require.Error(t, err)
-	denied := errors.New("denied")
-	_, err = pin.Admission(func(context.Context, SerializedAdmission) (SessionReleaseBinding, error) {
-		return SessionReleaseBinding{}, denied
-	})(t.Context(), SerializedAdmission{})
-	require.ErrorIs(t, err, denied)
+	t.Cleanup(func() { store.states[rosterSet.Target] = snapshot })
+	captured, err := policyregistry.ReadBenchmarkPin(ctx, store, "current", pinnedAt)
+	require.NoError(t, err)
+	require.Equal(t, rosterProposal.SelectionSet, captured.Activation.SelectionSet)
+	profilePinProjection := policyregistry.AdmissionProjection{Target: rosterSet.Target, ProfileKey: profileKeyOne, AssignmentGeneration: 1}
+	withoutProfile := rosterSet
+	withoutProfile.Profiles = map[string]policyregistry.PolicyObject{}
+	drop := rosterProposal
+	drop.RequestID = "synthetic-profile-removal"
+	drop.Scope = policyregistry.ChangeFull
+	drop.SelectionSet = store.publishArtifact(t, policyregistry.ServingSelectionSet, withoutProfile)
+	drop.PreviousSelectionSet = &rosterProposal.SelectionSet
+	dropped, err := policyregistry.NextServingActivation(snapshot, servingPayload(t, drop), store.publishArtifact(t, policyregistry.ServingProposal, drop), testRegistryRoot, "test-operator", pinnedAt)
+	require.NoError(t, err)
+	dropped.Snapshot.Generation++
+	store.states[drop.Target] = dropped.Snapshot
+	retained, err := policyregistry.ReadBenchmarkPin(ctx, store, captured.Activation.ID, pinnedAt)
+	require.NoError(t, err)
+	require.Equal(t, rosterSet.Profiles[profileKeyOne], retained.SelectionSet.Profiles[profileKeyOne])
+	_, err = policyregistry.ReadBenchmarkPin(ctx, store, captured.Activation.ID, pinnedAt.Add(24*time.Hour))
+	require.ErrorContains(t, err, "benchmark activation unavailable")
+	live := policyregistry.ServingAdmission{Store: store}
+	request := policyregistry.SerializedAdmission{
+		Projection: profilePinProjection,
+		Clock:      func(context.Context) (time.Time, error) { return pinnedAt, nil },
+	}
+	_, err = live.Decide(ctx, request)
+	require.ErrorIs(t, err, policyregistry.ErrAssignedProfileUnserved)
+	benchmark := retained.Admission(live.Decide)
+	pinned, err := benchmark(ctx, request)
+	require.NoError(t, err)
+	require.Equal(t, captured.Activation.ID, pinned.ActivationID)
+	require.Equal(t, rosterProposal.SelectionSet, pinned.Selection.Binding)
+	require.Equal(t, profileKeyOne, pinned.ProfileKey)
+	require.Equal(t, &rosterProposal.SelectionSet, pinned.Selection.Profile)
+	request.Projection.ProfileKey = "10000000-0000-4000-8000-000000000009"
+	_, err = benchmark(ctx, request)
+	require.ErrorIs(t, err, policyregistry.ErrAssignedProfileUnserved)
+	request.Projection = profilePinProjection
+	request.Projection.Target = policyregistry.TargetStable
+	_, err = benchmark(ctx, request)
+	require.ErrorContains(t, err, "benchmark requires internal admission")
 }

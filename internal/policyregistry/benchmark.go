@@ -7,8 +7,8 @@ import (
 )
 
 type BenchmarkPin struct {
-	Activation Activation
-	Set        *SelectionSetV4
+	Activation   Activation
+	SelectionSet *SelectionSetV4
 }
 
 func ReadBenchmarkPin(ctx context.Context, store ServingStore, id string, now time.Time) (*BenchmarkPin, error) {
@@ -23,8 +23,7 @@ func ReadBenchmarkPin(ctx context.Context, store ServingStore, id string, now ti
 		id = snapshot.State.CurrentActivationID
 	}
 	activation, ok := snapshot.State.Activations[id]
-	if !ok || activation.WithdrawnAt != nil || now.Before(activation.ActivatedAt) ||
-		(activation.SupersededAt != nil && !now.Before(activation.SupersededAt.Add(24*time.Hour))) {
+	if !ok || activation.benchmarkUnavailable(now) {
 		return nil, errors.New("benchmark activation unavailable")
 	}
 	set, err := readServing[*SelectionSetV4](ctx, store, ServingSelectionSet, activation.SelectionSet)
@@ -34,24 +33,20 @@ func ReadBenchmarkPin(ctx context.Context, store ServingStore, id string, now ti
 	if set.Target != TargetInternal {
 		return nil, errors.New("invalid benchmark fleet")
 	}
-	return &BenchmarkPin{Activation: activation, Set: set}, nil
+	return &BenchmarkPin{Activation: activation, SelectionSet: set}, nil
+}
+
+func (activation Activation) benchmarkUnavailable(now time.Time) bool {
+	return activation.WithdrawnAt != nil || now.Before(activation.ActivatedAt) ||
+		(activation.SupersededAt != nil && !now.Before(activation.SupersededAt.Add(24*time.Hour)))
 }
 
 func (pin *BenchmarkPin) Admission(decide AdmissionDecision) AdmissionDecision {
 	return func(ctx context.Context, admission SerializedAdmission) (SessionReleaseBinding, error) {
-		binding, err := decide(ctx, admission)
-		if err != nil {
-			return SessionReleaseBinding{}, err
-		}
-		if binding.Target != TargetInternal {
+		if admission.Projection.Target != TargetInternal {
 			return SessionReleaseBinding{}, errors.New("benchmark requires internal admission")
 		}
-		selection, ok := pin.Set.View(pin.Activation.SelectionSet).selection(binding.ProfileKey)
-		if !ok {
-			return SessionReleaseBinding{}, ErrAssignedProfileUnserved
-		}
-		binding.ActivationID = pin.Activation.ID
-		binding.Selection = selection
-		return binding, nil
+		admission.benchmark = pin
+		return decide(ctx, admission)
 	}
 }

@@ -17,7 +17,7 @@ import (
 
 type benchmarkKey struct{}
 
-const benchmarkHop = "X-Weave-Benchmark-Forwarded"
+const benchmarkForwardedHeader = "X-Weave-Benchmark-Forwarded"
 
 func WithBenchmarkPin(next http.Handler, cfg *ServingAdmissionConfig, svc *auth.Service) http.Handler {
 	if cfg == nil || cfg.Identity.Target != policyregistry.TargetInternal {
@@ -34,43 +34,53 @@ func WithBenchmarkPin(next http.Handler, cfg *ServingAdmissionConfig, svc *auth.
 			http.NotFound(w, r)
 			return
 		}
-		if path != "v1/version" {
-			if _, _, _, err := svc.VerifyPlatformAPIKey(r.Context(), auth.RoutingTokenFromHeaders(r.Header)); err != nil {
-				http.Error(w, "benchmark authentication failed", http.StatusUnauthorized)
-				return
-			}
+		if path != "v1/version" && !authenticateBenchmark(w, r, svc) {
+			return
 		}
 		pin, err := policyregistry.ReadBenchmarkPin(r.Context(), cfg.Store, id, time.Now())
 		if err != nil {
 			http.Error(w, "benchmark activation unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		code := pin.Set.Code
-		if cfg.Identity.Project != code.Project || cfg.Identity.Region != code.Region {
+		candidate := pin.SelectionSet.Code
+		if cfg.Identity.Project != candidate.Project || cfg.Identity.Region != candidate.Region {
 			http.Error(w, "benchmark location mismatch", http.StatusServiceUnavailable)
 			return
 		}
-		if cfg.Identity.Revision != code.Router.Name {
-			if id == "current" || r.Header.Get(benchmarkHop) != "" || !forwardBenchmark(w, r, code.Router) {
+		if cfg.Identity.Revision != candidate.Router.Name {
+			if id == "current" || r.Header.Get(benchmarkForwardedHeader) != "" || !forwardBenchmark(w, r, candidate.Router, http.DefaultTransport) {
 				http.Error(w, "benchmark worker unavailable", http.StatusServiceUnavailable)
 			}
 			return
 		}
-		if err := cfg.Identity.ValidateBinding(pin.Set.Target, policyregistry.LaneBinding{Project: code.Project, Region: code.Region, Router: code.Router}); err != nil {
+		if err := cfg.Identity.ValidateBinding(pin.SelectionSet.Target, policyregistry.LaneBinding{Project: candidate.Project, Region: candidate.Region, Router: candidate.Router}); err != nil {
 			http.Error(w, "benchmark worker mismatch", http.StatusServiceUnavailable)
 			return
 		}
 		if path == "v1/version" {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]string{"commit": version.Commit, "policy_release_id": pin.Activation.ID, "policy_sha256": pin.Set.DefaultPolicy.SHA256, "selection_set_sha256": pin.Activation.SelectionSet.SHA256})
+			_ = json.NewEncoder(w).Encode(map[string]string{"commit": version.Commit, "policy_release_id": pin.Activation.ID, "policy_sha256": pin.SelectionSet.DefaultPolicy.SHA256, "selection_set_sha256": pin.Activation.SelectionSet.SHA256})
 			return
 		}
-		r.Header.Del(benchmarkHop)
+		r.Header.Del(benchmarkForwardedHeader)
 		r.URL.Path = "/" + path
 		r.RequestURI = r.URL.RequestURI()
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), benchmarkKey{}, pin)))
 	})
+}
+
+func authenticateBenchmark(w http.ResponseWriter, r *http.Request, svc *auth.Service) bool {
+	_, _, _, err := svc.VerifyPlatformAPIKey(r.Context(), auth.RoutingTokenFromHeaders(r.Header))
+	if err == nil {
+		return true
+	}
+	if isAuthFailure(err) {
+		http.Error(w, "benchmark authentication failed", http.StatusUnauthorized)
+	} else {
+		http.Error(w, "benchmark authentication unavailable", http.StatusServiceUnavailable)
+	}
+	return false
 }
 
 func benchmarkPath(method, id, path string) bool {
@@ -90,7 +100,7 @@ func benchmarkPath(method, id, path string) bool {
 	return false
 }
 
-func forwardBenchmark(w http.ResponseWriter, r *http.Request, worker policyregistry.RevisionBinding) bool {
+func forwardBenchmark(w http.ResponseWriter, r *http.Request, worker policyregistry.RevisionBinding, transport http.RoundTripper) bool {
 	destination, err := url.Parse(worker.URL)
 	if err != nil || destination.Scheme != "https" || destination.User != nil || destination.Path != "" || destination.RawQuery != "" || destination.Fragment != "" {
 		return false
@@ -101,8 +111,8 @@ func forwardBenchmark(w http.ResponseWriter, r *http.Request, worker policyregis
 	}
 	proxy := httputil.ReverseProxy{Rewrite: func(request *httputil.ProxyRequest) {
 		request.SetURL(destination)
-		request.Out.Header.Set(benchmarkHop, "1")
-	}, FlushInterval: -1}
+		request.Out.Header.Set(benchmarkForwardedHeader, "1")
+	}, Transport: transport, FlushInterval: -1}
 	proxy.ServeHTTP(w, r)
 	return true
 }
