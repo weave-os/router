@@ -140,9 +140,12 @@ check "--require-ready leaves the provider unchanged on a rejected key" \
 check "--require-ready writes no Weave provider on a rejected key" \
   lacks "$(cat "$work/require-ready-home/.codex/config.toml")" "model_providers.weave"
 
+cp "$work/require-ready-home/.codex/config.toml" "$work/require-ready-home/config.before-redirect"
 out="$(install "$work/require-ready-home" 302 WEAVE_ROUTER_KEY=rk_ready -- --codex --non-interactive --require-ready)"
 check "--require-ready rejects a redirected router" test $? -eq 1
-check "--require-ready leaves the provider unchanged on a redirect" \
+check "--require-ready leaves the existing Codex config untouched on a redirect" \
+  cmp -s "$work/require-ready-home/config.before-redirect" "$work/require-ready-home/.codex/config.toml"
+check "--require-ready writes no Weave provider on a redirect" \
   lacks "$(cat "$work/require-ready-home/.codex/config.toml")" "model_providers.weave"
 
 install "$work/require-ready-ok" 200 WEAVE_ROUTER_KEY=rk_ready -- --codex --non-interactive --require-ready >/dev/null
@@ -154,6 +157,8 @@ check "--require-ready selects the Weave provider once validated" \
 
 install "$work/require-ready-toggle" 200 WEAVE_ROUTER_KEY=rk_ready -- on --codex --require-ready >/dev/null
 check "--require-ready is rejected for the on toggle" test $? -eq 2
+install "$work/require-ready-uninstall" 200 WEAVE_ROUTER_KEY=rk_ready -- --codex --uninstall --require-ready >/dev/null
+check "--require-ready is rejected with --uninstall" test $? -eq 2
 
 install "$work/require-ready-claude" 200 WEAVE_ROUTER_KEY=rk_ready -- --claude --require-ready >/dev/null
 check "--require-ready is rejected for the Claude target" test $? -eq 2

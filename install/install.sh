@@ -1825,6 +1825,12 @@ EOF
 #      rather than fetching floating `main`.
 for arg in "$@"; do
   if [ "$arg" = "--uninstall" ]; then
+    for a in "$@"; do
+      if [ "$a" = "--require-ready" ]; then
+        err "--require-ready is supported only for install or update."
+        exit 2
+      fi
+    done
     cleaned_args=()
     for a in "$@"; do
       [ "$a" = "--uninstall" ] || cleaned_args+=("$a")
