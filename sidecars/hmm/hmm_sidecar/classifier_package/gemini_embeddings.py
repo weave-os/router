@@ -223,7 +223,7 @@ async def embed_texts_uncached(
         asyncio.get_running_loop(), asyncio.Semaphore(WORKER_CONCURRENCY)
     )
     completed: dict[str, list[float]] = {}
-    request = asyncio.current_task()
+    current_task = asyncio.current_task()
     wait_expired = False
 
     async def fetch(pending: Iterator[str]) -> None:
@@ -248,8 +248,8 @@ async def embed_texts_uncached(
         except asyncio.CancelledError:
             # TaskGroup ignores a cancelled child. A cancelled provider call
             # must also stop its siblings and prevent a partial cache result.
-            if not request.cancelling():
-                request.cancel()
+            if not current_task.cancelling():
+                current_task.cancel()
             raise
 
     batches = (
