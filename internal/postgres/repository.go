@@ -1,56 +1,58 @@
-// Package postgres implements auth repositories over the SQLC-generated *sqlc.Queries.
 package postgres
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/postgres/dbbudget"
 	"weave-os/router/internal/sqlc"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
-// Repository aggregates all repositories backed by the same DBTX.
 type Repository struct {
-	Installations     auth.InstallationRepository
-	APIKeys           auth.APIKeyRepository
-	ExternalAPIKeys   auth.ExternalAPIKeyRepository
-	Users             auth.UserRepository
-	ClusterModelLists auth.ClusterModelListRepository
-	// UserClusterModelLists is the per-user sibling of ClusterModelLists: the
-	// key-scoped list is the org default, this narrows it per router user.
-	UserClusterModelLists auth.UserClusterModelListRepository
-	BlindExperiments      auth.BlindExperimentRepository
-	RoutingPolicies       auth.RoutingPolicyRepository
-	SubscriptionAccounts  auth.SubscriptionAccountRepository
-	Telemetry             *TelemetryRepo
-	Feedback              *FeedbackRepo
-	Analytics             *AnalyticsRepo
-	FlagDefinitions       *FlagDefinitionRepo
-	// GlobalAutomaticExclusions is deployment-scoped rather than
-	// installation-scoped: it is the control plane's list of models withdrawn
-	// from automatic routing for every tenant.
+	Installations             auth.InstallationRepository
+	APIKeys                   auth.APIKeyRepository
+	FirstRoutedPromptClaimer  conversation.FirstRoutedPromptClaimer
+	ExternalAPIKeys           auth.ExternalAPIKeyRepository
+	Users                     auth.UserRepository
+	ClusterModelLists         auth.ClusterModelListRepository
+	UserClusterModelLists     auth.UserClusterModelListRepository
+	BlindExperiments          auth.BlindExperimentRepository
+	BlindExperimentSessions   auth.BlindExperimentSessionRepository
+	RoutingPolicies           auth.RoutingPolicyRepository
+	SubscriptionAccounts      auth.SubscriptionAccountRepository
+	Telemetry                 *TelemetryRepo
+	Feedback                  *FeedbackRepo
+	Analytics                 *AnalyticsRepo
+	Usage                     *UsageRepo
+	FlagDefinitions           *FlagDefinitionRepo
 	GlobalAutomaticExclusions *GlobalAutomaticExclusionRepo
 }
 
-// NewRepository constructs a Repository. Pass auth.NoOpEncryptor{} for local dev without a keyset.
 func NewRepository(tx sqlc.DBTX, encryptor auth.Encryptor) *Repository {
+	apiKeys := &apiKeyRepo{tx: tx}
 	return &Repository{
 		Installations:             &installationRepo{tx: tx},
-		APIKeys:                   &apiKeyRepo{tx: tx},
+		APIKeys:                   apiKeys,
+		FirstRoutedPromptClaimer:  apiKeys,
 		ExternalAPIKeys:           NewExternalAPIKeyRepo(tx, encryptor),
 		Users:                     NewUserRepository(tx),
 		ClusterModelLists:         NewClusterModelListRepo(tx),
 		UserClusterModelLists:     NewUserClusterModelListRepo(tx),
 		BlindExperiments:          NewBlindExperimentRepo(tx),
+		BlindExperimentSessions:   NewBlindExperimentSessionRepo(tx),
 		RoutingPolicies:           NewRoutingPolicyRepo(tx),
 		SubscriptionAccounts:      NewSubscriptionAccountRepo(tx),
 		Telemetry:                 NewTelemetryRepo(tx),
 		Feedback:                  NewFeedbackRepo(tx),
 		Analytics:                 NewAnalyticsRepo(tx),
+		Usage:                     NewUsageRepo(tx),
 		FlagDefinitions:           NewFlagDefinitionRepo(tx),
 		GlobalAutomaticExclusions: NewGlobalAutomaticExclusionRepo(tx),
 	}
@@ -215,6 +217,33 @@ func (r *installationRepo) UpdateExcludedProviders(ctx context.Context, external
 	return nil
 }
 
+func (r *installationRepo) UpdatePreferredProvider(ctx context.Context, externalID, id string, provider string) error {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return err
+	}
+	q := dbbudget.Queries(r.tx)
+	rows, err := q.UpdateModelRouterInstallationPreferredProvider(ctx, sqlc.UpdateModelRouterInstallationPreferredProviderParams{
+		ID:                parsed,
+		ExternalID:        externalID,
+		PreferredProvider: provider,
+	})
+	if err != nil {
+		return err
+	}
+	if rows > 0 {
+		return nil
+	}
+	_, err = q.GetModelRouterInstallation(ctx, sqlc.GetModelRouterInstallationParams{ID: parsed, ExternalID: externalID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return auth.ErrInstallationNotFound
+	}
+	if err != nil {
+		return err
+	}
+	return auth.ErrPreferredProviderExcluded
+}
+
 func (r *installationRepo) UpdateRoutingPreference(ctx context.Context, externalID, id string, qualityWeight *float64) error {
 	parsed, err := uuid.Parse(id)
 	if err != nil {
@@ -333,9 +362,6 @@ func (r *installationRepo) UpdateShowModelSelectionReasoning(ctx context.Context
 	return nil
 }
 
-// UpdateFlagOverrides writes the whole sparse override set. Callers pass the
-// post-modification set (read-modify-write), so an override is cleared by
-// omitting its key rather than by writing a sentinel value.
 func (r *installationRepo) UpdateFlagOverrides(ctx context.Context, externalID, id string, overrides flags.Overrides) error {
 	parsed, err := uuid.Parse(id)
 	if err != nil {
@@ -424,6 +450,26 @@ func (r *apiKeyRepo) MarkUsed(ctx context.Context, id string) (bool, error) {
 		return updatedRows > 0, err
 	}
 	return false, queries.RefreshModelRouterAPIKeyLastUsed(ctx, parsed)
+}
+
+func (r *apiKeyRepo) ClaimFirstRoutedPrompt(ctx context.Context, id string) (bool, error) {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return false, err
+	}
+	updatedRows, err := dbbudget.Queries(r.tx).ClaimModelRouterAPIKeyFirstRoutedPrompt(ctx, parsed)
+	if err != nil {
+		return false, err
+	}
+	return updatedRows > 0, nil
+}
+
+func (r *apiKeyRepo) ReleaseFirstRoutedPrompt(ctx context.Context, id string) error {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return err
+	}
+	return dbbudget.Queries(r.tx).ReleaseModelRouterAPIKeyFirstRoutedPrompt(ctx, parsed)
 }
 
 func (r *apiKeyRepo) SoftDelete(ctx context.Context, installationID, id string) (int64, error) {

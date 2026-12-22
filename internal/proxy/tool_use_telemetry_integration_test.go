@@ -7,9 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/hmm"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -81,16 +84,15 @@ func TestProxyMessages_NativeToolUseStopPersistsLastToolDetail(t *testing.T) {
 				}
 			}}
 			telem := newCaptureTelemetry()
-			svc := proxy.NewService(
+			svc := proxy.WithStrategyPorts(proxy.NewService(
 				&fakeRouter{decision: decision},
-				map[string]providers.Client{providers.ProviderAnthropic: provider},
-				nil, false, nil, nil, false,
-				providers.ProviderAnthropic, "claude-opus-4-7", telem,
-			)
+				dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: provider}),
+				nil, nil, false,
+				providers.ProviderAnthropic, "claude-opus-4-7", telem), hmm.ServingPorts())
 
-			ctx := context.WithValue(context.Background(), proxy.InstallationIDContextKey{}, installID)
+			ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, installID)
 			rec := httptest.NewRecorder()
-			httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+			httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 			err := svc.ProxyMessages(ctx, []byte(toolUseHistoryBody), rec, httpReq)
 			if tt.wantCut {
 				require.Error(t, err)
@@ -129,16 +131,15 @@ func TestProxyMessages_TranslatedToolUseStopPersistsLastToolDetail(t *testing.T)
 		}
 	}}
 	telem := newCaptureTelemetry()
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-5.6-luna"}},
-		map[string]providers.Client{providers.ProviderOpenAI: provider},
-		nil, false, nil, nil, false,
-		providers.ProviderAnthropic, "claude-opus-4-7", telem,
-	)
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: provider}),
+		nil, nil, false,
+		providers.ProviderAnthropic, "claude-opus-4-7", telem), hmm.ServingPorts())
 
-	ctx := context.WithValue(context.Background(), proxy.InstallationIDContextKey{}, installID)
+	ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, installID)
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(toolUseHistoryBody), rec, httpReq))
 
 	row := telem.firstRow(t)

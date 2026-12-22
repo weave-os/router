@@ -10,20 +10,20 @@ import (
 	"testing"
 
 	"weave-os/router/internal/auth"
-	"weave-os/router/internal/billing"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/subscriptions/entitlement"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
-
-const geminiPassthroughBody = `{
-	"contents":[{"role":"user","parts":[{"text":"hello"}]}]
-}`
 
 // Post-injection body shape: handler adds "model" and "stream" before calling.
 const geminiInjectedBody = `{
@@ -34,7 +34,7 @@ const geminiInjectedBody = `{
 
 func geminiExperimentContext(installationID string, arm auth.BlindExperimentArm) context.Context {
 	ctx := authedCtx(installationID)
-	ctx = context.WithValue(ctx, proxy.PolicyTrainingAllowedContextKey{}, true)
+	ctx = context.WithValue(ctx, requestcontext.PolicyTrainingAllowedContextKey{}, true)
 	ctx = context.WithValue(ctx, auth.UserIDContextKey{}, "router-user-1")
 	return context.WithValue(ctx, auth.BlindExperimentContextKey{}, auth.BlindExperimentState{
 		Active:              true,
@@ -48,23 +48,21 @@ func TestProxyGeminiGenerateContent_RoutesToGoogleProvider(t *testing.T) {
 	store := newFakePinStore()
 	googleProv := &fakeProvider{}
 	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderGoogle, Model: "gemini-2.5-pro", Reason: "cluster"}}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		map[string]providers.Client{providers.ProviderGoogle: googleProv},
-		nil, false, nil,
-		store,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderGoogle: googleProv}),
+		nil, store,
 		false, providers.ProviderGoogle, "gemini-2.5-flash",
-		nil,
-	)
+		nil), hmm.ServingPorts())
 
-	ctx := context.WithValue(authedCtx("00000000-0000-0000-0000-000000000001"), proxy.ManagedSubscriptionEnrollmentUnavailableContextKey{}, true)
+	ctx := context.WithValue(authedCtx("00000000-0000-0000-0000-000000000001"), credentials.ManagedSubscriptionEnrollmentUnavailableContextKey{}, true)
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-1.5-pro:generateContent", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/gemini-1.5-pro:generateContent", strings.NewReader(""))
 	require.NoError(t, svc.ProxyGeminiGenerateContent(ctx, []byte(geminiInjectedBody), rec, httpReq))
 
-	assert.Equal(t, "gemini-2.5-pro", rec.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "gemini-2.5-pro", rec.Header().Get(requestcontext.HeaderRouterModel))
 	assertContextHeaders(t, rec.Header())
-	assert.Equal(t, providers.ProviderGoogle, rec.Header().Get(proxy.HeaderRouterProvider))
+	assert.Equal(t, providers.ProviderGoogle, rec.Header().Get(requestcontext.HeaderRouterProvider))
 	require.Len(t, googleProv.proxyBodies, 1, "the upstream Google client must be invoked once")
 	body := string(googleProv.proxyBodies[0])
 	assert.NotContains(t, body, `"model"`,
@@ -77,49 +75,128 @@ func TestProxyGeminiGenerateContent_RestrictsRoutingToGeminiFamily(t *testing.T)
 	store := newFakePinStore()
 	googleProv := &fakeProvider{}
 	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderGoogle, Model: "gemini-2.5-pro", Reason: "cluster"}}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		map[string]providers.Client{
+		dispatch.NewClients(map[string]providers.Client{
 			providers.ProviderAnthropic: &fakeProvider{},
 			providers.ProviderGoogle:    googleProv,
-		},
-		nil, false, nil,
-		store,
+		}),
+		nil, store,
 		false, providers.ProviderGoogle, "gemini-2.5-flash",
-		nil,
-	)
+		nil), hmm.ServingPorts())
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-1.5-pro:generateContent", strings.NewReader(""))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/gemini-1.5-pro:generateContent", strings.NewReader(""))
 	require.NoError(t, svc.ProxyGeminiGenerateContent(authedCtx("00000000-0000-0000-0000-000000000001"), []byte(geminiInjectedBody), rec, req))
 
 	require.NotNil(t, fr.capturedReq)
 	assert.Equal(t, map[string]struct{}{providers.ProviderGoogle: {}}, fr.capturedReq.EnabledProviders)
 }
 
+func TestAntigravityGeminiCachedContextRequiresNativeDispatch(t *testing.T) {
+	const cache = "cachedContents/test-context"
+	for _, tc := range []struct {
+		name, field, value string
+		mode               proxy.TranslationCompatibilityMode
+	}{
+		{"enforce", "cachedContent", `"` + cache + `"`, proxy.TranslationCompatibilityEnforce},
+		{"shadow", "cachedContent", `"` + cache + `"`, proxy.TranslationCompatibilityShadow},
+		{"off with snake case", "cached_content", `"` + cache + `"`, proxy.TranslationCompatibilityOff},
+		{"malformed goes to native validation", "cachedContent", `false`, proxy.TranslationCompatibilityEnforce},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"` + tc.field + `":` + tc.value + `,` + geminiInjectedBody[1:])
+			ctx := requestcontext.WithClientIdentity(authedCtx("00000000-0000-0000-0000-000000000001"), requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppAntigravity})
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1beta/models/gemini-2.5-pro:generateContent", nil)
+			google, other := &fakeProvider{}, &fakeProvider{}
+			fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderGoogle, Model: "gemini-2.5-pro", Reason: "cluster"}}
+			clients := map[string]providers.Client{providers.ProviderGoogle: google, providers.ProviderAnthropic: other}
+			svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(clients),
+				nil, newFakePinStore(), false, providers.ProviderGoogle, "gemini-2.5-flash", nil), hmm.ServingPorts()).
+				WithTranslationCompatibilityMode(tc.mode)
+			require.NoError(t, svc.ProxyGeminiGenerateContent(ctx, body, httptest.NewRecorder(), req))
+			require.Len(t, google.proxyBodies, 1)
+			assert.Equal(t, tc.value, gjson.GetBytes(google.proxyBodies[0], tc.field).Raw)
+			require.NotNil(t, fr.capturedReq)
+			assert.Equal(t, map[string]struct{}{providers.ProviderGoogle: {}}, fr.capturedReq.EnabledProviders)
+		})
+	}
+}
+
+func TestAntigravityGeminiCachedContextWithoutGoogleDoesNotDispatch(t *testing.T) {
+	const body = `{"model":"gemini-2.5-pro","cachedContent":"cachedContents/test-context","contents":[{"role":"user","parts":[{"text":"summarize the cached document"}]}]}`
+	ctx := requestcontext.WithClientIdentity(authedCtx("00000000-0000-0000-0000-000000000001"), requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppAntigravity})
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1beta/models/gemini-2.5-pro:generateContent", nil)
+	other := &fakeProvider{}
+	svc := makeProxyService(router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-haiku-4-5", Reason: "cluster"},
+		map[string]providers.Client{providers.ProviderAnthropic: other}).
+		WithTranslationCompatibilityMode(proxy.TranslationCompatibilityOff).
+		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderAnthropic: {}})
+	err := svc.ProxyGeminiGenerateContent(ctx, []byte(body), httptest.NewRecorder(), req)
+	require.ErrorIs(t, err, proxy.ErrTranslationCompatibleProviderUnavailable)
+	assert.Empty(t, other.proxyBodies)
+}
+
+func TestAntigravityGeminiCachedContextDisablesCrossFormatFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name, cacheField string
+	}{
+		{"ordinary request", ""},
+		{"cached request", `"cachedContent":"cachedContents/test-context",`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const turn = `"model":"gemini-2.5-pro","contents":[{"role":"user","parts":[{"text":"continue"}]}]}`
+			body := []byte(`{` + tc.cacheField + turn)
+			ctx := requestcontext.WithClientIdentity(authedCtx("00000000-0000-0000-0000-000000000001"), requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppAntigravity})
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1beta/models/gemini-2.5-pro:generateContent", nil)
+			upstreamErr := &providers.UpstreamErrorResponse{
+				Status: http.StatusServiceUnavailable,
+				Body:   []byte(`{"error":{"message":"native provider temporarily unavailable"}}`),
+			}
+			google := &fakeProvider{proxyErr: upstreamErr}
+			other := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"fallback answer"},"finish_reason":"stop"}]}`))
+			}}
+			svc := makeProxyService(router.Decision{Provider: providers.ProviderGoogle, Model: "gemini-2.5-pro", Reason: "cluster"},
+				map[string]providers.Client{providers.ProviderGoogle: google, providers.ProviderConcentrate: other}).
+				WithRetrySleep(noRetrySleep).
+				WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderGoogle: {}, providers.ProviderConcentrate: {}})
+			rec := httptest.NewRecorder()
+			err := svc.ProxyGeminiGenerateContent(ctx, body, rec, req)
+			require.NotEmpty(t, google.proxyBodies)
+			if tc.cacheField == "" {
+				require.NoError(t, err)
+				assert.Equal(t, "fallback answer", gjson.Get(rec.Body.String(), "candidates.0.content.parts.0.text").String())
+			} else {
+				require.ErrorIs(t, err, upstreamErr)
+				assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+				assert.Empty(t, other.proxyBodies)
+			}
+		})
+	}
+}
+
 func TestProxyGeminiGenerateContent_CrossFormatReturnsSentinel(t *testing.T) {
 	store := newFakePinStore()
 	// Cross-format from a Gemini envelope is deferred; handler maps to HTTP 501.
 	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-haiku-4-5", Reason: "cluster"}}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		map[string]providers.Client{
+		dispatch.NewClients(map[string]providers.Client{
 			providers.ProviderAnthropic: &fakeProvider{},
 			providers.ProviderGoogle:    &fakeProvider{},
-		},
-		nil, false, nil,
-		store,
+		}),
+		nil, store,
 		false, providers.ProviderGoogle, "gemini-2.5-flash",
-		nil,
-	)
+		nil), hmm.ServingPorts())
 
 	ctx := authedCtx("00000000-0000-0000-0000-000000000001")
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-1.5-pro:generateContent", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/gemini-1.5-pro:generateContent", strings.NewReader(""))
 	err := svc.ProxyGeminiGenerateContent(ctx, []byte(geminiInjectedBody), rec, httpReq)
 
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, proxy.ErrGeminiCrossFormatUnsupported))
+	assert.ErrorIs(t, err, proxy.ErrGeminiCrossFormatUnsupported)
 }
 
 func TestProxyGeminiGenerateContent_DelaysMarkerUntilFirstUpstreamEvent(t *testing.T) {
@@ -129,15 +206,16 @@ func TestProxyGeminiGenerateContent_DelaysMarkerUntilFirstUpstreamEvent(t *testi
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"upstream\"}]}}]}\n\n"))
 	}}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: router.Decision{Provider: providers.ProviderGoogle, Model: "gemini-2.5-pro", Reason: "cluster"}},
-		map[string]providers.Client{providers.ProviderGoogle: googleProv},
-		nil, false, nil, store, false, providers.ProviderGoogle, "gemini-2.5-flash", nil,
-	).WithRetrySleep(noRetrySleep)
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderGoogle: googleProv}),
+		nil, store, false, providers.ProviderGoogle, "gemini-2.5-flash", nil), hmm.ServingPorts()).
+		WithRetrySleep(noRetrySleep)
 	rec := httptest.NewRecorder()
 	body := strings.Replace(geminiInjectedBody, `"stream":false`, `"stream":true`, 1)
-	require.NoError(t, svc.ProxyGeminiGenerateContent(authedCtx("00000000-0000-0000-0000-000000000001"), []byte(body), rec,
-		httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-1.5-pro:streamGenerateContent", nil)))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/gemini-1.5-pro:streamGenerateContent", nil)
+	req.Header.Set("User-Agent", "gemini-cli/0.1.0")
+	require.NoError(t, svc.ProxyGeminiGenerateContent(authedCtx("00000000-0000-0000-0000-000000000001"), []byte(body), rec, req))
 
 	markerAt := strings.Index(rec.Body.String(), "Weave Router")
 	upstreamAt := strings.Index(rec.Body.String(), "upstream")
@@ -146,21 +224,44 @@ func TestProxyGeminiGenerateContent_DelaysMarkerUntilFirstUpstreamEvent(t *testi
 	assert.Less(t, markerAt, upstreamAt, "the first committed upstream event releases the marker")
 }
 
+func TestProxyGeminiGenerateContent_NoticeDeliveryHonoursAttemptCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(authedCtx("00000000-0000-0000-0000-000000000001"))
+	defer cancel()
+	googleProv := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
+		cancel()
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"after-cancel\"}]}}]}\n\n"))
+	}}
+	svc := proxy.WithStrategyPorts(proxy.NewService(
+		&fakeRouter{decision: router.Decision{Provider: providers.ProviderGoogle, Model: "gemini-2.5-pro", Reason: "cluster"}},
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderGoogle: googleProv}),
+		nil, newFakePinStore(), false, providers.ProviderGoogle, "gemini-2.5-flash", nil), hmm.ServingPorts()).
+		WithRetrySleep(noRetrySleep)
+	rec := httptest.NewRecorder()
+	body := strings.Replace(geminiInjectedBody, `"stream":false`, `"stream":true`, 1)
+	err := svc.ProxyGeminiGenerateContent(ctx, []byte(body), rec,
+		httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1beta/models/gemini-1.5-pro:streamGenerateContent", nil))
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.NotContains(t, rec.Body.String(), "after-cancel", "a canceled attempt must not keep relaying upstream output")
+}
+
 func TestProxyGeminiGenerateContent_RetriesBuffered429WithoutMarkerLeak(t *testing.T) {
 	store := newFakePinStore()
 	googleProv := &fakeProvider{proxyErr: &providers.UpstreamErrorResponse{
 		Status: http.StatusTooManyRequests,
 		Body:   []byte(`{"error":{"message":"retry later"}}`),
 	}}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: router.Decision{Provider: providers.ProviderGoogle, Model: "gemini-2.5-pro", Reason: "cluster"}},
-		map[string]providers.Client{providers.ProviderGoogle: googleProv},
-		nil, false, nil, store, false, providers.ProviderGoogle, "gemini-2.5-flash", nil,
-	).WithRetrySleep(noRetrySleep)
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderGoogle: googleProv}),
+		nil, store, false, providers.ProviderGoogle, "gemini-2.5-flash", nil), hmm.ServingPorts()).
+		WithRetrySleep(noRetrySleep)
 	rec := httptest.NewRecorder()
 	body := strings.Replace(geminiInjectedBody, `"stream":false`, `"stream":true`, 1)
 	err := svc.ProxyGeminiGenerateContent(authedCtx("00000000-0000-0000-0000-000000000001"), []byte(body), rec,
-		httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-1.5-pro:streamGenerateContent", nil))
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/gemini-1.5-pro:streamGenerateContent", nil))
 	require.Error(t, err)
 	assert.Len(t, googleProv.proxyBodies, 3, "single-provider 429 retries are bounded")
 	assert.NotContains(t, rec.Body.String(), "Weave Router", "a retryable upstream failure must not commit the marker")
@@ -174,15 +275,15 @@ func TestProxyGeminiGenerateContent_DemotesUnrescuedResponseHeaderTimeout(t *tes
 		URL: "https://upstream.example/v1beta/models/gemini-1.5-pro:generateContent",
 		Err: errors.Join(errors.New("net/http: timeout awaiting response headers"), context.DeadlineExceeded),
 	}}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: router.Decision{Provider: providers.ProviderGoogle, Model: "gemini-1.5-pro", Reason: "cluster"}},
-		map[string]providers.Client{providers.ProviderGoogle: googleProvider},
-		nil, false, nil, store, false, providers.ProviderGoogle, "gemini-2.5-flash", nil,
-	).WithRetrySleep(noRetrySleep).WithRescuedFailureArmDemotion(true)
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderGoogle: googleProvider}),
+		nil, store, false, providers.ProviderGoogle, "gemini-2.5-flash", nil), hmm.ServingPorts()).
+		WithRetrySleep(noRetrySleep).WithRescuedFailureArmDemotion(true)
 	recorder := httptest.NewRecorder()
 	body := strings.Replace(geminiInjectedBody, `"stream":false`, `"stream":true`, 1)
 	err := svc.ProxyGeminiGenerateContent(authedCtx("00000000-0000-0000-0000-000000000001"), []byte(body), recorder,
-		httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-1.5-pro:streamGenerateContent", nil))
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/gemini-1.5-pro:streamGenerateContent", nil))
 
 	require.Error(t, err)
 	require.Len(t, store.demotions, 2)
@@ -195,15 +296,15 @@ func TestProxyGeminiGenerateContent_DemotesUnrescuedResponseHeaderTimeout(t *tes
 func TestProxyGeminiGenerateContent_DemotesUnrescuedWatchdogStall(t *testing.T) {
 	store := newFakePinStore()
 	googleProvider := &fakeProvider{proxyErr: providers.ErrUpstreamOutputStall}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: router.Decision{Provider: providers.ProviderGoogle, Model: "gemini-1.5-pro", Reason: "cluster"}},
-		map[string]providers.Client{providers.ProviderGoogle: googleProvider},
-		nil, false, nil, store, false, providers.ProviderGoogle, "gemini-2.5-flash", nil,
-	).WithRetrySleep(noRetrySleep).WithRescuedFailureArmDemotion(true)
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderGoogle: googleProvider}),
+		nil, store, false, providers.ProviderGoogle, "gemini-2.5-flash", nil), hmm.ServingPorts()).
+		WithRetrySleep(noRetrySleep).WithRescuedFailureArmDemotion(true)
 	recorder := httptest.NewRecorder()
 	body := strings.Replace(geminiInjectedBody, `"stream":false`, `"stream":true`, 1)
 	err := svc.ProxyGeminiGenerateContent(authedCtx("00000000-0000-0000-0000-000000000001"), []byte(body), recorder,
-		httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-1.5-pro:streamGenerateContent", nil))
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/gemini-1.5-pro:streamGenerateContent", nil))
 
 	require.ErrorIs(t, err, providers.ErrUpstreamOutputStall)
 	require.Len(t, store.demotions, 2)
@@ -222,14 +323,14 @@ func TestProxyGeminiGenerateContent_TransientRateLimitHonoursRetryAfterCap(t *te
 		Headers: http.Header{"Retry-After": []string{"30"}},
 		Body:    []byte(`{"error":{"message":"retry later"}}`),
 	}}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: router.Decision{Provider: providers.ProviderGoogle, Model: "gemini-2.5-pro", Reason: "cluster"}},
-		map[string]providers.Client{providers.ProviderGoogle: googleProv},
-		nil, false, nil, store, false, providers.ProviderGoogle, "gemini-2.5-flash", nil,
-	).WithRetrySleep(noRetrySleep).WithTransientRateLimit(true, 45)
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderGoogle: googleProv}),
+		nil, store, false, providers.ProviderGoogle, "gemini-2.5-flash", nil), hmm.ServingPorts()).
+		WithRetrySleep(noRetrySleep).WithTransientRateLimit(true, 45)
 	rec := httptest.NewRecorder()
 	err := svc.ProxyGeminiGenerateContent(authedCtx("00000000-0000-0000-0000-000000000001"), []byte(geminiInjectedBody), rec,
-		httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-1.5-pro:generateContent", nil))
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/gemini-1.5-pro:generateContent", nil))
 	require.Error(t, err)
 	assert.Len(t, googleProv.proxyBodies, 1, "a Retry-After above the cap skips further same-binding attempts")
 }
@@ -241,15 +342,15 @@ func TestProxyGeminiGenerateContent_PersistsPassthroughExperimentTelemetry(t *te
 		_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1200,"candidatesTokenCount":4,"totalTokenCount":1204,"cachedContentTokenCount":1024}}`))
 	}}
 	telemetry := newCaptureTelemetry()
-	service := proxy.NewService(
+	service := proxy.WithStrategyPorts(proxy.NewService(
 		routerSpy,
-		map[string]providers.Client{providers.ProviderGoogle: googleProvider},
-		nil, false, nil, newFakePinStore(), false,
-		providers.ProviderGoogle, "gemini-2.5-flash", telemetry,
-	)
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderGoogle: googleProvider}),
+		nil, newFakePinStore(), false,
+		providers.ProviderGoogle, "gemini-2.5-flash", telemetry), hmm.ServingPorts())
+
 	body := strings.Replace(geminiInjectedBody, "gemini-1.5-pro", "gemini-2.5-pro", 1)
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-pro:generateContent", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/gemini-2.5-pro:generateContent", nil)
 
 	require.NoError(t, service.ProxyGeminiGenerateContent(
 		geminiExperimentContext(installationID, auth.BlindExperimentArmPassthrough),
@@ -293,15 +394,6 @@ func TestProxyGeminiGenerateContent_PersistsSubscriberTelemetry(t *testing.T) {
 			},
 			want: entitlement.CapacitySourceIncludedRouter,
 		},
-		{
-			name: "prepaid",
-			ctx: func(ctx context.Context) context.Context {
-				return billing.WithPrepaidAuthorization(ctx, billing.PrepaidAuthorization{
-					CapacitySource: entitlement.CapacitySourcePrepaid,
-				})
-			},
-			want: entitlement.CapacitySourcePrepaid,
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -309,15 +401,15 @@ func TestProxyGeminiGenerateContent_PersistsSubscriberTelemetry(t *testing.T) {
 				_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1200,"candidatesTokenCount":4,"totalTokenCount":1204}}`))
 			}}
 			telemetry := newCaptureTelemetry()
-			service := proxy.NewService(
+			service := proxy.WithStrategyPorts(proxy.NewService(
 				&fakeRouter{decision: router.Decision{Provider: providers.ProviderGoogle, Model: "gemini-2.5-pro", Reason: "cluster"}},
-				map[string]providers.Client{providers.ProviderGoogle: googleProvider},
-				nil, false, nil, newFakePinStore(), false,
-				providers.ProviderGoogle, "gemini-2.5-flash", telemetry,
-			)
+				dispatch.NewClients(map[string]providers.Client{providers.ProviderGoogle: googleProvider}),
+				nil, newFakePinStore(), false,
+				providers.ProviderGoogle, "gemini-2.5-flash", telemetry), hmm.ServingPorts())
+
 			ctx := tt.ctx(authedCtx("44444444-4444-4444-4444-444444444444"))
 			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-1.5-pro:generateContent", nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/gemini-1.5-pro:generateContent", nil)
 
 			require.NoError(t, service.ProxyGeminiGenerateContent(ctx, []byte(geminiInjectedBody), recorder, request))
 
@@ -343,14 +435,14 @@ func TestProxyGeminiGenerateContent_PersistsExperimentUpstreamError(t *testing.T
 		Body:   []byte(`{"error":{"message":"invalid request"}}`),
 	}}
 	telemetry := newCaptureTelemetry()
-	service := proxy.NewService(
+	service := proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: router.Decision{Provider: providers.ProviderGoogle, Model: "gemini-2.5-pro", Reason: "cluster"}},
-		map[string]providers.Client{providers.ProviderGoogle: googleProvider},
-		nil, false, nil, newFakePinStore(), false,
-		providers.ProviderGoogle, "gemini-2.5-flash", telemetry,
-	)
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderGoogle: googleProvider}),
+		nil, newFakePinStore(), false,
+		providers.ProviderGoogle, "gemini-2.5-flash", telemetry), hmm.ServingPorts())
+
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-1.5-pro:generateContent", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/gemini-1.5-pro:generateContent", nil)
 
 	err := service.ProxyGeminiGenerateContent(
 		geminiExperimentContext(installationID, auth.BlindExperimentArmRouterOn),
@@ -370,4 +462,38 @@ func TestProxyGeminiGenerateContent_PersistsExperimentUpstreamError(t *testing.T
 	assert.Zero(t, row.InputTokens)
 	assert.Zero(t, row.OutputTokens)
 	assert.Len(t, googleProvider.proxyBodies, 1, "a non-retryable upstream error must not be retried")
+}
+
+func TestProxyGeminiGenerateContent_SubscriptionFundedCallerKeepsItsModelInTheControlArm(t *testing.T) {
+	serve := func(t *testing.T, subscriptionToken string) (*captureTelemetry, error) {
+		t.Helper()
+		googleProvider := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
+			_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2,"totalTokenCount":12}}`))
+		}}
+		telemetry := newCaptureTelemetry()
+		service := proxy.WithStrategyPorts(proxy.NewService(
+			&fakeRouter{err: errors.New("scorer must not run for passthrough arm")},
+			dispatch.NewClients(map[string]providers.Client{providers.ProviderGoogle: googleProvider}),
+			nil, newFakePinStore(), false,
+			providers.ProviderGoogle, "gemini-2.5-flash", telemetry), hmm.ServingPorts())
+
+		ctx := geminiExperimentContext("55555555-5555-5555-5555-555555555555", auth.BlindExperimentArmPassthrough)
+		state, _ := auth.BlindExperimentFrom(ctx)
+		state.ControlModel = "gemini-2.5-flash"
+		ctx = context.WithValue(ctx, auth.BlindExperimentContextKey{}, state)
+		if subscriptionToken != "" {
+			ctx = context.WithValue(ctx, credentials.AnthropicSubscriptionContextKey{}, subscriptionToken)
+		}
+		body := strings.Replace(geminiInjectedBody, "gemini-1.5-pro", "weave-auto", 1)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/weave-auto:generateContent", nil)
+		return telemetry, service.ProxyGeminiGenerateContent(ctx, []byte(body), httptest.NewRecorder(), request)
+	}
+
+	telemetry, err := serve(t, "")
+	require.NoError(t, err)
+	assert.Equal(t, "gemini-2.5-flash", telemetry.firstRow(t).DecisionModel, "without caller-paid funding the control arm serves the control model")
+
+	_, err = serve(t, "sk-ant-oat01-synthetic-subscription-token")
+	var unknown *proxy.PassthroughModelUnknownError
+	require.ErrorAs(t, err, &unknown, "a caller paying with its own subscription keeps weave-auto and is never moved to the control model on the Gemini entrypoint")
 }

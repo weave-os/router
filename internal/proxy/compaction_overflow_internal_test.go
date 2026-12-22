@@ -12,11 +12,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/policy"
-	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/telemetry/turnrecord"
 )
 
 // cortexPromptTooLong is the 71-byte 400 Cortex's AI gateway
@@ -38,7 +40,7 @@ func TestGatewayCompactionContextOverflowRescuesToFittingModel(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, anthropicGateway.models, gatewayCompactionOpusModel)
 	assert.Equal(t, []string{catalog.ModelGPT6Luna}, openAIGateway.models)
-	assert.Equal(t, catalog.ModelGPT6Luna, rec.Header().Get(HeaderRouterModel))
+	assert.Equal(t, catalog.ModelGPT6Luna, rec.Header().Get(requestcontext.HeaderRouterModel))
 	assert.Contains(t, rec.Body.String(), "summary")
 	assert.NotContains(t, rec.Body.String(), "Compact the conversation")
 }
@@ -55,7 +57,7 @@ func TestGatewayCompactionContextOverflowReachesCrossGatewayRescuer(t *testing.T
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{catalog.ModelGPT6Luna}, openAIGateway.models)
-	assert.Equal(t, catalog.ModelGPT6Luna, rec.Header().Get(HeaderRouterModel))
+	assert.Equal(t, catalog.ModelGPT6Luna, rec.Header().Get(requestcontext.HeaderRouterModel))
 }
 
 // A conversation the estimate already puts past every Claude summarizer's
@@ -67,8 +69,8 @@ func TestGatewayCompactionPastEverySummarizerWindowReachesCrossGatewayRescuer(t 
 	svc = svc.WithHardPinResolver(func(HardPinRequest) (string, string, bool) {
 		return providers.ProviderAnthropicGateway, gatewayCompactionOpusModel, true
 	})
-	ctx = context.WithValue(ctx, InstallationAllowedModelsContextKey{}, []string{sol, gatewayCompactionOpusModel})
-	ctx = context.WithValue(ctx, ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
+	ctx = context.WithValue(ctx, requestcontext.InstallationAllowedModelsContextKey{}, []string{sol, gatewayCompactionOpusModel})
+	ctx = context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
 		gatewayKey(providers.ProviderAnthropicGateway, "https://gateway.example.com/anthropic", gatewayCompactionOpusModel, policy.PrecompactionDefaultModel),
 		gatewayKey(providers.ProviderOpenAIGateway, "https://gateway.example.com/openai", sol),
 	})
@@ -78,12 +80,12 @@ func TestGatewayCompactionPastEverySummarizerWindowReachesCrossGatewayRescuer(t 
 	body := []byte(`{"model":"claude-opus-5-5","max_tokens":20000,"stream":true,"system":"Your task is to create a detailed summary of the conversation so far.","messages":[{"role":"user","content":"` + history + `"}]}`)
 	rec := httptest.NewRecorder()
 
-	err := svc.ProxyMessages(ctx, body, rec, httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body)))
+	err := svc.ProxyMessages(ctx, body, rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", bytes.NewReader(body)))
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{gatewayCompactionOpusModel}, anthropicGateway.models, "only the utility pin is tried on the Claude gateway")
 	assert.Equal(t, []string{sol}, openAIGateway.models)
-	assert.Equal(t, sol, rec.Header().Get(HeaderRouterModel))
+	assert.Equal(t, sol, rec.Header().Get(requestcontext.HeaderRouterModel))
 }
 
 // Nothing fits: the turn fails as the provider's fault, never as an
@@ -104,7 +106,7 @@ func TestGatewayCompactionContextOverflowWithNothingFittingIsProviderFailure(t *
 	assert.GreaterOrEqual(t, class.Status, http.StatusInternalServerError)
 	assert.NotContains(t, class.Message, "Compact the conversation")
 	assert.NotContains(t, rec.Body.String(), "Compact the conversation")
-	assert.Equal(t, FailureOwnerProvider, dispatchErrorKindOwner(class.Kind))
+	assert.Equal(t, turnrecord.FailureOwnerProvider, dispatchErrorKindOwner(class.Kind))
 }
 
 // A non-compaction turn keeps the native prompt-too-long so the client compacts.
@@ -116,11 +118,9 @@ func TestNonCompactionOverflowKeepsPromptTooLong(t *testing.T) {
 	assert.Contains(t, class.Message, "Compact the conversation")
 }
 
-// Summarizer selection skips a summarizer whose served window the estimate
-// exceeds on the binding that would serve it.
-func TestCompactionSummarizersRespectBindingWindow(t *testing.T) {
+// Cross-gateway rescue only offers models held behind another gateway.
+func TestCrossGatewayRescuersSkipPrimaryGateway(t *testing.T) {
 	svc, ctx, _, _ := gatewayCompactionFixture(nil)
-	_ = ctx
 	req := router.Request{
 		GatewayProviders: map[string]struct{}{providers.ProviderAnthropicGateway: {}, providers.ProviderOpenAIGateway: {}},
 		CustomBindings: map[string][]string{
@@ -129,14 +129,7 @@ func TestCompactionSummarizersRespectBindingWindow(t *testing.T) {
 			catalog.ModelGPT6Luna:            {providers.ProviderOpenAIGateway},
 		},
 	}
-	summarizers := svc.compactionSummarizers(context.Background(), [sessionpin.SessionKeyLen]byte{}, "", req)
-	require.NotEmpty(t, summarizers)
-
-	req.EstimatedInputTokens = catalog.ContextWindowForBinding(policy.PrecompactionDefaultModel, providers.ProviderAnthropicGateway)
-	for _, s := range svc.compactionSummarizers(context.Background(), [sessionpin.SessionKeyLen]byte{}, "", req) {
-		assert.Greater(t, contextWindowForRequest(s.model, s.provider), req.EstimatedInputTokens, s.model)
-	}
-	crossProvider := svc.crossGatewayRescuers(ctx, summarizers[0], req)
+	crossProvider := svc.crossGatewayRescuers(ctx, compactionSummarizer{provider: providers.ProviderAnthropicGateway, model: gatewayCompactionOpusModel}, req)
 	require.Len(t, crossProvider, 1)
 	assert.Equal(t, catalog.ModelGPT6Luna, crossProvider[0].model)
 	assert.Equal(t, providers.ProviderOpenAIGateway, crossProvider[0].provider)
@@ -180,11 +173,11 @@ func TestStreamingCompactionOverflowingEverywhereNeverAsksToCompact(t *testing.T
 			body := []byte(ingress.body)
 			rec := httptest.NewRecorder()
 
-			err := ingress.proxy(svc)(ctx, body, rec, httptest.NewRequest(http.MethodPost, "/v1/x", bytes.NewReader(body)))
+			err := ingress.proxy(svc)(ctx, body, rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/x", bytes.NewReader(body)))
 
 			require.Error(t, err)
 			require.NotEmpty(t, append(anthropicGateway.models, openAIGateway.models...))
-			assert.ErrorAs(t, err, new(*CompactionUnservableError))
+			require.ErrorAs(t, err, new(*CompactionUnservableError))
 			assert.NotContains(t, rec.Body.String(), "Compact the conversation")
 			assert.NotContains(t, rec.Body.String(), "context_length_exceeded")
 			assert.NotContains(t, rec.Body.String(), "prompt is too long")
@@ -196,7 +189,7 @@ func TestStreamingCompactionOverflowingEverywhereNeverAsksToCompact(t *testing.T
 // the same provider type keeps the catalog window.
 func TestGatewayContextWindowAppliesMeasuredWindowOnlyToCortex(t *testing.T) {
 	windowOn := func(baseURL string) int {
-		ctx := context.WithValue(context.Background(), ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
+		ctx := context.WithValue(context.Background(), credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
 			gatewayKey(providers.ProviderOpenAIGateway, baseURL, catalog.ModelGPT6Luna),
 		})
 		return gatewayContextWindow(cortexGatewayProvidersForRequest(ctx), catalog.ModelGPT6Luna, providers.ProviderOpenAIGateway)

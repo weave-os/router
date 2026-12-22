@@ -6,8 +6,9 @@ client identity headers cannot grant management rights. Unassigned historical
 accounts remain visible for administrator assignment but never enter serving.
 
 Each request reads candidates from the primary database: the requester's personal
-accounts first, then accounts registered to the installation whose owners remain
-active members. Organization sharing defaults on; disabling sharing retains
+accounts plus accounts registered to the installation whose owners remain
+active members. The key owner's seats get no priority: one pool is ranked
+together, so a key shared by several people does not drain its owner's seat first. Organization sharing defaults on; disabling sharing retains
 personal capacity. A personal key borrows shared capacity only while its owner
 is still an active member; a live installation-shared key (no credential
 subject) borrows it whenever sharing is on. Enrollment keys are attribution only and do not partition
@@ -22,6 +23,30 @@ running provider inference does not prevent another eligible seat from being tri
 An admitted attempt finishes under provider timeouts and the caller deadline.
 Linked account/model pairs are attempted once per request, within its admission snapshot.
 Budget expiry refuses further admission; it never grants permission to buy API.
+
+Across the pool, selection prefers observed included headroom,
+then unknown quota, then spent or billable quota. Among equally healthy seats,
+less in-flight work takes priority, followed by the earliest active quota reset
+and lower peak utilization across active windows. Unknown seats rotate ahead of
+affinity until observations distinguish them; affinity breaks remaining ties. The next expiry and
+peak utilization are independent signals: a lightly used five-hour window can
+expire before a more utilized weekly window.
+
+One lower-ranked unknown or idle seat may receive an ordinary inference attempt
+after nine other selections, at most once every 30 seconds per requester,
+installation and provider. A seat must have been idle for five minutes, or never
+selected on this replica. Exploration may pick any pooled seat
+and never promotes known spent, billable, disabled, cooling or excluded seats.
+It adds no network probe; Codex's existing preflight publishes validated
+account-wide utilization and actual reset times to the quota observer.
+Reservations include credential acquisition and end on failure or lease release.
+Load, observations and exploration are replica-local advisory signals.
+
+Structured subscription events record bounded candidate comparisons, observation
+and expiry timestamps, selection reasons, credential-lease timing, and failed
+as well as successful inference attempts. Codex preflight timing is logged
+separately. These logs complement winner-attributed request telemetry; they do
+not establish fleet-wide utilization or latency improvement by themselves.
 
 Automatic alternatives reuse the existing policy's request-compatible ordering
 and preserve the selected quality tier, tool/context exclusions and provider
@@ -41,15 +66,15 @@ targets are unavailable, the router selects a request-compatible model from the
 exhausted set, subject to the same funding authorization. The installation allowlist and request safety constraints still
 apply to both lanes. An empty exhausted set refuses paid fallback. Disabling the sets retains
 ordinary routing; Max continues to ignore linked subscriptions and these sets.
-Paid switch and compaction handover summaries respect the exhausted set instead
-of silently buying an active-only model. If a switch summary is rejected, the
-original history is preserved; if a compaction summary is rejected, the already
-compacted body remains unchanged. Committed streams are never replayed, and
+Paid switch handover summaries respect the exhausted set instead of silently
+buying an active-only model. If a switch summary is rejected, the original
+history is preserved. Committed streams are never replayed, and
 terminal upstream failures are accounted as errors.
 
 A model the user picked in the client (sent with `X-Weave-Model-Passthrough: 1`
 and served as-is) funds the way the native client would. On the caller's own
-Claude/ChatGPT login it stays on that login: observed exhaustion or paid
+Claude/ChatGPT login it stays on that login (unless a `key_first` key for that
+provider is connected, which pays instead): observed exhaustion or paid
 overage does not move it off, Codex may spend that login's own credits, and the
 provider's own refusal reaches the client instead of a metered rescue. Without
 a login for the served provider it funds like a routed request (the managed
@@ -58,6 +83,16 @@ pool's included quota, then Weave credits). The installation setting
 picks. A picked model the installation cannot serve as-is is routed instead and
 funds as routed traffic. A Codex `/model` pick (`X-Weave-Codex-Native-Model-Pin: 1`)
 served as selected funds the same way.
+
+The installation setting `weave_credit_inference_enabled` decides whether
+Weave's own provider keys, paid from Weave credits, may fund a turn at all.
+Installations that existed before the setting keep it on; new installations
+start with it off. While it is off, routing only considers providers that a
+connected provider key or the caller's presented or linked Claude/ChatGPT plan
+can pay for, and the dispatch check refuses any remaining deployment-key
+attempt with a 402 (`ErrWeaveCreditsDisabled`) before provider I/O, so nothing
+is debited. A forced or picked model no customer credential can serve gets the
+same 402. Self-hosted deployments never apply it.
 
 Native OpenAI Codex and Anthropic adapters accept subscription OAuth credentials.
 Anthropic-compatible bearer gateways do not advertise native Claude subscription
@@ -99,8 +134,17 @@ in mixed shared pools. Organizations may explicitly disable the policy to permit
 Weave-funded fallback. Pro, Max and Team seats retain ordinary included-quota,
 account rotation and authorized paid-fallback rules.
 Requests with no registered or caller-presented Claude subscription credential
-continue to use normal API funding. Explicit Anthropic BYOK retains precedence
-over Enterprise-only billing, including an explicit organization override.
+continue to use normal API funding. Each BYOK key carries a funding priority
+(`funding_priority`): a `key_first` key retains precedence over caller OAuth,
+linked accounts and Enterprise-only billing, including an explicit organization
+override; a `plan_first` key (the default for newly connected keys) leaves
+those subscriptions first and funds only turns no subscription can serve, such
+as another provider's harness routed to this provider, or a plan with quota
+exhaustion evidence. Anthropic keys connected before funding priorities were
+introduced are `key_first`; OpenAI keys default to `plan_first`.
+A key's `last_used_at` is stamped (at most once a minute per key and replica)
+after it successfully serves a request; a turn on a subscription, a caller
+credential or the deployment key does not count.
 In Enterprise-only mode observed included-quota exhaustion does not suppress a
 Claude account, while an actual provider refusal remains authoritative. Claude
 turns fail if their account cannot serve them; retry, failover, and auxiliary
@@ -110,6 +154,104 @@ for independently selected non-Claude models. With Enterprise-only off, quota
 failures rotate to another eligible account before authorized Weave-funded API
 capacity serves the selected model. Depleted Weave credits
 prohibit paid API fallback, not subscription use.
+
+## Shared team keys
+
+A team can run on one installation-shared key instead of one key per person.
+A shared key has no credential subject: it names no person, and whoever created
+it is metadata only. Organization administrators create shared keys in Weave on
+every plan; personal keys stay available and an organization may hold many of
+both.
+
+- **Seats.** Traffic on a shared key draws from the organization's shared pool
+  whenever sharing is on. No seat, including its creator's, gets priority.
+- **Payment.** A shared key has no subscriber, so no per-person allowance or
+  prepaid balance applies; its spend belongs to the organization.
+- **Client identity.** The email or Claude account UUID a client reports
+  becomes a router user id. On any key it is self-declared and unverified: it
+  labels telemetry and attribution and keys soft per-user controls (spend-limit
+  overrides, model lists, routing policy, experiments). It never establishes
+  subscription ownership, seat management or billing ownership. On a shared key
+  anyone can report any email, so treat those controls as advisory.
+- **Connecting a seat.** A seat belongs to the person signed in to Weave, not
+  to a key. On the hosted router, `login claude|codex` opens the Weave
+  subscriptions page, which connects the seat to whoever is signed in. A
+  self-hosted router refuses `login` on a shared key before provider sign-in.
+  `/validate` reports `"shared": true`, and subscription management on a shared
+  key returns `personal_identity_required`. Any active installation member may
+  enroll without a personal key; the newest personal key, when one exists, is
+  kept only as enrollment attribution.
+- **Login methods.** `login claude` enrolls a one-year Claude login: one browser
+  approval a year and no refresh token, but a leaked token stays valid until it
+  is revoked in claude.ai. `login codex` offers a Codex access token (the
+  default in an interactive terminal; `login codex token`) or ChatGPT sign-in
+  (`login codex sign-in`, used without a terminal). On the hosted router both
+  open the Weave subscriptions page, preselecting a method given on the
+  command line. An
+  access token has no refresh step, so OpenAI cannot sign it out at refresh,
+  but it expires at the date its creator chose and must be replaced before
+  then. ChatGPT sign-in needs no manual renewal but OpenAI can revoke it at any
+  refresh. The access token's expiry is entered as a date and stored as the
+  start of that day in UTC. `POST /v1/subscriptions/accounts` takes either
+  `refresh_token` with `external_account_id` (Codex only), or `access_token`
+  with `expires_at`; a Codex access token's workspace comes from OpenAI's
+  whoami check, not the request. A Claude `refresh_token` is rejected there:
+  Claude enrolls through browser sign-in, whose identity comes from
+  Anthropic's token exchange, or an `access_token`, whose identity comes from
+  Anthropic's profile check. Each refresh rejects a token whose Claude
+  account or Codex workspace differs from the enrolled one.
+
+## Subscription pass-through lanes
+
+Two lanes serve the requested model verbatim on the caller's own subscription,
+skipping the scorer, planner, session pin, semantic cache and billing. Both
+dispatch straight to the subscription provider and record a
+`router.usage_bypass` span; `decision_reason` tells them apart:
+`classifier_subscription_passthrough`, then `usage_bypass`.
+
+- **Classifier passthrough** needs no opt-in. A Claude Code classifier turn
+  presenting a Claude subscription credential stays on that plan, because the
+  provider bills the classifier to the plan and any substituted model would be
+  router-added API spend. A spent or billable subscription falls through to
+  routing.
+- **Usage bypass** is the installation opt-in (`usage_bypass_enabled`). It
+  engages while observed utilization of the matching Claude or Codex
+  subscription stays below the threshold (default applied when unset, clamped
+  to `[0, 1]`), and on cold start so the first response primes the observer.
+  Once utilization crosses the threshold, routing and account selection take
+  over to conserve the remaining quota. In subscription-only mode the threshold
+  no longer applies and the plan serves up to exhaustion.
+
+Both lanes share one admission check. The model must be known, primary on
+Anthropic (Claude subscription) or OpenAI and covered by the Codex plan, enabled
+for the request, absent from `SafetyExcludedModels`, inside the installation
+allowlist, sold by the caller's product, and not struck by this session after a
+failed stream. The installation's `excluded_models` and the deployment-wide
+automatic exclusions are routing preferences the lanes may override; the
+allowlist is a compliance boundary they must not. The bypass never serves a
+spent subscription, nor one drawing billable overage while a paid lane remains.
+A usage-billed Enterprise seat with paid fallback disabled (other than
+linked-first) stays servable on overage, and a picked model on the caller's own
+login lets the provider decide.
+
+Before any bytes reach the client, a retryable upstream failure (rate limit,
+transport error) returns the turn to routed dispatch. A subscription
+model-access 404 or third-party-client 400 also reroutes, but only when a BYOK
+or deployment Anthropic key can serve it. Other upstream errors are flushed
+verbatim and local preparation errors surface directly. A session that switched
+models strips stale thinking signatures before dispatch. Bypass turns still
+persist a telemetry row (routing fields empty) with unified limit headers and
+use the routed path's session key, so a session switching lanes keeps one turn
+clock.
+
+The telemetry columns `unified_limit_headers` (Claude) and `codex_limit_headers`
+hold the raw limit headers of the turn's last attempt served on a subscription
+OAuth credential; BYOK and deployment-key calls describe other accounts and are
+never captured. Each attempt replaces both families, so a Claude attempt
+followed by a Codex attempt leaves only the Codex reading; read them together
+with `failover_used` and `credential_source`. A turn with no subscription
+attempt leaves both columns NULL, and a marshal failure is logged rather than
+failing the request.
 
 ## Paid inference authorization
 
@@ -126,7 +268,19 @@ same model or a scored sibling) is admitted while the mark is live. The mark is
 not quota evidence and is never persisted to the account. Model compatibility is
 catalog-based; an unrelated provider's available subscription does not block an
 API-only model. Rescue eligibility never overrides the final paid-credential
-funding guard: depleted credits and spend caps still prohibit paid dispatch.
+funding guard: depleted credits and spend caps still prohibit Weave-funded
+dispatch.
+
+A turn whose credits are depleted or whose spend cap is reached still serves on
+every customer-funded option before the 402: the caller's own plan, and the
+customer's usable connected provider key in its funding-priority order
+(`key_first` before the plan, `plan_first` once the plan is observed exhausted).
+Weave's deployment keys never fund it, and a failed key attempt is not rescued
+on them. Admission (`RequestHasCustomerFunding`) applies the same rule: a caller
+with a usable connected key but no plan is flagged unfunded instead of refused,
+and only a caller with neither gets the 402 at the gate. When `BYOK_FEE_RATE` is
+above zero the organization cannot pay the fee, so the key no longer counts and a
+key-only caller gets the 402 at the gate.
 
 Quota-verification failures are not inference-capacity failures. Preflight
 timeouts, quota-endpoint errors, and unverifiable responses retain a shared typed
@@ -236,3 +390,73 @@ Codex account: every admitted attempt verifies fresh quota/credit metadata.
 Configure the spending allowance with OpenAI; this switch is spending consent,
 not a router-enforced monetary cap. No inference is needed to test the option;
 regression tests use synthetic quota responses and a local provider server.
+
+### Seat-scoped refresh and early-refresh canaries
+
+The internal control-plane API accepts
+`POST /internal/v1/subscription-accounts/:subscriberID/:accountID/refresh`.
+It requires `X-Weave-Internal-Token`, like the existing internal subscription
+management routes. The subscriber must directly own the account; access through
+an installation's shared pool does not authorize manual refresh. Disabled seats and credential cooldowns remain unavailable. A maintenance
+refresh may renew a quota-exhausted seat, but it never clears that quota state
+or makes the seat available for inference. Refresh cannot reconnect a revoked
+login.
+
+The operation refreshes an otherwise valid credential through the ordinary
+cross-replica lease, heartbeat, identity check and atomic version-fenced token
+save. Concurrent callers that observed the same generation adopt the published
+replacement. The JSON response contains the account ID, provider, token refresh
+version, last successful refresh timestamp, reported access-token expiry and next refresh time. It never returns
+tokens. Manual failures return an error without replacing quota or credential health;
+ordinary serving continues to own credential-health decisions.
+
+Keep-warm runs whenever subscription pools are enabled: each replica sweeps
+about every 15 minutes (jittered ±25%). A sweep refreshes up
+to 10 enabled Claude and Codex seats, in random order and 2 seconds apart, whose last
+successful refresh is older than `ROUTER_SUBSCRIPTION_KEEP_WARM_MAX_AGE` (default
+`168h`, minimum `1h`), whether or not the seat is in use. Rows without
+`token_refreshed_at` count as due. Exhausted seats are included; cooling-down,
+leased, reconnect-required and disabled seats are skipped. Each seat goes through the
+manual refresh path: the cross-replica refresh-holder lease, heartbeat, identity
+check and version-fenced token save still apply, so a sweep and a request-path
+refresh never both exchange the same generation. The exchange runs on a context
+detached from the sweep, bounded by the lease TTL, so a rotated token is always
+saved. A failed sweep refresh never strikes the seat; ordinary serving still owns
+credential health.
+
+Early refresh is off by default. To select a canary, set both
+`ROUTER_SUBSCRIPTION_EARLY_REFRESH_ACCOUNT_IDS` to explicit subscription-account
+UUIDs and `ROUTER_SUBSCRIPTION_EARLY_REFRESH_MAX_AGE` to a Go duration such as
+`144h`. When subscription pools are enabled, invalid or incomplete configuration fails
+startup. There is no wildcard
+or organization-wide default. The policy only applies to listed Codex seats.
+
+For an enrolled seat, the runtime refreshes on use before the earlier of the
+provider's reported expiry and the last successful refresh time plus the configured
+age. The nullable `token_refreshed_at` column is published atomically with each
+credential generation. For existing rows without that metadata, the access token's
+`iat` supplies the initial age.
+The fallback JWT timestamp only shortens caching; it grants no authorization. Missing or
+unparseable issuance metadata leaves the existing expiry behavior in place.
+An idle seat is not refreshed by a background scheduler. A transient early
+refresh failure retains genuinely unexpired access and retries after a short
+local backoff; terminal issuer rejections retain the existing credential-health
+handling.
+
+Migration `0152_subscription-token-refreshed-at` must run before the new worker
+queries the column; deploy the schema before the binary. No historical timestamps
+are fabricated or backfilled. Roll back the binary before dropping the column.
+
+Successful refresh logs contain account/provider, typed reason (`access_expiry`,
+`credential_age`, or `manual`), issuance and refresh timestamps, resulting token
+version, reported expiry, next refresh time and whether a lease was taken over.
+No token material is logged. Use these fields to distinguish a renewed rolling
+lifetime from a hard session cutoff. A six-day canary is an experiment based on
+observed incidents, not a claim about OpenAI's session policy. Keep rollout scoped
+until real provider behavior across the suspected boundary is observed.
+
+The canary is owned by the Credential Brokerage maintainers. After it crosses the
+observed weekly boundary, decide between promotion and removal; disable the
+controls sooner if refresh failures increase or the issuer enforces a hard
+session cutoff. JWT issuance only schedules a refresh; it never grants
+authorization.

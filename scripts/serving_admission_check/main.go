@@ -1,9 +1,3 @@
-// Command serving_admission_check exercises primary-database admission against a loopback fixture.
-// It refuses non-loopback databases, never logs routing credentials, and removes every fixture row
-// it wrote before returning, failing if any of them survives.
-//
-//	ROUTER_TEST_DATABASE_URL="postgres://router:router@127.0.0.1:5432/router?sslmode=disable&search_path=router" \
-//	  go run ./scripts/serving_admission_check
 package main
 
 import (
@@ -25,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/errgroup"
 
+	"weave-os/router/cmd/logconfig"
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/policyregistry"
@@ -33,18 +28,13 @@ import (
 	"weave-os/router/internal/sqlc"
 )
 
-// databaseURLEnv gates the harness; it must name a loopback Postgres fixture.
 const databaseURLEnv = "ROUTER_TEST_DATABASE_URL"
 
-// fixture records every row the checks create so the run can remove them again.
-// The installation carries the cascades; a credential subject outlives them.
 type fixture struct {
 	installationID string
 	subjectIDs     []string
 }
 
-// fixtureTables enumerates the tables admission writes and how a row is scoped to this
-// run: $1 is the fixture installation, or the fixture subjects when subjectScoped.
 var fixtureTables = []struct {
 	table, scope  string
 	subjectScoped bool
@@ -53,12 +43,15 @@ var fixtureTables = []struct {
 	{table: "router.model_router_api_keys", scope: "installation_id = $1"},
 	{table: "router.credential_subject_installations", scope: "installation_id = $1"},
 	{table: "router.installation_profile_assignments", scope: "installation_id = $1"},
+	{table: "router.installation_routing_model_profile_assignments", scope: "installation_id = $1"},
+	{table: "router.installation_lane_enrollments", scope: "installation_id = $1"},
 	{table: "router.session_release_bindings", scope: "installation_id = $1"},
 	{table: "router.serving_request_attribution", scope: "installation_id = $1"},
 	{table: "router.credential_subjects", scope: "id = ANY($1::uuid[])", subjectScoped: true},
 }
 
 func main() {
+	logconfig.Configure()
 	if err := run(); err != nil {
 		slog.Error("Serving admission integration failed", "err", err)
 		os.Exit(1)
@@ -66,7 +59,6 @@ func main() {
 	slog.Info("Serving admission integration passed")
 }
 
-// fixtureDSN accepts only a loopback DSN; the harness holds no production credentials.
 func fixtureDSN(dsn string) (string, error) {
 	parsed, err := url.Parse(dsn)
 	if err != nil || dsn == "" || (parsed.Hostname() != "127.0.0.1" && parsed.Hostname() != "localhost" && parsed.Hostname() != "::1") {
@@ -88,10 +80,11 @@ func run() (runErr error) {
 	}
 	defer pool.Close()
 	created := &fixture{}
-	// Removal runs on success and failure alike, on its own deadline so an
-	// exhausted check context cannot leave the rows behind.
 	defer func() { runErr = errors.Join(runErr, removeFixture(pool, created)) }()
-	return checkAdmission(ctx, pool, created)
+	if err := checkAdmission(ctx, pool, created); err != nil {
+		return err
+	}
+	return checkRoutingModelSessionContinuity(ctx, pool, created.installationID)
 }
 
 func checkAdmission(ctx context.Context, pool *pgxpool.Pool, created *fixture) error {
@@ -112,7 +105,7 @@ func checkAdmission(ctx context.Context, pool *pgxpool.Pool, created *fixture) e
 	if err != nil {
 		return err
 	}
-	admissions, err := serving.NewServingAdmissionRepo(pool, policyregistry.EnvironmentProd)
+	admissions, err := scopedAdmissionRepo(pool, policyregistry.TargetStable)
 	if err != nil {
 		return err
 	}
@@ -266,9 +259,6 @@ func checkAdmission(ctx context.Context, pool *pgxpool.Pool, created *fixture) e
 	return nil
 }
 
-// removeFixture deletes the fixture installation (whose cascades carry keys, access,
-// profile assignment, bindings and attribution), then the subjects the cascades leave
-// behind, and fails if any scoped row survives.
 func removeFixture(pool *pgxpool.Pool, created *fixture) error {
 	if created.installationID == "" {
 		return nil
@@ -344,15 +334,11 @@ func checkRetainedAdmissionClock(ctx context.Context, admissions *serving.Servin
 	return nil
 }
 
-// admissionTimingAttributes are the fields the timing record must carry, and
-// forbiddenTimingAttributes the identity-bearing fields it must never carry.
 var (
 	admissionTimingAttributes = []string{"admission_total_ms", "admission_tx_ms", "admission_lock_wait_ms", "admission_gcs_state_read_ms", "admission_gcs_selection_set_read_ms", "admission_gcs_selection_set_reads", "admission_decide_ms", "admission_projection_queries_ms", "admission_persistent", "admission_outcome", "target", "activation_id"}
 	forbiddenTimingAttributes = []string{"installation_id", "api_key_id", "key_id", "credential_identity", "subject_id", "conversation_digest", "client_session_id", "session_id", "binding", "err"}
 )
 
-// checkAdmissionTimingRecord asserts that both an admitted and a denied admission emit exactly
-// one measurement record carrying durations and no caller identity.
 func checkAdmissionTimingRecord(ctx context.Context, admissions *serving.ServingAdmissionRepo, installationID, keyID string, decide policyregistry.AdmissionDecision) error {
 	var logs bytes.Buffer
 	observed := observability.WithLogger(ctx, slog.New(slog.NewJSONHandler(&logs, nil)))
@@ -483,7 +469,7 @@ func newKey(installationID string) auth.CreateAPIKeyParams {
 
 func fixtureBinding(admission policyregistry.SerializedAdmission, now time.Time) policyregistry.SessionReleaseBinding {
 	projection := admission.Projection
-	if admission.Previous != nil && admission.Previous.Target == projection.Target && admission.Previous.EnrollmentGeneration == projection.EnrollmentGeneration && admission.Previous.AssignmentGeneration == projection.AssignmentGeneration {
+	if admission.Previous != nil && admission.Previous.Target == projection.Target && admission.Previous.ProfileKey == projection.ProfileKey && admission.Previous.EnrollmentGeneration == projection.EnrollmentGeneration && admission.Previous.AssignmentGeneration == projection.AssignmentGeneration {
 		retained := *admission.Previous
 		retained.LastAdmittedAt = now
 		return retained
@@ -500,4 +486,17 @@ func fixtureBinding(admission policyregistry.SerializedAdmission, now time.Time)
 		binding.CreatedAt = admission.Previous.CreatedAt
 	}
 	return binding
+}
+
+func scopedAdmissionRepo(pool *pgxpool.Pool, worker policyregistry.ServingTarget) (*serving.ServingAdmissionRepo, error) {
+	environment, err := worker.Environment()
+	if err != nil {
+		return nil, err
+	}
+	admissions, err := serving.NewServingAdmissionRepo(pool, environment)
+	if err != nil {
+		return nil, err
+	}
+	channel, _ := worker.Channel()
+	return admissions.ForWorker(worker, channel)
 }

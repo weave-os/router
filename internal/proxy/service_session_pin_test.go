@@ -14,12 +14,17 @@ import (
 	"time"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
-	"weave-os/router/internal/router/cluster"
+	"weave-os/router/internal/router/continuity"
+	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/telemetry/turnrecord"
 	"weave-os/router/internal/translate"
 
 	"github.com/google/uuid"
@@ -31,7 +36,7 @@ type fakePinStore struct {
 	mu                     sync.Mutex
 	pin                    sessionpin.Pin
 	hasPin                 bool
-	hmmHistory             sessionpin.Pin
+	switchHistory          sessionpin.Pin
 	hasHMMHistory          bool
 	getErr                 error
 	getCalls               int
@@ -48,6 +53,7 @@ type fakePinStore struct {
 	commandContinuations   map[string]sessionpin.Pin
 	persistUpserts         bool
 	demotions              []fakeDemotion
+	routeDecisions         fakeRouteDecisions
 }
 
 // fakeDemotion is one recorded ExpireAndDemoteModel call.
@@ -76,7 +82,7 @@ func (f *fakePinStore) Get(ctx context.Context, key [sessionpin.SessionKeyLen]by
 		if !f.hasHMMHistory {
 			return sessionpin.Pin{}, false, nil
 		}
-		pin := f.hmmHistory
+		pin := f.switchHistory
 		pin.SessionKey = key
 		pin.Role = role
 		return pin, true, nil
@@ -226,38 +232,34 @@ func assertOnlyHMMHistoryUpserts(t *testing.T, store *fakePinStore) {
 }
 
 func newPinSvc(fr *fakeRouter, store *fakePinStore) *proxy.Service {
-	return proxy.NewService(
+	return proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}},
-		nil,
-		false,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
 		nil,
 		store,
 		false,
 		providers.ProviderAnthropic,
 		"claude-haiku-4-5",
-		nil,
-	)
+		nil), hmm.ServingPorts())
+
 }
 
-func newPinSvcWithTelemetry(fr *fakeRouter, store *fakePinStore, telemetry proxy.TelemetryRepository) *proxy.Service {
-	return proxy.NewService(
+func newPinSvcWithTelemetry(fr *fakeRouter, store *fakePinStore, telemetry turnrecord.TelemetryRepository) *proxy.Service {
+	return proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}},
-		nil,
-		false,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
 		nil,
 		store,
 		false,
 		providers.ProviderAnthropic,
 		"claude-haiku-4-5",
-		telemetry,
-	)
+		telemetry), hmm.ServingPorts())
+
 }
 
 func authedCtx(installationID string) context.Context {
-	ctx := context.WithValue(context.Background(), proxy.APIKeyIDContextKey{}, "key-1")
-	return context.WithValue(ctx, proxy.InstallationIDContextKey{}, installationID)
+	ctx := context.WithValue(context.Background(), requestcontext.APIKeyIDContextKey{}, "key-1")
+	return context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, installationID)
 }
 
 // authedCtxWithExternalKey also stashes a BYOK ExternalAPIKey, as the auth
@@ -269,7 +271,7 @@ func authedCtxWithExternalKey(installationID, provider string, plaintext []byte)
 		Provider:       provider,
 		Plaintext:      plaintext,
 	}}
-	return context.WithValue(ctx, proxy.ExternalAPIKeysContextKey{}, keys)
+	return context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, keys)
 }
 
 const pinTestBody = `{
@@ -291,14 +293,14 @@ func TestService_NativeWebSearchSubTurnPassesThroughRequestedModel(t *testing.T)
 			store := newFakePinStore()
 			fr := &fakeRouter{decision: router.Decision{
 				Provider: providers.ProviderAnthropic,
-				Model:    "claude-fable-5-1",
+				Model:    "claude-fable-5-2",
 				Reason:   "hmm_policy",
 			}}
 			svc := newPinSvc(fr, store)
 			body := strings.Replace(nativeWebSearchSubTurnBody, "claude-opus-4-8", requestedModel, 1)
 
 			rec := httptest.NewRecorder()
-			httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+			httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 			require.NoError(t, svc.ProxyMessages(
 				authedCtx(uuid.New().String()),
 				[]byte(body),
@@ -307,9 +309,9 @@ func TestService_NativeWebSearchSubTurnPassesThroughRequestedModel(t *testing.T)
 			))
 
 			assert.Zero(t, fr.routeCalls, "an isolated search sub-turn must bypass policy scoring")
-			assert.Equal(t, requestedModel, rec.Header().Get(proxy.HeaderRouterModel))
-			assert.Equal(t, providers.ProviderAnthropic, rec.Header().Get(proxy.HeaderRouterProvider))
-			assert.Equal(t, "native_web_search_passthrough", rec.Header().Get(proxy.HeaderRouterDecision))
+			assert.Equal(t, requestedModel, rec.Header().Get(requestcontext.HeaderRouterModel))
+			assert.Equal(t, providers.ProviderAnthropic, rec.Header().Get(requestcontext.HeaderRouterProvider))
+			assert.Equal(t, "native_web_search_passthrough", rec.Header().Get(requestcontext.HeaderRouterDecision))
 			assert.Empty(t, store.upserts, "an isolated search sub-turn must not create a session pin")
 			assert.Zero(t, store.resetCalls, "pass-through must not mutate a parent pin's error state")
 			assert.Zero(t, store.overloadResetCalls, "pass-through must not mutate a parent pin's overload state")
@@ -329,10 +331,10 @@ func TestService_InContextNativeWebSearchKeepsAnthropicPin(t *testing.T) {
 	}
 	fr := &fakeRouter{decision: router.Decision{
 		Provider: providers.ProviderAnthropic,
-		Model:    "claude-fable-5-1",
+		Model:    "claude-fable-5-2",
 		Reason:   "cluster:v0.2",
 	}}
-	svc := newPinSvc(fr, store).WithScopedSearchRequirement(true, proxy.DefaultSearchRequirementDecayTurns)
+	svc := newPinSvc(fr, store).WithIngress(scopedSearchFormats())
 	body := []byte(`{
 		"model":"claude-opus-4-8",
 		"tools":[{"type":"web_search_20250305","name":"web_search"}],
@@ -345,14 +347,14 @@ func TestService_InContextNativeWebSearchKeepsAnthropicPin(t *testing.T) {
 	}`)
 
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(authedCtx(uuid.New().String()), body, rec, httpReq))
 
 	assert.Equal(t, 1, fr.routeCalls, "an in-context search turn must retain normal pin-aware routing")
 	require.NotNil(t, fr.capturedReq)
 	assert.False(t, fr.capturedReq.TranslationRequirements.CitationsOrSearch,
 		"advertising native search without using it must not constrain policy routing")
-	assert.Equal(t, "claude-opus-5", rec.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "claude-opus-5", rec.Header().Get(requestcontext.HeaderRouterModel))
 	waitForUpsert(t, store)
 }
 
@@ -362,21 +364,19 @@ func TestService_NativeSearchResultHistoryFiltersPolicyCandidatesInGo(t *testing
 		Model:    "claude-opus-4-8",
 		Reason:   "hmm_policy",
 	}}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		map[string]providers.Client{
+		dispatch.NewClients(map[string]providers.Client{
 			providers.ProviderAnthropic: &fakeProvider{},
 			providers.ProviderOpenAI:    &fakeProvider{},
-		},
-		nil,
-		false,
+		}),
 		nil,
 		nil,
 		false,
 		providers.ProviderAnthropic,
 		"claude-haiku-4-5",
-		nil,
-	).WithScopedSearchRequirement(true, proxy.DefaultSearchRequirementDecayTurns)
+		nil), hmm.ServingPorts()).
+		WithIngress(scopedSearchFormats())
 	body := []byte(`{
 		"model":"claude-opus-4-8",
 		"tools":[{"type":"web_search_20250305","name":"web_search"}],
@@ -388,7 +388,7 @@ func TestService_NativeSearchResultHistoryFiltersPolicyCandidatesInGo(t *testing
 	}`)
 
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(authedCtx(uuid.New().String()), body, rec, httpReq))
 
 	assert.Equal(t, 1, fr.routeCalls)
@@ -415,12 +415,12 @@ func TestService_SessionPin_PostgresHitKeepsPinnedModel(t *testing.T) {
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(pinTestBody), rec, httpReq))
 
 	// Scorer runs even on a pin hit, but planner keeps the pin (no prior-turn usage).
 	assert.Equal(t, 1, fr.routeCalls, "scorer runs every MainLoop turn under the planner")
-	assert.Equal(t, "claude-haiku-4-5", rec.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "claude-haiku-4-5", rec.Header().Get(requestcontext.HeaderRouterModel))
 	waitForUpsert(t, store)
 }
 
@@ -452,14 +452,14 @@ func TestService_SessionPin_ImageTurnEvictsTextOnlyPin(t *testing.T) {
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, imageBody, rec, httpReq))
 
 	require.NotNil(t, fr.capturedReq, "scorer must run after the text-only pin is dropped")
 	assert.True(t, fr.capturedReq.HasImages, "routing request must carry the image signal")
-	_, excluded := fr.capturedReq.ExcludedModels["z-ai/glm-5.1"]
+	_, excluded := fr.capturedReq.Candidates.ExcludedModels["z-ai/glm-5.1"]
 	assert.False(t, excluded, "pin must be dropped, not hard-excluded; the scorer's image filter drops it softly")
-	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(proxy.HeaderRouterModel),
+	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(requestcontext.HeaderRouterModel),
 		"served model must be the image-capable fresh decision, not the text-only pin")
 }
 
@@ -472,13 +472,13 @@ func TestService_SessionPin_EveryTurnReadsPostgres(t *testing.T) {
 	ctx := authedCtx(uuid.New().String())
 
 	rec1 := httptest.NewRecorder()
-	httpReq1 := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq1 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(pinTestBody), rec1, httpReq1))
 	require.Equal(t, 1, fr.routeCalls)
 	require.Equal(t, 3, store.getCalls, "first turn reads force control, active pin, and HMM history")
 
 	rec2 := httptest.NewRecorder()
-	httpReq2 := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq2 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(pinTestBody), rec2, httpReq2))
 	assert.Equal(t, 2, fr.routeCalls, "planner re-evaluates every MainLoop turn")
 	assert.Equal(t, 6, store.getCalls, "second turn must also read Postgres — there is no in-process cache")
@@ -492,7 +492,7 @@ func TestService_SessionPin_StoreErrorFallsThroughToFreshRoute(t *testing.T) {
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(pinTestBody), rec, httpReq))
 
 	assert.Equal(t, 1, fr.routeCalls, "pin-store error must fall through to the cluster scorer (fail-open per D5)")
@@ -511,31 +511,11 @@ func TestService_SessionPin_ExpiredPinIsIgnored(t *testing.T) {
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(pinTestBody), rec, httpReq))
 
 	assert.Equal(t, 1, fr.routeCalls, "expired pin must not be served (sweep races leave stale rows)")
-	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(proxy.HeaderRouterModel))
-}
-
-// Eval-override headers must NOT bypass session-key pinning.
-func TestService_SessionPin_EvalOverrideHeaderKeepsSessionKeyPinning(t *testing.T) {
-	store := newFakePinStore()
-	store.hasPin = true
-	store.pin = sessionpin.Pin{Provider: "anthropic", Model: "claude-haiku-4-5", PinnedUntil: time.Now().Add(time.Hour), Reason: "pinned"}
-	fr := &fakeRouter{decision: router.Decision{Provider: "anthropic", Model: "claude-opus-4-7", Reason: "fresh"}}
-	svc := newPinSvc(fr, store)
-
-	ctx := authedCtx(uuid.New().String())
-	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
-	httpReq.Header.Set("x-weave-cluster-version", "v0.2")
-	require.NoError(t, svc.ProxyMessages(ctx, []byte(pinTestBody), rec, httpReq))
-
-	// Scorer still runs, but the pin wins under ReasonNoPriorUsage.
-	assert.Equal(t, 1, fr.routeCalls, "scorer runs every MainLoop turn under the planner")
-	assert.Equal(t, 3, store.getCalls, "force control, thread pin, and HMM history are read independently")
-	assert.Equal(t, "claude-haiku-4-5", rec.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(requestcontext.HeaderRouterModel))
 }
 
 // compactionBody triggers the compaction detector (§3.4).
@@ -552,73 +532,6 @@ const exploreBody = `{
 	"messages":[{"role":"user","content":"list go files"}]
 }`
 
-// In byokOnly mode, the per-request resolver must override the boot-time
-// hard-pin so compaction lands on a model the request can authenticate to.
-func TestService_HardPin_Compaction_ByokOnly_UsesRequestResolver(t *testing.T) {
-	store := newFakePinStore()
-	fr := &fakeRouter{decision: router.Decision{Provider: "anthropic", Model: "claude-opus-4-7", Reason: "cluster"}}
-
-	resolver := func(req proxy.HardPinRequest) (string, string, bool) {
-		if _, ok := req.EnabledProviders[providers.ProviderAnthropic]; ok {
-			return providers.ProviderAnthropic, "claude-haiku-anthropic-byok", true
-		}
-		if _, ok := req.EnabledProviders[providers.ProviderOpenRouter]; ok {
-			return providers.ProviderOpenRouter, "deepseek/cheap", true
-		}
-		return "", "", false
-	}
-
-	providerMap := map[string]providers.Client{
-		providers.ProviderAnthropic:  &fakeProvider{},
-		providers.ProviderOpenRouter: &fakeProvider{},
-	}
-	// Boot-time hard-pin points at OpenRouter; resolver must override to
-	// Anthropic since the installation only BYOKs Anthropic.
-	svc := proxy.NewService(
-		fr, providerMap, nil, false, nil, store, false,
-		providers.ProviderOpenRouter, "deepseek/cheap",
-		nil,
-	).WithByokOnly(true).WithHardPinResolver(resolver)
-
-	ctx := authedCtxWithExternalKey(uuid.New().String(), providers.ProviderAnthropic, []byte("sk-ant-test"))
-	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
-	require.NoError(t, svc.ProxyMessages(ctx, []byte(compactionBody), rec, httpReq))
-
-	assert.Equal(t, 0, fr.routeCalls, "compaction must bypass the cluster scorer")
-	assert.Equal(t, "claude-haiku-anthropic-byok", rec.Header().Get(proxy.HeaderRouterModel),
-		"per-request resolver must land hard-pin on the installation's BYOK provider, not the boot-time default")
-}
-
-// With no BYOK and resolver ok=false, hard-pin must surface
-// ErrClusterUnavailable rather than dispatch to an unauthenticatable default.
-func TestService_HardPin_Compaction_ByokOnly_NoEligibleProviderErrors(t *testing.T) {
-	store := newFakePinStore()
-	fr := &fakeRouter{decision: router.Decision{Provider: "anthropic", Model: "claude-opus-4-7", Reason: "cluster"}}
-
-	resolver := func(req proxy.HardPinRequest) (string, string, bool) {
-		if _, ok := req.EnabledProviders[providers.ProviderAnthropic]; ok {
-			return providers.ProviderAnthropic, "claude-haiku", true
-		}
-		return "", "", false
-	}
-
-	providerMap := map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}
-	svc := proxy.NewService(
-		fr, providerMap, nil, false, nil, store, false,
-		providers.ProviderOpenRouter, "deepseek/cheap",
-		nil,
-	).WithByokOnly(true).WithHardPinResolver(resolver)
-
-	ctx := authedCtx(uuid.New().String()) // no external keys
-	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
-	err := svc.ProxyMessages(ctx, []byte(compactionBody), rec, httpReq)
-	require.Error(t, err, "hard-pin with no eligible provider must surface an error, not silently dispatch")
-	assert.ErrorIs(t, err, cluster.ErrClusterUnavailable,
-		"error must be ErrClusterUnavailable so handlers map it to HTTP 503")
-}
-
 // classifierBody: small max_tokens, no tools — DetectFromEnvelope tags this
 // Classifier. It is scored like a main-loop turn but never reads or writes a
 // session pin.
@@ -628,19 +541,19 @@ const classifierBody = `{"model":"claude-haiku-4-5","max_tokens":5,"messages":[{
 // prefix with the main loop), so it is served on the model the client asked
 // for rather than the deployment hard pin — prod 2026-09: Gemini 3.x
 // hard-pinned here failed 99.5% of Claude Code's security-monitor verdicts.
-func TestService_Classifier_ServesClassifierModelNotHardPinned(t *testing.T) {
+func TestService_Classifier_ServesRequestedModelNotHardPinned(t *testing.T) {
 	store := newFakePinStore()
 	fr := &fakeRouter{decision: router.Decision{Provider: "anthropic", Model: "claude-opus-4-7", Reason: "cluster"}}
 	svc := newPinSvc(fr, store)
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(classifierBody), rec, httpReq))
 
-	assert.Equal(t, 0, fr.routeCalls, "an API-billed classifier is served on the classifier model")
-	assert.Equal(t, "claude-haiku-5-5", rec.Header().Get(proxy.HeaderRouterModel))
-	assert.Equal(t, "classifier_model", rec.Header().Get(proxy.HeaderRouterDecision))
+	assert.Equal(t, 0, fr.routeCalls, "an API-billed classifier is served on the requested model")
+	assert.Equal(t, "claude-haiku-4-5", rec.Header().Get(requestcontext.HeaderRouterModel))
+	assert.Equal(t, "classifier_requested_model", rec.Header().Get(requestcontext.HeaderRouterDecision))
 	assert.Equal(t, 1, store.getCalls, "classifier checks force-model state only, never the conversation pin")
 
 	select {
@@ -666,10 +579,10 @@ func TestService_Classifier_IgnoresExistingSessionPin(t *testing.T) {
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(classifierBody), rec, httpReq))
 
-	assert.Equal(t, "claude-haiku-5-5", rec.Header().Get(proxy.HeaderRouterModel), "the session pin must not replace the classifier model")
+	assert.Equal(t, "claude-haiku-4-5", rec.Header().Get(requestcontext.HeaderRouterModel), "the session pin must not replace the requested model")
 }
 
 // Regression guard: excluded_models must be honored on the hard-pin tier too.
@@ -682,8 +595,8 @@ func TestService_HardPin_TitleGen_AppliesExcludedModels(t *testing.T) {
 	const excludedModel = "gemini-3.1-flash-lite-preview"
 	const allowedFallback = "claude-haiku-4-5"
 
-	// Mimics cluster.FastestModelInSet: fastest candidate is excluded, so
-	// resolver must fall through to the next allowed candidate.
+	// The preferred candidate is excluded, so the resolver must fall through
+	// to the next allowed candidate.
 	resolver := func(req proxy.HardPinRequest) (string, string, bool) {
 		if _, denied := req.ExcludedModels[excludedModel]; !denied {
 			return providers.ProviderGoogle, excludedModel, true
@@ -701,69 +614,66 @@ func TestService_HardPin_TitleGen_AppliesExcludedModels(t *testing.T) {
 		providers.ProviderAnthropic: &fakeProvider{proxyResponse: okResp},
 		providers.ProviderGoogle:    &fakeProvider{proxyResponse: okResp},
 	}
-	svc := proxy.NewService(
-		fr, providerMap, nil, false, nil, store, false,
-		providers.ProviderGoogle, excludedModel, // boot-time pin is the excluded model
-		nil,
-	).WithExplicitUtilityHardPin(true).WithHardPinResolver(resolver)
+	svc := proxy.WithStrategyPorts(proxy.NewService(
+		fr, dispatch.NewClients(providerMap), nil, store, false,
+		providers.ProviderGoogle, excludedModel,
+		nil), hmm.ServingPorts()).
+		WithExplicitUtilityHardPin(true).WithHardPinResolver(resolver)
 
 	ctx := context.WithValue(authedCtx(uuid.New().String()),
-		proxy.InstallationExcludedModelsContextKey{}, []string{excludedModel})
+		requestcontext.InstallationExcludedModelsContextKey{}, []string{excludedModel})
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(titleGenBody), rec, httpReq))
 
 	assert.Equal(t, 0, fr.routeCalls, "title generation must bypass the cluster scorer")
-	assert.Equal(t, allowedFallback, rec.Header().Get(proxy.HeaderRouterModel),
+	assert.Equal(t, allowedFallback, rec.Header().Get(requestcontext.HeaderRouterModel),
 		"hard-pin must skip the excluded model and serve an allowed candidate")
-	assert.NotEqual(t, excludedModel, rec.Header().Get(proxy.HeaderRouterModel),
+	assert.NotEqual(t, excludedModel, rec.Header().Get(requestcontext.HeaderRouterModel),
 		"excluded model must never be served on the hard-pin tier")
 }
 
-func TestService_HardPin_CompactionAlwaysRoutesToHaiku(t *testing.T) {
+func TestService_CompactionWithoutSessionPinIsScored(t *testing.T) {
 	store := newFakePinStore()
 	fr := &fakeRouter{decision: router.Decision{Provider: "anthropic", Model: "claude-opus-4-7", Reason: "cluster"}}
 	svc := newPinSvc(fr, store)
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(compactionBody), rec, httpReq))
 
-	assert.Equal(t, 0, fr.routeCalls, "compaction must bypass the cluster scorer")
-	assert.Equal(t, "claude-haiku-4-5", rec.Header().Get(proxy.HeaderRouterModel))
-	assert.Equal(t, 2, store.getCalls, "compaction checks session and legacy thread force state before hard-pinning")
+	assert.Equal(t, 1, fr.routeCalls, "compaction without a session pin is scored, not hard-pinned")
+	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(requestcontext.HeaderRouterModel))
 
 	select {
 	case <-store.upsertCh:
-		t.Fatal("compaction turn must not write a session pin (would overwrite main-loop model)")
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(time.Second):
+		t.Fatal("a scored compaction anchors the session pin")
 	}
 }
 
 func TestService_HardPin_ExploreRoutesToHaikuWhenFlagOn(t *testing.T) {
 	store := newFakePinStore()
 	fr := &fakeRouter{decision: router.Decision{Provider: "anthropic", Model: "claude-opus-4-7", Reason: "cluster"}}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}},
-		nil,
-		false,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
 		nil,
 		store,
 		true,
 		providers.ProviderAnthropic,
 		"claude-haiku-4-5",
-		nil,
-	)
+		nil), hmm.ServingPorts())
 
-	ctx := authedCtx(uuid.New().String())
+	// The legacy hardPinExplore default only applies to non-HMM strategies.
+	ctx := router.WithStrategy(authedCtx(uuid.New().String()), router.Strategy("rl"))
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(exploreBody), rec, httpReq))
 
 	assert.Equal(t, 0, fr.routeCalls, "Explore must bypass cluster scorer when hardPinExplore=on")
-	assert.Equal(t, "claude-haiku-4-5", rec.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "claude-haiku-4-5", rec.Header().Get(requestcontext.HeaderRouterModel))
 
 	select {
 	case <-store.upsertCh:
@@ -780,26 +690,24 @@ func TestService_HardPin_HMMExploreBypassesBootHardPin(t *testing.T) {
 		Reason:   "hmm_policy:tool_execution(label=explore)",
 		Metadata: &router.RoutingMetadata{Strategy: string(router.StrategyHMM)},
 	}}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}},
-		nil,
-		false,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
 		nil,
 		store,
 		true,
 		providers.ProviderAnthropic,
 		"claude-haiku-4-5",
-		nil,
-	).WithHMMRouter(fr)
+		nil), hmm.ServingPorts()).
+		WithHMMRouter(fr)
 
 	ctx := router.WithStrategy(authedCtx(uuid.New().String()), router.StrategyHMM)
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(exploreBody), rec, httpReq))
 
 	assert.Equal(t, 1, fr.routeCalls, "HMM strategy must classify subagent dispatch instead of boot-hard-pinning Explore")
-	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(requestcontext.HeaderRouterModel))
 }
 
 func TestService_HMMSubAgentUsesFreshDecision(t *testing.T) {
@@ -821,11 +729,11 @@ func TestService_HMMSubAgentUsesFreshDecision(t *testing.T) {
 
 	ctx := router.WithStrategy(authedCtx(uuid.New().String()), router.StrategyHMM)
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(exploreBody), rec, httpReq))
 
 	assert.Equal(t, 1, fr.routeCalls, "subagent HMM turns may still score for diagnostics")
-	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(proxy.HeaderRouterModel),
+	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(requestcontext.HeaderRouterModel),
 		"an HMM Explore subagent must follow the fresh sidecar decision instead of an existing execution pin")
 	store.mu.Lock()
 	assertOnlyHMMHistoryUpserts(t, store)
@@ -839,11 +747,11 @@ func TestService_HardPin_ExploreFallsThroughWhenFlagOff(t *testing.T) {
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(exploreBody), rec, httpReq))
 
 	assert.Equal(t, 1, fr.routeCalls, "Explore must fall through when hardPinExplore=off")
-	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(requestcontext.HeaderRouterModel))
 }
 
 // WithSubAgentOverride must route SubAgentDispatch turns to the configured
@@ -861,31 +769,29 @@ func TestService_HardPin_SubAgentOverrideRoutesIndependentlyOfHardPin(t *testing
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, `{"id":"chatcmpl_1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
 	}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		map[string]providers.Client{
+		dispatch.NewClients(map[string]providers.Client{
 			providers.ProviderAnthropic:  &fakeProvider{},
 			providers.ProviderOpenRouter: &fakeProvider{proxyResponse: openRouterResp},
-		},
-		nil,
-		false,
+		}),
 		nil,
 		store,
-		false, // hardPinExplore=false: override alone must still hard-pin
+		false,
 		providers.ProviderAnthropic,
 		"claude-haiku-4-5",
-		nil,
-	).WithSubAgentOverride(providers.ProviderOpenRouter, "local/qwen3-coder")
+		nil), hmm.ServingPorts()).
+		WithSubAgentOverride(providers.ProviderOpenRouter, "local/qwen3-coder")
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(exploreBody), rec, httpReq))
 
 	assert.Equal(t, 0, fr.routeCalls, "sub-agent override must bypass the cluster scorer")
-	assert.Equal(t, "local/qwen3-coder", rec.Header().Get(proxy.HeaderRouterModel))
-	assert.Equal(t, providers.ProviderOpenRouter, rec.Header().Get(proxy.HeaderRouterProvider))
-	assert.NotEqual(t, "claude-haiku-4-5", rec.Header().Get(proxy.HeaderRouterModel),
+	assert.Equal(t, "local/qwen3-coder", rec.Header().Get(requestcontext.HeaderRouterModel))
+	assert.Equal(t, providers.ProviderOpenRouter, rec.Header().Get(requestcontext.HeaderRouterProvider))
+	assert.NotEqual(t, "claude-haiku-4-5", rec.Header().Get(requestcontext.HeaderRouterModel),
 		"must not fall back to the shared hardPinProvider/hardPinModel pair")
 }
 
@@ -894,29 +800,27 @@ func TestService_HardPin_SubAgentOverrideRoutesIndependentlyOfHardPin(t *testing
 func TestService_HardPin_SubAgentOverrideLeavesMainLoopUnaffected(t *testing.T) {
 	store := newFakePinStore()
 	fr := &fakeRouter{decision: router.Decision{Provider: "anthropic", Model: "claude-opus-4-7", Reason: "cluster"}}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		map[string]providers.Client{
+		dispatch.NewClients(map[string]providers.Client{
 			providers.ProviderAnthropic:  &fakeProvider{},
 			providers.ProviderOpenRouter: &fakeProvider{},
-		},
-		nil,
-		false,
+		}),
 		nil,
 		store,
 		false,
 		providers.ProviderAnthropic,
 		"claude-haiku-4-5",
-		nil,
-	).WithSubAgentOverride(providers.ProviderOpenRouter, "local/qwen3-coder")
+		nil), hmm.ServingPorts()).
+		WithSubAgentOverride(providers.ProviderOpenRouter, "local/qwen3-coder")
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(pinTestBody), rec, httpReq))
 
 	assert.Equal(t, 1, fr.routeCalls, "main-loop turn must still go through the cluster scorer")
-	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(requestcontext.HeaderRouterModel))
 }
 
 // Without WithSubAgentOverride, behavior must be identical to before this
@@ -924,26 +828,24 @@ func TestService_HardPin_SubAgentOverrideLeavesMainLoopUnaffected(t *testing.T) 
 func TestService_HardPin_NoSubAgentOverrideUsesSharedHardPin(t *testing.T) {
 	store := newFakePinStore()
 	fr := &fakeRouter{decision: router.Decision{Provider: "anthropic", Model: "claude-opus-4-7", Reason: "cluster"}}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}},
-		nil,
-		false,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
 		nil,
 		store,
-		true, // hardPinExplore=true, no override configured
+		true,
 		providers.ProviderAnthropic,
 		"claude-haiku-4-5",
-		nil,
-	)
+		nil), hmm.ServingPorts())
 
-	ctx := authedCtx(uuid.New().String())
+	// The legacy hardPinExplore default only applies to non-HMM strategies.
+	ctx := router.WithStrategy(authedCtx(uuid.New().String()), router.Strategy("rl"))
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(exploreBody), rec, httpReq))
 
 	assert.Equal(t, 0, fr.routeCalls)
-	assert.Equal(t, "claude-haiku-4-5", rec.Header().Get(proxy.HeaderRouterModel),
+	assert.Equal(t, "claude-haiku-4-5", rec.Header().Get(requestcontext.HeaderRouterModel),
 		"must fall back to the shared hardPinProvider/hardPinModel pair")
 }
 
@@ -954,26 +856,24 @@ func TestService_HardPin_NoSubAgentOverrideUsesSharedHardPin(t *testing.T) {
 func TestService_HardPin_PartialSubAgentOverrideFallsThroughToScorer(t *testing.T) {
 	store := newFakePinStore()
 	fr := &fakeRouter{decision: router.Decision{Provider: "anthropic", Model: "claude-opus-4-7", Reason: "cluster"}}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}},
-		nil,
-		false,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
 		nil,
 		store,
-		false, // hardPinExplore=false
+		false,
 		providers.ProviderAnthropic,
 		"claude-haiku-4-5",
-		nil,
-	).WithSubAgentOverride("", "nonempty-model") // provider empty: incomplete override
+		nil), hmm.ServingPorts()).
+		WithSubAgentOverride("", "nonempty-model") // provider empty: incomplete override
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(exploreBody), rec, httpReq))
 
 	assert.Equal(t, 1, fr.routeCalls, "incomplete override must not hard-pin; scorer must run")
-	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(requestcontext.HeaderRouterModel))
 }
 
 // An explicit sub-agent override is Go-owned dispatch policy and applies under
@@ -991,30 +891,28 @@ func TestService_HardPin_SubAgentOverrideAppliesUnderHMMStrategy(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, `{"id":"chatcmpl_1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
 	}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		map[string]providers.Client{
+		dispatch.NewClients(map[string]providers.Client{
 			providers.ProviderAnthropic:  &fakeProvider{},
 			providers.ProviderOpenRouter: &fakeProvider{proxyResponse: openRouterResp},
-		},
-		nil,
-		false,
+		}),
 		nil,
 		store,
 		false,
 		providers.ProviderAnthropic,
 		"claude-haiku-4-5",
-		nil,
-	).WithSubAgentOverride(providers.ProviderOpenRouter, "local/qwen3-coder").WithHMMRouter(fr)
+		nil), hmm.ServingPorts()).
+		WithSubAgentOverride(providers.ProviderOpenRouter, "local/qwen3-coder").WithHMMRouter(fr)
 
 	ctx := router.WithStrategy(authedCtx(uuid.New().String()), router.StrategyHMM)
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(exploreBody), rec, httpReq))
 
 	assert.Equal(t, 0, fr.routeCalls, "sub-agent override must bypass the HMM classifier")
-	assert.Equal(t, "local/qwen3-coder", rec.Header().Get(proxy.HeaderRouterModel))
-	assert.Equal(t, providers.ProviderOpenRouter, rec.Header().Get(proxy.HeaderRouterProvider))
+	assert.Equal(t, "local/qwen3-coder", rec.Header().Get(requestcontext.HeaderRouterModel))
+	assert.Equal(t, providers.ProviderOpenRouter, rec.Header().Get(requestcontext.HeaderRouterProvider))
 }
 
 // Without a hard pin or override, an HMM sub-agent turn is classified like any
@@ -1027,26 +925,24 @@ func TestService_HMMStrategy_SubAgentTurnIsClassifiedWithoutOverride(t *testing.
 		Reason:   "hmm_policy:classifier_select(label=medium)",
 		Metadata: &router.RoutingMetadata{Strategy: string(router.StrategyHMM)},
 	}}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}},
-		nil,
-		false,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
 		nil,
 		store,
 		false,
 		providers.ProviderAnthropic,
 		"claude-haiku-4-5",
-		nil,
-	).WithHMMRouter(fr)
+		nil), hmm.ServingPorts()).
+		WithHMMRouter(fr)
 
 	ctx := router.WithStrategy(authedCtx(uuid.New().String()), router.StrategyHMM)
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(exploreBody), rec, httpReq))
 
 	assert.Equal(t, 1, fr.routeCalls, "sub-agent turn must go through the classifier")
-	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(requestcontext.HeaderRouterModel))
 }
 
 // A sub-agent override naming a provider the request isn't eligible for
@@ -1055,28 +951,25 @@ func TestService_HMMStrategy_SubAgentTurnIsClassifiedWithoutOverride(t *testing.
 func TestService_HardPin_SubAgentOverrideIneligibleProviderErrors(t *testing.T) {
 	store := newFakePinStore()
 	fr := &fakeRouter{decision: router.Decision{Provider: "anthropic", Model: "claude-opus-4-7", Reason: "cluster"}}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		// Only Anthropic registered — the override names OpenRouter, which
-		// EnabledProviders (derived from registered providers) won't contain.
-		map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}},
-		nil,
-		false,
+
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
 		nil,
 		store,
 		false,
 		providers.ProviderAnthropic,
 		"claude-haiku-4-5",
-		nil,
-	).WithSubAgentOverride(providers.ProviderOpenRouter, "local/qwen3-coder")
+		nil), hmm.ServingPorts()).
+		WithSubAgentOverride(providers.ProviderOpenRouter, "local/qwen3-coder")
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	err := svc.ProxyMessages(ctx, []byte(exploreBody), rec, httpReq)
 
 	require.Error(t, err)
-	assert.ErrorIs(t, err, cluster.ErrNoEligibleProvider)
+	assert.ErrorIs(t, err, router.ErrNoEligibleProvider)
 }
 
 // OpenAI ingress: same Stage 1 path via ProxyOpenAIChatCompletion.
@@ -1090,17 +983,16 @@ const openAIPinTestBody = `{
 }`
 
 func newOpenAIPinSvc(fr *fakeRouter, store *fakePinStore) *proxy.Service {
-	return proxy.NewService(
+	return proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		map[string]providers.Client{
+		dispatch.NewClients(map[string]providers.Client{
 			providers.ProviderAnthropic: &fakeProvider{},
 			providers.ProviderOpenAI:    &fakeProvider{},
-		},
-		nil, false, nil,
-		store,
+		}),
+		nil, store,
 		false, providers.ProviderAnthropic, "claude-haiku-4-5",
-		nil,
-	)
+		nil), hmm.ServingPorts())
+
 }
 
 // OpenAI ingress: Tier-2 pin hit keeps the pinned model under the
@@ -1120,11 +1012,11 @@ func TestService_SessionPin_OpenAI_PostgresHitKeepsPinnedModel(t *testing.T) {
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
 	require.NoError(t, svc.ProxyOpenAIChatCompletion(ctx, []byte(openAIPinTestBody), rec, httpReq))
 
 	assert.Equal(t, 1, fr.routeCalls, "scorer runs every MainLoop turn under the planner")
-	assert.Equal(t, "gpt-5", rec.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "gpt-5", rec.Header().Get(requestcontext.HeaderRouterModel))
 	waitForUpsert(t, store)
 }
 
@@ -1135,7 +1027,7 @@ func TestService_SessionPin_OpenAI_FreshRouteCreatesPin(t *testing.T) {
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
 	require.NoError(t, svc.ProxyOpenAIChatCompletion(ctx, []byte(openAIPinTestBody), rec, httpReq))
 
 	assert.Equal(t, 1, fr.routeCalls, "first turn must route fresh")
@@ -1166,19 +1058,19 @@ func TestService_SessionPin_AgentForceModelCommandContinuesOnForcedModel(t *test
 		Provider: providers.ProviderOpenAI, Model: "gpt-5.5", Reason: "cluster:v0.2",
 		PinnedUntil: time.Now().Add(time.Hour),
 	}
-	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-5-5", Reason: translate.ReasonUserForceModel}}
+	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-5-6", Reason: translate.ReasonUserForceModel}}
 	svc := newOpenAIPinSvc(fr, store)
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(body), rec, httpReq))
 
 	assert.Equal(t, 0, fr.routeCalls, "the newly forced pin must bypass automatic routing")
-	assert.Equal(t, "claude-opus-5-5", rec.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "claude-opus-5-6", rec.Header().Get(requestcontext.HeaderRouterModel))
 	assert.NotContains(t, rec.Body.String(), "force-model applied", "only a user-issued command gets a synthetic acknowledgment")
 	require.NotEmpty(t, store.upserts)
-	assert.Equal(t, "claude-opus-5-5", store.upserts[0].Model)
+	assert.Equal(t, "claude-opus-5-6", store.upserts[0].Model)
 	assert.Equal(t, translate.ReasonUserForceModel, store.upserts[0].Reason)
 }
 
@@ -1206,11 +1098,11 @@ func TestService_SessionPin_OpenAI_AgentForceModelCommandContinuesOnForcedModel(
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
 	require.NoError(t, svc.ProxyOpenAIChatCompletion(ctx, []byte(body), rec, httpReq))
 
 	assert.Equal(t, 0, fr.routeCalls, "the newly forced pin must bypass automatic routing")
-	assert.Equal(t, "gpt-5", rec.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "gpt-5", rec.Header().Get(requestcontext.HeaderRouterModel))
 	assert.NotContains(t, rec.Body.String(), "force-model applied", "only a user-issued command gets a synthetic acknowledgment")
 	require.NotEmpty(t, store.upserts)
 	assert.Equal(t, "gpt-5", store.upserts[0].Model)
@@ -1231,7 +1123,7 @@ func TestService_SessionPin_OpenAI_ForceModelCommandSetsPin(t *testing.T) {
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
 	require.NoError(t, svc.ProxyOpenAIChatCompletion(ctx, []byte(forceBody), rec, httpReq))
 
 	assert.Equal(t, 0, fr.routeCalls, "force-model command must short-circuit routing")
@@ -1268,21 +1160,21 @@ func TestService_SessionPin_OpenAIResponses_OpenCodeForceModelCommandFromToolOut
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, `{"id":"chatcmpl_1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)
 	}}
-	svc := proxy.NewService(fr, map[string]providers.Client{
+	svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(map[string]providers.Client{
 		providers.ProviderAnthropic: &fakeProvider{},
 		providers.ProviderOpenAI:    openAIProvider,
-	}, nil, false, nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	}), nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts())
 
-	ctx := context.WithValue(authedCtx(uuid.New().String()), proxy.ClientIdentityContextKey{}, proxy.ClientIdentity{ClientApp: proxy.ClientAppOpencode})
+	ctx := context.WithValue(authedCtx(uuid.New().String()), proxy.ClientIdentityContextKey{}, requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppOpencode})
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader(""))
 	require.NoError(t, svc.ProxyOpenAIResponses(ctx, []byte(forceBody), rec, httpReq))
 
 	assert.Equal(t, 0, fr.routeCalls, "force-model command must bypass fresh routing")
 	require.NotEmpty(t, store.upserts)
 	assert.Equal(t, "gpt-5", store.upserts[0].Model)
 	assert.Equal(t, providers.ProviderOpenAI, store.upserts[0].Provider)
-	assert.Equal(t, "gpt-5", rec.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "gpt-5", rec.Header().Get(requestcontext.HeaderRouterModel))
 	assert.Contains(t, rec.Body.String(), "ok")
 }
 
@@ -1300,7 +1192,7 @@ func TestService_SessionPin_OpenAI_UnforceModelCommandClearsPin(t *testing.T) {
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
 	require.NoError(t, svc.ProxyOpenAIChatCompletion(ctx, []byte(unforceBody), rec, httpReq))
 
 	assert.Equal(t, 0, fr.routeCalls, "unforce-model command must short-circuit routing")
@@ -1336,7 +1228,7 @@ func TestService_SessionPin_OpenAI_ForceModelCommandStreamShape(t *testing.T) {
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
 	require.NoError(t, svc.ProxyOpenAIChatCompletion(ctx, []byte(forceStreamBody), rec, httpReq))
 
 	assert.Equal(t, "text/event-stream", rec.Header().Get("Content-Type"))
@@ -1367,33 +1259,32 @@ func TestService_SessionPin_OpenAI_ToolResultShortCircuit(t *testing.T) {
 		PinnedUntil: time.Now().Add(30 * time.Minute),
 	}
 	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-4o", Reason: "fresh"}}
-	svc := newOpenAIPinSvc(fr, store).WithScoreToolResultTurns(false)
+	svc := newOpenAIPinSvc(fr, store).EditContinuityConfig(func(c *continuity.Config) { c.ScoreToolResultTurns = false })
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
 	require.NoError(t, svc.ProxyOpenAIChatCompletion(ctx, []byte(toolResultBody), rec, httpReq))
 
 	assert.Equal(t, 0, fr.routeCalls, "disabled tool-result scoring must not re-run the scorer")
-	assert.Equal(t, "gpt-5", rec.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "gpt-5", rec.Header().Get(requestcontext.HeaderRouterModel))
 }
 
 // newOpenAIHardPinSvc keeps the hard-pin target on OpenAI so the path stays
 // same-format (cross-format translation needs a real response body).
 func newOpenAIHardPinSvc(fr *fakeRouter, store *fakePinStore, hardPinExplore bool) *proxy.Service {
-	return proxy.NewService(
+	return proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		map[string]providers.Client{
+		dispatch.NewClients(map[string]providers.Client{
 			providers.ProviderAnthropic: &fakeProvider{},
 			providers.ProviderOpenAI:    &fakeProvider{},
-		},
-		nil, false, nil,
-		store,
+		}),
+		nil, store,
 		hardPinExplore,
 		providers.ProviderOpenAI,
 		"gpt-4o-mini",
-		nil,
-	)
+		nil), hmm.ServingPorts())
+
 }
 
 // Regression guard: Claude Code's compaction phrase is Claude-Code-only, but
@@ -1414,11 +1305,11 @@ func TestService_OpenAI_CompactionPhraseDoesNotHardPin(t *testing.T) {
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
 	require.NoError(t, svc.ProxyOpenAIChatCompletion(ctx, []byte(compactionOpenAIBody), rec, httpReq))
 
 	assert.Equal(t, 1, fr.routeCalls, "OpenAI body must run the scorer, not hard-pin")
-	assert.Equal(t, "gpt-4o", rec.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "gpt-4o", rec.Header().Get(requestcontext.HeaderRouterModel))
 }
 
 func TestService_HardPin_OpenAI_SubAgentHeaderHintRoutesToHardPin(t *testing.T) {
@@ -1426,14 +1317,15 @@ func TestService_HardPin_OpenAI_SubAgentHeaderHintRoutesToHardPin(t *testing.T) 
 	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-4o", Reason: "cluster"}}
 	svc := newOpenAIHardPinSvc(fr, store, true)
 
-	ctx := authedCtx(uuid.New().String())
+	// The legacy hardPinExplore default only applies to non-HMM strategies.
+	ctx := router.WithStrategy(authedCtx(uuid.New().String()), router.Strategy("rl"))
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
 	httpReq.Header.Set("x-weave-subagent-type", "Explore")
 	require.NoError(t, svc.ProxyOpenAIChatCompletion(ctx, []byte(openAIPinTestBody), rec, httpReq))
 
 	assert.Equal(t, 0, fr.routeCalls, "x-weave-subagent-type must trigger Explore hard-pin")
-	assert.Equal(t, "gpt-4o-mini", rec.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "gpt-4o-mini", rec.Header().Get(requestcontext.HeaderRouterModel))
 }
 
 // Regression guard (PR #100): ROUTER_HARD_PIN_MODEL must win over the
@@ -1443,28 +1335,25 @@ func TestService_HardPin_BypassesTierCeiling(t *testing.T) {
 	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-4-7", Reason: "cluster:v0.37"}}
 
 	// Hard-pin is opus; inbound model is haiku — hard pin wins regardless.
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}},
-		nil,
-		false,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
 		nil,
 		store,
 		false,
 		providers.ProviderAnthropic,
 		"claude-opus-4-7",
-		nil,
-	)
+		nil), hmm.ServingPorts())
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	// Haiku-requesting body with the compaction system marker → hard-pin
 	// triggers; tier ceiling is Low but hard-pin must bypass it.
 	body := `{"model":"claude-haiku-4-5","system":"Your task is to create a detailed summary of the conversation so far.","messages":[{"role":"user","content":"go"}]}`
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(body), rec, httpReq))
 
-	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(proxy.HeaderRouterModel), "operator hard-pin must win over the tier ceiling")
+	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(requestcontext.HeaderRouterModel), "operator hard-pin must win over the tier ceiling")
 }
 
 // haikuClampBody requests haiku (Low); scorer returns opus (High) — router
@@ -1485,10 +1374,10 @@ func TestService_TierClamp_HaikuRequestedHonorsHighScore(t *testing.T) {
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(haikuClampBody), rec, httpReq))
 
-	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(proxy.HeaderRouterModel), "haiku-requested hard turn must honor the scorer's Opus upgrade, not clamp down")
+	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(requestcontext.HeaderRouterModel), "haiku-requested hard turn must honor the scorer's Opus upgrade, not clamp down")
 }
 
 // TestService_TierClamp_OpusRequestedDecisionPassesThrough confirms an
@@ -1501,10 +1390,10 @@ func TestService_TierClamp_OpusRequestedDecisionPassesThrough(t *testing.T) {
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(pinTestBody), rec, httpReq))
 
-	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(proxy.HeaderRouterModel), "scorer's pick must pass through unchanged")
+	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(requestcontext.HeaderRouterModel), "scorer's pick must pass through unchanged")
 }
 
 // Pin-hit path: a prior opus pin outranks a haiku-requested turn — the
@@ -1525,10 +1414,10 @@ func TestService_TierClamp_PinAboveRequestedTierHonored(t *testing.T) {
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(haikuClampBody), rec, httpReq))
 
-	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(proxy.HeaderRouterModel), "pin above the requested tier must be honored, not clamped down")
+	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(requestcontext.HeaderRouterModel), "pin above the requested tier must be honored, not clamped down")
 }
 
 // A user-forced pin is served unchanged with the plain "user_forced" reason.
@@ -1547,38 +1436,15 @@ func TestService_ForcedPin_ReasonStaysUserForced(t *testing.T) {
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(pinTestBody), rec, httpReq))
 
-	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(proxy.HeaderRouterModel))
-	assert.Equal(t, translate.ReasonUserForceModel, rec.Header().Get(proxy.HeaderRouterDecision), "forced pin keeps the plain user_forced reason")
-}
-
-// A loop_escalation pin is treated like /force-model: bypasses the scorer.
-func TestService_LoopEscalationPin_HonoredAsImmutableSticky(t *testing.T) {
-	store := newFakePinStore()
-	store.hasPin = true
-	store.pin = sessionpin.Pin{
-		Provider:    providers.ProviderAnthropic,
-		Model:       "claude-opus-4-8",
-		Reason:      translate.ReasonLoopEscalation,
-		PinnedUntil: time.Now().Add(30 * time.Minute),
-	}
-	// Scorer would pick a cheap model; the escalation pin must win.
-	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-haiku-4-5", Reason: "cluster:v0.65"}}
-	svc := newPinSvc(fr, store)
-
-	ctx := authedCtx(uuid.New().String())
-	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
-	require.NoError(t, svc.ProxyMessages(ctx, []byte(pinTestBody), rec, httpReq))
-
-	assert.Equal(t, "claude-opus-4-8", rec.Header().Get(proxy.HeaderRouterModel), "escalation pin must keep the session on opus")
-	assert.Equal(t, translate.ReasonLoopEscalation, rec.Header().Get(proxy.HeaderRouterDecision), "escalation pin must report loop_escalation, not the scorer reason")
+	assert.Equal(t, "claude-opus-4-7", rec.Header().Get(requestcontext.HeaderRouterModel))
+	assert.Equal(t, translate.ReasonUserForceModel, rec.Header().Get(requestcontext.HeaderRouterDecision), "forced pin keeps the plain user_forced reason")
 }
 
 // buildCyclicLoopBody builds a wide re-read cycle (same files re-Read, no
-// edits) — enough to trip detectCyclicToolCallLoop.
+// edits) — enough to trip conversation.DetectCyclicToolCallLoop.
 func buildCyclicLoopBody(t *testing.T, nFiles, total int) []byte {
 	t.Helper()
 	msgs := []any{map[string]any{"role": "user", "content": "do the task"}}
@@ -1601,29 +1467,6 @@ func buildCyclicLoopBody(t *testing.T, nFiles, total int) []byte {
 
 // A user's explicit /force-model choice outranks auto-escalation: a cyclic
 // loop must not replace the user_forced pin with opus.
-func TestService_LoopEscalation_DoesNotOverwriteUserForcedPin(t *testing.T) {
-	store := newFakePinStore()
-	store.hasPin = true
-	store.pin = sessionpin.Pin{
-		Provider:    providers.ProviderAnthropic,
-		Model:       "claude-haiku-4-5",
-		Reason:      translate.ReasonUserForceModel,
-		PinnedUntil: time.Now().Add(30 * time.Minute),
-	}
-	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-haiku-4-5", Reason: "cluster:v0.65"}}
-	svc := newPinSvc(fr, store)
-
-	ctx := authedCtx(uuid.New().String())
-	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
-	require.NoError(t, svc.ProxyMessages(ctx, buildCyclicLoopBody(t, 5, 26), rec, httpReq))
-
-	for _, p := range store.upserts {
-		assert.NotEqual(t, translate.ReasonLoopEscalation, p.Reason, "escalation must not overwrite a user_forced pin")
-	}
-	assert.Equal(t, "claude-haiku-4-5", rec.Header().Get(proxy.HeaderRouterModel), "session stays on the user's forced model, not opus")
-}
-
 // A forced pin whose provider isn't in EnabledProviders must not be served —
 // otherwise the router dispatches to a provider the request has no creds for.
 func TestService_UserForcedPin_IneligibleProviderFallsThrough(t *testing.T) {
@@ -1641,11 +1484,11 @@ func TestService_UserForcedPin_IneligibleProviderFallsThrough(t *testing.T) {
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(pinTestBody), rec, httpReq))
 
 	assert.Equal(t, 1, fr.routeCalls, "ineligible-provider forced pin must fall through to the scorer")
-	assert.Equal(t, "claude-haiku-4-5", rec.Header().Get(proxy.HeaderRouterModel), "must dispatch to the eligible provider, not gpt-5/openai")
+	assert.Equal(t, "claude-haiku-4-5", rec.Header().Get(requestcontext.HeaderRouterModel), "must dispatch to the eligible provider, not gpt-5/openai")
 }
 
 func TestService_ClaudeOAuthDoesNotRestrictForcedOpenAIPinWithoutSubscriptionOnly(t *testing.T) {
@@ -1659,10 +1502,10 @@ func TestService_ClaudeOAuthDoesNotRestrictForcedOpenAIPinWithoutSubscriptionOnl
 	}
 	fr := &fakeRouter{err: errors.New("forced pin must bypass the scorer")}
 	openAI := ccTaskToolProvider()
-	svc := proxy.NewService(fr, map[string]providers.Client{
+	svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(map[string]providers.Client{
 		providers.ProviderAnthropic: &fakeProvider{},
 		providers.ProviderOpenAI:    openAI,
-	}, nil, false, nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil).
+	}), nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts()).
 		WithDeploymentKeyedProviders(map[string]struct{}{
 			providers.ProviderAnthropic: {},
 			providers.ProviderOpenAI:    {},
@@ -1670,14 +1513,14 @@ func TestService_ClaudeOAuthDoesNotRestrictForcedOpenAIPinWithoutSubscriptionOnl
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	req.Header.Set("Authorization", "Bearer sk-ant-oat-abc123")
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(ccTaskToolTurnBody), rec, req))
 
 	assert.Zero(t, fr.routeCalls, "Claude OAuth alone must not make an OpenAI force pin ineligible")
 	require.Len(t, openAI.proxyBodies, 1)
-	assert.Equal(t, "gpt-6-luna", rec.Header().Get(proxy.HeaderRouterModel))
-	assert.Equal(t, providers.ProviderOpenAI, rec.Header().Get(proxy.HeaderRouterProvider))
+	assert.Equal(t, "gpt-6-luna", rec.Header().Get(requestcontext.HeaderRouterModel))
+	assert.Equal(t, providers.ProviderOpenAI, rec.Header().Get(requestcontext.HeaderRouterProvider))
 }
 
 // x-weave-force-model is the headless equivalent of /force-model: it must
@@ -1689,8 +1532,8 @@ func TestService_ForceModelHeader_WritesUserForcedPin(t *testing.T) {
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
-	httpReq.Header.Set(proxy.ForceModelHeader, "opus")
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq.Header.Set(requestcontext.ForceModelHeader, "opus")
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(pinTestBody), rec, httpReq))
 
 	store.mu.Lock()
@@ -1703,10 +1546,11 @@ func TestService_ForceModelHeader_WritesUserForcedPin(t *testing.T) {
 		}
 	}
 	require.NotNil(t, forced, "header must write a user_forced pin upsert")
-	assert.Equal(t, "claude-opus-5-5", forced.Model, "alias 'opus' resolves to the canonical id")
+	assert.Equal(t, "claude-opus-5-6", forced.Model, "alias 'opus' resolves to the canonical id")
 	assert.Equal(t, providers.ProviderAnthropic, forced.Provider)
 	assert.Equal(t, 0, fr.routeCalls, "a valid force bypasses automatic routing")
-	assert.Equal(t, "claude-opus-5-5", rec.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "claude-opus-5-6", rec.Header().Get(requestcontext.HeaderRouterModel))
+	assert.Empty(t, rec.Result().Header.Get("x-router-force-model-skipped"))
 }
 
 // An unrecognized x-weave-force-model value fails the request: routing on
@@ -1719,8 +1563,8 @@ func TestService_ForceModelHeader_UnknownModelRejected(t *testing.T) {
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
-	httpReq.Header.Set(proxy.ForceModelHeader, "totally-not-a-model")
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq.Header.Set(requestcontext.ForceModelHeader, "totally-not-a-model")
 	err := svc.ProxyMessages(ctx, []byte(pinTestBody), rec, httpReq)
 
 	require.Error(t, err)
@@ -1761,21 +1605,21 @@ func TestService_HardPin_TitleGen_GatewayExclusive_ResolvesAlias(t *testing.T) {
 			_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}`)
 		}},
 	}
-	svc := proxy.NewService(
-		fr, providerMap, nil, false, nil, store, false,
+	svc := proxy.WithStrategyPorts(proxy.NewService(
+		fr, dispatch.NewClients(providerMap), nil, store, false,
 		providers.ProviderAnthropic, "claude-haiku-4-5",
-		nil,
-	).WithByokOnly(true).WithExplicitUtilityHardPin(true).WithHardPinResolver(resolver)
+		nil), hmm.ServingPorts()).
+		WithByokOnly(true).WithExplicitUtilityHardPin(true).WithHardPinResolver(resolver)
 
 	ctx := authedCtxWithGatewayKey(uuid.New().String(), aliasedModel)
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(titleGenBody), rec, httpReq))
 
 	assert.Equal(t, []string{providers.ProviderOpenAIGateway}, seen.CustomBindings[aliasedModel],
 		"hard-pin resolver must receive the key's configuration-declared bindings")
 	assert.Contains(t, seen.GatewayProviders, providers.ProviderOpenAIGateway)
-	assert.Equal(t, aliasedModel, rec.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, aliasedModel, rec.Header().Get(requestcontext.HeaderRouterModel))
 }
 
 // A gateway key that aliases nothing is a configuration problem the customer
@@ -1787,20 +1631,20 @@ func TestService_HardPin_TitleGen_GatewayExclusive_NoAliasReportsConfigError(t *
 	resolver := func(proxy.HardPinRequest) (string, string, bool) { return "", "", false }
 
 	providerMap := map[string]providers.Client{providers.ProviderOpenAIGateway: &fakeProvider{}}
-	svc := proxy.NewService(
-		fr, providerMap, nil, false, nil, store, false,
+	svc := proxy.WithStrategyPorts(proxy.NewService(
+		fr, dispatch.NewClients(providerMap), nil, store, false,
 		providers.ProviderAnthropic, "claude-haiku-4-5",
-		nil,
-	).WithByokOnly(true).WithExplicitUtilityHardPin(true).WithHardPinResolver(resolver)
+		nil), hmm.ServingPorts()).
+		WithByokOnly(true).WithExplicitUtilityHardPin(true).WithHardPinResolver(resolver)
 
 	ctx := authedCtxWithGatewayKey(uuid.New().String(), "")
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	err := svc.ProxyMessages(ctx, []byte(titleGenBody), rec, httpReq)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, policy.ErrGatewayServesNoDeployedModel,
+	require.ErrorIs(t, err, policy.ErrGatewayServesNoDeployedModel,
 		"gateway-exclusive hard-pin must name the alias list, not report the router unavailable")
-	assert.NotErrorIs(t, err, cluster.ErrClusterUnavailable)
+	assert.NotErrorIs(t, err, router.ErrRoutingUnavailable)
 }
 
 // authedCtxWithGatewayKey attaches an openai_gateway BYOK key, optionally
@@ -1815,7 +1659,7 @@ func authedCtxWithGatewayKey(installationID, aliasedModel string) context.Contex
 	if aliasedModel != "" {
 		key.ModelAliases = map[string]string{aliasedModel: aliasedModel}
 	}
-	return context.WithValue(authedCtx(installationID), proxy.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{key})
+	return context.WithValue(authedCtx(installationID), credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{key})
 }
 
 // A /force-model pin that names an unavailable provider was silently dropped:
@@ -1847,22 +1691,21 @@ func TestService_SessionPin_ForcedPinDropped_SurfacesInMarker(t *testing.T) {
 			_, _ = io.WriteString(w, "data: "+frame+"\n\n")
 		}
 	}}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		map[string]providers.Client{providers.ProviderOpenAI: openAI},
-		nil, false, nil,
-		store,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: openAI}),
+		nil, store,
 		false, providers.ProviderOpenAI, "gpt-4o-mini",
-		nil,
-	)
+		nil), hmm.ServingPorts())
 
 	ctx := authedCtx(uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
+	httpReq.Header.Set("User-Agent", "codex_cli_rs/0.1.0")
 	require.NoError(t, svc.ProxyOpenAIChatCompletion(ctx, []byte(body), rec, httpReq))
 
 	assert.Equal(t, 1, fr.routeCalls, "an unservable forced pin must fall through to routing")
-	assert.Equal(t, "gpt-5.5", rec.Header().Get(proxy.HeaderRouterModel),
+	assert.Equal(t, "gpt-5.5", rec.Header().Get(requestcontext.HeaderRouterModel),
 		"the scorer's pick serves the turn")
 	assert.Contains(t, rec.Body.String(), "force-model pin could not be served",
 		"the dropped pin must be surfaced, not silently swallowed")

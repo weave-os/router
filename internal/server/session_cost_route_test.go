@@ -11,10 +11,13 @@ import (
 	"time"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/policyregistry"
 	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/server"
 	"weave-os/router/internal/server/middleware"
+	"weave-os/router/internal/telemetry/turnrecord"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -51,8 +54,8 @@ func TestThreadHandshakeRunsServingAdmissionAfterCredentialAuth(t *testing.T) {
 	decisions, err := policyregistry.NewAdmissionDecisionCache(admissionStore, 10, time.Minute, time.Now)
 	require.NoError(t, err)
 	engine := gin.New()
-	server.RegisterWithFeatures(engine, authSvc, nil, nil, nil, server.DeploymentModeManaged, nil, nil, nil, nil, server.Features{ServingAdmission: &middleware.ServingAdmissionConfig{Decisions: decisions}})
-	request := httptest.NewRequest(http.MethodPost, "/v1/router/threads", strings.NewReader(`{}`))
+	server.RegisterWithFeatures(engine, authSvc, server.Services{}, nil, server.DeploymentModeManaged, nil, nil, nil, nil, server.Features{ServingAdmission: &middleware.ServingAdmissionConfig{Decisions: decisions}})
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/router/threads", strings.NewReader(`{}`))
 	request.Header.Set(auth.RouterKeyHeader, "rk_thread")
 	response := httptest.NewRecorder()
 	engine.ServeHTTP(response, request)
@@ -83,16 +86,24 @@ func (r readSubjectRepo) GetCredentialSubject(_ context.Context, subjectID, _ st
 	return subject, nil
 }
 
+func (r readSubjectRepo) GetSubscriberForEmail(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
+func (r readSubjectRepo) GetEmailForSubject(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
 type costTelemetry struct {
-	proxy.TelemetryRepository
+	turnrecord.TelemetryRepository
 	installationID string
 	sessionID      string
 }
 
-func (c *costTelemetry) GetSessionCost(_ context.Context, installationID, sessionID string) (proxy.SessionCost, error) {
+func (c *costTelemetry) GetSessionCost(_ context.Context, installationID, sessionID string) (turnrecord.SessionCost, error) {
 	c.installationID = installationID
 	c.sessionID = sessionID
-	return proxy.SessionCost{SessionID: sessionID, RequestCount: 1, LastRecordedAt: time.Now()}, nil
+	return turnrecord.SessionCost{SessionID: sessionID, RequestCount: 1, LastRecordedAt: time.Now()}, nil
 }
 
 // A managed worker verifies gateway assertions on inference routes; the cost
@@ -109,14 +120,14 @@ func TestSessionCostRouteAcceptsReadKeysWithoutServingAdmission(t *testing.T) {
 	authSvc := auth.NewService(nil, repo, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now).
 		WithCredentialSubjectLookup(readSubjectRepo{"subject-disabled": {ID: "subject-disabled", ProjectionComplete: true, AccessEnabled: false, EnrollmentGeneration: 1}})
 	telemetry := &costTelemetry{}
-	proxySvc := proxy.NewService(nil, nil, nil, false, nil, nil, false, "", "", telemetry)
+	proxySvc := proxy.WithStrategyPorts(proxy.NewService(nil, dispatch.NewClients(nil), nil, nil, false, "", "", telemetry), hmm.ServingPorts())
 	engine := gin.New()
 	engine.UseRawPath = true
 	engine.UnescapePathValues = true
-	server.RegisterWithFeatures(engine, authSvc, proxySvc, nil, nil, server.DeploymentModeManaged, nil, nil, nil, nil, server.Features{ServingAdmission: &middleware.ServingAdmissionConfig{}})
+	server.RegisterWithFeatures(engine, authSvc, proxyServices(proxySvc), nil, server.DeploymentModeManaged, nil, nil, nil, nil, server.Features{ServingAdmission: &middleware.ServingAdmissionConfig{}, TelemetryQueries: turnrecord.Queries{Repo: telemetry}})
 
 	serve := func(method, path, token string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, path, nil)
+		req := httptest.NewRequestWithContext(t.Context(), method, path, nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		rec := httptest.NewRecorder()
 		engine.ServeHTTP(rec, req)

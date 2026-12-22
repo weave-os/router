@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"time"
 
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/postgres/dbbudget"
@@ -10,24 +11,19 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// BillingRepo implements billing.Repo against the router-schema credit
-// tables via SQLC.
 type BillingRepo struct {
 	tx sqlc.DBTX
 }
 
-// NewBillingRepo constructs a BillingRepo backed by the given connection.
 func NewBillingRepo(tx sqlc.DBTX) *BillingRepo {
 	return &BillingRepo{tx: tx}
 }
 
 var _ billing.Repo = (*BillingRepo)(nil)
 
-// GetBalance returns the org's current credit balance in USD micros.
-// Maps pgx.ErrNoRows to billing.ErrBalanceRowMissing so middleware can
-// distinguish "row missing" from "balance == 0".
 func (r *BillingRepo) GetBalance(ctx context.Context, orgID string) (int64, error) {
 	q := dbbudget.Queries(r.tx)
 	balance, err := q.GetOrgCreditBalance(ctx, orgID)
@@ -40,8 +36,6 @@ func (r *BillingRepo) GetBalance(ctx context.Context, orgID string) (int64, erro
 	return balance, nil
 }
 
-// HasActiveOverride reports whether the org has an unexpired billing
-// override row. EXISTS-based query — true means the org bypasses billing.
 func (r *BillingRepo) HasActiveOverride(ctx context.Context, orgID string) (bool, error) {
 	q := dbbudget.Queries(r.tx)
 	override, err := q.GetActiveBillingOverride(ctx, orgID)
@@ -51,21 +45,23 @@ func (r *BillingRepo) HasActiveOverride(ctx context.Context, orgID string) (bool
 	return override, nil
 }
 
-// DebitInference performs the atomic UPDATE + INSERT CTE. Returns the
-// post-debit balance, or billing.ErrBalanceRowMissing if no balance row
-// existed (the CTE returns zero rows in that case).
 func (r *BillingRepo) DebitInference(ctx context.Context, p billing.DebitParams) (int64, error) {
+	if p.ServedAt.IsZero() {
+		p.ServedAt = time.Now().UTC()
+	}
+	if p.IdempotencyKey != "" && p.EntryType == billing.EntryTypeInference {
+		if err := r.scheduleRecovery(ctx, p); err != nil {
+			return 0, err
+		}
+	}
 	q := dbbudget.Queries(r.tx)
 	feeEntryType := p.FeeEntryType
 	if p.FeeUsdMicros == 0 {
-		// The fee CTE no-ops on a zero fee, but entry_type is NOT NULL and
-		// CHECK-constrained, so it still needs a legal value.
 		feeEntryType = p.EntryType
 	}
-	balanceAfter, err := q.DebitOrgCredits(ctx, sqlc.DebitOrgCreditsParams{
-		OrganizationID: p.OrganizationID,
-		// The balance moves by the combined amount; the SET expression takes a
-		// single param (see the query's comment on charged_usd_micros).
+	admission, err := q.DebitOrgCredits(ctx, sqlc.DebitOrgCreditsParams{
+		OrganizationID:     p.OrganizationID,
+		ServedAt:           pgtype.Timestamptz{Time: p.ServedAt, Valid: true},
 		ChargedUsdMicros:   p.DeltaUsdMicros + p.FeeUsdMicros,
 		DeltaUsdMicros:     p.DeltaUsdMicros,
 		NotionalCostMicros: p.NotionalCostMicros,
@@ -74,6 +70,7 @@ func (r *BillingRepo) DebitInference(ctx context.Context, p billing.DebitParams)
 		FeeEntryType:       feeEntryType,
 		RouterRequestID:    stringPtrOrNil(p.RouterRequestID),
 		RouterModel:        stringPtrOrNil(p.RouterModel),
+		IdempotencyKey:     stringPtrOrNil(p.IdempotencyKey),
 		APIKeyID:           uuidOrNil(p.APIKeyID),
 		DelegatedSessionID: stringPtrOrNil(p.DelegatedSessionID),
 		DelegatedTaskID:    stringPtrOrNil(p.DelegatedTaskID),
@@ -85,11 +82,22 @@ func (r *BillingRepo) DebitInference(ctx context.Context, p billing.DebitParams)
 		}
 		return 0, err
 	}
-	return balanceAfter, nil
+	if !admission.Eligible {
+		return 0, billing.ErrBalanceRowMissing
+	}
+	if admission.Debited {
+		return admission.UpdatedBalance, nil
+	}
+	if !admission.BalanceExists {
+		return 0, billing.ErrDebitReplayed
+	}
+	balance, err := r.GetBalance(ctx, p.OrganizationID)
+	if err != nil {
+		return 0, err
+	}
+	return balance, billing.ErrDebitReplayed
 }
 
-// GetDelegatedTokenSpend reads a delegated session's and task's spend-to-date
-// fresh from Postgres. Missing rows and an empty task ID read as zero.
 func (r *BillingRepo) GetDelegatedTokenSpend(ctx context.Context, issuerKeyID, sessionID, taskID string) (int64, int64, error) {
 	issuer, err := uuid.Parse(issuerKeyID)
 	if err != nil {
@@ -102,13 +110,9 @@ func (r *BillingRepo) GetDelegatedTokenSpend(ctx context.Context, issuerKeyID, s
 	return row.SessionSpentUsdMicros, row.TaskSpentUsdMicros, nil
 }
 
-// GetAPIKeySpend reads a key's cap and spend-to-date fresh from Postgres.
-// Returns found=false (nil error) when no active key matches the id.
 func (r *BillingRepo) GetAPIKeySpend(ctx context.Context, apiKeyID string) (int64, *int64, bool, error) {
-	parsed, err := uuid.Parse(apiKeyID)
-	if err != nil {
-		// A malformed id can't match any row; treat as "no cap to enforce"
-		// rather than failing the request closed on a client-shaped value.
+	parsed, ok := parseOptionalUUID(apiKeyID)
+	if !ok {
 		return 0, nil, false, nil
 	}
 	q := dbbudget.Queries(r.tx)
@@ -122,14 +126,10 @@ func (r *BillingRepo) GetAPIKeySpend(ctx context.Context, apiKeyID string) (int6
 	return row.SpentUsdMicros, row.SpendCapUsdMicros, true, nil
 }
 
-// GetUserMonthlySpendAndLimit resolves the effective monthly limit
-// (per-user override > org default; NULL override = explicitly uncapped).
-func (r *BillingRepo) GetUserMonthlySpendAndLimit(ctx context.Context, organizationID, routerUserID string) (int64, *int64, error) {
-	parsed, err := uuid.Parse(routerUserID)
-	if err != nil {
-		// A malformed id can't match any row; treat as "no limit to enforce"
-		// rather than failing the request closed on a client-shaped value.
-		return 0, nil, nil
+func (r *BillingRepo) GetUserMonthlySpendAndLimit(ctx context.Context, organizationID, routerUserID string) (int64, *int64, int64, error) {
+	parsed, ok := parseOptionalUUID(routerUserID)
+	if !ok {
+		return 0, nil, 0, nil
 	}
 	q := dbbudget.Queries(r.tx)
 	row, err := q.GetUserMonthlySpendAndLimit(ctx, sqlc.GetUserMonthlySpendAndLimitParams{
@@ -137,17 +137,15 @@ func (r *BillingRepo) GetUserMonthlySpendAndLimit(ctx context.Context, organizat
 		OrganizationID: organizationID,
 	})
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, 0, err
 	}
 	limit := row.OrgDefaultLimitUsdMicros
 	if row.HasOverride {
 		limit = row.OverrideLimitUsdMicros
 	}
-	return row.SpentUsdMicros, limit, nil
+	return row.SpentUsdMicros, limit, row.GrantedUsdMicros, nil
 }
 
-// GetOrgMonthlySpendAndLimit reads the org's current UTC-month spend and cap.
-// Scalar subqueries guarantee a row; missing config/spend -> nil limit / zero spend, not an error.
 func (r *BillingRepo) GetOrgMonthlySpendAndLimit(ctx context.Context, organizationID string) (int64, *int64, error) {
 	q := dbbudget.Queries(r.tx)
 	row, err := q.GetOrgMonthlySpendAndLimit(ctx, organizationID)
@@ -157,10 +155,6 @@ func (r *BillingRepo) GetOrgMonthlySpendAndLimit(ctx context.Context, organizati
 	return row.SpentUsdMicros, row.OrgLimitUsdMicros, nil
 }
 
-// GetAutopayConfig reads the org's autopay enabled flag and recharge threshold.
-// Maps pgx.ErrNoRows (org never configured autopay) to enabled=false with a nil
-// error so the debit hook skips the crossing check rather than treating a
-// missing row as a failure.
 func (r *BillingRepo) GetAutopayConfig(ctx context.Context, owner billing.Owner) (bool, int64, error) {
 	if err := owner.Validate(); err != nil {
 		return false, 0, err
@@ -172,13 +166,6 @@ func (r *BillingRepo) GetAutopayConfig(ctx context.Context, owner billing.Owner)
 	switch owner.Kind {
 	case billing.OwnerKindOrganization:
 		row, queryErr := q.GetAutopayConfig(ctx, owner.OrganizationID)
-		enabled, threshold, err = row.Enabled, row.ThresholdUsdMicros, queryErr
-	case billing.OwnerKindSubscriber:
-		subscriberID, parseErr := uuid.Parse(owner.SubscriberID)
-		if parseErr != nil {
-			return false, 0, billing.ErrInvalidOwner
-		}
-		row, queryErr := q.GetSubscriberAutopayConfig(ctx, subscriberID)
 		enabled, threshold, err = row.Enabled, row.ThresholdUsdMicros, queryErr
 	default:
 		return false, 0, billing.ErrInvalidOwner
@@ -192,9 +179,50 @@ func (r *BillingRepo) GetAutopayConfig(ctx context.Context, owner billing.Owner)
 	return enabled, threshold, nil
 }
 
-// BillingTablesExist runs the boot-time health check. Returns true when
-// every table the billing debit path touches exists in the router schema.
 func (r *BillingRepo) BillingTablesExist(ctx context.Context) (bool, error) {
 	q := dbbudget.Queries(r.tx)
 	return q.CheckBillingTablesExist(ctx)
+}
+
+const billingIdempotencySchemaQuery = `
+SELECT (
+    EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'router'
+          AND table_name = 'organization_credit_ledger'
+          AND column_name = 'idempotency_key'
+    )
+    AND EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_index i
+        JOIN pg_catalog.pg_class idx ON idx.oid = i.indexrelid
+        JOIN pg_catalog.pg_namespace idx_ns ON idx_ns.oid = idx.relnamespace
+        JOIN pg_catalog.pg_class tbl ON tbl.oid = i.indrelid
+        JOIN pg_catalog.pg_namespace tbl_ns ON tbl_ns.oid = tbl.relnamespace
+        WHERE idx_ns.nspname = 'router'
+          AND idx.relname = 'organization_credit_ledger_idempotency_idx'
+          AND tbl_ns.nspname = 'router'
+          AND tbl.relname = 'organization_credit_ledger'
+          AND i.indisunique
+          AND i.indisvalid
+          AND pg_get_expr(i.indpred, i.indrelid) = '(idempotency_key IS NOT NULL)'
+          AND to_regclass('router.pending_inference_debits') IS NOT NULL
+          AND i.indnkeyatts = 3
+          AND i.indkey[0] = (SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = i.indrelid AND a.attname = 'organization_id' AND NOT a.attisdropped)
+          AND i.indkey[1] = (SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = i.indrelid AND a.attname = 'idempotency_key' AND NOT a.attisdropped)
+          AND i.indkey[2] = (SELECT a.attnum FROM pg_catalog.pg_attribute a WHERE a.attrelid = i.indrelid AND a.attname = 'entry_type' AND NOT a.attisdropped)
+    )
+)`
+
+func (r *BillingRepo) BillingIdempotencySchemaExists(ctx context.Context) (bool, error) {
+	var ready bool
+	if err := r.tx.QueryRow(ctx, billingIdempotencySchemaQuery).Scan(&ready); err != nil {
+		return false, err
+	}
+	return ready, nil
+}
+
+func parseOptionalUUID(value string) (uuid.UUID, bool) {
+	parsed, err := uuid.Parse(value)
+	return parsed, err == nil
 }

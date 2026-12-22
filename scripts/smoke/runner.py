@@ -46,7 +46,25 @@ CLIENT_ENVIRONMENTS = (
     *MODEL_OVERRIDE_ENVIRONMENTS,
 )
 SMOKE_DEPLOYMENT_MODE: Literal["selfhosted"] = "selfhosted"
-SMOKE_ROUTER_STRATEGY: Literal["cluster"] = "cluster"
+# The stub serving registry's worker identity; it matches the server
+# environment in docker-compose.yml, which the smoke override replaces.
+STUB_SERVING_ENVIRONMENT = {
+    "ROUTER_SERVING_TARGET": "prod/stable",
+    "ROUTER_SERVING_PROJECT": "local",
+    "ROUTER_SERVING_REGION": "local",
+    "ROUTER_SERVING_REVISION": "hmm-stub-router",
+    "ROUTER_SERVING_IMAGE_DIGEST": "sha256:" + "c" * 64,
+    "ROUTER_SERVING_REGISTRY_URI": "/policy/registry",
+    "ROUTER_ALLOW_LOCAL_SERVING_REGISTRY": "true",
+    "ROUTER_SERVING_CONFIGURATION_URI": "gs://hmm-stub-fixture/registry/artifacts/5e512326f32fd6b47871cc8927e61e0244ec09a9a6b4258ad9dfc12fe8165af5.json",
+    "ROUTER_SERVING_CONFIGURATION_SHA256": "5e512326f32fd6b47871cc8927e61e0244ec09a9a6b4258ad9dfc12fe8165af5",
+    "ROUTER_SERVING_CONFIGURATION_GENERATION": "1",
+    "ROUTER_SERVING_SELECTION_SET_URI": "gs://hmm-stub-fixture/registry/artifacts/50909073bddd4c1412b5d1cf00a7f57708ab0591d1d65bb8f94e19320862d227.json",
+    "ROUTER_SERVING_SELECTION_SET_SHA256": "50909073bddd4c1412b5d1cf00a7f57708ab0591d1d65bb8f94e19320862d227",
+    "ROUTER_SERVING_SELECTION_SET_GENERATION": "1",
+    "ROUTER_HMM_SIDECAR_AUTH": "none",
+}
+SMOKE_ROUTER_STRATEGY: Literal["hmm_embedding"] = "hmm_embedding"
 
 
 class DockerResourceKind(StrEnum):
@@ -62,10 +80,16 @@ class ComposeService(StrEnum):
     SERVER = "server"
     SEED = "seed"
     MITMPROXY = "mitmproxy"
+    HMM_STUB = "hmm-stub"
     INGRESS = "smoke-ingress"
 
 
-BUILT_SERVICES = (ComposeService.SERVER, ComposeService.SEED, ComposeService.MITMPROXY)
+BUILT_SERVICES = (
+    ComposeService.SERVER,
+    ComposeService.SEED,
+    ComposeService.MITMPROXY,
+    ComposeService.HMM_STUB,
+)
 
 
 class SmokePhase(StrEnum):
@@ -237,15 +261,14 @@ class SmokeRun:
             "PORT": str(ROUTER_PORT),
             "ROUTER_DEPLOYMENT_MODE": SMOKE_DEPLOYMENT_MODE,
             "ROUTER_DEFAULT_STRATEGY": SMOKE_ROUTER_STRATEGY,
-            "ROUTER_ONNX_ASSETS_DIR": "/opt/router/assets",
-            "ROUTER_ONNX_LIBRARY_DIR": "/usr/lib",
+            **STUB_SERVING_ENVIRONMENT,
             "PUBSUB_EMULATOR_HOST": "pubsub-emulator:8085",
             "PUBSUB_PROJECT_ID": "router-local",
             "PUBSUB_TOPIC_ROUTER_INVALIDATION": "router-installation-invalidate",
             "PUBSUB_SUBSCRIPTION_ROUTER_INVALIDATION": "router-installation-invalidate",
             "HTTPS_PROXY": "http://mitmproxy:8888",
             "HTTP_PROXY": "http://mitmproxy:8888",
-            "NO_PROXY": "pubsub-emulator,postgres,localhost,127.0.0.1",
+            "NO_PROXY": f"pubsub-emulator,postgres,{ComposeService.HMM_STUB},localhost,127.0.0.1",
             "SSL_CERT_DIR": "/certs",
             "ANTHROPIC_API_KEY": (
                 PLACEHOLDER_KEY if replay else "${SMOKE_RECORD_ANTHROPIC_KEY:-}"
@@ -311,6 +334,8 @@ class SmokeRun:
             f"    labels: {json.dumps({OWNER_LABEL: self.owner})}",
             "  mitm_certs:",
             f"    labels: {json.dumps({OWNER_LABEL: self.owner})}",
+            "  hmm_stub_registry:",
+            f"    labels: {json.dumps({OWNER_LABEL: self.owner})}",
             "networks:",
             "  default:",
             f"    internal: {str(replay).lower()}",
@@ -320,7 +345,9 @@ class SmokeRun:
         ]
         return "\n".join(lines) + "\n"
 
-    def run(self) -> None:
+    def run(self, proof: Path | None = None) -> None:
+        if proof and self.mode != ProxyMode.REPLAY:
+            raise ValueError("responses-cut requires replay-only")
         self.prepare()
         if not self.prebuilt:
             started = time.monotonic()
@@ -381,6 +408,12 @@ class SmokeRun:
         if not match:
             raise RuntimeError("seed did not return a router key (output withheld)")
         self.phase_seconds[SmokePhase.SEED] = f"{time.monotonic() - started:.1f}"
+        if proof:
+            from smoke.responses_cut import collect
+
+            report = collect(self, base_url, match.group())
+            proof.write_text(json.dumps(report))
+            return
         test_environment = self.environment | {
             "SMOKE_ROUTER_KEY": match.group(),
             "SMOKE_BASE_URL": base_url,
@@ -441,6 +474,7 @@ class SmokeRun:
                             "--tail=150",
                             ComposeService.SERVER,
                             ComposeService.MITMPROXY,
+                            ComposeService.HMM_STUB,
                         ]
                     )
                 )
@@ -502,7 +536,12 @@ def main() -> int:
     signal.signal(signal.SIGTERM, interrupted)
     try:
         smoke = SmokeRun()
-        smoke.run()
+        if len(sys.argv) == 3 and sys.argv[1] == "--responses-cut":
+            smoke.run(Path(sys.argv[2]))
+        elif len(sys.argv) == 1:
+            smoke.run()
+        else:
+            raise ValueError("unexpected smoke runner arguments")
     except (
         ValueError,
         RuntimeError,

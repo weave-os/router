@@ -14,13 +14,11 @@ import (
 	"github.com/google/uuid"
 )
 
-// ExternalAPIKeyRepo implements auth.ExternalAPIKeyRepository over SQLC.
 type ExternalAPIKeyRepo struct {
 	tx        sqlc.DBTX
 	encryptor auth.Encryptor
 }
 
-// NewExternalAPIKeyRepo constructs an ExternalAPIKeyRepo.
 func NewExternalAPIKeyRepo(tx sqlc.DBTX, encryptor auth.Encryptor) *ExternalAPIKeyRepo {
 	return &ExternalAPIKeyRepo{tx: tx, encryptor: encryptor}
 }
@@ -32,6 +30,11 @@ func (r *ExternalAPIKeyRepo) Create(ctx context.Context, params auth.CreateExter
 	}
 
 	aliases, err := marshalModelAliases(params.ModelAliases)
+	if err != nil {
+		return nil, err
+	}
+
+	fundingPriority, err := auth.NormalizeFundingPriority(params.FundingPriority)
 	if err != nil {
 		return nil, err
 	}
@@ -65,6 +68,7 @@ func (r *ExternalAPIKeyRepo) Create(ctx context.Context, params auth.CreateExter
 		FederationConfig: federation,
 		AuthAccount:      params.AuthAccount,
 		AuthUser:         params.AuthUser,
+		FundingPriority:  string(fundingPriority),
 		CreatedBy:        params.CreatedBy,
 	})
 	if err != nil {
@@ -92,8 +96,6 @@ func (r *ExternalAPIKeyRepo) GetForInstallation(ctx context.Context, installatio
 		if err != nil {
 			return nil, err
 		}
-		// Workload-identity rows store no secret at all — the credential is
-		// minted per request — so there is nothing to decrypt.
 		if len(row.KeyCiphertext) > 0 {
 			plaintext, err := r.encryptor.Decrypt(row.KeyCiphertext, row.ExternalID, row.Provider)
 			if err != nil {
@@ -146,6 +148,44 @@ func (r *ExternalAPIKeyRepo) UpdateModelAliases(ctx context.Context, installatio
 	return toExternalAPIKey(row)
 }
 
+func (r *ExternalAPIKeyRepo) UpdateFundingPriority(ctx context.Context, installationID, id string, priority auth.FundingPriority) (*auth.ExternalAPIKey, error) {
+	installationUUID, err := uuid.Parse(installationID)
+	if err != nil {
+		return nil, err
+	}
+	keyUUID, err := uuid.Parse(id)
+	if err != nil {
+		return nil, err
+	}
+	row, err := dbbudget.Queries(r.tx).UpdateExternalAPIKeyFundingPriority(ctx, sqlc.UpdateExternalAPIKeyFundingPriorityParams{
+		ID:              keyUUID,
+		InstallationID:  installationUUID,
+		FundingPriority: string(priority),
+	})
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, auth.ErrExternalAPIKeyNotFound
+		}
+		return nil, err
+	}
+	return toExternalAPIKey(row)
+}
+
+func (r *ExternalAPIKeyRepo) ActiveFundingPriority(ctx context.Context, installationID, provider string) (auth.FundingPriority, error) {
+	installationUUID, err := uuid.Parse(installationID)
+	if err != nil {
+		return "", err
+	}
+	priority, err := dbbudget.Queries(r.tx).GetActiveExternalAPIKeyFundingPriority(ctx, sqlc.GetActiveExternalAPIKeyFundingPriorityParams{
+		InstallationID: installationUUID,
+		Provider:       provider,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return auth.FundingPriority(priority), err
+}
+
 func (r *ExternalAPIKeyRepo) SoftDelete(ctx context.Context, installationID, id string) error {
 	installationUUID, err := uuid.Parse(installationID)
 	if err != nil {
@@ -171,8 +211,6 @@ func (r *ExternalAPIKeyRepo) MarkUsed(ctx context.Context, id string) error {
 	return q.MarkExternalAPIKeyUsed(ctx, keyUUID)
 }
 
-// marshalModelAliases encodes the alias map for the jsonb column; a nil or
-// empty map stores SQL NULL so "no aliases" has one on-disk representation.
 func marshalModelAliases(aliases map[string]string) ([]byte, error) {
 	if len(aliases) == 0 {
 		return nil, nil
@@ -203,6 +241,8 @@ func toExternalAPIKey(row sqlc.RouterModelRouterExternalAPIKey) (*auth.ExternalA
 		AuthAccount: derefString(row.AuthAccount),
 		AuthUser:    derefString(row.AuthUser),
 		CreatedAt:   timestampOrZero(row.CreatedAt),
+
+		FundingPriority: auth.FundingPriority(row.FundingPriority),
 	}
 	key.Name = row.Name
 	key.LastUsedAt = timestampPtr(row.LastUsedAt)

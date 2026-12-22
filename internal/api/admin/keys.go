@@ -1,12 +1,12 @@
 package admin
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"time"
 
 	"weave-os/router/internal/auth"
-	"weave-os/router/internal/config"
 	"weave-os/router/internal/providers"
 
 	"github.com/gin-gonic/gin"
@@ -23,9 +23,7 @@ type apiKeyResponse struct {
 }
 
 type issueAPIKeyRequest struct {
-	Name string `json:"name"`
-	// Scope defaults to routing when omitted, so existing clients keep issuing
-	// data-plane keys.
+	Name  string `json:"name"`
 	Scope string `json:"scope"`
 }
 
@@ -65,10 +63,6 @@ func ListAPIKeysHandler(authSvc *auth.Service) gin.HandlerFunc {
 	}
 }
 
-// IssueAPIKeyHandler creates a new router API key for the installation. An
-// installation may hold multiple active keys at a time; callers issue, rotate,
-// and revoke them individually. The optional scope picks between a routing
-// (rk_) key and a read-only analytics (ra_) key.
 func IssueAPIKeyHandler(authSvc *auth.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		installation, ok := resolveInstallation(c, authSvc)
@@ -101,9 +95,6 @@ func IssueAPIKeyHandler(authSvc *auth.Service) gin.HandlerFunc {
 	}
 }
 
-// RotateAPIKeyHandler soft-deletes the specified key and issues a replacement
-// against the same installation, carrying forward the previous key's name.
-// 404 when the id is not owned by the caller's installation.
 func RotateAPIKeyHandler(authSvc *auth.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		installation, ok := resolveInstallation(c, authSvc)
@@ -131,9 +122,6 @@ func RotateAPIKeyHandler(authSvc *auth.Service) gin.HandlerFunc {
 	}
 }
 
-// DeleteAPIKeyHandler soft-deletes a router API key. Returns 404 for keys
-// owned by another installation so a tenant who learns a foreign key UUID
-// cannot revoke it.
 func DeleteAPIKeyHandler(authSvc *auth.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		installation, ok := resolveInstallation(c, authSvc)
@@ -186,34 +174,26 @@ type externalKeyResponse struct {
 	FederationConfig *auth.AnthropicFederationConfig `json:"federation_config,omitempty"`
 	AuthAccount      string                          `json:"auth_account,omitempty"`
 	AuthUser         string                          `json:"auth_user,omitempty"`
+	FundingPriority  auth.FundingPriority            `json:"funding_priority"`
 	LastUsedAt       *time.Time                      `json:"last_used_at"`
 	CreatedAt        time.Time                       `json:"created_at"`
 }
 
 type upsertExternalKeyRequest struct {
-	Provider string `json:"provider" binding:"required"`
-	// Federation modes carry no stored secret;
-	// the binding can't express that, so the emptiness check lives below.
-	Key  string  `json:"key"`
-	Name *string `json:"name"`
-	// BaseURL points this key at a non-default endpoint. Required for gateway
-	// providers, which have no deployment default to fall back to.
-	BaseURL *string `json:"base_url"`
-	// ModelAliases maps catalog model IDs to the IDs this endpoint publishes
-	// them under, for endpoints with their own naming scheme.
-	ModelAliases map[string]string `json:"model_aliases"`
-	// IdentityHeader names the header carrying the caller's identity to this endpoint;
-	// for service-authenticated endpoints that attribute spend per user. Format: "email" or "json".
-	IdentityHeader       *string `json:"identity_header"`
-	IdentityHeaderFormat *string `json:"identity_header_format"`
-	// ForwardedClientHeaders and BaggageHeader configure client-header passthrough to this endpoint.
-	ForwardedClientHeaders []string `json:"forwarded_client_headers"`
-	BaggageHeader          *string  `json:"baggage_header"`
-	// AuthType selects stored-secret, gateway, or native Anthropic federation authentication.
-	AuthType         auth.AuthType                   `json:"auth_type"`
-	FederationConfig *auth.AnthropicFederationConfig `json:"federation_config"`
-	AuthAccount      *string                         `json:"auth_account"`
-	AuthUser         *string                         `json:"auth_user"`
+	Provider               string                          `json:"provider" binding:"required"`
+	Key                    string                          `json:"key"`
+	Name                   *string                         `json:"name"`
+	BaseURL                *string                         `json:"base_url"`
+	ModelAliases           map[string]string               `json:"model_aliases"`
+	IdentityHeader         *string                         `json:"identity_header"`
+	IdentityHeaderFormat   *string                         `json:"identity_header_format"`
+	ForwardedClientHeaders []string                        `json:"forwarded_client_headers"`
+	BaggageHeader          *string                         `json:"baggage_header"`
+	AuthType               auth.AuthType                   `json:"auth_type"`
+	FederationConfig       *auth.AnthropicFederationConfig `json:"federation_config"`
+	AuthAccount            *string                         `json:"auth_account"`
+	AuthUser               *string                         `json:"auth_user"`
+	FundingPriority        auth.FundingPriority            `json:"funding_priority"`
 }
 
 func toExternalKeyResponse(k *auth.ExternalAPIKey) externalKeyResponse {
@@ -234,6 +214,7 @@ func toExternalKeyResponse(k *auth.ExternalAPIKey) externalKeyResponse {
 		FederationConfig: k.FederationConfig,
 		AuthAccount:      k.AuthAccount,
 		AuthUser:         k.AuthUser,
+		FundingPriority:  k.FundingPriority,
 		LastUsedAt:       k.LastUsedAt,
 		CreatedAt:        k.CreatedAt,
 	}
@@ -258,9 +239,7 @@ func ListExternalKeysHandler(authSvc *auth.Service) gin.HandlerFunc {
 	}
 }
 
-// UpsertExternalKeyHandler stores a BYOK provider key; models (non-nil) validates aliases
-// against the deployed catalog so a typo'd ID fails at write time, not silently at runtime.
-func UpsertExternalKeyHandler(authSvc *auth.Service, models DeployedModelsSource) gin.HandlerFunc {
+func UpsertExternalKeyHandler(authSvc *auth.Service, models HMMRosterSource, cfg Config) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		installation, ok := resolveInstallation(c, authSvc)
 		if !ok {
@@ -275,14 +254,16 @@ func UpsertExternalKeyHandler(authSvc *auth.Service, models DeployedModelsSource
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Provider and key are required."})
 			return
 		}
-		// Federation is an explicit separate principal; static BYOK credentials
-		// must not silently shadow a deployment key.
 		anthropicFederation := req.Provider == providers.ProviderAnthropic && req.AuthType == auth.AuthTypeAnthropicWIF
-		if !anthropicFederation && config.GetOr(providers.APIKeyEnvVar(req.Provider), "") != "" {
+		if !anthropicFederation && cfg.deploymentProviderKey(req.Provider) {
 			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": "Provider already configured via deployment environment variable. Remove the env var before adding a dashboard key."})
 			return
 		}
-		allowed := deployedModelIDs(models)
+		allowed, err := deployedModelIDs(c.Request.Context(), models)
+		if err != nil {
+			abortRosterUnavailable(c, err)
+			return
+		}
 		key, err := authSvc.UpsertExternalAPIKey(c.Request.Context(), installation.ID, auth.UpsertExternalAPIKeyParams{
 			Provider:      req.Provider,
 			RawKey:        req.Key,
@@ -300,12 +281,14 @@ func UpsertExternalKeyHandler(authSvc *auth.Service, models DeployedModelsSource
 			FederationConfig: req.FederationConfig,
 			AuthAccount:      req.AuthAccount,
 			AuthUser:         req.AuthUser,
+			FundingPriority:  req.FundingPriority,
 		})
 		if err != nil {
 			if errors.Is(err, auth.ErrUnknownModel) || errors.Is(err, auth.ErrInvalidModelAlias) ||
 				errors.Is(err, auth.ErrInvalidIdentityHeader) || errors.Is(err, auth.ErrInvalidForwardedHeader) ||
 				errors.Is(err, auth.ErrInvalidKeypairAuth) ||
-				errors.Is(err, auth.ErrInvalidEntraAuth) || errors.Is(err, auth.ErrInvalidAnthropicFederation) {
+				errors.Is(err, auth.ErrInvalidEntraAuth) || errors.Is(err, auth.ErrInvalidAnthropicFederation) ||
+				errors.Is(err, auth.ErrInvalidFundingPriority) {
 				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
 			}
@@ -325,13 +308,10 @@ func UpsertExternalKeyHandler(authSvc *auth.Service, models DeployedModelsSource
 }
 
 type updateExternalKeyAliasesRequest struct {
-	// ModelAliases replaces the key's whole map; an empty object clears it.
 	ModelAliases map[string]string `json:"model_aliases"`
 }
 
-// UpdateExternalKeyAliasesHandler edits a stored key's model aliases without re-entering
-// the credential; returns 404 for missing or cross-tenant ids.
-func UpdateExternalKeyAliasesHandler(authSvc *auth.Service, models DeployedModelsSource) gin.HandlerFunc {
+func UpdateExternalKeyAliasesHandler(authSvc *auth.Service, models HMMRosterSource) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		installation, ok := resolveInstallation(c, authSvc)
 		if !ok {
@@ -347,7 +327,12 @@ func UpdateExternalKeyAliasesHandler(authSvc *auth.Service, models DeployedModel
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Invalid request body."})
 			return
 		}
-		key, err := authSvc.SetExternalAPIKeyModelAliases(c.Request.Context(), installation.ID, id, req.ModelAliases, deployedModelIDs(models))
+		allowed, err := deployedModelIDs(c.Request.Context(), models)
+		if err != nil {
+			abortRosterUnavailable(c, err)
+			return
+		}
+		key, err := authSvc.SetExternalAPIKeyModelAliases(c.Request.Context(), installation.ID, id, req.ModelAliases, allowed)
 		if err != nil {
 			if errors.Is(err, auth.ErrUnknownModel) || errors.Is(err, auth.ErrInvalidModelAlias) {
 				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -364,17 +349,56 @@ func UpdateExternalKeyAliasesHandler(authSvc *auth.Service, models DeployedModel
 	}
 }
 
-// deployedModelIDs is the alias-validation set; nil source means skip validation.
-func deployedModelIDs(models DeployedModelsSource) map[string]struct{} {
-	if models == nil {
-		return nil
+type updateExternalKeyFundingPriorityRequest struct {
+	FundingPriority auth.FundingPriority `json:"funding_priority"`
+}
+
+func UpdateExternalKeyFundingPriorityHandler(authSvc *auth.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		installation, ok := resolveInstallation(c, authSvc)
+		if !ok {
+			return
+		}
+		id := c.Param("id")
+		if id == "" {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Missing ID."})
+			return
+		}
+		var req updateExternalKeyFundingPriorityRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Invalid request body."})
+			return
+		}
+		key, err := authSvc.SetExternalAPIKeyFundingPriority(c.Request.Context(), installation.ID, id, req.FundingPriority)
+		if err != nil {
+			if errors.Is(err, auth.ErrInvalidFundingPriority) {
+				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				return
+			}
+			if errors.Is(err, auth.ErrExternalAPIKeyNotFound) {
+				c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "Provider key not found."})
+				return
+			}
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Failed to update funding priority."})
+			return
+		}
+		c.JSON(http.StatusOK, toExternalKeyResponse(key))
 	}
-	deployed := models.DefaultDeployedModels()
+}
+
+func deployedModelIDs(ctx context.Context, models HMMRosterSource) (map[string]struct{}, error) {
+	if models == nil {
+		return nil, nil
+	}
+	deployed, err := models.HMMDeployedModels(ctx)
+	if err != nil {
+		return nil, err
+	}
 	allowed := make(map[string]struct{}, len(deployed))
 	for _, e := range deployed {
 		allowed[e.Model] = struct{}{}
 	}
-	return allowed
+	return allowed, nil
 }
 
 func DeleteExternalKeyHandler(authSvc *auth.Service) gin.HandlerFunc {

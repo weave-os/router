@@ -6,11 +6,6 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// EchoedInAssistantText reports, per needle, whether any assistant text the
-// client sent back (Chat/Messages `messages` or Responses `input`) contains
-// it. Clients echo router-injected text verbatim, so this is how the router
-// knows what a conversation has already shown. Run it on the original body,
-// before routing-marker stripping erases the evidence.
 func EchoedInAssistantText(body []byte, needles []string) map[string]bool {
 	echoed := make(map[string]bool, len(needles))
 	visit := func(text string) {
@@ -39,4 +34,26 @@ func EchoedInAssistantText(body []byte, needles []string) map[string]bool {
 		}
 	}
 	return echoed
+}
+
+func assistantMessageText(msg gjson.Result) string {
+	content := msg.Get("content")
+	if content.Type == gjson.String {
+		return content.String()
+	}
+	if !content.IsArray() {
+		return ""
+	}
+	var b strings.Builder
+	content.ForEach(func(_, block gjson.Result) bool {
+		if block.Get("type").String() != "text" {
+			return true
+		}
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(block.Get("text").String())
+		return true
+	})
+	return b.String()
 }

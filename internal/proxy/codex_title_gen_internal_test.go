@@ -6,7 +6,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 
@@ -22,8 +24,8 @@ type codexTitleRouter struct {
 
 func (r *codexTitleRouter) Route(_ context.Context, req router.Request) (router.Decision, error) {
 	r.routeCalls++
-	if req.PolicyTurnContext != nil {
-		r.turnTypes = append(r.turnTypes, req.PolicyTurnContext.TurnType)
+	if req.Session.PolicyTurnContext != nil {
+		r.turnTypes = append(r.turnTypes, req.Session.PolicyTurnContext.TurnType)
 	}
 	return router.Decision{Provider: providers.ProviderOpenAI, Model: catalog.ModelIDGPT55.String(), Reason: "scored"}, nil
 }
@@ -48,12 +50,12 @@ func (p *codexTitleProvider) Passthrough(context.Context, providers.PreparedRequ
 func TestCodexResponsesTitleGenerationScoresWithoutMarker(t *testing.T) {
 	routerSpy := &codexTitleRouter{}
 	provider := &codexTitleProvider{}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		routerSpy,
-		map[string]providers.Client{providers.ProviderOpenAI: provider},
-		nil, false, nil, nil, false,
-		providers.ProviderOpenAI, "gpt-5.6-luna", nil,
-	)
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: provider}),
+		nil, nil, false,
+		providers.ProviderOpenAI, "gpt-5.6-luna", nil))
+
 	body := []byte(`{
 		"model":"gpt-5.6-sol",
 		"stream":true,
@@ -67,8 +69,8 @@ func TestCodexResponsesTitleGenerationScoresWithoutMarker(t *testing.T) {
 		"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Generate a concise task title."}]}]
 	}`)
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
-	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: ClientAppCodex})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil)
+	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppCodex})
 
 	require.NoError(t, svc.ProxyOpenAIResponses(ctx, body, rec, req))
 	require.Len(t, provider.endpoints, 1)
@@ -80,12 +82,12 @@ func TestCodexResponsesTitleGenerationScoresWithoutMarker(t *testing.T) {
 func TestCodexResponsesTitlePromptScoresWithoutMarker(t *testing.T) {
 	routerSpy := &codexTitleRouter{}
 	provider := &codexTitleProvider{}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		routerSpy,
-		map[string]providers.Client{providers.ProviderOpenAI: provider},
-		nil, false, nil, nil, false,
-		providers.ProviderOpenAI, "gpt-5.6-luna", nil,
-	)
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: provider}),
+		nil, nil, false,
+		providers.ProviderOpenAI, "gpt-5.6-luna", nil))
+
 	body := []byte(`{
 		"model":"gpt-5.6-sol",
 		"parallel_tool_calls":true,
@@ -99,8 +101,8 @@ func TestCodexResponsesTitlePromptScoresWithoutMarker(t *testing.T) {
 		]
 	}`)
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
-	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: ClientAppCodex})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil)
+	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppCodex})
 
 	require.NoError(t, svc.ProxyOpenAIResponses(ctx, body, rec, req))
 	require.Len(t, provider.endpoints, 1)
@@ -112,12 +114,12 @@ func TestCodexResponsesTitlePromptScoresWithoutMarker(t *testing.T) {
 func TestCodexResponsesTitlePromptAfterHarnessContextScores(t *testing.T) {
 	routerSpy := &codexTitleRouter{}
 	provider := &codexTitleProvider{}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		routerSpy,
-		map[string]providers.Client{providers.ProviderOpenAI: provider},
-		nil, false, nil, nil, false,
-		providers.ProviderOpenAI, "gpt-5.6-luna", nil,
-	)
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: provider}),
+		nil, nil, false,
+		providers.ProviderOpenAI, "gpt-5.6-luna", nil))
+
 	body := []byte(`{
 		"model":"gpt-5.6-sol",
 		"stream":true,
@@ -131,8 +133,8 @@ func TestCodexResponsesTitlePromptAfterHarnessContextScores(t *testing.T) {
 		]
 	}`)
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
-	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: ClientAppCodex})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil)
+	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppCodex})
 
 	require.NoError(t, svc.ProxyOpenAIResponses(ctx, body, rec, req))
 	require.Len(t, provider.endpoints, 1)
@@ -144,12 +146,12 @@ func TestCodexResponsesTitlePromptAfterHarnessContextScores(t *testing.T) {
 func TestCodexDesktopThreadTitleScoresWithoutMarker(t *testing.T) {
 	routerSpy := &codexTitleRouter{}
 	provider := &codexTitleProvider{}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		routerSpy,
-		map[string]providers.Client{providers.ProviderOpenAI: provider},
-		nil, false, nil, nil, false,
-		providers.ProviderOpenAI, "gpt-5.6-luna", nil,
-	)
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: provider}),
+		nil, nil, false,
+		providers.ProviderOpenAI, "gpt-5.6-luna", nil))
+
 	body := []byte(`{
 		"model":"gpt-5.6-luna",
 		"stream":true,
@@ -171,8 +173,8 @@ func TestCodexDesktopThreadTitleScoresWithoutMarker(t *testing.T) {
 		]
 	}`)
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
-	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: ClientAppCodex})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil)
+	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppCodex})
 
 	require.NoError(t, svc.ProxyOpenAIResponses(ctx, body, rec, req))
 	require.Len(t, provider.endpoints, 1)
@@ -184,12 +186,12 @@ func TestCodexDesktopThreadTitleScoresWithoutMarker(t *testing.T) {
 func TestCodexResponsesTitlePromptWithAssistantHistoryUsesScorer(t *testing.T) {
 	routerSpy := &codexTitleRouter{}
 	provider := &codexTitleProvider{}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		routerSpy,
-		map[string]providers.Client{providers.ProviderOpenAI: provider},
-		nil, false, nil, nil, false,
-		providers.ProviderOpenAI, "gpt-5.6-luna", nil,
-	)
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: provider}),
+		nil, nil, false,
+		providers.ProviderOpenAI, "gpt-5.6-luna", nil))
+
 	body := []byte(`{
 		"model":"gpt-5.6-sol",
 		"stream":true,
@@ -201,8 +203,8 @@ func TestCodexResponsesTitlePromptWithAssistantHistoryUsesScorer(t *testing.T) {
 		]
 	}`)
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
-	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: ClientAppCodex})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil)
+	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppCodex})
 
 	require.NoError(t, svc.ProxyOpenAIResponses(ctx, body, rec, req))
 	require.Len(t, provider.endpoints, 1)
@@ -212,12 +214,12 @@ func TestCodexResponsesTitlePromptWithAssistantHistoryUsesScorer(t *testing.T) {
 func TestResponsesTitlePromptWithoutCodexIdentityUsesScorer(t *testing.T) {
 	routerSpy := &codexTitleRouter{}
 	provider := &codexTitleProvider{}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		routerSpy,
-		map[string]providers.Client{providers.ProviderOpenAI: provider},
-		nil, false, nil, nil, false,
-		providers.ProviderOpenAI, "gpt-5.6-luna", nil,
-	)
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: provider}),
+		nil, nil, false,
+		providers.ProviderOpenAI, "gpt-5.6-luna", nil))
+
 	body := []byte(`{
 		"model":"gpt-5.6-sol",
 		"stream":true,
@@ -225,7 +227,7 @@ func TestResponsesTitlePromptWithoutCodexIdentityUsesScorer(t *testing.T) {
 		"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Respond directly to the user's prompt. You are generating a short conversation title."}]}]
 	}`)
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil)
 
 	require.NoError(t, svc.ProxyOpenAIResponses(context.Background(), body, rec, req))
 	require.Len(t, provider.endpoints, 1)

@@ -9,6 +9,7 @@
 "use strict";
 
 const { execFile } = require("node:child_process");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
 const https = require("node:https");
@@ -17,6 +18,8 @@ const tls = require("node:tls");
 
 const INTERCEPT_HOST = "api.anthropic.com";
 const ROUTER_KEY_HEADER = "x-weave-router-key";
+const USER_EMAIL_HEADER = "x-weave-user-email";
+const USER_NAME_HEADER = "x-weave-user-name";
 // Desktop's model picker can't list Weave Auto, so Desktop's picks are routed
 // instead of honoring the CLI's passthrough header from ~/.claude/settings.json.
 const MODEL_PASSTHROUGH_HEADER = "x-weave-model-passthrough";
@@ -35,6 +38,18 @@ const HOP_BY_HOP = new Set([
   "upgrade",
 ]);
 
+function validHeaderValue(headerName, value) {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  try {
+    http.validateHeaderValue(headerName, trimmed);
+    return trimmed;
+  } catch {
+    return "";
+  }
+}
+
 function loadConfig(file) {
   const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
   for (const field of ["router_base_url", "cert_file", "key_file"]) {
@@ -43,10 +58,14 @@ function loadConfig(file) {
     }
   }
   return {
+    connectedMarker: `${file}.connected`,
     host: parsed.listen_host || "127.0.0.1",
     port: Number(parsed.listen_port ?? 47821),
     router: new URL(parsed.router_base_url),
     routerKey: typeof parsed.router_key === "string" ? parsed.router_key : "",
+    userEmail: validHeaderValue(USER_EMAIL_HEADER, parsed.user_email),
+    userName: validHeaderValue(USER_NAME_HEADER, parsed.user_name),
+    reportTimeoutMs: Number(parsed.report_timeout_ms ?? 5000),
     anthropic: new URL(parsed.anthropic_origin || `https://${INTERCEPT_HOST}`),
     cert: fs.readFileSync(parsed.cert_file),
     key: fs.readFileSync(parsed.key_file),
@@ -101,6 +120,51 @@ function pacFile(port) {
 `;
 }
 
+// reportConnected tells the router, once per router key, that Desktop's traffic
+// reached it. Desktop shares the Claude Code key, so the router can't tell a
+// Desktop connection from the key's first use. The marker is written only after
+// the router accepts the report, so a failed report is retried on a later call.
+function reportConnected(cfg) {
+  if (!cfg.routerKey || cfg.connectedReport) return;
+  const fingerprint = crypto.createHash("sha256").update(cfg.routerKey).digest("hex");
+  try {
+    if (fs.readFileSync(cfg.connectedMarker, "utf8").trim() === fingerprint) {
+      cfg.connectedReport = "done";
+      return;
+    }
+  } catch {}
+  cfg.connectedReport = "pending";
+  const target = cfg.router;
+  const body = JSON.stringify({ action: "connected", harness: "claude_desktop" });
+  const client = target.protocol === "http:" ? http : https;
+  const req = client.request({
+    protocol: target.protocol,
+    hostname: target.hostname,
+    port: target.port || (target.protocol === "http:" ? 80 : 443),
+    method: "POST",
+    path: `${target.pathname.replace(/\/+$/, "")}/v1/client-events`,
+    headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body), [ROUTER_KEY_HEADER]: cfg.routerKey },
+    timeout: cfg.reportTimeoutMs,
+  }, (res) => {
+    res.resume();
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      try {
+        fs.writeFileSync(cfg.connectedMarker, `${fingerprint}\n`, { mode: 0o600 });
+      } catch {}
+      cfg.connectedReport = "done";
+    } else {
+      cfg.connectedReport = undefined;
+    }
+  });
+  req.on("timeout", () => req.destroy(new Error("connected report timed out")));
+  req.on("error", () => { cfg.connectedReport = undefined; });
+  req.end(body);
+}
+
+function hasHeaderValue(value) {
+  return typeof value === "string" && value.trim() !== "";
+}
+
 function forward(cfg, req, res) {
   const toRouter = routesToRouter(req);
   const target = toRouter ? cfg.router : cfg.anthropic;
@@ -108,9 +172,16 @@ function forward(cfg, req, res) {
   for (const [name, value] of Object.entries(req.headers)) {
     if (!HOP_BY_HOP.has(name) && name !== ROUTER_KEY_HEADER) headers[name] = value;
   }
-  if (toRouter) delete headers[MODEL_PASSTHROUGH_HEADER];
   headers.host = target.host;
-  if (toRouter && cfg.routerKey) headers[ROUTER_KEY_HEADER] = cfg.routerKey;
+  if (toRouter) {
+    delete headers[MODEL_PASSTHROUGH_HEADER];
+    if (cfg.routerKey) headers[ROUTER_KEY_HEADER] = cfg.routerKey;
+    if (cfg.userEmail && !hasHeaderValue(headers[USER_EMAIL_HEADER])) headers[USER_EMAIL_HEADER] = cfg.userEmail;
+    if (cfg.userName && !hasHeaderValue(headers[USER_NAME_HEADER])) headers[USER_NAME_HEADER] = cfg.userName;
+  } else {
+    delete headers[USER_EMAIL_HEADER];
+    delete headers[USER_NAME_HEADER];
+  }
 
   const client = target.protocol === "http:" ? http : https;
   const upstream = client.request(
@@ -123,6 +194,7 @@ function forward(cfg, req, res) {
       headers,
     },
     (upstreamRes) => {
+      if (toRouter && upstreamRes.statusCode >= 200 && upstreamRes.statusCode < 300) reportConnected(cfg);
       const out = {};
       for (const [name, value] of Object.entries(upstreamRes.headers)) {
         if (!HOP_BY_HOP.has(name)) out[name] = value;

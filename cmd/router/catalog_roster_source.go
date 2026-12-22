@@ -1,0 +1,27 @@
+package main
+
+import (
+	"context"
+
+	"weave-os/router/internal/api/admin"
+	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/catalog"
+)
+
+type catalogRosterSource struct{}
+
+func (catalogRosterSource) HMMDeployedModels(context.Context) ([]router.DeployedEntry, error) {
+	rows := catalog.Listing()
+	entries := make([]router.DeployedEntry, 0, len(rows))
+	for _, row := range rows {
+		entries = append(entries, router.DeployedEntry{Model: row.Model, Provider: row.Provider})
+	}
+	return entries, nil
+}
+
+func deployedModelsSource(hmmRoster admin.HMMRosterSource) admin.HMMRosterSource {
+	if hmmRoster == nil {
+		return catalogRosterSource{}
+	}
+	return hmmRoster
+}

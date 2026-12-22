@@ -36,7 +36,6 @@ if [ "$*" = "auth status --json" ]; then
   echo '{"loggedIn":false}'; exit 1
 fi
 echo "FAKE CLAUDE STARTED"
-echo "FAKE CLAUDE STDIN $(readlink /proc/self/fd/0 2>/dev/null)"
 FAKE_CLAUDE
 cat >"$fake_bin/codex" <<'FAKE_CODEX'
 #!/usr/bin/env bash
@@ -108,6 +107,15 @@ out="$(install "$work/bad-key" 401 WEAVE_ROUTER_KEY=rk_secret_401 -- --claude)"
 check "a 401 says the key was not recognized" has "$out" "not working yet: the router did not recognize this key"
 check "a 401 suggests --rotate-key" has "$out" "npx @weave-os/router --claude --rotate-key"
 
+install "$work/bad-key-scripted" 401 WEAVE_ROUTER_KEY=rk_secret_401 -- --claude --non-interactive >/dev/null
+check "a rejected key fails a non-interactive install" test $? -eq 3
+install "$work/wrong-fleet-scripted" 403 WEAVE_ROUTER_KEY=rk_secret_403 -- --codex --non-interactive >/dev/null
+check "a refused key fails a non-interactive install" test $? -eq 3
+install "$work/bad-key-prompting" 401 WEAVE_ROUTER_KEY=rk_secret_401 -- --claude >/dev/null
+check "a rejected key still exits zero without --non-interactive" test $? -eq 0
+install "$work/offline-scripted" 000 WEAVE_ROUTER_KEY=rk_secret_offline -- --claude --non-interactive >/dev/null
+check "an unreachable router does not fail a non-interactive install" test $? -eq 0
+
 out="$(install "$work/offline" 000 WEAVE_ROUTER_KEY=rk_secret_offline -- --codex)"
 check "an unreachable router is not announced as installed" lacks "$out" "Weave Router installed"
 check "an unreachable router says so" has "$out" "not working yet: could not reach http://127.0.0.1:9"
@@ -126,6 +134,17 @@ check "a signed-out Claude Code user is told to /login" has "$out" "Next: Claude
 out="$(install "$work/claude-ready" 200 WEAVE_ROUTER_KEY=rk_ok FAKE_CLIENT_LOGGED_IN=1 -- --claude)"
 check "a signed-in Claude Code user is told to just run claude" has "$out" "Next: run claude; your next prompt goes through Weave Router."
 
+# shellcheck disable=SC1111 # the curly quotes are what chat apps paste.
+for pasted in " ‘rk_pasted’ " "“rk_pasted”" "'rk_pasted'" '"rk_pasted"'; do
+  home="$work/pasted-key-$((pass + fail))"
+  install "$home" 200 WEAVE_ROUTER_KEY="$pasted" -- --claude >/dev/null
+  check "the key is saved without the quotes pasted around it: $pasted" \
+    grep -Fq 'X-Weave-Router-Key: rk_pasted\n' "$home/.claude/settings.json"
+done
+install "$work/quotes-only-key" 200 WEAVE_ROUTER_KEY="'' " -- --claude --non-interactive >/dev/null
+check "a key that is only quotes and spaces fails the install" test $? -ne 0
+check "a key that is only quotes and spaces is not saved" test ! -e "$work/quotes-only-key/.claude/settings.json"
+
 out="$(install "$work/codex-new" 200 WEAVE_ROUTER_KEY=rk_ok -- --codex)"
 check "a signed-out Codex user is told to codex login" has "$out" "Next: Codex isn't signed in yet. Run codex login first"
 check "Codex users are warned about the hook review" has "$out" "Choose Trust all"
@@ -138,35 +157,79 @@ check "the login hint still shows when the client leaves a child behind" has "$o
 out="$(install "$work/codex-ready" 200 WEAVE_ROUTER_KEY=rk_ok FAKE_CLIENT_LOGGED_IN=1 -- --codex)"
 check "a signed-in Codex user is told to just run codex" has "$out" "Next: run codex; your next prompt goes through Weave Router."
 
-echo "install.sh closing commands and launch offer"
+echo "install.sh closing commands and no launch offer"
 
 out="$(install "$work/daily" 200 WEAVE_ROUTER_KEY=rk_daily -- --claude)"
 check "a working install lists how to check routing" has "$out" "Check routing  npx @weave-os/router status --claude"
+check "a working install explains installed Claude commands" has "$out" "Installed commands (run inside Claude Code):"
+check "a working install lists /router-help in onboarding" has "$out" "/router-help"
 check "a working install lists how to turn routing off" has "$out" "Turn off       npx @weave-os/router off --claude"
 check "a working install says how to give feedback" has "$out" "type /rf <what happened> in Claude Code"
 check "a working install folds the uninstall command into the list" lacks "$out" "To uninstall:"
-check "without a terminal the client is not launched" lacks "$out" "Start Claude Code now?"
+check "a working install does not offer to start the client" lacks "$out" "now? [Y/n]"
+check "a working install does not start the client" lacks "$out" "FAKE CLAUDE STARTED"
 out="$(install "$work/daily-codex" 200 WEAVE_ROUTER_KEY=rk_daily -- --codex)"
 check "Codex feedback uses its skill syntax" has "$out" "type \$rf <what happened> in Codex"
+check "a working Codex install explains installed skills" has "$out" "Installed skills (run inside Codex):"
+check "a working Codex install lists \$router-help in onboarding" has "$out" "\$router-help"
 out="$(install "$work/daily-bad" 401 WEAVE_ROUTER_KEY=rk_daily -- --claude)"
 check "a failed install still prints the uninstall command" has "$out" "To uninstall:"
 check "a failed install skips the everyday commands" lacks "$out" "Check routing"
+check "a failed install skips the installed commands onboarding" lacks "$out" "Installed commands"
 
 if script --version 2>/dev/null | grep -q util-linux; then
-  out="$(pty_install "$work/pty-yes" "" -- --claude)"
-  check "pressing Enter at the offer starts Claude Code" has "$out" "FAKE CLAUDE STARTED"
-  check "the started client keeps the terminal as stdin instead of /dev/tty" lacks "$out" "FAKE CLAUDE STDIN /dev/tty"
-  out="$(pty_install "$work/pty-no" n -- --claude)"
-  check "answering n leaves Claude Code closed" lacks "$out" "FAKE CLAUDE STARTED"
-  check "the offer is shown on a terminal" has "$out" "Start Claude Code now? [Y/n]"
-  out="$(pty_install "$work/pty-update" "" -- update --claude)"
-  check "update does not offer to start the client" lacks "$out" "Start Claude Code now?"
+  out="$(pty_install "$work/pty-install" "" -- --claude)"
+  check "a terminal install lists how to check routing" has "$out" "Check routing"
+  check "a terminal install does not offer to start Claude Code" lacks "$out" "now? [Y/n]"
+  check "a terminal install does not start Claude Code" lacks "$out" "FAKE CLAUDE STARTED"
+  out="$(pty_install "$work/pty-codex" "" -- --codex)"
+  check "a terminal Codex install does not offer to start Codex" lacks "$out" "now? [Y/n]"
+  check "a terminal Codex install does not start Codex" lacks "$out" "FAKE CODEX STARTED"
   out="$(pty_install "$work/pty-setup" "" -- setup)"
-  check "setup with both clients offers to start once" test "$(grep -c 'now? \[Y/n\]' <<<"$out")" = 1
-  check "setup offers Claude Code after both installs" has "$out" "FAKE CLAUDE STARTED"
-  check "setup does not start Codex" lacks "$out" "FAKE CODEX STARTED"
+  check "a terminal setup does not offer to start a client" lacks "$out" "now? [Y/n]"
+  check "a terminal setup does not start Claude Code" lacks "$out" "FAKE CLAUDE STARTED"
+  check "a terminal setup does not start Codex" lacks "$out" "FAKE CODEX STARTED"
+  # A rejected saved key replaced at the prompt is the one the experiment
+  # check runs with, so a subject whose Codex hooks were skipped still loses
+  # the Weave Auto default.
+  rekey_home="$work/pty-codex-rekey"
+  install "$rekey_home" 200 WEAVE_ROUTER_KEY=rk_old -- --codex --non-interactive >/dev/null
+  printf '%s\n' '[hooks]' 'SessionStart = []' >"$rekey_home/.codex/config.toml.hooks"
+  cat "$rekey_home/.codex/config.toml.hooks" >>"$rekey_home/.codex/config.toml"
+  rekey_bin="$work/rekey-bin"
+  mkdir -p "$rekey_bin"
+  cat >"$rekey_bin/curl" <<'FAKE_CURL'
+#!/usr/bin/env bash
+url="${!#}" out="" key="" header=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift ;;
+    --header|-H) header="$2"; shift ;;
+  esac
+  shift
+done
+case "$header" in
+  @-) key="$(cat)" ;;
+  @*) key="$(cat "${header#@}")" ;;
+esac
+case "$key" in *rk_new*) status=200 ;; *) status=401 ;; esac
+case "$url" in
+  */health) exit 0 ;;
+  */validate) printf '%s' "$status"; [ "$status" = 200 ] || exit 22 ;;
+  */v1/display-settings)
+    [ -z "$out" ] || printf '{"hide_weave_auto": true}' >"$out"
+    printf '%s' "$status" ;;
+  *) exit 0 ;;
+esac
+FAKE_CURL
+  chmod +x "$rekey_bin/curl"
+  printf '%s\n' rk_new | env HOME="$rekey_home" XDG_CACHE_HOME="$rekey_home/.cache" TMPDIR="$work/tmp" PATH="$rekey_bin:$test_path" NO_COLOR=1 \
+    FAKE_CLIENT_LOGGED_IN=1 \
+    script -qe -c "bash $(printf '%q' "$installer") --codex --scope user --email dev@example.com --base-url http://127.0.0.1:9" /dev/null >/dev/null 2>&1
+  check "a replaced key is written to the Codex config" test "$(codex_key "$rekey_home/.codex/config.toml")" = rk_new
+  check "a replaced key runs the experiment check" lacks "$(cat "$rekey_home/.codex/config.toml")" 'model = "weave-auto"'
 else
-  echo "  skip terminal launch checks (needs util-linux script)"
+  echo "  skip terminal checks (needs util-linux script)"
 fi
 
 echo "setup key and identity handoff"
@@ -198,6 +261,9 @@ home="$work/setup"
 out="$(install "$home" 200 WEAVE_ROUTER_KEY=rk_setup -- setup --non-interactive)"
 check "setup installs Claude Code" has "$out" "✓ Weave Router installed for Claude Code."
 check "setup installs Codex" has "$out" "✓ Weave Router installed for Codex."
+out="$(install "$work/setup-rejected" 401 WEAVE_ROUTER_KEY=rk_setup -- setup --non-interactive)"; setup_status=$?
+check "a rejected Claude Code key does not stop setup before Codex" has "$out" "Weave Router is configured for Codex, but not working yet"
+check "setup reports the rejected key in its exit status" test "$setup_status" -eq 3
 check "setup removes its handoff file" no_setup_handoff_left
 check "installs leave no validation or capture temp files behind" no_temp_files_left
 

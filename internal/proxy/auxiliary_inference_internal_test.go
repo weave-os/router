@@ -2,18 +2,23 @@ package proxy
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/billing"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/handover"
 	"weave-os/router/internal/router/llmescalation"
 	"weave-os/router/internal/router/policy"
+	"weave-os/router/internal/telemetry/turnrecord"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -24,20 +29,20 @@ import (
 // fireTelemetry is async, so writes are mutex-guarded and read via waitForRows.
 type auxTelemetryRepo struct {
 	mu   sync.Mutex
-	rows []InsertTelemetryParams
+	rows []turnrecord.InsertTelemetryParams
 }
 
-func (r *auxTelemetryRepo) InsertRequestTelemetry(_ context.Context, p InsertTelemetryParams) error {
+func (r *auxTelemetryRepo) InsertRequestTelemetry(_ context.Context, p turnrecord.InsertTelemetryParams) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.rows = append(r.rows, p)
 	return nil
 }
 
-func (r *auxTelemetryRepo) snapshot() []InsertTelemetryParams {
+func (r *auxTelemetryRepo) snapshot() []turnrecord.InsertTelemetryParams {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]InsertTelemetryParams, len(r.rows))
+	out := make([]turnrecord.InsertTelemetryParams, len(r.rows))
 	copy(out, r.rows)
 	return out
 }
@@ -45,7 +50,7 @@ func (r *auxTelemetryRepo) snapshot() []InsertTelemetryParams {
 // waitForRows polls until n rows have landed or the deadline passes, returning
 // whatever arrived. Callers assert on the result so a missing row fails with a
 // content diff rather than a timeout.
-func (r *auxTelemetryRepo) waitForRows(n int) []InsertTelemetryParams {
+func (r *auxTelemetryRepo) waitForRows(n int) []turnrecord.InsertTelemetryParams {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if rows := r.snapshot(); len(rows) >= n {
@@ -56,44 +61,44 @@ func (r *auxTelemetryRepo) waitForRows(n int) []InsertTelemetryParams {
 	return r.snapshot()
 }
 
-func (r *auxTelemetryRepo) GetTelemetrySummary(context.Context, string, time.Time, time.Time) (TelemetrySummary, error) {
-	return TelemetrySummary{}, nil
+func (r *auxTelemetryRepo) GetTelemetrySummary(context.Context, string, time.Time, time.Time) (turnrecord.TelemetrySummary, error) {
+	return turnrecord.TelemetrySummary{}, nil
 }
 
-func (r *auxTelemetryRepo) GetTelemetryTimeseries(context.Context, string, time.Time, time.Time, string) ([]TelemetryBucket, error) {
+func (r *auxTelemetryRepo) GetTelemetryTimeseries(context.Context, string, time.Time, time.Time, string) ([]turnrecord.TelemetryBucket, error) {
 	return nil, nil
 }
 
-func (r *auxTelemetryRepo) GetTelemetrySummaryAll(context.Context, time.Time, time.Time) (TelemetrySummary, error) {
-	return TelemetrySummary{}, nil
+func (r *auxTelemetryRepo) GetTelemetrySummaryAll(context.Context, time.Time, time.Time) (turnrecord.TelemetrySummary, error) {
+	return turnrecord.TelemetrySummary{}, nil
 }
 
-func (r *auxTelemetryRepo) GetTelemetryTimeseriesAll(context.Context, time.Time, time.Time, string) ([]TelemetryBucket, error) {
+func (r *auxTelemetryRepo) GetTelemetryTimeseriesAll(context.Context, time.Time, time.Time, string) ([]turnrecord.TelemetryBucket, error) {
 	return nil, nil
 }
 
-func (r *auxTelemetryRepo) GetTelemetryRows(context.Context, string, time.Time, time.Time, int32) ([]TelemetryRow, error) {
+func (r *auxTelemetryRepo) GetTelemetryRows(context.Context, string, time.Time, time.Time, int32) ([]turnrecord.TelemetryRow, error) {
 	return nil, nil
 }
 
-func (r *auxTelemetryRepo) GetTelemetryRowsAll(context.Context, time.Time, time.Time, int32) ([]TelemetryRow, error) {
+func (r *auxTelemetryRepo) GetTelemetryRowsAll(context.Context, time.Time, time.Time, int32) ([]turnrecord.TelemetryRow, error) {
 	return nil, nil
 }
 
-func (r *auxTelemetryRepo) GetTelemetryModelBreakdown(context.Context, string, time.Time, time.Time, string) ([]TelemetryModelBucket, error) {
+func (r *auxTelemetryRepo) GetTelemetryModelBreakdown(context.Context, string, time.Time, time.Time, string) ([]turnrecord.TelemetryModelBucket, error) {
 	return nil, nil
 }
 
-func (r *auxTelemetryRepo) GetTelemetryModelBreakdownAll(context.Context, time.Time, time.Time, string) ([]TelemetryModelBucket, error) {
+func (r *auxTelemetryRepo) GetTelemetryModelBreakdownAll(context.Context, time.Time, time.Time, string) ([]turnrecord.TelemetryModelBucket, error) {
 	return nil, nil
 }
 
-func (r *auxTelemetryRepo) GetSessionCost(context.Context, string, string) (SessionCost, error) {
-	return SessionCost{}, ErrSessionCostNotFound
+func (r *auxTelemetryRepo) GetSessionCost(context.Context, string, string) (turnrecord.SessionCost, error) {
+	return turnrecord.SessionCost{}, turnrecord.ErrSessionCostNotFound
 }
 
-func (r *auxTelemetryRepo) GetTelemetryBySessionSequence(context.Context, uuid.UUID, []byte, string, int) (TelemetryTurnResult, error) {
-	return TelemetryTurnResult{}, nil
+func (r *auxTelemetryRepo) GetTelemetryBySessionSequence(context.Context, uuid.UUID, []byte, string, int) (turnrecord.TelemetryTurnResult, error) {
+	return turnrecord.TelemetryTurnResult{}, nil
 }
 
 // auxBillingRepo captures debit params so a test can assert the ledger row and
@@ -123,12 +128,32 @@ func (r *auxBillingRepo) snapshot() []billing.DebitParams {
 	return out
 }
 
+func TestBillAuxiliaryInferenceMarksUnbilledWhenDebitFails(t *testing.T) {
+	s, _, telemetryRepo := auxTestService(t)
+	s.billing = billing.NewService(&failingAuxBillingRepo{auxBillingRepo: &auxBillingRepo{}})
+
+	s.billAuxiliaryInference(auxTestContext(uuid.New()), auxTestRequestID, auxSuffixHandoverSummary, auxTestOrgID, auxTestUsage())
+
+	rows := telemetryRepo.waitForRows(1)
+	require.Len(t, rows, 1)
+	assert.Equal(t, inference.AccountingOutcomeUnbilled, rows[0].AccountingOutcome,
+		"an auxiliary debit that never lands must be queryable on its own row")
+}
+
+type failingAuxBillingRepo struct {
+	*auxBillingRepo
+}
+
+func (r *failingAuxBillingRepo) DebitInference(context.Context, billing.DebitParams) (int64, error) {
+	return 0, fmt.Errorf("%w: %w", billing.ErrPrepaidDebitFailed, billing.ErrBalanceRowMissing)
+}
+
 func (r *auxBillingRepo) GetAPIKeySpend(context.Context, string) (int64, *int64, bool, error) {
 	return 0, nil, false, nil
 }
 
-func (r *auxBillingRepo) GetUserMonthlySpendAndLimit(context.Context, string, string) (int64, *int64, error) {
-	return 0, nil, nil
+func (r *auxBillingRepo) GetUserMonthlySpendAndLimit(context.Context, string, string) (int64, *int64, int64, error) {
+	return 0, nil, 0, nil
 }
 
 func (r *auxBillingRepo) GetOrgMonthlySpendAndLimit(context.Context, string) (int64, *int64, error) {
@@ -169,19 +194,19 @@ func auxTestService(t *testing.T) (*Service, *auxBillingRepo, *auxTelemetryRepo)
 	t.Helper()
 	billingRepo := &auxBillingRepo{}
 	telemetryRepo := &auxTelemetryRepo{}
-	return &Service{
-		billing:   billing.NewService(billingRepo).WithByokFeeRate(0.05),
-		telemetry: telemetryRepo,
+	return &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(),
+		billing:       billing.NewService(billingRepo).WithByokFeeRate(0.05),
+		turnTelemetry: turnTelemetry{repo: telemetryRepo},
 	}, billingRepo, telemetryRepo
 }
 
 // auxTestContext carries the installation + client identity the router's auth
 // middleware would have stashed on a real request.
-func auxTestContext(installationID uuid.UUID, sessionID string) context.Context {
-	ctx := context.WithValue(context.Background(), InstallationIDContextKey{}, installationID.String())
-	ctx = context.WithValue(ctx, ExternalIDContextKey{}, auxTestOrgID)
+func auxTestContext(installationID uuid.UUID) context.Context {
+	ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, installationID.String())
+	ctx = context.WithValue(ctx, requestcontext.ExternalIDContextKey{}, auxTestOrgID)
 	return context.WithValue(ctx, ClientIdentityContextKey{}, ClientIdentity{
-		SessionID: sessionID,
+		SessionID: auxTestSessionID,
 		DeviceID:  "device-aux-1",
 		ClientApp: "claude_code",
 	})
@@ -196,7 +221,7 @@ func TestBillAuxiliaryInferenceTagsSessionAndCost(t *testing.T) {
 	installationID := uuid.New()
 	usage := auxTestUsage()
 
-	s.billAuxiliaryInference(auxTestContext(installationID, auxTestSessionID),
+	s.billAuxiliaryInference(auxTestContext(installationID),
 		auxTestRequestID, auxSuffixHandoverSummary, auxTestOrgID, usage)
 
 	rows := telemetryRepo.waitForRows(1)
@@ -240,7 +265,7 @@ func TestEscalationJudgeTelemetryIsPlatformFunded(t *testing.T) {
 		Usage:    inference.Usage{Known: true, InputTokens: 1200, OutputTokens: 40},
 		CostUSD:  0.0042, CostKnown: true, CostSource: llmescalation.CostSourceProviderReported,
 	}
-	service.recordEscalationJudgeInference(uuid.NewString(), auxTestRequestID, llmescalation.ModeShadow, job, judgment, llmescalation.FailureNone)
+	service.recordEscalationJudgeInference(t.Context(), uuid.NewString(), auxTestRequestID, llmescalation.ModeShadow, job, judgment, llmescalation.FailureNone)
 	rows := telemetryRepo.waitForRows(1)
 	require.Len(t, rows, 1)
 	assert.Equal(t, SpanTypePlatformAuxiliaryInference, rows[0].SpanType)
@@ -256,8 +281,8 @@ func TestEscalationJudgeTelemetryOmitsVerdictOnFailure(t *testing.T) {
 	service, _, telemetryRepo := auxTestService(t)
 	job := llmescalation.Job{ID: "checkpoint-4", Lifetime: "classifier-session", Model: policy.EscalationJudgeModel, Provider: providers.ProviderFireworks, Version: llmescalation.Version}
 	measured := llmescalation.Judgment{Usage: inference.Usage{Known: true, InputTokens: 1200, OutputTokens: 40}}
-	service.recordEscalationJudgeInference(uuid.NewString(), auxTestRequestID, llmescalation.ModeShadow, job, measured, llmescalation.FailureInvalid)
-	service.recordEscalationJudgeInference(uuid.NewString(), auxTestRequestID, llmescalation.ModeShadow, job, llmescalation.Judgment{}, llmescalation.FailureNone)
+	service.recordEscalationJudgeInference(t.Context(), uuid.NewString(), auxTestRequestID, llmescalation.ModeShadow, job, measured, llmescalation.FailureInvalid)
+	service.recordEscalationJudgeInference(t.Context(), uuid.NewString(), auxTestRequestID, llmescalation.ModeShadow, job, llmescalation.Judgment{}, llmescalation.FailureNone)
 	rows := telemetryRepo.waitForRows(2)
 	require.Len(t, rows, 2)
 	labels := []string{rows[0].ClassifierPredictedLabel, rows[1].ClassifierPredictedLabel}
@@ -271,7 +296,7 @@ func TestBillAuxiliaryInferenceMatchesLedgerAmount(t *testing.T) {
 	s, billingRepo, telemetryRepo := auxTestService(t)
 	usage := auxTestUsage()
 
-	s.billAuxiliaryInference(auxTestContext(uuid.New(), auxTestSessionID),
+	s.billAuxiliaryInference(auxTestContext(uuid.New()),
 		auxTestRequestID, auxSuffixPrecompactionSummary, auxTestOrgID, usage)
 
 	rows := telemetryRepo.waitForRows(1)
@@ -303,7 +328,7 @@ func TestBillAuxiliaryInferenceSkipsNonCalls(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, billingRepo, telemetryRepo := auxTestService(t)
 
-			s.billAuxiliaryInference(auxTestContext(uuid.New(), auxTestSessionID),
+			s.billAuxiliaryInference(auxTestContext(uuid.New()),
 				auxTestRequestID, auxSuffixHandoverSummary, auxTestOrgID, tc.usage)
 
 			// Give the async telemetry write a chance to land if it were fired.
@@ -335,8 +360,8 @@ func TestBillAuxiliaryInferenceBillsWithoutInstallation(t *testing.T) {
 func TestBillAuxiliaryInferenceUsesSummarizerProviderForBYOK(t *testing.T) {
 	s, billingRepo, _ := auxTestService(t)
 
-	ctx := auxTestContext(uuid.New(), auxTestSessionID)
-	ctx = context.WithValue(ctx, ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
+	ctx := auxTestContext(uuid.New())
+	ctx = context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
 		{Provider: "anthropic", Plaintext: []byte("sk-ant-byok")},
 	})
 	s.billAuxiliaryInference(ctx, auxTestRequestID, auxSuffixHandoverSummary, auxTestOrgID, auxTestUsage())
@@ -348,26 +373,59 @@ func TestBillAuxiliaryInferenceUsesSummarizerProviderForBYOK(t *testing.T) {
 	assert.NotZero(t, debits[0].FeeUsdMicros, "Weave still charges its platform fee")
 }
 
-func (*auxTelemetryRepo) GetTelemetryDashboardFacts(context.Context, string, time.Time, time.Time, string) ([]TelemetryDashboardFact, error) {
+func (*auxTelemetryRepo) GetTelemetryDashboardFacts(context.Context, string, time.Time, time.Time, string) ([]turnrecord.TelemetryDashboardFact, error) {
 	return nil, nil
 }
 
-func (*auxTelemetryRepo) GetTelemetryDashboardActiveUsers(context.Context, string, time.Time, time.Time, string) ([]TelemetryActiveUsers, error) {
+func (*auxTelemetryRepo) GetTelemetryDashboardActiveUsers(context.Context, string, time.Time, time.Time, string) ([]turnrecord.TelemetryActiveUsers, error) {
 	return nil, nil
 }
 
-func (*auxTelemetryRepo) GetTelemetryDashboardPeople(context.Context, string) ([]TelemetryPerson, error) {
+func (*auxTelemetryRepo) GetTelemetryDashboardPeople(context.Context, string) ([]turnrecord.TelemetryPerson, error) {
 	return nil, nil
 }
 
-func (*auxTelemetryRepo) GetTelemetrySubscriptionPoolSeats(context.Context, string, time.Time, time.Time) ([]TelemetrySubscriptionSeat, error) {
+func (*auxTelemetryRepo) GetTelemetrySubscriptionPoolSeats(context.Context, string, time.Time, time.Time) ([]turnrecord.TelemetrySubscriptionSeat, error) {
 	return nil, nil
 }
 
-func (*auxTelemetryRepo) GetTelemetryDashboardDrillDown(context.Context, string, time.Time, time.Time) ([]TelemetryDrillDownRow, error) {
+func (*auxTelemetryRepo) GetTelemetryDashboardDrillDown(context.Context, string, time.Time, time.Time) ([]turnrecord.TelemetryDrillDownRow, error) {
 	return nil, nil
 }
 
-func (*auxTelemetryRepo) GetTelemetryDashboardIndividualFacts(context.Context, string, time.Time, time.Time, string) ([]TelemetryIndividualFact, error) {
+func (*auxTelemetryRepo) GetTelemetryDashboardIndividualFacts(context.Context, string, time.Time, time.Time, string) ([]turnrecord.TelemetryIndividualFact, error) {
 	return nil, nil
+}
+
+func TestBillAuxiliaryInferenceNeverDebitsWhenWeaveCreditsDenied(t *testing.T) {
+	s, billingRepo, _ := auxTestService(t)
+
+	ctx := billing.WithWeaveCreditsDenied(auxTestContext(uuid.New()))
+	s.billAuxiliaryInference(ctx, auxTestRequestID, auxSuffixHandoverSummary, auxTestOrgID, auxTestUsage())
+
+	debits := billingRepo.snapshot()
+	require.Len(t, debits, 1)
+	assert.Zero(t, debits[0].DeltaUsdMicros, "an installation without Weave-credit inference is never debited for a summary")
+}
+
+func TestBillAuxiliaryInferenceUsesServedProviderPricing(t *testing.T) {
+	const model = "qwen/qwen3-coder-next"
+	primary, ok := catalog.PrimaryPriceFor(model)
+	require.True(t, ok)
+	openrouterPrice, ok := catalog.PriceFor(providers.ProviderOpenRouter, model)
+	require.True(t, ok)
+	require.NotEqual(t, primary.InputUSDPer1M, openrouterPrice.InputUSDPer1M)
+
+	s, billingRepo, _ := auxTestService(t)
+	s.billAuxiliaryInference(auxTestContext(uuid.New()), auxTestRequestID, auxSuffixHandoverSummary, auxTestOrgID, handover.Usage{
+		Model:        model,
+		Provider:     providers.ProviderOpenRouter,
+		InputTokens:  1_000_000,
+		OutputTokens: 1_000_000,
+	})
+
+	debits := billingRepo.snapshot()
+	require.Len(t, debits, 1)
+	wantMicros := int64((openrouterPrice.InputUSDPer1M+openrouterPrice.OutputUSDPer1M)*1_000_000 + 0.5)
+	assert.Equal(t, -wantMicros, debits[0].DeltaUsdMicros)
 }

@@ -6,9 +6,13 @@ import (
 	"testing"
 	"time"
 
+	"weave-os/router/internal/conversation"
+	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/telemetry"
+	"weave-os/router/internal/telemetry/capture"
+	"weave-os/router/internal/telemetry/turnrecord"
 	"weave-os/router/internal/translate"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -17,15 +21,15 @@ func TestTurnSignalCaptureAllowed(t *testing.T) {
 	tests := []struct {
 		name            string
 		trainingAllowed bool
-		capture         ContentCaptureMode
+		capture         capture.Mode
 		want            bool
 	}{
-		{"full capture and training allowed", true, CaptureFull, true},
-		{"hashed capture and training allowed", true, CaptureHashed, true},
-		{"AI training opted out", false, CaptureFull, false},
-		{"zero retention", true, CaptureOff, false},
-		{"neither allowed", false, CaptureOff, false},
-		{"unknown capture mode", true, ContentCaptureMode(99), false},
+		{"full capture and training allowed", true, capture.Full, true},
+		{"hashed capture and training allowed", true, capture.Hashed, true},
+		{"AI training opted out", false, capture.Full, false},
+		{"zero retention", true, capture.Off, false},
+		{"neither allowed", false, capture.Off, false},
+		{"unknown capture mode", true, capture.Mode(99), false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -35,32 +39,32 @@ func TestTurnSignalCaptureAllowed(t *testing.T) {
 }
 
 func TestTurnSignalCaptureAllowed_FailsClosedOnDefaults(t *testing.T) {
-	assert.False(t, turnSignalCaptureAllowed(false, ParseCaptureMode("")))
+	assert.False(t, turnSignalCaptureAllowed(false, capture.ParseMode("")))
 }
 
-func sampleSignals() spiralSignals {
-	return spiralSignals{
-		errStats: translate.ToolResultErrorStats{
+func sampleSignals() conversation.SpiralSignals {
+	return conversation.SpiralSignals{
+		ErrStats: translate.ToolResultErrorStats{
 			Total:             23,
 			Errored:           11,
 			TrailingErrStreak: 4,
 		},
-		maxSameFileEdits:   7,
-		sameFilePathHash:   "a1b2c3d4e5f60718",
-		repeatFrac:         0.42,
-		monologueLen:       3,
-		toolCallCount:      31,
-		messageCount:       64,
-		pingPongLen:        8,
-		stepsSinceProgress: 19,
-		editAttempted:      true,
+		MaxSameFileEdits:   7,
+		SameFilePathHash:   "a1b2c3d4e5f60718",
+		RepeatFrac:         0.42,
+		MonologueLen:       3,
+		ToolCallCount:      31,
+		MessageCount:       64,
+		PingPongLen:        8,
+		StepsSinceProgress: 19,
+		EditAttempted:      true,
 	}
 }
 
 func TestApplyTurnSignalTelemetry_CopiesFullSnapshot(t *testing.T) {
-	var telemetry InsertTelemetryParams
-	reasons := []spiralReason{spiralReasonErrStreak, spiralReasonPingPong}
-	applyTurnSignalTelemetry(&telemetry, sampleSignals(), reasons, true, true, true, CaptureFull)
+	var telemetry turnrecord.InsertTelemetryParams
+	reasons := []conversation.SpiralReason{conversation.SpiralReasonErrStreak, conversation.SpiralReasonPingPong}
+	applyTurnSignalTelemetry(&telemetry, sampleSignals(), reasons, true, true, capture.Full)
 
 	assertInt32Ptr := func(field string, got *int32, want int32) {
 		t.Helper()
@@ -78,15 +82,15 @@ func TestApplyTurnSignalTelemetry_CopiesFullSnapshot(t *testing.T) {
 	assertInt32Ptr("SpiralStepsSinceProgress", telemetry.SpiralStepsSinceProgress, 19)
 	assert.Equal(t, "a1b2c3d4e5f60718", telemetry.SpiralSameFilePathHash)
 	require.NotNil(t, telemetry.SpiralRepeatFrac)
-	assert.Equal(t, 0.42, *telemetry.SpiralRepeatFrac)
+	assert.InDelta(t, 0.42, *telemetry.SpiralRepeatFrac, 1e-9)
 	require.NotNil(t, telemetry.SpiralEditAttempted)
 	assert.True(t, *telemetry.SpiralEditAttempted)
-	assert.Equal(t, []string{string(spiralReasonErrStreak), string(spiralReasonPingPong)}, telemetry.SpiralReasons)
+	assert.Equal(t, []string{string(conversation.SpiralReasonErrStreak), string(conversation.SpiralReasonPingPong)}, telemetry.SpiralReasons)
 }
 
 func TestApplyTurnSignalTelemetry_QuietTurnRecordsZeros(t *testing.T) {
-	var telemetry InsertTelemetryParams
-	applyTurnSignalTelemetry(&telemetry, spiralSignals{}, nil, true, true, true, CaptureFull)
+	var telemetry turnrecord.InsertTelemetryParams
+	applyTurnSignalTelemetry(&telemetry, conversation.SpiralSignals{}, nil, true, true, capture.Full)
 
 	require.NotNil(t, telemetry.SpiralErrStreak)
 	assert.Zero(t, *telemetry.SpiralErrStreak)
@@ -102,20 +106,18 @@ func TestApplyTurnSignalTelemetry_SkipsIneligibleTurns(t *testing.T) {
 	tests := []struct {
 		name            string
 		computed        bool
-		enabled         bool
 		trainingAllowed bool
-		capture         ContentCaptureMode
+		capture         capture.Mode
 	}{
-		{"AI training opted out", true, true, false, CaptureFull},
-		{"zero retention", true, true, true, CaptureOff},
-		{"capture disabled", true, false, true, CaptureFull},
-		{"snapshot not computed", false, true, true, CaptureFull},
+		{"AI training opted out", true, false, capture.Full},
+		{"zero retention", true, true, capture.Off},
+		{"snapshot not computed", false, true, capture.Full},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			var telemetry InsertTelemetryParams
-			applyTurnSignalTelemetry(&telemetry, sampleSignals(), []spiralReason{spiralReasonErrStreak},
-				tc.computed, tc.enabled, tc.trainingAllowed, tc.capture)
+			var telemetry turnrecord.InsertTelemetryParams
+			applyTurnSignalTelemetry(&telemetry, sampleSignals(), []conversation.SpiralReason{conversation.SpiralReasonErrStreak},
+				tc.computed, tc.trainingAllowed, tc.capture)
 
 			assert.Nil(t, telemetry.SpiralErrStreak)
 			assert.Nil(t, telemetry.SpiralToolCallCount)
@@ -129,68 +131,29 @@ func TestApplyTurnSignalTelemetry_SkipsIneligibleTurns(t *testing.T) {
 
 func TestApplyTurnSignalTelemetry_NilParamsIsNoOp(t *testing.T) {
 	assert.NotPanics(t, func() {
-		applyTurnSignalTelemetry(nil, sampleSignals(), nil, true, true, true, CaptureFull)
+		applyTurnSignalTelemetry(nil, sampleSignals(), nil, true, true, capture.Full)
 	})
 }
 
-type recordingSpiralStore struct {
-	events []SpiralShadowEvent
-}
-
-func (s *recordingSpiralStore) InsertSpiralShadowEvent(_ context.Context, event SpiralShadowEvent) error {
-	s.events = append(s.events, event)
-	return nil
-}
-
-func (s *recordingSpiralStore) CountSpiralShadowEvents(_ context.Context, _ []byte, _, _ string) (int64, error) {
-	return 0, nil
-}
-
-func TestHandleSpiralShadow_RespectsPrivacySettings(t *testing.T) {
-	tests := []struct {
-		name            string
-		trainingAllowed bool
-		capture         ContentCaptureMode
-		wantEvents      int
-	}{
-		{"allowed", true, CaptureFull, 1},
-		{"AI training opted out", false, CaptureFull, 0},
-		{"zero retention", true, CaptureOff, 0},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			store := &recordingSpiralStore{}
-			service := &Service{spiralTracker: newSpiralTracker(), spiralShadowStore: store}
-			var sessionKey [16]byte
-			service.handleSpiralShadow(context.Background(), sampleSignals(),
-				[]spiralReason{spiralReasonErrStreak}, uuid.New(), sessionKey,
-				"default", "test-model", "tool_result", tc.trainingAllowed, tc.capture)
-			assert.Len(t, store.events, tc.wantEvents)
-		})
-	}
-}
-
-// memorySessionTurnClock keeps the latest finish per session, like the
-// Postgres upsert, and returns the finish it replaced.
 type memorySessionTurnClock struct {
-	finishes map[string]SessionTurnClockReading
+	finishes map[string]telemetry.SessionTurnClockReading
 }
 
-func (c *memorySessionTurnClock) AdvanceSessionTurnClock(_ context.Context, advance SessionTurnClockAdvance) (SessionTurnClockReading, bool, error) {
+func (c *memorySessionTurnClock) AdvanceSessionTurnClock(_ context.Context, advance telemetry.SessionTurnClockAdvance) (telemetry.SessionTurnClockReading, bool, error) {
 	key := advance.InstallationID + string(advance.SessionKey)
 	previous, found := c.finishes[key]
 	if !found || previous.ResponseEndedAt.Before(advance.ResponseEndedAt) {
-		c.finishes[key] = SessionTurnClockReading{ResponseEndedAt: advance.ResponseEndedAt, ServedModel: advance.ServedModel}
+		c.finishes[key] = telemetry.SessionTurnClockReading{ResponseEndedAt: advance.ResponseEndedAt, ServedModel: advance.ServedModel}
 	}
 	return previous, found, nil
 }
 
 func TestApplyUserPromptGap_TimesTypedPromptAgainstPreviousResponse(t *testing.T) {
-	clock := &memorySessionTurnClock{finishes: map[string]SessionTurnClockReading{}}
-	service := (&Service{}).WithSessionTurnClock(clock)
+	clock := &memorySessionTurnClock{finishes: map[string]telemetry.SessionTurnClockReading{}}
+	service := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), turnTelemetry: turnTelemetry{turnClock: clock}}
 	start := time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
-	turn := func(offset time.Duration, latencyMs int64, turnType string, model string, typed bool) InsertTelemetryParams {
-		return InsertTelemetryParams{
+	turn := func(offset time.Duration, latencyMs int64, turnType string, model string, typed bool) turnrecord.InsertTelemetryParams {
+		return turnrecord.InsertTelemetryParams{
 			InstallationID: "installation-1",
 			SpanType:       "router.upstream",
 			SessionKey:     []byte("session-a"),
@@ -202,8 +165,8 @@ func TestApplyUserPromptGap_TimesTypedPromptAgainstPreviousResponse(t *testing.T
 			UserPrompt:     &typed,
 		}
 	}
-	apply := func(p InsertTelemetryParams) InsertTelemetryParams {
-		service.applyUserPromptGap(context.Background(), slog.Default(), &p)
+	apply := func(p turnrecord.InsertTelemetryParams) turnrecord.InsertTelemetryParams {
+		service.turnTelemetry.applyUserPromptGap(context.Background(), slog.Default(), &p)
 		return p
 	}
 
@@ -225,35 +188,35 @@ func TestApplyUserPromptGap_TimesTypedPromptAgainstPreviousResponse(t *testing.T
 }
 
 func TestApplyUserPromptGap_OverlappingPreviousResponseLeavesGapNull(t *testing.T) {
-	clock := &memorySessionTurnClock{finishes: map[string]SessionTurnClockReading{}}
-	service := (&Service{}).WithSessionTurnClock(clock)
+	clock := &memorySessionTurnClock{finishes: map[string]telemetry.SessionTurnClockReading{}}
+	service := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), turnTelemetry: turnTelemetry{turnClock: clock}}
 	start := time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
 	typed := true
-	long := InsertTelemetryParams{
+	long := turnrecord.InsertTelemetryParams{
 		InstallationID: "installation-1", SpanType: "router.upstream", SessionKey: []byte("session-a"),
 		Timestamp: start, TotalLatencyMs: 60_000, TurnType: "main_loop", DecisionModel: "gpt-6-sol", OutputTokens: 120, UserPrompt: &typed,
 	}
-	service.applyUserPromptGap(context.Background(), slog.Default(), &long)
+	service.turnTelemetry.applyUserPromptGap(context.Background(), slog.Default(), &long)
 
 	overlapping := long
 	overlapping.Timestamp = start.Add(10 * time.Second)
 	overlapping.TotalLatencyMs = 1_000
-	service.applyUserPromptGap(context.Background(), slog.Default(), &overlapping)
+	service.turnTelemetry.applyUserPromptGap(context.Background(), slog.Default(), &overlapping)
 
 	assert.Nil(t, overlapping.UserPromptGapMs, "a response still running when the prompt arrived is not a wait")
 	assert.Empty(t, overlapping.UserPromptGapPriorModel)
 }
 
 func TestApplyUserPromptGap_FailedTurnDoesNotMoveTheClock(t *testing.T) {
-	clock := &memorySessionTurnClock{finishes: map[string]SessionTurnClockReading{}}
-	service := (&Service{}).WithSessionTurnClock(clock)
+	clock := &memorySessionTurnClock{finishes: map[string]telemetry.SessionTurnClockReading{}}
+	service := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), turnTelemetry: turnTelemetry{turnClock: clock}}
 	start := time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
 	typed := true
-	reply := InsertTelemetryParams{
+	reply := turnrecord.InsertTelemetryParams{
 		InstallationID: "installation-1", SpanType: "router.upstream", SessionKey: []byte("session-a"),
 		Timestamp: start, TotalLatencyMs: 4_000, TurnType: "main_loop", DecisionModel: "claude-opus-5-5", OutputTokens: 120, UserPrompt: &typed,
 	}
-	service.applyUserPromptGap(context.Background(), slog.Default(), &reply)
+	service.turnTelemetry.applyUserPromptGap(context.Background(), slog.Default(), &reply)
 
 	failed := reply
 	failed.Timestamp = start.Add(10 * time.Second)
@@ -261,12 +224,12 @@ func TestApplyUserPromptGap_FailedTurnDoesNotMoveTheClock(t *testing.T) {
 	failed.DecisionModel = "gpt-6-sol"
 	failed.OutputTokens = 0
 	failed.UpstreamStatusCode = 502
-	failed.ErrorClass = TurnErrorUpstream5xx
-	service.applyUserPromptGap(context.Background(), slog.Default(), &failed)
+	failed.ErrorClass = turnrecord.TurnErrorUpstream5xx
+	service.turnTelemetry.applyUserPromptGap(context.Background(), slog.Default(), &failed)
 
 	next := reply
 	next.Timestamp = start.Add(20 * time.Second)
-	service.applyUserPromptGap(context.Background(), slog.Default(), &next)
+	service.turnTelemetry.applyUserPromptGap(context.Background(), slog.Default(), &next)
 
 	// The 502 at +10s showed no reply, so the prompt at +20s waited 16s on opus.
 	require.NotNil(t, next.UserPromptGapMs)
@@ -279,22 +242,22 @@ type deadlineRecordingClock struct {
 	deadline time.Time
 }
 
-func (c *deadlineRecordingClock) AdvanceSessionTurnClock(ctx context.Context, _ SessionTurnClockAdvance) (SessionTurnClockReading, bool, error) {
+func (c *deadlineRecordingClock) AdvanceSessionTurnClock(ctx context.Context, _ telemetry.SessionTurnClockAdvance) (telemetry.SessionTurnClockReading, bool, error) {
 	c.deadline, _ = ctx.Deadline()
-	return SessionTurnClockReading{}, false, nil
+	return telemetry.SessionTurnClockReading{}, false, nil
 }
 
 func TestApplyUserPromptGap_ClockLeavesTheInsertItsBudget(t *testing.T) {
 	clock := &deadlineRecordingClock{}
-	service := (&Service{}).WithSessionTurnClock(clock)
+	service := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), turnTelemetry: turnTelemetry{turnClock: clock}}
 	parent, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	parentDeadline, _ := parent.Deadline()
-	row := InsertTelemetryParams{
+	row := turnrecord.InsertTelemetryParams{
 		InstallationID: "installation-1", SpanType: "router.upstream", SessionKey: []byte("session-a"),
 		Timestamp: time.Now(), TurnType: "main_loop", DecisionModel: "claude-opus-5-5", OutputTokens: 120,
 	}
-	service.applyUserPromptGap(parent, slog.Default(), &row)
+	service.turnTelemetry.applyUserPromptGap(parent, slog.Default(), &row)
 
 	require.False(t, clock.deadline.IsZero(), "the clock must run under a deadline")
 	assert.LessOrEqual(t, clock.deadline.Sub(parentDeadline), -3*time.Second,

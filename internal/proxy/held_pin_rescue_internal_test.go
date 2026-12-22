@@ -14,7 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/sessionpin"
@@ -46,12 +49,12 @@ func (c *heldPinGatewayClient) Proxy(_ context.Context, decision router.Decision
 
 func TestHeldAutomaticPinCannotRescueOutsideHeldGatewayAliases(t *testing.T) {
 	svc, ctx, upstream := heldPinRescueFixture()
-	ctx = context.WithValue(ctx, ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
+	ctx = context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
 		gatewayKey(providers.ProviderOpenAIGateway, "https://gateway.example.com/v1", heldPinLunaModel),
 	})
 	body := []byte(`{"model":"claude-opus-4-8","stream":true,"messages":[{"role":"user","content":"continue"}]}`)
 
-	err := svc.ProxyMessages(ctx, body, httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(string(body))))
+	err := svc.ProxyMessages(ctx, body, httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(string(body))))
 
 	require.ErrorIs(t, err, providers.ErrUpstreamIdleTimeout)
 	assert.NotEmpty(t, upstream.models)
@@ -66,7 +69,7 @@ func TestHeldAutomaticPinDoesNotReplayAfterOutputCommit(t *testing.T) {
 	body := []byte(`{"model":"claude-opus-4-8","stream":true,"messages":[{"role":"user","content":"continue"}]}`)
 	rec := httptest.NewRecorder()
 
-	err := svc.ProxyMessages(ctx, body, rec, httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(string(body))))
+	err := svc.ProxyMessages(ctx, body, rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(string(body))))
 
 	require.Error(t, err)
 	assert.Contains(t, rec.Body.String(), "partial")
@@ -81,14 +84,15 @@ func (*heldPinGatewayClient) Passthrough(context.Context, providers.PreparedRequ
 }
 
 func heldPinRescueFixture() (*Service, context.Context, *heldPinGatewayClient) {
-	strategy := router.Strategy("held-pin-rescue-test")
+	strategy := router.StrategyHMMEmbedding
 	store := newStubPinStore()
 	store.getFound = true
 	store.getPin = sessionpin.Pin{
-		Provider:    providers.ProviderOpenAIGateway,
-		Model:       heldPinLunaModel,
-		Reason:      "hmm_policy(classifier 'fast' (p=0.60))",
-		PinnedUntil: time.Now().Add(time.Hour),
+		Provider:        providers.ProviderOpenAIGateway,
+		Model:           heldPinLunaModel,
+		Reason:          "hmm_policy(classifier 'fast' (p=0.60))",
+		LastTurnEndedAt: time.Now().Add(-time.Second),
+		PinnedUntil:     time.Now().Add(time.Hour),
 	}
 	policyRouter := &authoritativeTestRouter{decision: router.Decision{
 		Provider: providers.ProviderOpenAIGateway,
@@ -103,9 +107,9 @@ func heldPinRescueFixture() (*Service, context.Context, *heldPinGatewayClient) {
 		},
 	}}
 	upstream := &heldPinGatewayClient{}
-	svc := NewService(nil, map[string]providers.Client{
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(map[string]providers.Client{
 		providers.ProviderOpenAIGateway: upstream,
-	}, nil, false, nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil).
+	}), nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
 		WithPolicyStrategy(policy.StrategySpec{
 			Strategy: strategy,
 			Router:   policyRouter,
@@ -118,8 +122,8 @@ func heldPinRescueFixture() (*Service, context.Context, *heldPinGatewayClient) {
 	installationID := uuid.NewString()
 	ctx := ctxWithKeys(gatewayKey(providers.ProviderOpenAIGateway, "https://gateway.example.com/v1", heldPinLunaModel, heldPinClaudeModel))
 	ctx = router.WithStrategy(ctx, strategy)
-	ctx = context.WithValue(ctx, APIKeyIDContextKey{}, "key-1")
-	ctx = context.WithValue(ctx, InstallationIDContextKey{}, installationID)
+	ctx = context.WithValue(ctx, requestcontext.APIKeyIDContextKey{}, "key-1")
+	ctx = context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, installationID)
 
 	return svc, ctx, upstream
 }
@@ -137,7 +141,7 @@ func TestHeldAutomaticGatewayPinRescuesToClaudeBeforeCommit(t *testing.T) {
 			svc, ctx, upstream := heldPinRescueFixture()
 			body := []byte(`{"model":"claude-opus-4-8","stream":true,"messages":[{"role":"user","content":"continue"}],"metadata":{"user_id":"user_account__session_4dbee464-ebf7-437f-9f20-db5a6f7fe3b4"}}`)
 			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodPost, ingress.path, strings.NewReader(string(body)))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, ingress.path, strings.NewReader(string(body)))
 			var err error
 			if ingress.openAI {
 				err = svc.ProxyOpenAIChatCompletion(ctx, body, rec, req)
@@ -146,7 +150,7 @@ func TestHeldAutomaticGatewayPinRescuesToClaudeBeforeCommit(t *testing.T) {
 			}
 
 			require.NoError(t, err)
-			assert.Equal(t, heldPinClaudeModel, rec.Header().Get(HeaderRouterModel))
+			assert.Equal(t, heldPinClaudeModel, rec.Header().Get(requestcontext.HeaderRouterModel))
 			assert.Contains(t, rec.Body.String(), "recovered")
 			require.NotEmpty(t, upstream.models)
 			assert.Equal(t, heldPinClaudeModel, upstream.models[len(upstream.models)-1])

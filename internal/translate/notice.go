@@ -15,11 +15,9 @@ import (
 type NoticeKind string
 
 const (
-	NoticeModelSelection NoticeKind = "model_selection"
-	NoticeFundingWarning NoticeKind = "funding_warning"
-	NoticeSlowStart      NoticeKind = "slow_start"
-	// NoticeSubscriptionReconnect points the user at the dashboard to connect
-	// or reconnect a subscription seat.
+	NoticeModelSelection        NoticeKind = "model_selection"
+	NoticeFundingWarning        NoticeKind = "funding_warning"
+	NoticeSlowStart             NoticeKind = "slow_start"
 	NoticeSubscriptionReconnect NoticeKind = "subscription_reconnect"
 )
 
@@ -43,7 +41,6 @@ const (
 	NoticeDuplicate  NoticeOutcome = "duplicate"
 )
 
-// RouterNotice describes router-owned content, independently of its client encoding.
 type RouterNotice struct {
 	ID         string
 	Provenance NoticeProvenance
@@ -62,6 +59,8 @@ type NoticeCapabilities struct {
 	Presentation NoticePresentation
 	Streaming    bool
 	Eager        bool
+
+	PreserveNativeConversationCompletion bool
 }
 
 func (c NoticeCapabilities) SupportsNotices() bool {
@@ -76,8 +75,6 @@ func (c NoticeCapabilities) SupportsNotices() bool {
 	}
 }
 
-// NoticeSink is the client-protocol integration contract. Implementations own
-// wire lifecycle and retry continuation, including independent prelude commitment.
 type NoticeSink interface {
 	http.ResponseWriter
 	http.Flusher
@@ -86,13 +83,11 @@ type NoticeSink interface {
 	CommitNotice() error
 	ArmOutputProgress(func()) bool
 	Seal()
+	Committed() bool
 }
 
 var ErrInvalidNotice = errors.New("router notice requires identity, provenance, kind and text")
 
-// NoticeDelivery serializes notices and complete client SSE records. Its output
-// must sit below conversion and above the provider-commit buffer: notice writes
-// can then be committed independently of provider output.
 type NoticeDelivery struct {
 	mu                     sync.Mutex
 	ctx                    context.Context
@@ -106,11 +101,20 @@ type NoticeDelivery struct {
 	providerContentStarted bool
 	failure                error
 	beforeContent          func() (RouterNotice, bool)
+	deferred               RouterNotice
+	shownModelSelection    string
 }
 
-// SetBeforeProviderContent registers a notice decided when the attempt's first
-// provider content arrives. It runs just before that content is written, so it
-// can never precede the provider commit.
+func (d *NoticeDelivery) DeferIfEager(notice RouterNotice) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.capabilities.Eager {
+		return false
+	}
+	d.deferred = notice
+	return true
+}
+
 func (d *NoticeDelivery) SetBeforeProviderContent(fn func() (RouterNotice, bool)) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -169,7 +173,6 @@ func (d *NoticeDelivery) Write(payload []byte) (int, error) {
 	if err := d.err(); err != nil {
 		return 0, err
 	}
-	// Preserve JSON text while preventing reflected HTML on passthrough paths.
 	consumedBytes := len(payload)
 	var escaped bytes.Buffer
 	json.HTMLEscape(&escaped, payload)
@@ -179,44 +182,93 @@ func (d *NoticeDelivery) Write(payload []byte) (int, error) {
 		return consumedBytes, d.failure
 	}
 	d.pending = append(d.pending, escaped.Bytes()...)
+	if sse.StartsJSONBody(d.pending) || len(bytes.TrimSpace(d.pending)) == 0 {
+		return consumedBytes, nil
+	}
 	for {
 		event, consumed := d.scanner.Next(d.pending)
 		if consumed == 0 {
 			break
 		}
-		providerContent := noticeProviderContent(d.capabilities.Format, event)
-		if providerContent && !d.providerContentStarted && !d.terminal {
-			if d.failure = d.emitBeforeContent(); d.failure != nil {
-				return 0, d.failure
-			}
+		providerContent, err := d.beforeEvent(event)
+		if err != nil {
+			return 0, err
 		}
-		_, d.failure = d.sink.Write(d.pending[:consumed])
-		if d.failure != nil {
+		if _, d.failure = d.sink.Write(d.pending[:consumed]); d.failure != nil {
 			return 0, d.failure
 		}
-		if providerContent {
-			d.providerContentStarted = true
+		if err := d.afterEvent(event, consumed, providerContent); err != nil {
+			return 0, err
 		}
-		if noticeTerminal(d.capabilities.Format, event) {
-			d.terminal = true
-		}
-		d.pending = d.pending[consumed:]
-		for _, notice := range d.queued {
-			if d.terminal || d.providerContentStarted {
-				break
-			}
-			d.failure = d.emit(notice)
-			if d.failure != nil {
-				return 0, d.failure
-			}
-		}
-		d.queued = nil
 	}
 	return consumedBytes, nil
 }
 
-// ResetAttempt drops an abandoned partial record, retaining client-visible
-// lifecycle and notice identities across pre-provider-commit retries.
+func (d *NoticeDelivery) FinalizeNativeJSON(prepare func() bool) (wroteBody bool, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failure != nil || len(d.pending) == 0 {
+		return false, d.failure
+	}
+	if err := d.ctx.Err(); err != nil {
+		return false, err
+	}
+	if tail := bytes.TrimSpace(d.pending); len(tail) == 0 || bytes.HasPrefix(tail, []byte(":")) {
+		return false, nil
+	}
+	sink, ok := d.sink.(*protocolNoticeSink)
+	if !ok || !sse.StartsJSONBody(d.pending) || !json.Valid(d.pending) || d.terminal || !prepare() {
+		return false, ErrStreamIncomplete
+	}
+	sink.client.Header().Set("Content-Type", "application/json")
+	sink.client.WriteHeader(http.StatusOK)
+	_, d.failure = sse.WriteJSONChunk(sink.client, d.pending)
+	d.pending = nil
+	d.terminal = true
+	d.shownModelSelection = ""
+	return d.failure == nil, d.failure
+}
+
+func (d *NoticeDelivery) beforeEvent(event []byte) (bool, error) {
+	providerContent := noticeProviderContent(d.capabilities.Format, event)
+	if providerContent && !d.providerContentStarted && !d.terminal {
+		d.failure = d.emitBeforeContent()
+	}
+	return providerContent, d.failure
+}
+
+func (d *NoticeDelivery) afterEvent(event []byte, consumed int, providerContent bool) error {
+	if providerContent {
+		d.providerContentStarted = true
+	}
+	if noticeTerminal(d.capabilities.Format, event) {
+		d.terminal = true
+	}
+	if d.failure = d.emitDeferredOnCommit(); d.failure != nil {
+		return d.failure
+	}
+	d.pending = d.pending[consumed:]
+	for _, notice := range d.queued {
+		if d.terminal || d.providerContentStarted {
+			break
+		}
+		if d.failure = d.emit(notice); d.failure != nil {
+			return d.failure
+		}
+	}
+	d.queued = nil
+	return nil
+}
+
+func (d *NoticeDelivery) emitDeferredOnCommit() error {
+	if d.deferred.Text == "" || d.terminal || !d.sink.Committed() {
+		return nil
+	}
+	deferred := d.deferred
+	d.deferred = RouterNotice{}
+	return d.emitOnce(deferred)
+}
+
 func (d *NoticeDelivery) ResetAttempt(retainNotices bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -225,13 +277,21 @@ func (d *NoticeDelivery) ResetAttempt(retainNotices bool) {
 		d.seen = make(map[string]struct{})
 		d.terminal = false
 		d.providerContentStarted = false
+		d.shownModelSelection = ""
 	}
 	d.pending = nil
+	d.deferred = RouterNotice{}
 	d.scanner.Reset()
 	for _, notice := range d.queued {
 		delete(d.seen, notice.ID)
 	}
 	d.queued = nil
+}
+
+func (d *NoticeDelivery) ShownModelSelection() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.shownModelSelection
 }
 
 func (d *NoticeDelivery) ArmOutputProgress(mark func()) bool {
@@ -247,13 +307,25 @@ func (d *NoticeDelivery) Seal() {
 }
 
 func (d *NoticeDelivery) emitBeforeContent() error {
+	deferred := d.deferred
+	d.deferred = RouterNotice{}
 	fn := d.beforeContent
 	d.beforeContent = nil
-	if fn == nil || !d.capabilities.SupportsNotices() {
+	if !d.capabilities.SupportsNotices() {
 		return nil
 	}
+	if err := d.emitOnce(deferred); err != nil || fn == nil {
+		return err
+	}
 	notice, ok := fn()
-	if !ok || notice.ID == "" || notice.Text == "" {
+	if !ok {
+		return nil
+	}
+	return d.emitOnce(notice)
+}
+
+func (d *NoticeDelivery) emitOnce(notice RouterNotice) error {
+	if notice.ID == "" || notice.Text == "" {
 		return nil
 	}
 	if _, exists := d.seen[notice.ID]; exists {
@@ -268,7 +340,12 @@ func (d *NoticeDelivery) emit(notice RouterNotice) error {
 		return err
 	}
 	if d.capabilities.Eager {
-		return d.sink.CommitNotice()
+		if err := d.sink.CommitNotice(); err != nil {
+			return err
+		}
+	}
+	if notice.Kind == NoticeModelSelection {
+		d.shownModelSelection = notice.Text
 	}
 	return nil
 }

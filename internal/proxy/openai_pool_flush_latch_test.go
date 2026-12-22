@@ -12,7 +12,10 @@ import (
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/billing"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/subscriptions"
 )
@@ -35,33 +38,34 @@ func TestProxyOpenAIChatCompletion_ManagedPoolFailureIsRenderedOnce(t *testing.T
 			Body:   []byte(`{"error":{"type":"rate_limit_error","message":"quota exhausted"}}`),
 		}},
 	}}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		fixedRouter{decision: router.Decision{
 			Provider: providers.ProviderOpenAI,
 			Model:    "gpt-5.6-sol",
 			Metadata: &router.RoutingMetadata{CandidateModels: []string{"gpt-5.6-sol"}},
 		}},
-		map[string]providers.Client{
+		dispatch.NewClients(map[string]providers.Client{
 			providers.ProviderOpenAI:    openAI,
 			providers.ProviderAnthropic: &fakeClient{name: providers.ProviderAnthropic},
-		},
-		nil, false, nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil,
-	).WithManagedSubscriptions(leaser).
+		}),
+		nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
+		WithManagedSubscriptions(leaser).
 		WithDeploymentKeyedProviders(map[string]struct{}{
 			providers.ProviderOpenAI:    {},
 			providers.ProviderAnthropic: {},
 		})
 
 	ctx := context.WithValue(managedSubscriptionContext(auth.SubscriptionProviderCodex),
-		InstallationIDContextKey{}, "33333333-3333-3333-3333-333333333333")
+		requestcontext.InstallationIDContextKey{}, "33333333-3333-3333-3333-333333333333")
+	ctx = requestcontext.WithClientIdentity(ctx, requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppCodex})
 	ctx = billing.WithSubscriptionOnly(ctx, billing.SubscriptionOnlyCreditsDepleted)
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
 	body := []byte(`{"model":"gpt-5.6-sol","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
 
 	err := svc.ProxyOpenAIChatCompletion(ctx, body, rec, req)
 
-	require.ErrorIs(t, err, ErrSubscriptionPoolExhausted,
+	require.ErrorIs(t, err, credentials.ErrSubscriptionPoolExhausted,
 		"the pool sentinel must survive for the handler to classify")
 	assert.Equal(t, 1, strings.Count(rec.Body.String(), "rate_limit_error"),
 		"the client sees the pool failure exactly once")

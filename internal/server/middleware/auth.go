@@ -4,14 +4,16 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/policyregistry"
+	"weave-os/router/internal/refusal"
 	"weave-os/router/internal/requestcontext"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/observability"
-	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/telemetry/capture"
 
 	"github.com/gin-gonic/gin"
 )
@@ -21,23 +23,15 @@ const (
 	ctxKeyAPIKey            = "router_api_key"
 	ctxKeyAdminPrincipal    = "router_admin_principal"
 	ctxKeySubscriptionOwner = "router_subscription_owner"
+	ctxKeyCallerSubscriber  = "router_caller_subscriber"
 )
 
-// RouterKeyHeader carries the Weave Router key when clients need to preserve Authorization / x-api-key for the upstream provider.
 const RouterKeyHeader = auth.RouterKeyHeader
 
-// WithAuth validates the inbound request via a bearer rk_ token only. Used on data-plane routes (`/v1/*`). On failure, short-circuits 401.
-//
-// byokRequiresOptIn gates BYOK keys behind the installation's own opt-in.
-// Managed-mode deployments pass true; self-hosted always passes false.
 func WithAuth(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAdmissionConfig) gin.HandlerFunc {
 	return withAPIKey(svc, byokRequiresOptIn, serving...)
 }
 
-// WithAdminOrAuth accepts either a signed admin session cookie OR a bearer rk_ token.
-// Don't use on `/v1/*` data-plane routes (a cookie shouldn't call provider proxy endpoints)
-// or on control-plane mutations (a leaked rk_ shouldn't mint keys or rotate credentials —
-// use WithAdminOnly there). See WithAuth for byokRequiresOptIn.
 func WithAdminOrAuth(svc *auth.Service, byokRequiresOptIn bool) gin.HandlerFunc {
 	apiKeyMW := withAPIKey(svc, byokRequiresOptIn)
 	return func(c *gin.Context) {
@@ -50,16 +44,21 @@ func WithAdminOrAuth(svc *auth.Service, byokRequiresOptIn bool) gin.HandlerFunc 
 	}
 }
 
-// WithAdminOnly requires a valid admin session cookie; bearer rk_ tokens are rejected so a leaked installation API key can't mint credentials or rotate provider keys.
 func WithAdminOnly(svc *auth.Service) gin.HandlerFunc {
+	crossOrigin := http.NewCrossOriginProtection()
 	return func(c *gin.Context) {
 		if !svc.AdminLoginEnabled() {
-			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "admin_login_disabled"})
+			abortRefusal(c, refusal.AdminLoginDisabled, nil)
 			return
 		}
 		principal := tryAdminCookie(c, svc)
 		if principal == nil {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "admin_session_required"})
+			abortRefusal(c, refusal.AdminSessionRequired, nil)
+			return
+		}
+		if err := crossOrigin.Check(c.Request); err != nil {
+			observability.FromGin(c).Warn("Admin request rejected by cross-origin protection", "err", err)
+			abortRefusal(c, refusal.AdminCrossOriginRejected, nil)
 			return
 		}
 		c.Set(ctxKeyAdminPrincipal, principal)
@@ -67,13 +66,8 @@ func WithAdminOnly(svc *auth.Service) gin.HandlerFunc {
 	}
 }
 
-// withAPIKey is the bearer-only auth path shared by WithAuth and the fall-through branch of WithAdminOrAuth.
-//
-// When byokRequiresOptIn is true, BYOK rows from svc.VerifyAPIKey are dropped
-// unless the installation set ByokEnabled. Every downstream BYOK consumer
-// (credential resolution, provider gating, usage bookkeeping) reads that
-// single ctx key, so gating it here decides the whole path in one place.
 func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAdmissionConfig) gin.HandlerFunc {
+	allowedOrganizations := configuredOrganizationAllowlist()
 	return func(c *gin.Context) {
 		parentCtx := c.Request.Context()
 		var testPlan *policyregistry.TestPlanScope
@@ -86,38 +80,28 @@ func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAd
 					handleAuthError(c, err)
 					return
 				}
-				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "test_scope_rejected"})
+				abortRefusal(c, refusal.TestScopeRejected, nil)
 				return
 			}
 			parentCtx = c.Request.Context()
 		}
 
-		clientSessionID := proxy.ClientIdentityFromHeaders(c.Request.Header).SessionID
+		clientSessionID := requestcontext.ClientIdentityFromHeaders(c.Request.Header).SessionID
 		if testPlan != nil {
 			clientSessionID = testPlan.SessionID
 		}
 		authCtx, authSpan := startAuthSpan(parentCtx, clientSessionID)
-		token := extractToken(c)
-		var installation *auth.Installation
-		var apiKey *auth.APIKey
-		var externalKeys []*auth.ExternalAPIKey
-		var clusterModelLists []auth.ClusterModelList
-		var delegatedSession *auth.DelegatedSession
-		var err error
-		if auth.IsSessionToken(token) {
-			installation, apiKey, externalKeys, clusterModelLists, delegatedSession, err = svc.VerifySessionToken(authCtx, token, testPlan == nil)
-		} else if testPlan != nil {
-			installation, apiKey, clusterModelLists, err = svc.VerifyPlatformAPIKey(authCtx, token)
-		} else {
-			installation, apiKey, externalKeys, clusterModelLists, err = svc.VerifyAPIKey(authCtx, token)
-		}
+		installation, apiKey, externalKeys, clusterModelLists, credential, err := verifyCredential(authCtx, svc, extractToken(c), testPlan, allowedOrganizations)
 		if err != nil {
 			finishAuthSpan(authSpan, err)
 			handleAuthError(c, err)
 			return
 		}
+		if refuseUpstreamGateway(c, credential.upstreamGateway, authSpan) {
+			return
+		}
 		if testPlan != nil && (apiKey.CredentialSubjectID != testPlan.SubjectID || apiKey.InstallationID != installation.ID) {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "test_identity_mismatch"})
+			abortRefusal(c, refusal.TestIdentityMismatch, nil)
 			return
 		}
 		c.Set(ctxKeyInstallation, installation)
@@ -128,137 +112,75 @@ func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAd
 			if err != nil {
 				observability.FromContext(ctx).Error("Failed to load installation routing policy", "installation_id", installation.ID, "err", err)
 				finishAuthSpan(authSpan, err)
-				c.Header("Retry-After", "1")
-				c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "routing_policy_unavailable"})
+				abortRefusal(c, refusal.RoutingPolicyUnavailable, nil)
 				return
 			}
 		}
-		ctx = auth.WithDelegatedSession(ctx, delegatedSession)
+		ctx = auth.WithDelegatedSession(ctx, credential.delegatedSession)
 		if apiKey != nil {
-			ctx = context.WithValue(ctx, proxy.APIKeyIDContextKey{}, apiKey.ID)
+			ctx = context.WithValue(ctx, requestcontext.APIKeyIDContextKey{}, apiKey.ID)
 			if apiKey.PaidFallbackOnSubscriptionRefusal {
-				ctx = context.WithValue(ctx, proxy.APIKeyPaidFallbackOnSubscriptionRefusalContextKey{}, true)
+				ctx = context.WithValue(ctx, requestcontext.APIKeyPaidFallbackOnSubscriptionRefusalContextKey{}, true)
 			}
-			ctx = proxy.WithManagedSubscriptionUsage(ctx)
+			ctx = credentials.WithManagedSubscriptionUsage(ctx)
 			owner := subscriptionOwnerForRequest(c, apiKey)
 			c.Set(ctxKeySubscriptionOwner, owner)
-			ctx = proxy.WithSubscriptionOwner(ctx, owner)
+			ctx = credentials.WithSubscriptionOwner(ctx, owner)
 			if testPlan == nil && svc.SubscriptionAccountsEnabled() {
 				accounts, listErr := svc.ListSubscriptionCandidates(ctx, owner)
 				if listErr != nil {
 					observability.FromContext(ctx).Error("Failed to load subscription account enrollment", "err", listErr)
-					ctx = context.WithValue(ctx, proxy.ManagedSubscriptionEnrollmentUnavailableContextKey{}, true)
+					ctx = context.WithValue(ctx, credentials.ManagedSubscriptionEnrollmentUnavailableContextKey{}, true)
 				} else {
-					ctx = proxy.WithManagedSubscriptionCandidates(ctx, accounts)
+					ctx = credentials.WithManagedSubscriptionCandidates(ctx, accounts)
 				}
 			}
 		}
 		if installation != nil {
 			if installation.ExternalID != "" {
-				ctx = context.WithValue(ctx, proxy.ExternalIDContextKey{}, installation.ExternalID)
+				ctx = context.WithValue(ctx, requestcontext.ExternalIDContextKey{}, installation.ExternalID)
 			}
 			if installation.ID != "" {
-				ctx = context.WithValue(ctx, proxy.InstallationIDContextKey{}, installation.ID)
+				ctx = context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, installation.ID)
 			}
-			if len(installation.ExcludedModels) > 0 {
-				ctx = context.WithValue(ctx, proxy.InstallationExcludedModelsContextKey{}, installation.ExcludedModels)
-			}
-			if len(installation.AllowedModels) > 0 {
-				ctx = context.WithValue(ctx, proxy.InstallationAllowedModelsContextKey{}, installation.AllowedModels)
-			}
-			if installation.SubscriptionStateModelsEnabled {
-				ctx = context.WithValue(ctx, proxy.InstallationSubscriptionStateModelsEnabledContextKey{}, true)
-			}
-			if len(installation.ModelsWhenSubscriptionActive) > 0 {
-				ctx = context.WithValue(ctx, proxy.InstallationSubscriptionModelsWhenActiveContextKey{}, installation.ModelsWhenSubscriptionActive)
-			}
-			if len(installation.ModelsWhenSubscriptionInactive) > 0 {
-				ctx = context.WithValue(ctx, proxy.InstallationSubscriptionModelsWhenInactiveContextKey{}, installation.ModelsWhenSubscriptionInactive)
-			}
-			if len(installation.ExcludedProviders) > 0 {
-				ctx = context.WithValue(ctx, proxy.InstallationExcludedProvidersContextKey{}, installation.ExcludedProviders)
-			}
-			if len(installation.PreferredModels) > 0 {
-				ctx = context.WithValue(ctx, proxy.InstallationPreferredModelsContextKey{}, installation.PreferredModels)
-			}
-			if len(installation.FastModeModels) > 0 {
-				ctx = context.WithValue(ctx, proxy.InstallationFastModeModelsContextKey{}, installation.FastModeModels)
-			}
-			if installation.RoutingQualityWeight != nil {
-				// User-facing dial position flows in as QualityBias (per-cluster,
-				// dispersion-aware), not the uniform Alpha. See router.Overrides.
-				ctx = context.WithValue(ctx, proxy.InstallationRoutingKnobsContextKey{}, &router.Overrides{
-					QualityBias: installation.RoutingQualityWeight,
-				})
-			}
-			if installation.UsageBypassEnabled {
-				ctx = context.WithValue(ctx, proxy.InstallationUsageBypassContextKey{}, proxy.UsageBypassConfig{
-					Enabled:   true,
-					Threshold: installation.UsageBypassThreshold,
-				})
-			}
-			if installation.SubscriptionRoutingDisabled {
-				ctx = context.WithValue(ctx, proxy.InstallationSubscriptionRoutingDisabledContextKey{}, true)
-			}
-			if installation.PickedModelCreditFallbackEnabled {
-				ctx = context.WithValue(ctx, proxy.InstallationPickedModelCreditFallbackContextKey{}, true)
-			}
-			if installation.HideTerminalSurfaces {
-				ctx = context.WithValue(ctx, proxy.InstallationHideTerminalSurfacesContextKey{}, true)
-			}
-			if installation.ShowModelSelectionReasoning {
-				ctx = context.WithValue(ctx, proxy.InstallationShowModelSelectionReasoningContextKey{}, true)
-			}
+			ctx = withInstallationModelLists(ctx, installation)
+			ctx = withInstallationRoutingControls(ctx, installation)
+			ctx = withInstallationDisplaySettings(ctx, installation)
 			if installation.TrialCaptureEnabled {
-				ctx = context.WithValue(ctx, proxy.InstallationTrialCaptureContextKey{}, true)
+				ctx = context.WithValue(ctx, requestcontext.InstallationTrialCaptureContextKey{}, true)
 			}
 			if installation.RoutingRolloutID != "" {
-				ctx = context.WithValue(ctx, proxy.PolicyRolloutIDContextKey{}, installation.RoutingRolloutID)
+				ctx = context.WithValue(ctx, requestcontext.PolicyRolloutIDContextKey{}, installation.RoutingRolloutID)
 			}
 			if installation.PolicyShadowStrategy != "" {
-				ctx = context.WithValue(ctx, proxy.PolicyShadowStrategyContextKey{}, installation.PolicyShadowStrategy)
+				ctx = context.WithValue(ctx, requestcontext.PolicyShadowStrategyContextKey{}, installation.PolicyShadowStrategy)
 			}
 			if installation.PolicyDebugEnabled {
-				ctx = context.WithValue(ctx, proxy.PolicyDebugEnabledContextKey{}, true)
+				ctx = context.WithValue(ctx, requestcontext.PolicyDebugEnabledContextKey{}, true)
 			}
 			if installation.PolicyRoutingIntent != "" {
-				ctx = context.WithValue(ctx, proxy.PolicyRoutingIntentContextKey{}, installation.PolicyRoutingIntent)
+				ctx = context.WithValue(ctx, requestcontext.PolicyRoutingIntentContextKey{}, installation.PolicyRoutingIntent)
 			}
 			if installation.AITrainingAllowed {
-				ctx = context.WithValue(ctx, proxy.PolicyTrainingAllowedContextKey{}, true)
+				ctx = context.WithValue(ctx, requestcontext.PolicyTrainingAllowedContextKey{}, true)
 			}
 			if installation.ContentCaptureMode != nil {
-				ctx = context.WithValue(ctx, proxy.InstallationCaptureModeContextKey{},
-					proxy.ParseCaptureMode(*installation.ContentCaptureMode))
+				ctx = context.WithValue(ctx, requestcontext.InstallationCaptureModeContextKey{},
+					capture.ParseMode(*installation.ContentCaptureMode))
 			}
-			// Per-organization behavioral flag overrides. Skipped entirely when
-			// the deployment-wide escape hatch is set, so an env-var rollback
-			// can't be defeated by a stored per-org row. WithOverrides is a
-			// no-op for an empty set, which is the common case.
 			if !svc.FlagOverridesDisabled() {
 				ctx = flags.WithOverrides(ctx, installation.FlagOverrides)
 			}
 		}
 		byokAllowed := testPlan == nil && (!byokRequiresOptIn || (installation != nil && installation.ByokEnabled))
 		if externalKeys != nil && byokAllowed {
-			ctx = context.WithValue(ctx, proxy.ExternalAPIKeysContextKey{}, externalKeys)
-			ctx = proxy.WithForwardedHeaderSnapshot(ctx, externalKeys, c.Request.Header)
+			ctx = credentials.WithExternalKeys(ctx, externalKeys, c.Request.Header)
 		}
-		if len(clusterModelLists) > 0 {
-			overrides := make(map[string][]string, len(clusterModelLists))
-			for _, list := range clusterModelLists {
-				if len(list.Models) == 0 {
-					continue
-				}
-				overrides[list.ClusterLabel] = list.Models
-			}
-			if len(overrides) > 0 {
-				ctx = context.WithValue(ctx, proxy.ClusterModelListsContextKey{}, overrides)
-			}
-		}
+		ctx = withClusterModelListOverrides(ctx, clusterModelLists)
 		if installation != nil && installation.ID != "" {
-			ctx = context.WithValue(ctx, proxy.InstallationIDContextKey{}, installation.ID)
+			ctx = context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, installation.ID)
 		}
+		ctx = withUpstreamGatewayMode(ctx, credential.upstreamGateway, c.Request.Header)
 		finishAuthSpan(authSpan, nil)
 		ctx = restoreRequestParent(ctx, parentCtx)
 		c.Request = c.Request.WithContext(ctx)
@@ -266,12 +188,79 @@ func withAPIKey(svc *auth.Service, byokRequiresOptIn bool, serving ...*ServingAd
 	}
 }
 
+func withInstallationRoutingControls(ctx context.Context, installation *auth.Installation) context.Context {
+	if installation.SubscriptionStateModelsEnabled {
+		ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionStateModelsEnabledContextKey{}, true)
+	}
+	if len(installation.ModelsWhenSubscriptionActive) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenActiveContextKey{}, installation.ModelsWhenSubscriptionActive)
+	}
+	if len(installation.ModelsWhenSubscriptionInactive) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenInactiveContextKey{}, installation.ModelsWhenSubscriptionInactive)
+	}
+	if len(installation.ExcludedProviders) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationExcludedProvidersContextKey{}, installation.ExcludedProviders)
+	}
+	if installation.PreferredProvider != "" {
+		ctx = requestcontext.WithInstallationPreferredProvider(ctx, installation.PreferredProvider)
+	}
+	if len(installation.PreferredModels) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationPreferredModelsContextKey{}, installation.PreferredModels)
+	}
+	if len(installation.FastModeModels) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationFastModeModelsContextKey{}, installation.FastModeModels)
+	}
+	if installation.RoutingQualityWeight != nil {
+		ctx = context.WithValue(ctx, requestcontext.InstallationRoutingKnobsContextKey{}, &router.Overrides{
+			QualityBias: installation.RoutingQualityWeight,
+		})
+	}
+	if installation.UsageBypassEnabled {
+		ctx = context.WithValue(ctx, requestcontext.InstallationUsageBypassContextKey{}, requestcontext.UsageBypassConfig{
+			Enabled:   true,
+			Threshold: installation.UsageBypassThreshold,
+		})
+	}
+	if installation.SubscriptionRoutingDisabled {
+		ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionRoutingDisabledContextKey{}, true)
+	}
+	if installation.PickedModelCreditFallbackEnabled {
+		ctx = context.WithValue(ctx, requestcontext.InstallationPickedModelCreditFallbackContextKey{}, true)
+	}
+	return ctx
+}
+
+func withInstallationModelLists(ctx context.Context, installation *auth.Installation) context.Context {
+	if len(installation.ExcludedModels) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationExcludedModelsContextKey{}, installation.ExcludedModels)
+	}
+	if len(installation.AllowedModels) > 0 {
+		ctx = context.WithValue(ctx, requestcontext.InstallationAllowedModelsContextKey{}, installation.AllowedModels)
+	}
+	if len(installation.RouteDecisionModelAliases) > 0 {
+		ctx = requestcontext.WithRouteDecisionModelAliases(ctx, installation.RouteDecisionModelAliases)
+	}
+	return ctx
+}
+
+func withClusterModelListOverrides(ctx context.Context, lists []auth.ClusterModelList) context.Context {
+	overrides := make(map[string][]string, len(lists))
+	for _, list := range lists {
+		if len(list.Models) > 0 {
+			overrides[list.ClusterLabel] = list.Models
+		}
+	}
+	if len(overrides) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, requestcontext.ClusterModelListsContextKey{}, overrides)
+}
+
 func isAuthFailure(err error) bool {
 	return errors.Is(err, auth.ErrInvalidPrefix) || errors.Is(err, auth.ErrInvalidToken) ||
 		errors.Is(err, auth.ErrWrongKeyScope) || errors.Is(err, auth.ErrPersonalCredentialRequired)
 }
 
-// tryAdminCookie returns nil so callers fall through to bearer auth when the cookie is absent, admin login is disabled, or the cookie is invalid.
 func tryAdminCookie(c *gin.Context, svc *auth.Service) *auth.AdminPrincipal {
 	if !svc.AdminLoginEnabled() {
 		return nil
@@ -282,43 +271,32 @@ func tryAdminCookie(c *gin.Context, svc *auth.Service) *auth.AdminPrincipal {
 	}
 	principal, err := svc.VerifyAdminSession(cookie)
 	if err != nil {
-		// Stale/tampered cookie: don't fail — caller may still have a valid rk_ bearer.
 		return nil
 	}
 	return principal
 }
 
-// extractToken pulls the router token from RouterKeyHeader first, then falls back to Authorization: Bearer or x-api-key.
 func extractToken(c *gin.Context) string {
 	return auth.RoutingTokenFromHeaders(c.Request.Header)
-}
-
-func extractBearer(header string) string {
-	return auth.BearerToken(header)
 }
 
 func handleAuthError(c *gin.Context, err error) {
 	logger := observability.FromGin(c)
 	switch {
-	case errors.Is(err, auth.ErrInvalidPrefix):
-		logger.Debug("Auth rejected: invalid bearer prefix (expected rk_...)")
-	case errors.Is(err, auth.ErrInvalidToken):
-		logger.Debug("Auth rejected: bearer token did not match an active key")
-	case errors.Is(err, auth.ErrWrongKeyScope):
-		logger.Debug("Auth rejected: bearer key scope does not cover this surface")
-	case errors.Is(err, auth.ErrPersonalCredentialRequired):
-		logger.Debug("Auth rejected: personal credential subject is disabled or revoked")
+	case isAuthFailure(err):
+		logger.Info("Auth rejected", "reason", auth.RejectionReasonOf(err))
+	case errors.Is(err, errOrganizationNotAllowed):
+		logger.Info("Auth rejected: organization is not on the inference allowlist")
+		abortRefusal(c, refusal.OrganizationNotAllowed, nil)
+		return
 	default:
-		// Infra failure — not a bad key. 503 so clients retry instead of treating it as terminal.
 		logger.Error("Auth check errored", "err", err)
-		c.Header("Retry-After", "1")
-		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "auth_unavailable"})
+		abortRefusal(c, refusal.AuthUnavailable, nil)
 		return
 	}
-	c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid_key"})
+	abortRefusal(c, refusal.InvalidKey, nil)
 }
 
-// InstallationFrom retrieves the authed installation set by WithAuth. Returns nil for admin-cookie sessions and unauthed requests.
 func InstallationFrom(c *gin.Context) *auth.Installation {
 	v, ok := c.Get(ctxKeyInstallation)
 	if !ok {
@@ -337,10 +315,6 @@ func APIKeyFrom(c *gin.Context) *auth.APIKey {
 	return apiKey
 }
 
-// SubscriptionOwnerFrom retrieves the person this request draws subscriptions
-// and included allowance from. It is the caller the request identified itself
-// as, which on a key shared across an organization is not the key's owner.
-// Requests authenticated before the owner was resolved fall back to the key.
 func SubscriptionOwnerFrom(c *gin.Context) auth.SubscriptionOwner {
 	if _, ok := requestcontext.InternalTestIdentityFrom(c.Request.Context()); ok {
 		return auth.SubscriptionOwner{}
@@ -354,10 +328,15 @@ func SubscriptionOwnerFrom(c *gin.Context) auth.SubscriptionOwner {
 	return auth.SubscriptionOwnerForKey(APIKeyFrom(c))
 }
 
-// SubscriptionOwnerLive re-resolves the caller against the live projection,
-// for the subscription-management endpoints: their owner decides whose linked
-// account is listed, disabled or deleted, so they must not act on an identity
-// the cache still remembers after Weave withdrew it.
+func CallerSubscriberFrom(c *gin.Context) string {
+	if owner := SubscriptionOwnerFrom(c); owner.SubscriberID != "" {
+		return owner.SubscriberID
+	}
+	subscriberID, _ := c.Get(ctxKeyCallerSubscriber)
+	resolved, _ := subscriberID.(string)
+	return resolved
+}
+
 func SubscriptionOwnerLive(c *gin.Context, svc *auth.Service) (auth.SubscriptionOwner, error) {
 	apiKey := APIKeyFrom(c)
 	if apiKey == nil || svc == nil {
@@ -371,9 +350,6 @@ func SubscriptionOwnerLive(c *gin.Context, svc *auth.Service) (auth.Subscription
 	return owner, nil
 }
 
-// subscriptionOwnerForRequest binds personal capacity to the authenticated key
-// subject. Client-asserted email is attribution only and cannot grant ownership;
-// live candidate SQL revalidates subject eligibility and installation membership.
 func subscriptionOwnerForRequest(c *gin.Context, apiKey *auth.APIKey) auth.SubscriptionOwner {
 	if _, ok := requestcontext.InternalTestIdentityFrom(c.Request.Context()); ok {
 		return auth.SubscriptionOwner{}
@@ -381,7 +357,6 @@ func subscriptionOwnerForRequest(c *gin.Context, apiKey *auth.APIKey) auth.Subsc
 	return auth.SubscriptionOwnerForKey(apiKey)
 }
 
-// AdminPrincipalFrom retrieves the admin principal set when the request authenticated via the session cookie. Returns nil for rk_-keyed or unauthed requests.
 func AdminPrincipalFrom(c *gin.Context) *auth.AdminPrincipal {
 	v, ok := c.Get(ctxKeyAdminPrincipal)
 	if !ok {

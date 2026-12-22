@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"weave-os/router/internal/subscriptionlane"
 
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/observability"
@@ -54,9 +55,11 @@ type fakeRepo struct {
 	userMonthSpent   int64
 	userMonthLimit   *int64
 	userMonthErr     error
+	userMonthGranted int64
 	orgMonthSpent    int64
 	orgMonthLimit    *int64
 	orgMonthErr      error
+	replayDebit      bool
 }
 
 func (r *fakeRepo) GetBalance(_ context.Context, _ string) (int64, error) {
@@ -86,6 +89,9 @@ func (r *fakeRepo) DebitInference(_ context.Context, p billing.DebitParams) (int
 	if !r.balanceRowExists {
 		return 0, billing.ErrBalanceRowMissing
 	}
+	if r.replayDebit {
+		return r.balanceMicros, billing.ErrDebitReplayed
+	}
 	// Mirrors the real repo: the balance moves by delta + fee, since the fee
 	// row is written in the same statement.
 	r.balanceMicros += p.DeltaUsdMicros + p.FeeUsdMicros
@@ -99,11 +105,11 @@ func (r *fakeRepo) GetAPIKeySpend(_ context.Context, _ string) (int64, *int64, b
 	return 0, nil, false, nil
 }
 
-func (r *fakeRepo) GetUserMonthlySpendAndLimit(_ context.Context, _, _ string) (int64, *int64, error) {
+func (r *fakeRepo) GetUserMonthlySpendAndLimit(_ context.Context, _, _ string) (int64, *int64, int64, error) {
 	if r.userMonthErr != nil {
-		return 0, nil, r.userMonthErr
+		return 0, nil, 0, r.userMonthErr
 	}
-	return r.userMonthSpent, r.userMonthLimit, nil
+	return r.userMonthSpent, r.userMonthLimit, r.userMonthGranted, nil
 }
 
 func (r *fakeRepo) GetOrgMonthlySpendAndLimit(_ context.Context, _ string) (int64, *int64, error) {
@@ -537,6 +543,43 @@ func TestDebitForInference_RepoErrorPropagates(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestDebitForInference_CarriesIdempotencyKeyToRepo(t *testing.T) {
+	repo := &fakeRepo{balanceRowExists: true, balanceMicros: 10_000_000}
+	svc := billing.NewService(repo)
+
+	_, err := svc.DebitForInference(context.Background(), billing.DebitInferenceParams{
+		OrganizationID:  "org_idem",
+		RouterRequestID: "req_idem",
+		Model:           "m",
+		Provider:        providers.ProviderAnthropic,
+		InputTokens:     1_000_000,
+		Pricing:         catalog.Pricing{InputUSDPer1M: 3.00},
+		IdempotencyKey:  "turn_idem",
+	})
+	require.NoError(t, err)
+	require.Len(t, repo.ledgerCalls, 1)
+	assert.Equal(t, "turn_idem", repo.ledgerCalls[0].IdempotencyKey,
+		"the turn identity must reach the ledger so a retry cannot double-charge")
+}
+
+func TestDebitForInference_NoIdempotencyKeyByDefault(t *testing.T) {
+	repo := &fakeRepo{balanceRowExists: true, balanceMicros: 10_000_000}
+	svc := billing.NewService(repo)
+
+	_, err := svc.DebitForInference(context.Background(), billing.DebitInferenceParams{
+		OrganizationID:  "org_plain",
+		RouterRequestID: "req_plain",
+		Model:           "m",
+		Provider:        providers.ProviderAnthropic,
+		InputTokens:     1_000_000,
+		Pricing:         catalog.Pricing{InputUSDPer1M: 3.00},
+	})
+	require.NoError(t, err)
+	require.Len(t, repo.ledgerCalls, 1)
+	assert.Empty(t, repo.ledgerCalls[0].IdempotencyKey,
+		"callers that need distinct debits under one request must stay non-idempotent")
+}
+
 func TestDebitForInference_AttributesAPIKey(t *testing.T) {
 	// api_key_id and delta flow to the repo's CTE, which bumps the key's
 	// lifetime spend by the debit magnitude (-delta).
@@ -604,6 +647,18 @@ func TestDebitForInference_AutopaySignalsOnDownwardCrossing(t *testing.T) {
 		svc := billing.NewService(repo).WithAutopayNotifier(notifier)
 		require.NoError(t, debit(svc))
 		assert.Equal(t, []billing.Owner{billing.OrganizationOwner("org_x")}, notifier.calls(), "the crossing debit signals exactly once")
+	})
+
+	t.Run("does not re-signal on an idempotent replay", func(t *testing.T) {
+		repo := &fakeRepo{balanceRowExists: true, balanceMicros: 10_000_000, autopayEnabled: true, autopayThreshold: 5_000_000}
+		notifier := &fakeAutopayNotifier{}
+		svc := billing.NewService(repo).WithAutopayNotifier(notifier)
+		require.NoError(t, debit(svc))
+		require.Len(t, notifier.calls(), 1)
+
+		repo.replayDebit = true
+		require.NoError(t, debit(svc))
+		assert.Len(t, notifier.calls(), 1, "a replayed debit must not signal the crossing twice")
 	})
 
 	t.Run("does not fire when already below the threshold (below to below)", func(t *testing.T) {
@@ -695,4 +750,31 @@ func TestDebitForInference_ByokFeeCrossingSignalsAutopay(t *testing.T) {
 	// Pre-debit 1_000_000 (>= 975_000), post-debit 950_000 (< 975_000) = a crossing.
 	assert.Equal(t, []billing.Owner{billing.OrganizationOwner("org_byok")}, notifier.calls(),
 		"a BYOK fee that crosses the autopay threshold must signal a recharge")
+}
+
+func TestTripSubscriptionLane_ByokFeeUnpayableOnlyWhenAFeeIsCharged(t *testing.T) {
+	for _, tc := range []struct {
+		on     subscriptionlane.Event
+		reason billing.SubscriptionOnlyReason
+	}{
+		{subscriptionlane.CreditsDepletedCovered, billing.SubscriptionOnlyCreditsDepleted},
+		{subscriptionlane.KeySpendCapCovered, billing.SubscriptionOnlySpendCapReached},
+	} {
+		t.Run(string(tc.reason), func(t *testing.T) {
+			free, _ := billing.NewService(&fakeRepo{}).TripSubscriptionLane(context.Background(), tc.on)
+			got, ok := billing.SubscriptionOnlyReasonFromContext(free)
+			require.True(t, ok)
+			assert.Equal(t, tc.reason, got)
+			assert.False(t, billing.ByokFeeUnpayable(free), "with no fee the customer's key still serves the turn")
+
+			charged, _ := billing.NewService(&fakeRepo{}).WithByokFeeRate(0.05).TripSubscriptionLane(context.Background(), tc.on)
+			assert.True(t, billing.ByokFeeUnpayable(charged), "an unfunded organization cannot pay a BYOK fee")
+		})
+	}
+	overridden := context.WithValue(context.Background(), billing.HasOverrideContextKey, true)
+	overriddenCtx, _ := billing.NewService(&fakeRepo{}).WithByokFeeRate(0.05).TripSubscriptionLane(overridden, subscriptionlane.KeySpendCapCovered)
+	assert.False(t, billing.ByokFeeUnpayable(overriddenCtx), "a billing override waives the fee, so the key still serves the turn")
+	linkedFirst, _ := billing.NewService(&fakeRepo{}).WithByokFeeRate(0.05).TripSubscriptionLane(context.Background(), subscriptionlane.LinkedPlanPreferred)
+	assert.False(t, billing.ByokFeeUnpayable(linkedFirst), "a linked-first preference leaves the organization funded")
+	assert.False(t, billing.ByokFeeUnpayable(context.Background()), "a funded turn pays its fee as usual")
 }

@@ -8,9 +8,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"weave-os/router/internal/router/hmm/rosterdata"
 	"weave-os/router/internal/router/hmm/selection"
 	"weave-os/router/internal/router/policy"
+	"weave-os/router/internal/router/rosterdata"
 )
 
 func candidateSet(ids ...string) map[string]struct{} {
@@ -82,7 +82,7 @@ func TestSelectGroupsWithPreferenceReweightsWithinClassifierBand(t *testing.T) {
 	pick, scores, ok := selection.SelectGroupsWithPreference(roster, groups, "", candidates, &neutral)
 	require.True(t, ok)
 	assert.Equal(t, "vendor-a/quality", pick.Arm)
-	assert.Equal(t, float32(30), scores["low"]["vendor-a/quality"])
+	assert.InDelta(t, float32(30), scores["low"]["vendor-a/quality"], 1e-9)
 
 	priceHeavy := 0.0
 	pick, _, ok = selection.SelectGroupsWithPreference(roster, groups, "", candidates, &priceHeavy)
@@ -175,7 +175,20 @@ func TestArmOrderOpenCodeHarness(t *testing.T) {
 	assert.True(t, harnessSpecific)
 	assert.Equal(t, []string{"vendor-b/cheap", "vendor-a/cheap"}, order)
 
-	pick, ok := selection.Select(roster, []string{"low"}, policy.HarnessOpenCode, candidateSet("vendor-a/cheap", "vendor-b/cheap"))
+	pick, ok := selectRanked(roster, []string{"low"}, policy.HarnessOpenCode, candidateSet("vendor-a/cheap", "vendor-b/cheap"))
+	require.True(t, ok)
+	assert.Equal(t, selection.Pick{Group: "low", Arm: "vendor-b/cheap", HarnessOrder: true}, pick)
+}
+
+// Antigravity keys the roster on its own client_app while the classifier
+// keeps seeing the Gemini API harness it was trained on.
+func TestArmOrderAntigravityHarness(t *testing.T) {
+	require.Equal(t, policy.HarnessAntigravity, string(rosterdata.HarnessAntigravity))
+
+	roster := testRoster()
+	low := roster.Clusters["low"]
+	low.ArmsByHarness[rosterdata.HarnessAntigravity] = []string{"vendor-b/cheap", "vendor-a/cheap"}
+	pick, ok := selectRanked(roster, []string{"low"}, policy.SelectionHarnessForClientApp("antigravity"), candidateSet("vendor-a/cheap", "vendor-b/cheap"))
 	require.True(t, ok)
 	assert.Equal(t, selection.Pick{Group: "low", Arm: "vendor-b/cheap", HarnessOrder: true}, pick)
 }
@@ -273,7 +286,7 @@ func TestSelect(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			pick, ok := selection.Select(roster, tc.rankedGroups, tc.harness, tc.candidates)
+			pick, ok := selectRanked(roster, tc.rankedGroups, tc.harness, tc.candidates)
 			require.Equal(t, tc.wantOK, ok)
 			if tc.wantOK {
 				assert.Equal(t, tc.want, pick)
@@ -285,10 +298,10 @@ func TestSelect(t *testing.T) {
 func TestSelectIsDeterministic(t *testing.T) {
 	roster := testRoster()
 	candidates := candidateSet("vendor-a/mid", "vendor-b/mid", "vendor-a/cheap", "vendor-b/cheap")
-	first, ok := selection.Select(roster, []string{"balanced", "low"}, "", candidates)
+	first, ok := selectRanked(roster, []string{"balanced", "low"}, "", candidates)
 	require.True(t, ok)
 	for range 100 {
-		pick, ok := selection.Select(roster, []string{"balanced", "low"}, "", candidates)
+		pick, ok := selectRanked(roster, []string{"balanced", "low"}, "", candidates)
 		require.True(t, ok)
 		require.Equal(t, first, pick)
 	}
@@ -343,10 +356,19 @@ func TestSelectParityFixture(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			pick, ok := selection.Select(roster, tc.rankedGroups, tc.harness, candidateSet(tc.candidates...))
+			pick, ok := selectRanked(roster, tc.rankedGroups, tc.harness, candidateSet(tc.candidates...))
 			require.True(t, ok)
 			assert.Equal(t, tc.wantGroup, pick.Group)
 			assert.Equal(t, tc.wantArm, pick.Arm)
 		})
 	}
+}
+
+func selectRanked(roster *rosterdata.Roster, rankedGroups []string, harness string, candidates map[string]struct{}) (selection.Pick, bool) {
+	groups := make([]selection.Group, 0, len(rankedGroups))
+	for _, label := range rankedGroups {
+		groups = append(groups, selection.Group{Label: label})
+	}
+	pick, _, ok := selection.SelectGroupsWithPreference(roster, groups, harness, candidates, nil)
+	return pick, ok
 }

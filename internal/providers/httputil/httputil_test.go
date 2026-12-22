@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -134,7 +136,7 @@ func TestStreamBody_WatchdogFiresOnStall(t *testing.T) {
 	elapsed := time.Since(start)
 
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrUpstreamIdleTimeout)
+	require.ErrorIs(t, err, ErrUpstreamIdleTimeout)
 	// Generous upper bound (watchdog ticks at idleTimeout/3 = 50ms).
 	assert.Less(t, elapsed, 500*time.Millisecond, "stall should surface well before any deadlock")
 	assert.GreaterOrEqual(t, elapsed, 100*time.Millisecond, "stall should not surface before idleTimeout")
@@ -207,7 +209,7 @@ func TestStartIdleWatchdog_DoesNotFireWhenMarked(t *testing.T) {
 		mark()
 		time.Sleep(20 * time.Millisecond)
 	}
-	assert.NoError(t, ctx.Err(), "watchdog should not cancel while mark is being called")
+	require.NoError(t, ctx.Err(), "watchdog should not cancel while mark is being called")
 
 	// After stop, the ctx should still be alive (no watchdog cancellation).
 	stop()
@@ -227,7 +229,7 @@ func TestStartIdleWatchdog_ExpiresAtLastProgressDeadline(t *testing.T) {
 
 	select {
 	case <-ctx.Done():
-		assert.ErrorIs(t, context.Cause(ctx), ErrUpstreamIdleTimeout)
+		require.ErrorIs(t, context.Cause(ctx), ErrUpstreamIdleTimeout)
 		assert.GreaterOrEqual(t, time.Since(markAt), idleTimeout-15*time.Millisecond,
 			"accepted progress must receive the full idle budget")
 	case <-time.After(idleTimeout + 110*time.Millisecond):
@@ -235,35 +237,83 @@ func TestStartIdleWatchdog_ExpiresAtLastProgressDeadline(t *testing.T) {
 	}
 }
 
-func TestSSEIdleTimeoutFromEnv_DefaultsTo45s(t *testing.T) {
-	t.Setenv("ROUTER_SSE_IDLE_TIMEOUT_SECONDS", "")
-	assert.Equal(t, 45*time.Second, idleTimeoutFromEnv("ROUTER_SSE_IDLE_TIMEOUT_SECONDS", 45*time.Second))
+func TestParseTimeoutSeconds(t *testing.T) {
+	for raw, want := range map[string]time.Duration{
+		"":        45 * time.Second,
+		"10":      10 * time.Second,
+		"garbage": 45 * time.Second,
+		"0":       45 * time.Second,
+		"-5":      45 * time.Second,
+		" 10":     45 * time.Second,
+		"1.5":     45 * time.Second,
+	} {
+		assert.Equal(t, want, ParseTimeoutSeconds(raw, 45*time.Second), "raw=%q", raw)
+	}
 }
 
-func TestSSEIdleTimeoutFromEnv_OverrideRespected(t *testing.T) {
-	t.Setenv("ROUTER_SSE_IDLE_TIMEOUT_SECONDS", "10")
-	assert.Equal(t, 10*time.Second, idleTimeoutFromEnv("ROUTER_SSE_IDLE_TIMEOUT_SECONDS", 45*time.Second))
+func TestDefaultConfigPinsBuiltInTimeouts(t *testing.T) {
+	assert.Equal(t, Config{
+		SSEIdleTimeout:               45 * time.Second,
+		ResponsesSSEIdleTimeout:      90 * time.Second,
+		ResponsesOutputStallTimeout:  240 * time.Second,
+		OutputStallTimeout:           240 * time.Second,
+		ThroughputWindow:             20 * time.Second,
+		ThroughputMinElapsed:         90 * time.Second,
+		MinThroughputDeltasPerWindow: 8,
+		H2ReadIdleTimeout:            15 * time.Second,
+		H2PingTimeout:                5 * time.Second,
+	}, DefaultConfig())
 }
 
-func TestSSEIdleTimeoutFromEnv_BadValueFallsBack(t *testing.T) {
-	t.Setenv("ROUTER_SSE_IDLE_TIMEOUT_SECONDS", "garbage")
-	assert.Equal(t, 45*time.Second, idleTimeoutFromEnv("ROUTER_SSE_IDLE_TIMEOUT_SECONDS", 45*time.Second))
+func TestConfigureReplacesPackageDefaults(t *testing.T) {
+	previous := Config{
+		SSEIdleTimeout: DefaultSSEIdleTimeout, ResponsesSSEIdleTimeout: DefaultResponsesSSEIdleTimeout,
+		ResponsesOutputStallTimeout: DefaultResponsesOutputStallTimeout, OutputStallTimeout: DefaultOutputStallTimeout,
+		ThroughputWindow: DefaultThroughputWindow, ThroughputMinElapsed: DefaultThroughputMinElapsed,
+		MinThroughputDeltasPerWindow: DefaultMinThroughputDeltasPerWindow,
+		H2ReadIdleTimeout:            DefaultH2ReadIdleTimeout, H2PingTimeout: DefaultH2PingTimeout,
+		PublicDestinationsOnly: publicDestinationsOnly, Proxy: upstreamProxy,
+	}
+	t.Cleanup(func() { Configure(previous) })
+
+	Configure(Config{
+		SSEIdleTimeout: 1 * time.Second, ResponsesSSEIdleTimeout: 2 * time.Second,
+		ResponsesOutputStallTimeout: 3 * time.Second, OutputStallTimeout: 4 * time.Second,
+		ThroughputWindow: 5 * time.Second, ThroughputMinElapsed: 6 * time.Second,
+		MinThroughputDeltasPerWindow: 7, H2ReadIdleTimeout: 8 * time.Second, H2PingTimeout: 9 * time.Second,
+		PublicDestinationsOnly: true,
+	})
+	assert.Equal(t, []any{1 * time.Second, 2 * time.Second, 3 * time.Second, 4 * time.Second, 5 * time.Second, 6 * time.Second, 7, 8 * time.Second, 9 * time.Second, true},
+		[]any{DefaultSSEIdleTimeout, DefaultResponsesSSEIdleTimeout, DefaultResponsesOutputStallTimeout, DefaultOutputStallTimeout,
+			DefaultThroughputWindow, DefaultThroughputMinElapsed, DefaultMinThroughputDeltasPerWindow,
+			DefaultH2ReadIdleTimeout, DefaultH2PingTimeout, publicDestinationsOnly})
 }
 
-func TestResponsesSSEIdleTimeoutFromEnv_OverrideRespected(t *testing.T) {
-	t.Setenv("ROUTER_RESPONSES_SSE_IDLE_TIMEOUT_SECONDS", "120")
-	assert.Equal(t, 120*time.Second, idleTimeoutFromEnv("ROUTER_RESPONSES_SSE_IDLE_TIMEOUT_SECONDS", 90*time.Second))
+func TestNewTransportUsesConfiguredProxyUnlessPublicDestinationsOnly(t *testing.T) {
+	previous := upstreamProxy
+	t.Cleanup(func() { upstreamProxy = previous })
+	proxyURL := &url.URL{Scheme: "http", Host: "proxy.invalid:3128"}
+	upstreamProxy = http.ProxyURL(proxyURL)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.example.com/v1", nil)
+
+	got, err := newTransport(time.Second, time.Second, time.Second, false).Proxy(req)
+	require.NoError(t, err)
+	assert.Equal(t, proxyURL, got)
+	assert.Nil(t, newTransport(time.Second, time.Second, time.Second, true).Proxy, "public-destinations-only dials directly")
+
+	upstreamProxy = nil
+	assert.Nil(t, newTransport(time.Second, time.Second, time.Second, false).Proxy, "unconfigured transports dial directly")
 }
 
-// TLSNextProto["h2"] is populated only by ConfigureTransports (ForceAttemptHTTP2
-// alone defers h2 setup to first use, leaving the map nil), so its presence
-// proves PING health checking was wired.
 func TestNewTransport_ConfiguresHTTP2Keepalives(t *testing.T) {
+	origIdle, origPing := DefaultH2ReadIdleTimeout, DefaultH2PingTimeout
+	t.Cleanup(func() { DefaultH2ReadIdleTimeout, DefaultH2PingTimeout = origIdle, origPing })
+	DefaultH2ReadIdleTimeout, DefaultH2PingTimeout = 12*time.Second, 6*time.Second
 	tr := NewTransport(10*time.Second, 10*time.Second)
-
-	require.NotNil(t, tr.TLSNextProto, "ConfigureTransports did not run: h2 keepalives are unset")
-	assert.Contains(t, tr.TLSNextProto, "h2")
-	assert.True(t, tr.ForceAttemptHTTP2, "h2 fallback must survive a ConfigureTransports failure")
+	require.NotNil(t, tr.HTTP2, "h2 keepalives are unset")
+	assert.Equal(t, 12*time.Second, tr.HTTP2.SendPingTimeout)
+	assert.Equal(t, 6*time.Second, tr.HTTP2.PingTimeout)
+	assert.True(t, tr.ForceAttemptHTTP2, "custom dialer disables h2 unless forced")
 }
 
 // Guards that ReadIdleTimeout + PingTimeout < ResponseHeaderTimeout so a dead
@@ -316,7 +366,7 @@ func TestH2KeepaliveFor_EnvOverridesCannotReachTheHeaderGuard(t *testing.T) {
 // this is what lets dispatchWithFallback rescue a mid-stream stall on the
 // next binding (prod incident 2026-06-09).
 func TestErrUpstreamIdleTimeout_AliasIsRetryable(t *testing.T) {
-	assert.True(t, errors.Is(ErrUpstreamIdleTimeout, providers.ErrUpstreamIdleTimeout))
+	require.ErrorIs(t, ErrUpstreamIdleTimeout, providers.ErrUpstreamIdleTimeout)
 	assert.True(t, providers.IsRetryable(ErrUpstreamIdleTimeout))
 }
 
@@ -330,7 +380,7 @@ func TestStartThroughputWatchdog_NoOpWhenDisabled(t *testing.T) {
 	mark, stop := StartThroughputWatchdog(ctx, cancel, 50*time.Millisecond, 0, 0, ErrUpstreamSlowThroughput)
 	mark()
 	stop()
-	assert.NoError(t, context.Cause(ctx))
+	require.NoError(t, context.Cause(ctx))
 
 	// window <= 0 also disables.
 	mark2, stop2 := StartThroughputWatchdog(ctx, cancel, 0, 0, 5, ErrUpstreamSlowThroughput)
@@ -445,7 +495,7 @@ func TestStartThroughputWatchdog_DoesNotFireOnBurstThenSilence(t *testing.T) {
 }
 
 func TestErrUpstreamSlowThroughput_AliasIsRetryable(t *testing.T) {
-	assert.True(t, errors.Is(ErrUpstreamSlowThroughput, providers.ErrUpstreamSlowThroughput))
+	require.ErrorIs(t, ErrUpstreamSlowThroughput, providers.ErrUpstreamSlowThroughput)
 	assert.True(t, providers.IsRetryable(ErrUpstreamSlowThroughput))
 }
 

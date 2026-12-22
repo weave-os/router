@@ -5,9 +5,9 @@ within-cluster arm selection — which lives in the Go router. The sidecar keeps
 ML inference (complexity classification) only.
 
 The staged rollout (`ROUTER_HMM_SELECTION_SHADOW` → `ROUTER_HMM_GO_SELECTION`)
-is complete and both flags are gone: Go selection is the only path. The sidecar
-contract followed: `policy_router_v3` carries a classification and no selected
-arm at all.
+is complete and both flags are gone: Go selection is the only path. The
+classifier contract followed: the classifier (`policy_router_v5`,
+`/v5/classify`) returns classifier facts and never names an arm.
 
 ## Why
 
@@ -23,11 +23,11 @@ class and shrinks the sidecar's authority to what only it can do: ML inference.
 
 | Concern | Owner |
 |---|---|
-| Roster contents (`hmm_router_cluster_roster_v7` JSON) | Declarative data, loaded and fail-loud validated by Go at boot (`internal/router/hmm/rosterdata`) |
+| Roster contents (`hmm_router_cluster_roster_v7` JSON) | Declarative data, loaded and fail-loud validated by Go at boot (`internal/router/rosterdata`) |
 | Roster↔catalog validation | Go: `hmm.ValidateRosterIDs` (`internal/router/hmm/validate.go`) plus the `validate-roster` CLI for CI |
 | Within-cluster deterministic arm selection (harness policy, preference-adjusted WII/WPI ranking, ranked cluster-fallback walk) | Go: `internal/router/hmm/selection` |
-| Complexity classification (ML) | Python sidecar (`policy_router_v3` contract) |
-| Ranked cluster fallback (per-group probability, roster arms, eligible arms) | Python sidecar — the only selection input the router accepts |
+| Complexity classification (ML) | Python classifier (`policy_router_v5` contract): `predicted_label`, `class_order`, `class_probabilities` and the classifier identity |
+| Ranked cluster fallback (per-group probability, roster arms, eligible arms) | Go: `internal/router/hmm/selection`, from the classifier's class probabilities and the admitted roster |
 
 ## Configuration
 
@@ -39,14 +39,11 @@ conversations receive promotions or roster rollback. See
 [SERVING_CONTROL.md](SERVING_CONTROL.md#shared-code-cohorts-and-roster-configuration-selection-v3)
 for schema, retention and reader-rollout requirements.
 
-The following boot-file configuration describes the legacy/self-hosted path.
-
-`ROUTER_HMM_ROSTER_PATH` is the only lever, and it is **required** whenever
-`ROUTER_HMM_SIDECAR_URL` is set: the roster is loaded and validated against the
-model catalog at boot (any invalid arm fails boot) and then serves every HMM /
-`hmm_embedding` decision. Booting an HMM sidecar without a roster is a
-misconfiguration and panics at startup rather than silently handing selection
-back to the sidecar.
+Rosters come from the admitted serving selection, not a boot file. The local
+compose stack serves the same runtime from the stub's read-only serving
+registry directory (`ROUTER_SERVING_REGISTRY_URI` set to a local path). The
+legacy `ROUTER_POLICY_ENVIRONMENT` lane-head reader remains, local-dev only, for
+`make up-hmm` until a public v5 classifier package exists; managed boot refuses it. With no serving target or release, HMM strategies return HTTP 503.
 
 Per decision: Go's deterministic pick serves (reason suffixed `:go_selection`)
 and the sidecar's classifier label/confidence is kept. Explicit force-cluster
@@ -66,31 +63,27 @@ The same Go scorer produces `/v1/router/routing-distribution` and the per-arm
 scores used by effort hysteresis. WPI is a normalized evaluation-workload axis,
 not a billing rate; preview dollars always come from catalog serving prices.
 
-Selection is **fail-closed**. A `/route` response with no ranked fallback, a
-ranked fallback holding no eligible arm, or a `policy_router_v1`/`v2` schema is
-rejected as a sidecar outage and the turn returns HTTP 503. There is no
-sidecar-picked arm to fall back to: `selected_roster_id`, `selected_provider`
-and `model` are null on the wire.
+Selection is **fail-closed**. A classifier response that is not classifier facts
+(for example a `policy_router_v1` decision), or a ranked fallback holding
+no eligible arm, is rejected as a classifier outage and the turn returns HTTP
+503. There is no classifier-picked arm to fall back to: the response carries no
+model, provider or roster ID.
 
 See [CONFIGURATION.md](CONFIGURATION.md) for the full variable reference.
 
 ## Deployment and rollback
 
-`policy_router_v3` is a hard break with no compatibility window: a v3 router
-rejects a v1/v2 sidecar and a v3 sidecar names no arm for a v1/v2 router. Router
-and sidecar deploy together, and roll back together — revert both image pins.
-There is no runtime flag to flip.
+Managed serving pins the classifier release in the selection set, so router
+code and classifier promote and roll back independently
+([SERVING_CONTROL.md](SERVING_CONTROL.md#classifier-service-selection-v4-candidate-v3-classifier-api-v5)).
+Every `/v5/classify` response must echo the pinned release and artifact; a
+mismatch fails the turn closed. There is no runtime flag to flip.
 
-For legacy/self-hosted configuration, roll back roster content by republishing the
-previous roster artifact and redeploying; an invalid roster fails boot. Managed
+Without managed admission, roll back roster content by republishing the previous
+policy release; an invalid release fails boot. Managed
 serving instead promotes the prior immutable policy reference on the current code
 binding, preserving existing conversations without rebuilding or creating a
 customer-specific revision.
-
-## Still to remove
-
-- The silent-drop mapping contract of `hmm.DeployedModelsForRosterIDs`, once the
-  admin roster view reads the declarative roster instead.
 
 ## Offline model-agreement candidate
 
@@ -169,7 +162,7 @@ Merging or deploying this code does not enable the experiment.
 The proposal is reconstructed from the returned classifier's raw group and
 effective arm order, intersected with the request's eligible roster IDs. Canonical
 effort suffixes are stripped for membership, and the actual request-resolved
-provider is used. Serving sliding thresholds cannot shape the shadow proposal.
+provider is used.
 Missing, overridden, or inconsistent selection evidence produces a gap instead
 of a guessed candidate. No prompt or response content enters shadow state or logs.
 
@@ -220,3 +213,96 @@ qualified upgrade holds. Missing or intervention segments are not evidence that
 recovery or forcing has been counterfactually validated. The shadow holds live
 classifier evidence and tool history fixed, so it still does not measure alternative
 answer quality, cache behavior, billing, or the result of a fleet-wide rollout.
+
+## Ordinal tail probability shadow
+
+The cost gate compares the classifier's single most likely band
+(`DecisionConfidence`, i.e. `ChosenScore = max_c p(c)`) against a confidence
+threshold, treating `{low, medium, high, maximum}` as unordered classes. That
+hides how much probability mass sits above or below the pinned band. On a
+`medium` pin with `low 0.05, medium 0.25, high 0.45, maximum 0.25`, there is a
+`0.70` chance the turn needs a tier above `medium`, yet `max p = 0.45 < 0.50`
+holds the upgrade. Symmetrically, on a `high` pin with
+`low 0.30, medium 0.45, high 0.20, maximum 0.05`, `medium` suffices with
+probability `0.75`, yet `max p = 0.45 < 0.50` holds the downgrade.
+
+Under asymmetric ordinal loss (`L_under` for serving below the needed band,
+`L_over` for serving above it) and an amortized switch cost `E_switch / H`, the
+Bayes rule depends on cumulative tail mass rather than `max p`: upgrade when
+`P(Y > k) >= (L_over + E_switch/H) / (L_over + L_under)`, and downgrade when the
+symmetric lower-tail bound clears. Postgres request telemetry now persists that
+sufficient statistic on `router.model_router_request_telemetry.ordinal_tail_shadow`
+(`jsonb`, `NULL` when uncomputed): `upper_tail_prob = P(Y > pin_band)` on every
+computable turn, including same-model stays that capture hidden upper-tail stays;
+`candidate_lower_tail_prob = P(Y <= candidate_band)` only when the candidate band
+sits strictly below the pin; the band labels `pin_policy_group`,
+`candidate_policy_group`, `classifier_predicted_label`; and
+`classifier_candidate_group_mismatch`. That flag fires whenever both
+`classifier_predicted_label` and `candidate_policy_group` normalize to known
+bands and differ (`classifier_predicted_label != candidate_policy_group`); if
+either label is missing or unrecognized, the flag stays `false`. A roster fallback is
+one cause: the unreachable argmax band is inspected instead of the band actually
+selected. An organization override that rewrites the candidate band after
+classification is another, since `ChosenScore` still reads the pre-override
+argmax. Recording the candidate lower tail beside the mismatch flag exposes that
+gap for organization overrides; roster-fallback rows clear `PolicyGroup`, so
+they have no candidate band and their lower tail cannot be computed.
+
+### Calibration and taxonomy caveats
+
+Softmax calibration for the classifier is unverified in serving, and
+`P(Y > k) >= max_c p(c)` holds automatically whenever the argmax band ranks
+strictly above the pin band, so on those turns a same-threshold boolean would
+confound targeting quality with raw switch volume. The telemetry column stores
+continuous tail probabilities (never threshold-baked
+booleans at `0.50`), which lets an operator evaluate a rate-matched threshold
+`t*` at constant switch volume before touching any policy. Legacy `"explore"`
+normalizes to `low` for compatibility (matching `hmm.isToolExecutionResult`),
+though it historically marked a tool-execution phase rather than pure difficulty;
+`"fast"` also maps to `low` and `"balanced"` to `medium`. Unknown pin or
+probability-map labels fail
+closed (`ordinal_tail_shadow IS NULL`), as do probabilities that are non-finite,
+negative, above one, or sum away from the simplex by more than `1e-5`. Such
+turns are stored as `NULL` with no log line, so check `IS NULL` rows to find
+them.
+
+### Isolation boundary
+
+These fields are computed inside `internal/routingpolicy` (`serveCostGate`) and
+persisted only to `router.model_router_request_telemetry.ordinal_tail_shadow`.
+No serving path reads them, so removing the computation changes only that
+telemetry column. Every existing `router.switch_shadow` key and value is unchanged.
+
+### Experiment hygiene
+
+- **Owner:** Router HMM selection / routing-policy maintainers.
+- **Evaluation and promotion:** collect at least 7 days of
+  `router.model_router_request_telemetry` rows with
+  `ordinal_tail_shadow IS NOT NULL` and `turn_type = 'main_loop'`, then follow
+  the evaluation procedure below. Promote ordinal tail gating to serving in a
+  separate PR only if it improves quality and churn on the discordant turns
+  without raising billed session cost.
+- **Removal:** remove these shadow fields once ordinal tail gating is promoted to
+  serving, or rejected after the 7-day evaluation window.
+
+### Evaluation procedure
+
+Measure the live switch rate from the served decision relative to the incumbent
+(the model the turn would have stayed on), not from `would_switch`/`would_reason`,
+which describe the shadow gate's own verdict rather than what serving did. Hold
+the other gate conditions fixed so the comparison isolates the tail statistic.
+Within each eligible cohort (for example by `pin_tier`, `turn_type = 'main_loop'`,
+and `ordinal_tail_shadow IS NOT NULL`), set separate upgrade and downgrade rate-matched
+thresholds `t*`: the tail-probability value whose upgrade (or downgrade) rate
+matches the live volume in that cohort, so tail gating reproduces observed switch
+volume before any policy change. Report any residual tie mismatch when a cohort
+cannot be matched exactly, since equal tail probabilities can straddle the live
+rate.
+
+Then compare both disagreement directions (tail gate upgrades where live max-p
+held, and tail gate holds where live max-p upgraded) against request-linked
+`router.router_feedback.suggested_label` above the served band
+(`source IN ('user', 'auto')`) and downstream session outcomes
+(escalation-floor firing within `N = 5` turns, downgrade-then-re-upgrade churn
+within the session, and net billed session cost after the turn).
+

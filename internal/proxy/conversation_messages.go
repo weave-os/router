@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"unicode/utf8"
 
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/translate"
 )
@@ -19,8 +20,12 @@ func withResponsesRoutingEnvelope(ctx context.Context, body []byte) (context.Con
 	if err := env.StripCommandOutcomes(); err != nil {
 		return ctx, fmt.Errorf("strip Responses routing outcomes: %w", err)
 	}
+	if _, err := env.StripHistoricalCommands(); err != nil {
+		return ctx, fmt.Errorf("strip Responses routing directives: %w", err)
+	}
 	env.StripRouterFeedbackArtifacts()
-	env.StripBetaArtifacts()
+	env.StripRetiredBetaHistory()
+	env.StripRetiredBetaNotices()
 	return context.WithValue(ctx, responsesRoutingEnvelopeContextKey{}, env), nil
 }
 
@@ -31,24 +36,32 @@ func routingEnvelopeForRequest(ctx context.Context, env *translate.RequestEnvelo
 	return env
 }
 
-func routingInputForRequest(ctx context.Context, env *translate.RequestEnvelope, promptText string, onlyUser bool) (string, []router.ConversationMessage) {
+func routingInputForRequest(ctx context.Context, env *translate.RequestEnvelope, promptText string) (string, []router.ConversationMessage) {
 	routingEnv := routingEnvelopeForRequest(ctx, env)
 	if routingEnv != env {
-		features := routingEnv.RoutingFeatures(onlyUser)
+		features := routingEnv.RoutingFeatures()
 		promptText = features.PromptText
-		if onlyUser && features.OnlyUserMessageText != "" {
+		if features.OnlyUserMessageText != "" {
 			promptText = features.OnlyUserMessageText
 		}
 	}
-	promptText, messages := routingEnv.RoutingInput(routingHistoryProfile(ctx), promptText, onlyUser)
+	promptText, messages := routingEnv.RoutingInput(routingHistoryProfile(ctx), promptText)
 	return promptText, routingConversationMessages(messages)
 }
 
+func routingTurnInputForRequest(ctx context.Context, env *translate.RequestEnvelope, feats translate.RoutingFeatures, promptText string) (translate.RoutingFeatures, string, []router.ConversationMessage) {
+	if routingEnv := routingEnvelopeForRequest(ctx, env); routingEnv != env {
+		feats.LastKind = routingEnv.RoutingFeatures().LastKind
+	}
+	routingPromptText, routingMessages := routingInputForRequest(ctx, env, promptText)
+	return feats, routingPromptText, routingMessages
+}
+
 func routingHistoryProfile(ctx context.Context) translate.RoutingHistoryProfile {
-	switch ClientIdentityFrom(ctx).ClientApp {
-	case ClientAppClaudeCode:
+	switch requestcontext.ClientIdentityFrom(ctx).ClientApp {
+	case requestcontext.ClientAppClaudeCode:
 		return translate.RoutingHistoryClaudeCode
-	case ClientAppOpencode:
+	case requestcontext.ClientAppOpencode:
 		return translate.RoutingHistoryOpenCode
 	default:
 		return translate.RoutingHistoryDefault

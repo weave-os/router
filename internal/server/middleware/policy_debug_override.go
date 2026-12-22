@@ -6,16 +6,13 @@ import (
 	"strings"
 
 	"weave-os/router/internal/observability"
-	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
 
 	"github.com/gin-gonic/gin"
 )
 
-// RouterPolicyDebugHeader overrides policy debug mode for authorized internal traffic.
 const RouterPolicyDebugHeader = "x-weave-router-debug"
 
-// WithPolicyDebugOverride applies persisted debug mode and an authorized
-// per-request override. Invalid or unauthorized headers preserve the persisted value.
 func WithPolicyDebugOverride() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		installation := InstallationFrom(c)
@@ -44,5 +41,5 @@ func WithPolicyDebugOverride() gin.HandlerFunc {
 }
 
 func contextWithPolicyDebug(ctx context.Context, enabled bool) context.Context {
-	return context.WithValue(ctx, proxy.PolicyDebugEnabledContextKey{}, enabled)
+	return context.WithValue(ctx, requestcontext.PolicyDebugEnabledContextKey{}, enabled)
 }

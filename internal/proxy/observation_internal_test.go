@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"testing"
 
-	"weave-os/router/internal/observability/otel"
 	"weave-os/router/internal/policyregistry"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/hmm"
+	"weave-os/router/internal/telemetry"
+	"weave-os/router/internal/telemetry/capture"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,7 +18,7 @@ import (
 
 func TestServingSpanAttributesAreIndependentOfRoutingDecision(t *testing.T) {
 	ctx := requestcontext.WithServingIdentity(context.Background(), requestcontext.ServingIdentity{Target: string(policyregistry.TargetStable), ReleaseID: "release", BindingID: "binding", ActivationID: "activation", ProfileKey: "profile", ProfileName: "boost-default", ProfileRevision: "version", Plan: "boost", EntitlementVersion: 9, BindingGeneration: 3})
-	attributes := otel.NewAttrBuilder(10)
+	attributes := telemetry.NewAttrBuilder(10)
 	applyServingSpanAttrs(ctx, attributes)
 	attributeValues := make(map[string]string)
 	integerValues := make(map[string]int64)
@@ -32,7 +34,7 @@ func TestServingSpanAttributesAreIndependentOfRoutingDecision(t *testing.T) {
 	require.Equal(t, "boost", attributeValues["routing.plan"])
 	require.Equal(t, int64(9), integerValues["routing.entitlement_version"])
 	require.Equal(t, int64(3), integerValues["serving.binding_generation"])
-	legacy := otel.NewAttrBuilder(0)
+	legacy := telemetry.NewAttrBuilder(0)
 	applyServingSpanAttrs(context.Background(), legacy)
 	require.Empty(t, legacy.Build())
 }
@@ -63,7 +65,7 @@ func TestBuildObservationContext_CapturesFreshOnStay(t *testing.T) {
 		},
 	}
 
-	obs := buildObservationContext(context.Background(), served, fresh, CaptureOff)
+	obs := buildObservationContext(hmm.ServingPorts(), context.Background(), router.StrategyFromContext(context.Background()), served, fresh, capture.Off)
 
 	// Final-decision columns stay NULL on a STAY (served pin has no metadata).
 	assert.Nil(t, obs.CandidateScores, "final CandidateScores must be NULL on a STAY")
@@ -84,7 +86,7 @@ func TestBuildObservationContext_CapturesFreshOnStay(t *testing.T) {
 func TestBuildObservationContext_NoScorerLeavesFreshNull(t *testing.T) {
 	served := router.Decision{Provider: "anthropic", Model: "claude-opus-4-8", Reason: "tool_result_sc"}
 
-	obs := buildObservationContext(context.Background(), served, router.Decision{}, CaptureOff)
+	obs := buildObservationContext(hmm.ServingPorts(), context.Background(), router.StrategyFromContext(context.Background()), served, router.Decision{}, capture.Off)
 
 	assert.Empty(t, obs.FreshDecisionModel)
 	assert.Nil(t, obs.FreshCandidateScores)
@@ -112,10 +114,10 @@ func TestBuildObservationContext_CapturesHMMStrategy(t *testing.T) {
 		},
 	}
 
-	ctx := context.WithValue(context.Background(), PolicyTrainingAllowedContextKey{}, true)
-	ctx = context.WithValue(ctx, PolicyDebugEnabledContextKey{}, true)
-	ctx = context.WithValue(ctx, PolicyRolloutIDContextKey{}, "rollout-1")
-	obs := buildObservationContext(ctx, served, router.Decision{}, CaptureHashed)
+	ctx := context.WithValue(context.Background(), requestcontext.PolicyTrainingAllowedContextKey{}, true)
+	ctx = context.WithValue(ctx, requestcontext.PolicyDebugEnabledContextKey{}, true)
+	ctx = context.WithValue(ctx, requestcontext.PolicyRolloutIDContextKey{}, "rollout-1")
+	obs := buildObservationContext(hmm.ServingPorts(), ctx, router.StrategyFromContext(ctx), served, router.Decision{}, capture.Hashed)
 
 	assert.Equal(t, "hmm", obs.Strategy)
 	assert.Equal(t, "route-abc-123", obs.RouteID)
@@ -133,7 +135,7 @@ func TestBuildObservationContext_CapturesHMMStrategy(t *testing.T) {
 	// Sidecar sent no candidate-score map, so that column stays NULL.
 	assert.Nil(t, obs.CandidateScores)
 
-	builder := otel.NewAttrBuilder(16)
+	builder := telemetry.NewAttrBuilder(16)
 	obs.applySpanAttrs(builder)
 	attrs := make(map[string]any)
 	for _, attr := range builder.Build() {
@@ -158,7 +160,7 @@ func TestBuildObservationContext_CapturesHMMStrategy(t *testing.T) {
 func TestBuildObservationContext_SuppressesDebugRefWithoutDebugMode(t *testing.T) {
 	served := router.Decision{Metadata: &router.RoutingMetadata{DebugRef: "private-debug-ref"}}
 
-	obs := buildObservationContext(context.Background(), served, router.Decision{}, CaptureOff)
+	obs := buildObservationContext(hmm.ServingPorts(), context.Background(), router.StrategyFromContext(context.Background()), served, router.Decision{}, capture.Off)
 
 	assert.Empty(t, obs.DebugRef)
 	assert.False(t, obs.TrainingAllowed)
@@ -178,9 +180,9 @@ func TestBuildObservationContext_DefaultsStrategyToActive(t *testing.T) {
 		},
 	}
 
-	obs := buildObservationContext(context.Background(), served, router.Decision{}, CaptureOff)
+	obs := buildObservationContext(hmm.ServingPorts(), context.Background(), router.StrategyFromContext(context.Background()), served, router.Decision{}, capture.Off)
 
-	assert.Equal(t, string(router.StrategyCluster), obs.Strategy)
+	assert.Equal(t, string(router.StrategyHMMEmbedding), obs.Strategy)
 	assert.Empty(t, obs.RouteID)
 }
 
@@ -201,7 +203,7 @@ func TestBuildObservationContext_StickyHMMRouteIDFromFresh(t *testing.T) {
 	}
 
 	ctx := router.WithStrategy(context.Background(), router.StrategyHMM)
-	obs := buildObservationContext(ctx, served, fresh, CaptureOff)
+	obs := buildObservationContext(hmm.ServingPorts(), ctx, router.StrategyFromContext(ctx), served, fresh, capture.Off)
 
 	assert.Equal(t, "route-sticky-1", obs.RouteID, "route_id must fall back to fresh on a sticky HMM turn")
 	assert.Equal(t, "hmm", obs.Strategy, "active strategy labels the sticky turn even with a metadata-less pin")
@@ -214,7 +216,7 @@ func TestBuildObservationContext_HardPinLeavesStrategyNull(t *testing.T) {
 
 	// Request opted into HMM, but this turn was hard-pinned and never scored.
 	ctx := router.WithStrategy(context.Background(), router.StrategyHMM)
-	obs := buildObservationContext(ctx, served, router.Decision{}, CaptureOff)
+	obs := buildObservationContext(hmm.ServingPorts(), ctx, router.StrategyFromContext(ctx), served, router.Decision{}, capture.Off)
 
 	assert.Empty(t, obs.Strategy, "hard-pin turn must not claim the active strategy produced it")
 	assert.Empty(t, obs.RouteID)

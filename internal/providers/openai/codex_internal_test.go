@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -51,7 +52,7 @@ func TestProxy_CodexOutOfRosterModelPreservesSelectedWireID(t *testing.T) {
 	}
 	err := client.Proxy(codexCtx("synthetic-codex-jwt", "synthetic-account"), router.Decision{
 		Model: model, Provider: providers.ProviderOpenAI,
-	}, prepared, httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/responses", nil))
+	}, prepared, httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil))
 	require.NoError(t, err)
 	assert.Equal(t, model, receivedModel)
 }
@@ -83,7 +84,7 @@ func TestProxy_CodexLunaSubscriptionDispatch(t *testing.T) {
 	}
 	err := client.Proxy(codexCtx("synthetic-codex-jwt", "synthetic-account"), router.Decision{
 		Model: model, Provider: providers.ProviderOpenAI,
-	}, prepared, httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/responses", nil))
+	}, prepared, httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil))
 	require.NoError(t, err)
 	assert.Equal(t, model, receivedModel)
 	assert.Equal(t, "synthetic-account", receivedAccount)
@@ -116,10 +117,10 @@ func TestProxy_CodexSubscriptionDispatch(t *testing.T) {
 	c := NewClient("deployment-key", upstream.URL)
 	c.codexBaseURL = upstream.URL // point the Codex backend at the test server
 
-	body := []byte(`{"model":"gpt-5.6-sol","input":"hi","stream":true}`)
+	body := []byte(`{"model":"gpt-5.6-sol","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}],"store":false,"stream":true}`)
 	prep := providers.PreparedRequest{Body: body, Endpoint: providers.EndpointResponses, Headers: make(http.Header)}
 	rec := httptest.NewRecorder()
-	clientReq := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(""))
+	clientReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader(""))
 
 	ctx := codexCtx("eyJhbGciOiJ-codex-jwt", "acct-12345")
 	err := c.Proxy(ctx, router.Decision{Model: "gpt-5.6-sol", Provider: providers.ProviderOpenAI}, prep, rec, clientReq)
@@ -165,7 +166,7 @@ func TestProxy_CodexSubscriptionStripsUnsupportedParams(t *testing.T) {
 		router.Decision{Model: "gpt-5.6-sol", Provider: providers.ProviderOpenAI},
 		prep,
 		httptest.NewRecorder(),
-		httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader("")),
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader("")),
 	)
 	require.NoError(t, err)
 
@@ -175,7 +176,7 @@ func TestProxy_CodexSubscriptionStripsUnsupportedParams(t *testing.T) {
 	}
 	assert.True(t, gjson.GetBytes(gotBody, "parallel_tool_calls").Bool(),
 		"supported params must survive")
-	assert.Equal(t, "hi", gjson.GetBytes(gotBody, "input").String(), "the turn itself must be untouched")
+	assert.Equal(t, "hi", gjson.GetBytes(gotBody, "input.0.content.0.text").String(), "the turn text must survive")
 }
 
 func TestProxy_CodexSubscriptionCredentialRejectsInfrastructureModel(t *testing.T) {
@@ -186,7 +187,7 @@ func TestProxy_CodexSubscriptionCredentialRejectsInfrastructureModel(t *testing.
 		Headers:  make(http.Header),
 	}
 	rec := httptest.NewRecorder()
-	clientReq := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(""))
+	clientReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader(""))
 
 	err := c.Proxy(
 		codexCtx("eyJhbGciOiJ-codex-jwt", "acct-12345"),
@@ -215,12 +216,12 @@ func TestProxy_CodexCredOnChatEndpointIsRejected(t *testing.T) {
 
 	prep := providers.PreparedRequest{Body: []byte(`{"model":"gpt-5.6-sol","messages":[]}`), Headers: make(http.Header)}
 	rec := httptest.NewRecorder()
-	clientReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
+	clientReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
 
 	ctx := codexCtx("eyJhbGciOiJ-codex-jwt", "acct-12345")
 	err := c.Proxy(ctx, router.Decision{Model: "gpt-5.6-sol", Provider: providers.ProviderOpenAI}, prep, rec, clientReq)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "Codex subscription credentials require a Responses endpoint")
+	assert.Contains(t, err.Error(), "codex subscription credentials require a Responses endpoint")
 	assert.Zero(t, requests, "Codex OAuth must never be sent to the public Chat Completions endpoint")
 }
 
@@ -245,7 +246,7 @@ func TestProxy_NoCodexCredHitsOpenAI(t *testing.T) {
 
 	prep := providers.PreparedRequest{Body: []byte(`{"model":"gpt-5.5"}`), Headers: make(http.Header)}
 	rec := httptest.NewRecorder()
-	clientReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
+	clientReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
 
 	err := c.Proxy(context.Background(), router.Decision{Model: "gpt-5.5", Provider: providers.ProviderOpenAI}, prep, rec, clientReq)
 	require.NoError(t, err)
@@ -288,7 +289,7 @@ func TestProxy_ResponsesMaxEffortMatchesPublicModelMenu(t *testing.T) {
 				router.Decision{Model: tc.model, Provider: providers.ProviderOpenAI},
 				prep,
 				httptest.NewRecorder(),
-				httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader("")),
+				httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader("")),
 			)
 			require.NoError(t, err)
 
@@ -317,10 +318,10 @@ func TestProxy_ResponsesMaxEffortUnchangedWithCodexCred(t *testing.T) {
 	c := NewClient("deployment-key", upstream.URL)
 	c.codexBaseURL = upstream.URL
 
-	body := []byte(`{"model":"gpt-5.6-sol","input":"hi","stream":true,"reasoning":{"effort":"max","summary":"detailed"}}`)
+	body := []byte(`{"model":"gpt-5.6-sol","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}],"store":false,"stream":true,"reasoning":{"effort":"max","summary":"detailed"}}`)
 	prep := providers.PreparedRequest{Body: body, Endpoint: providers.EndpointResponses, Headers: make(http.Header)}
 	rec := httptest.NewRecorder()
-	clientReq := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(""))
+	clientReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader(""))
 
 	ctx := codexCtx("eyJhbGciOiJ-codex-jwt", "acct-12345")
 	err := c.Proxy(ctx, router.Decision{Model: "gpt-5.6-sol", Provider: providers.ProviderOpenAI}, prep, rec, clientReq)
@@ -364,7 +365,7 @@ func TestProxy_CodexSubscriptionServesNonStreamingCaller(t *testing.T) {
 					Headers:  make(http.Header),
 				},
 				rec,
-				httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader("")),
+				httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader("")),
 			)
 			require.NoError(t, err)
 
@@ -379,6 +380,91 @@ func TestProxy_CodexSubscriptionServesNonStreamingCaller(t *testing.T) {
 			assert.Equal(t, int64(2), gjson.GetBytes(body, "usage.output_tokens").Int())
 		})
 	}
+}
+
+func TestProxy_CodexNonStreamingFailureLeavesDownstreamHeadersUntouched(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{
+			name: "response failed",
+			body: "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\"}}\n\n",
+		},
+		{
+			name: "truncated stream",
+			body: "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"status\":\"in_progress\"}}\n\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if serveSyntheticCodexQuota(w, r) {
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.Header().Set("X-Request-Id", "upstream-request-id")
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer upstream.Close()
+
+			client := NewClient("deployment-key", upstream.URL)
+			client.codexBaseURL = upstream.URL
+			rec := httptest.NewRecorder()
+			err := client.Proxy(
+				codexCtx("eyJhbGciOiJ-codex-jwt", "acct-12345"),
+				router.Decision{Model: "gpt-5.6-sol", Provider: providers.ProviderOpenAI},
+				providers.PreparedRequest{
+					Body:     []byte(`{"model":"gpt-5.6-sol","input":"hi"}`),
+					Endpoint: providers.EndpointResponses,
+					Headers:  make(http.Header),
+				},
+				rec,
+				httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader("")),
+			)
+
+			require.Error(t, err)
+			assert.Empty(t, rec.Body.String())
+			assert.Empty(t, rec.Header())
+			assert.Empty(t, rec.Header().Get("Content-Type"))
+			assert.Empty(t, rec.Header().Get("X-Request-Id"))
+		})
+	}
+}
+
+func TestProxy_CodexNonStreamingSuccessForwardsCommittedHeaders(t *testing.T) {
+	const frames = "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[]}}\n\n"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveSyntheticCodexQuota(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("X-Request-Id", "upstream-request-id")
+		w.Header().Set("Content-Length", strconv.Itoa(len(frames)))
+		_, _ = io.WriteString(w, frames)
+	}))
+	defer upstream.Close()
+
+	client := NewClient("deployment-key", upstream.URL)
+	client.codexBaseURL = upstream.URL
+	rec := httptest.NewRecorder()
+	err := client.Proxy(
+		codexCtx("eyJhbGciOiJ-codex-jwt", "acct-12345"),
+		router.Decision{Model: "gpt-5.6-sol", Provider: providers.ProviderOpenAI},
+		providers.PreparedRequest{
+			Body:     []byte(`{"model":"gpt-5.6-sol","input":"hi"}`),
+			Endpoint: providers.EndpointResponses,
+			Headers:  make(http.Header),
+		},
+		rec,
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader("")),
+	)
+
+	require.NoError(t, err)
+	headers := rec.Result().Header
+	assert.Equal(t, "application/json", headers.Get("Content-Type"))
+	assert.Empty(t, headers.Get("Content-Length"))
+	assert.Equal(t, "upstream-request-id", headers.Get("X-Request-Id"))
+	assert.True(t, gjson.ValidBytes(rec.Body.Bytes()))
 }
 
 func TestProxy_CodexSubscriptionStreamingCallerStillStreams(t *testing.T) {
@@ -403,8 +489,43 @@ func TestProxy_CodexSubscriptionStreamingCallerStillStreams(t *testing.T) {
 			Headers:  make(http.Header),
 		},
 		rec,
-		httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader("")),
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader("")),
 	)
 	require.NoError(t, err)
 	assert.Equal(t, frames, rec.Body.String())
+}
+
+func TestProxy_CodexSubscriptionIgnoresBYOKBaseURL(t *testing.T) {
+	var codexPath string
+	codex := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveSyntheticCodexQuota(w, r) {
+			return
+		}
+		codexPath = r.URL.Path
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n")
+	}))
+	defer codex.Close()
+	customerEndpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("a Codex subscription bearer must never reach a BYOK base URL, got %s", r.URL.Path)
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	defer customerEndpoint.Close()
+
+	c := NewClient("deployment-key", "https://api.openai.example.invalid")
+	c.codexBaseURL = codex.URL
+	ctx := context.WithValue(context.Background(), requestcontext.CredentialsContextKey{}, &requestcontext.Credentials{
+		APIKey:    []byte("eyJhbGciOiJ-codex-jwt"),
+		AccountID: []byte("acct-12345"),
+		Source:    "codex_subscription",
+		OAuth:     true,
+		BaseURL:   customerEndpoint.URL,
+	})
+	prep := providers.PreparedRequest{Body: []byte(`{"model":"gpt-5.6-sol","input":"hi","stream":true}`), Endpoint: providers.EndpointResponses, Headers: make(http.Header)}
+
+	err := c.Proxy(ctx, router.Decision{Model: "gpt-5.6-sol", Provider: providers.ProviderOpenAI}, prep, httptest.NewRecorder(),
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader("")))
+
+	require.NoError(t, err)
+	assert.Equal(t, "/responses", codexPath)
 }

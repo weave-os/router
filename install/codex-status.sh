@@ -28,15 +28,17 @@ export PATH="$PATH:$HOME/.weave/bin"
 # download is detached and swapped atomically; the current hook always
 # finishes against the copy it started with.
 #
-# Set WEAVE_CODEX_STATUS_UPDATE=0 to disable it. Self-hosters can point
-# WEAVE_CODEX_STATUS_URL at their own helper source. The common
-# WEAVE_STATUSLINE_UPDATE and WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS variables
-# remain accepted as aliases for users who configure both clients together.
+# Disabled by default; update explicitly with `npx @weave-os/router update`, or
+# opt in with WEAVE_CODEX_STATUS_UPDATE=1 (or WEAVE_STATUSLINE_UPDATE=1).
+# Self-hosters can point WEAVE_CODEX_STATUS_URL at their own helper source. The
+# common WEAVE_STATUSLINE_UPDATE and WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS
+# variables remain accepted as aliases for users who configure both clients
+# together.
 weave_self_refresh() {
   # The published helper may predate classifier lifecycle forwarding. Do not
   # replace the hook implementation underneath an opted-in session.
   [ "${WEAVE_CAPTURE_LLM_CLASSIFIER:-}" = "1" ] && return 0
-  [ "${WEAVE_CODEX_STATUS_UPDATE:-${WEAVE_STATUSLINE_UPDATE:-1}}" = "0" ] && return 0
+  [ "${WEAVE_CODEX_STATUS_UPDATE:-${WEAVE_STATUSLINE_UPDATE:-0}}" != "1" ] && return 0
   command -v curl >/dev/null 2>&1 || return 0
 
   local self="${BASH_SOURCE[0]:-$0}"
@@ -78,7 +80,8 @@ weave_self_refresh() {
     if curl -fsSL --max-time 15 "$url" -o "$tmp" 2>/dev/null \
        && [ -s "$tmp" ] \
        && head -n 1 "$tmp" | grep -q '^#!.*bash' \
-       && [ "$(wc -c <"$tmp")" -ge 1024 ]; then
+       && [ "$(wc -c <"$tmp")" -ge 1024 ] \
+       && bash -n "$tmp" 2>/dev/null; then
       if cmp -s "$tmp" "$self"; then
         rm -f "$tmp"
       else
@@ -128,6 +131,44 @@ refresh_display_settings() {
   [ "$(jq -r '.hide_terminal_surfaces // false' <<<"$display_body" 2>/dev/null)" = "true" ] && hidden="1"
   printf '%s' "$hidden" >"$hidden_file.tmp.$$" 2>/dev/null && mv "$hidden_file.tmp.$$" "$hidden_file" 2>/dev/null
   rm -f "$hidden_file.tmp.$$" 2>/dev/null
+  sync_weave_auto_model "$(jq -r 'if has("hide_weave_auto") then .hide_weave_auto | tostring else "" end' <<<"$display_body" 2>/dev/null)"
+}
+
+# Blind experiment subjects pick models freely and their arm decides what
+# serves, so the router leaves Weave Auto out of their model list. A config
+# still set to weave-auto falls back to Codex's default model instead, and a
+# marker beside the config brings it back once the experiment ends, unless the
+# user chose another model in between. A response without hide_weave_auto
+# changes nothing.
+sync_weave_auto_model() {
+  local hide="$1" config marker tmp
+  [ "$hide" = "true" ] || [ "$hide" = "false" ] || return 0
+  config="$(codex_config_path)"
+  [ -n "$config" ] && [ ! -L "$config" ] || return 0
+  marker="$(dirname "$config")/.weave-auto-hidden"
+  if [ "$hide" = "true" ]; then
+    awk '/^[[:space:]]*\[/ { exit } /^[[:space:]]*model[[:space:]]*=[[:space:]]*"weave-auto"[[:space:]]*$/ { found = 1 } END { exit(found ? 0 : 1) }' "$config" || return 0
+    tmp="$(mktemp "$marker.XXXXXX" 2>/dev/null)" || return 0
+    mv "$tmp" "$marker" 2>/dev/null || { rm -f "$tmp" 2>/dev/null; return 0; }
+    tmp="$(mktemp "$config.weave-tmp.XXXXXX" 2>/dev/null)" || return 0
+    if awk '/^[[:space:]]*\[/ { in_section = 1 } !in_section && /^[[:space:]]*model[[:space:]]*=[[:space:]]*"weave-auto"[[:space:]]*$/ { next } { print }' "$config" >"$tmp" 2>/dev/null; then
+      mv "$tmp" "$config" 2>/dev/null
+    fi
+    rm -f "$tmp" 2>/dev/null
+    return 0
+  fi
+  [ -f "$marker" ] || return 0
+  # Restore only while Codex still routes through Weave and has no model of
+  # its own; an "off" config or a newer pick keeps what the user has.
+  if awk '/^[[:space:]]*\[/ { exit } /^[[:space:]]*model[[:space:]]*=/ { model = 1 } /^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave"[[:space:]]*$/ { routed = 1 } END { exit(routed && !model ? 0 : 1) }' "$config"; then
+    tmp="$(mktemp "$config.weave-tmp.XXXXXX" 2>/dev/null)" || return 0
+    if ! { awk '/^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave"[[:space:]]*$/ && !done { print; print "model = \"weave-auto\""; done = 1; next } { print }' "$config" >"$tmp" 2>/dev/null \
+      && mv "$tmp" "$config" 2>/dev/null; }; then
+      rm -f "$tmp" 2>/dev/null
+      return 0
+    fi
+  fi
+  rm -f "$marker" 2>/dev/null
 }
 
 # A cold cache fetches the setting once in the foreground, briefly, so a
@@ -315,7 +356,7 @@ command_outcome() {
     capture("(?:^|\n)\\[weave-router-command-v1\\]: <weave-router:(?<encoded>[A-Za-z0-9_-]{1,8192})>(?:\n|$)").encoded |
     gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson |
     select(.version == 1 and (.id | type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))) |
-    select(.command == "force_model" or .command == "router_session" or .command == "router_models" or .command == "router_feedback" or .command == "loop_stop") |
+    select(.command == "force_model" or .command == "router_session" or .command == "router_help" or .command == "list_models" or .command == "router_models" or .command == "router_feedback" or .command == "loop_stop") |
     select(.disposition == "accepted" or .disposition == "rejected") |
     select(.pin.transition == "unchanged" or
       (.command == "force_model" and .disposition == "accepted" and
@@ -353,17 +394,21 @@ context_clause() {
 # as a subtable with the header name unquoted. A marker-scoped, quoted-only read
 # resolved nothing on any config Codex had touched, which silently dropped the
 # savings figure from the title with no error anywhere.
-read_codex_endpoint() {
-  local config=""
-  # Project/custom installs name the helper weave-status.sh and keep it next
-  # to their config.toml. Falling through to ~/.codex would fetch another
-  # installation's session cost with that key. The user-scope helper
-  # (codex-status.sh in ~/.weave) has no adjacent config and owns HOME.
+# Project/custom installs name the helper weave-status.sh and keep it next
+# to their config.toml. Falling through to ~/.codex would fetch another
+# installation's session cost with that key. The user-scope helper
+# (codex-status.sh in ~/.weave) has no adjacent config and owns HOME.
+codex_config_path() {
   if [ -f "$helper_dir/config.toml" ]; then
-    config="$helper_dir/config.toml"
+    printf '%s' "$helper_dir/config.toml"
   elif [ "$(basename "$0")" != "weave-status.sh" ] && [ -f "$HOME/.codex/config.toml" ]; then
-    config="$HOME/.codex/config.toml"
+    printf '%s' "$HOME/.codex/config.toml"
   fi
+}
+
+read_codex_endpoint() {
+  local config
+  config="$(codex_config_path)"
   [ -n "$config" ] || return 0
   awk '
     # Cut a TOML comment, honouring quoted strings so a # inside a value stays.
@@ -600,6 +645,10 @@ case "${1:-hook}" in
     : >"$disabled_marker"
     chmod 600 "$disabled_marker"
     emit_title "Codex · direct"
+    exit 0
+    ;;
+  --sync-weave-auto)
+    sync_weave_auto_model "${2:-}"
     exit 0
     ;;
 esac

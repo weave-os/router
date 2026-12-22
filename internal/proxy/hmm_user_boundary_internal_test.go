@@ -11,15 +11,18 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/policyregistry"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/escalation"
 	"weave-os/router/internal/router/hmm"
-	"weave-os/router/internal/router/hmm/rosterdata"
 	"weave-os/router/internal/router/hmm/selection"
 	"weave-os/router/internal/router/policy"
+	"weave-os/router/internal/router/rosterdata"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/translate"
 )
 
@@ -41,8 +44,7 @@ func unscorableHMMService(store sessionpin.Store, sidecarFailure error) *Service
 	policyRouter := hmm.NewForStrategy(router.StrategyHMMEmbedding, unavailableHMMDecider{sidecarFailure},
 		map[string]struct{}{providers.ProviderAnthropic: {}})
 	policyRouter.WithArmSelector(selection.Selector(roster))
-	return NewService(nil, map[string]providers.Client{providers.ProviderAnthropic: nil}, nil, false, nil,
-		store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil).
+	return withHMMPorts(NewService(nil, dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil}), nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
 		WithPolicyStrategy(policy.StrategySpec{Strategy: router.StrategyHMMEmbedding, Router: policyRouter})
 }
 
@@ -50,8 +52,8 @@ func TestHMMCommandOnlyTurnUsesEligibleRosterFallback(t *testing.T) {
 	const request = `{"model":"claude-opus-4-8","messages":[{"role":"user","content":[{"type":"text","text":"<system-reminder>injected context</system-reminder>"},{"type":"text","text":"<command-name>local command</command-name>"},{"type":"text","text":"<local-command-stdout>local output</local-command-stdout>"}]}]}`
 	env, err := translate.ParseAnthropic([]byte(request))
 	require.NoError(t, err)
-	features := env.RoutingFeatures(false)
-	require.False(t, hasTextUserBoundary(conversationMessagesForRouting(env)))
+	features := env.RoutingFeatures()
+	require.False(t, routingpolicy.HasTextUserBoundary(conversationMessagesForRouting(env)))
 
 	sidecarFailure := errors.New("policy sidecar must not receive a command-only request")
 	svc := unscorableHMMService(nil, sidecarFailure)
@@ -61,7 +63,7 @@ func TestHMMCommandOnlyTurnUsesEligibleRosterFallback(t *testing.T) {
 		EstimatedInputTokens: features.Tokens,
 		ConversationMessages: conversationMessagesForRouting(env),
 	}
-	turn, err := svc.runTurnLoop(ctx, env, features, "api-key", uuid.New(), "", http.Header{}, requestForRouting)
+	turn, err := svc.runTurnLoop(ctx, env, features, testTurnRequest(ctx, "api-key", uuid.New()), "", http.Header{}, requestForRouting)
 	require.NoError(t, err)
 	assert.Equal(t, "claude-haiku-4-5", turn.Decision.Model)
 	assert.Equal(t, providers.ProviderAnthropic, turn.Decision.Provider)
@@ -79,8 +81,8 @@ func TestHMMCommandOnlyTurnUsesAdmittedRuntimeFallback(t *testing.T) {
 	const requestBody = `{"model":"claude-opus-4-8","messages":[{"role":"user","content":[{"type":"text","text":"<command-name>local command</command-name>"}]}]}`
 	env, err := translate.ParseAnthropic([]byte(requestBody))
 	require.NoError(t, err)
-	features := env.RoutingFeatures(false)
-	require.False(t, hasTextUserBoundary(conversationMessagesForRouting(env)))
+	features := env.RoutingFeatures()
+	require.False(t, routingpolicy.HasTextUserBoundary(conversationMessagesForRouting(env)))
 
 	innerService := unscorableHMMService(nil, errors.New("policy sidecar must not receive a command-only request"))
 	innerRouter := innerService.strategies[router.StrategyHMMEmbedding].router
@@ -88,8 +90,7 @@ func TestHMMCommandOnlyTurnUsesAdmittedRuntimeFallback(t *testing.T) {
 		router.StrategyHMMEmbedding: innerRouter,
 	}}
 	admittedRouter := policyregistry.NewAdmittedRouter(router.StrategyHMMEmbedding, snapshot)
-	service := NewService(nil, map[string]providers.Client{providers.ProviderAnthropic: nil}, nil, false, nil,
-		nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil).
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil}), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
 		WithPolicyStrategy(policy.StrategySpec{Strategy: router.StrategyHMMEmbedding, Router: admittedRouter})
 	ctx := policyregistry.WithServingSnapshot(
 		router.WithStrategy(context.Background(), router.StrategyHMMEmbedding),
@@ -112,12 +113,12 @@ func TestHMMCommandOnlyTurnHonorsEligibilityAndPolicyPin(t *testing.T) {
 	ctx := router.WithStrategy(context.Background(), router.StrategyHMMEmbedding)
 	request := router.Request{RequestedModel: "claude-opus-5-5", ConversationMessages: []router.ConversationMessage{}}
 
-	request.ExcludedModels = map[string]struct{}{"claude-opus-5-5": {}}
+	request.Candidates.ExcludedModels = map[string]struct{}{"claude-opus-5-5": {}}
 	decision, err := svc.routeWithStrategy(ctx, router.StrategyHMMEmbedding, request)
 	require.NoError(t, err)
 	assert.Equal(t, "claude-haiku-4-5", decision.Model)
 
-	request.ExcludedModels = nil
+	request.Candidates.ExcludedModels = nil
 	request.EnabledProviders = map[string]struct{}{providers.ProviderOpenAI: {}}
 	_, err = svc.routeWithStrategy(ctx, router.StrategyHMMEmbedding, request)
 	require.ErrorIs(t, err, policy.ErrNoRoutableModels)
@@ -138,7 +139,7 @@ func TestHMMCommandOnlyTurnUsesPromotedRosterAndAutomaticExclusions(t *testing.T
 	assert.Equal(t, "claude-haiku-4-5", decision.Model, "a catalog price does not admit a retired model to the serving roster")
 
 	req.RequestedModel = "claude-opus-5-5"
-	req.AutomaticExcludedModels = map[string]struct{}{"claude-opus-5-5": {}}
+	req.Candidates.AutomaticExcludedModels = map[string]struct{}{"claude-opus-5-5": {}}
 	decision, err = svc.routeWithStrategy(ctx, router.StrategyHMMEmbedding, req)
 	require.NoError(t, err)
 	assert.NotEqual(t, "claude-opus-5-5", decision.Model)
@@ -150,23 +151,26 @@ func TestHMMCommandOnlyEscalationRespectsSessionFloor(t *testing.T) {
 	req := router.Request{
 		RequestedModel:       "claude-haiku-4-5",
 		ConversationMessages: []router.ConversationMessage{},
-		PreviousPolicyGroup:  escalation.High,
-		Escalation:           &escalation.Constraint{Floor: escalation.Medium},
+		Session: router.SessionView{
+			PreviousPolicyGroup: escalation.High,
+		},
+		Escalation: &escalation.Constraint{Floor: escalation.Medium},
 	}
 	decision, err := svc.routeWithStrategy(ctx, router.StrategyHMMEmbedding, req)
 	require.NoError(t, err)
 	assert.Equal(t, "claude-opus-5-5", decision.Model)
 	assert.Equal(t, "maximum", decision.Metadata.PolicyGroup)
 
-	req.ExcludedModels = map[string]struct{}{"claude-opus-5-5": {}}
+	req.Candidates.ExcludedModels = map[string]struct{}{"claude-opus-5-5": {}}
 	_, err = svc.routeWithStrategy(ctx, router.StrategyHMMEmbedding, req)
 	require.ErrorIs(t, err, policy.ErrNoEligibleArm)
-	require.ErrorIs(t, err, hmm.ErrHMMUnavailable)
+	require.NotErrorIs(t, err, hmm.ErrHMMUnavailable)
 	classified, matched := ClassifyDispatchError(err)
 	require.True(t, matched)
-	assert.Equal(t, http.StatusServiceUnavailable, classified.Status)
+	assert.Equal(t, ingress.DispatchErrorNoEligibleArm, classified.Kind)
+	assert.Equal(t, http.StatusBadRequest, classified.Status)
 
-	req.ExcludedModels = nil
+	req.Candidates.ExcludedModels = nil
 	req.Escalation = &escalation.Constraint{Escalate: true}
 	decision, err = svc.routeWithStrategy(ctx, router.StrategyHMMEmbedding, req)
 	require.NoError(t, err)
@@ -203,19 +207,21 @@ func TestHMMCommandOnlyTurnHonorsForcedClusterAndKeyList(t *testing.T) {
 
 	req.ForceCluster = "maximum"
 	req.ClusterArmOverrides = map[string][]string{"maximum": {"claude-opus-5-5"}}
-	req.ExcludedModels = map[string]struct{}{"claude-haiku-4-5": {}, "claude-sonnet-4-6": {}, "claude-opus-5-5": {}}
+	req.Candidates.ExcludedModels = map[string]struct{}{"claude-haiku-4-5": {}, "claude-sonnet-4-6": {}, "claude-opus-5-5": {}}
 	_, err = svc.routeWithStrategy(ctx, router.StrategyHMMEmbedding, req)
-	require.ErrorIs(t, err, hmm.ErrHMMUnavailable)
+	require.ErrorIs(t, err, policy.ErrNoEligibleArm)
+	require.NotErrorIs(t, err, hmm.ErrHMMUnavailable)
 	require.NotErrorIs(t, err, policy.ErrForcedClusterUnservable)
 	classified, matched = ClassifyDispatchError(err)
 	require.True(t, matched)
-	assert.Equal(t, http.StatusServiceUnavailable, classified.Status)
+	assert.Equal(t, ingress.DispatchErrorNoEligibleArm, classified.Kind)
+	assert.Equal(t, http.StatusBadRequest, classified.Status)
 }
 
 func TestHMMCommandOnlyTurnKeepsEligibleSessionPin(t *testing.T) {
 	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-opus-4-8","messages":[{"role":"user","content":[{"type":"text","text":"<command-name>local command</command-name>"}]}]}`))
 	require.NoError(t, err)
-	features := env.RoutingFeatures(false)
+	features := env.RoutingFeatures()
 	store := newStubPinStore()
 	store.getFound = true
 	store.getPin = sessionpin.Pin{
@@ -227,10 +233,10 @@ func TestHMMCommandOnlyTurnKeepsEligibleSessionPin(t *testing.T) {
 	svc := unscorableHMMService(store, errors.New("must not call sidecar"))
 	ctx := router.WithStrategy(context.Background(), router.StrategyHMMEmbedding)
 	request := router.Request{RequestedModel: features.Model, ConversationMessages: conversationMessagesForRouting(env)}
-	turn, err := svc.runTurnLoop(ctx, env, features, "api-key", uuid.New(), "", http.Header{}, request)
+	turn, err := svc.runTurnLoop(ctx, env, features, testTurnRequest(ctx, "api-key", uuid.New()), "", http.Header{}, request)
 	require.NoError(t, err)
 	assert.Equal(t, "claude-sonnet-4-6", turn.Decision.Model)
-	assert.Equal(t, unscorableHMMStickyReason, turn.Decision.Reason)
+	assert.Equal(t, routingpolicy.UnscorableHMMStickyReason, turn.Decision.Reason)
 	assert.True(t, turn.StickyHit)
 	store.mu.Lock()
 	defer store.mu.Unlock()

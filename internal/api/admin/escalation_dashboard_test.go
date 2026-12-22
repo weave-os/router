@@ -8,12 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"weave-os/router/internal/api/admin"
+	"weave-os/router/internal/router/escalation/floor"
+	"weave-os/router/internal/router/escalationdashboard"
+
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
-	"weave-os/router/internal/api/admin"
-	"weave-os/router/internal/proxy"
-	"weave-os/router/internal/router/escalationdashboard"
 )
 
 type escalationDashboardHandlerStore struct {
@@ -33,11 +34,11 @@ func (s *escalationDashboardHandlerStore) SnapshotPage(_ context.Context, _ stri
 func TestInternalEscalationDashboardHandlerParsesTypedFilters(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	store := &escalationDashboardHandlerStore{}
-	service := (&proxy.Service{}).WithEscalationDashboard(store)
+	service := &floor.Admin{Dashboard: store}
 	engine := gin.New()
 	engine.GET("/internal/v1/escalation/dashboard", admin.InternalEscalationDashboardHandler(service))
 	installationID := uuid.NewString()
-	request := httptest.NewRequest(http.MethodGet,
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
 		"/internal/v1/escalation/dashboard?service=xgb&mode=shadow&organization_id=org-1&installation_id="+strings.ToUpper(installationID)+"&outcome=recommended&limit=25", nil)
 	recorder := httptest.NewRecorder()
 
@@ -54,7 +55,7 @@ func TestInternalEscalationDashboardHandlerParsesTypedFilters(t *testing.T) {
 
 func TestInternalEscalationDashboardHandlerRejectsInvalidArguments(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	service := (&proxy.Service{}).WithEscalationDashboard(&escalationDashboardHandlerStore{})
+	service := &floor.Admin{Dashboard: &escalationDashboardHandlerStore{}}
 	engine := gin.New()
 	engine.GET("/internal/v1/escalation/dashboard", admin.InternalEscalationDashboardHandler(service))
 	tests := []string{
@@ -70,7 +71,7 @@ func TestInternalEscalationDashboardHandlerRejectsInvalidArguments(t *testing.T)
 	for _, query := range tests {
 		t.Run(query, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodGet, "/internal/v1/escalation/dashboard?"+query, nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/internal/v1/escalation/dashboard?"+query, nil)
 			engine.ServeHTTP(recorder, request)
 			require.Equal(t, http.StatusBadRequest, recorder.Code)
 		})
@@ -82,11 +83,11 @@ func TestInternalEscalationDashboardHandlerReportsExpiredSnapshot(t *testing.T) 
 	snapshotID := uuid.NewString()
 	cursor, err := escalationdashboard.EncodeCursor(snapshotID, 50)
 	require.NoError(t, err)
-	service := (&proxy.Service{}).WithEscalationDashboard(&escalationDashboardHandlerStore{err: escalationdashboard.ErrExpiredCursor})
+	service := &floor.Admin{Dashboard: &escalationDashboardHandlerStore{err: escalationdashboard.ErrExpiredCursor}}
 	engine := gin.New()
 	engine.GET("/internal/v1/escalation/dashboard", admin.InternalEscalationDashboardHandler(service))
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/internal/v1/escalation/dashboard?cursor="+cursor, nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/internal/v1/escalation/dashboard?cursor="+cursor, nil)
 
 	engine.ServeHTTP(recorder, request)
 

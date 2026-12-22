@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -8,8 +9,9 @@ import (
 	"strings"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
-	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
 
@@ -22,10 +24,11 @@ const (
 	streamGenerateContentSuffix = ":streamGenerateContent"
 )
 
-// GenerateContentHandler wires POST /v1beta/models/:modelAction to proxy.Service.ProxyGeminiGenerateContent.
-// The colon-suffixed action lives inside a single Gin path parameter because Gin treats `:` outside the
-// leading position as a literal.
-func GenerateContentHandler(svc *proxy.Service, authSvc *auth.Service) gin.HandlerFunc {
+type GenerateContent interface {
+	ProxyGeminiGenerateContent(ctx context.Context, body []byte, w http.ResponseWriter, r *http.Request) error
+}
+
+func GenerateContentHandler(svc GenerateContent, authSvc *auth.Service, vocab ingress.ErrorVocabulary) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
 
@@ -37,13 +40,13 @@ func GenerateContentHandler(svc *proxy.Service, authSvc *auth.Service) gin.Handl
 			return
 		}
 
-		body, err := io.ReadAll(io.LimitReader(c.Request.Body, proxy.MaxRequestBodyBytes+1))
+		body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
 		if err != nil {
 			log.Debug("Failed to read request body", "err", err)
 			writeGeminiError(c, http.StatusBadRequest, "INVALID_ARGUMENT", "Failed to read request body.")
 			return
 		}
-		if len(body) > proxy.MaxRequestBodyBytes {
+		if len(body) > requestcontext.MaxRequestBodyBytes {
 			writeGeminiError(c, http.StatusRequestEntityTooLarge, "INVALID_ARGUMENT", "Request body too large.")
 			return
 		}
@@ -55,9 +58,9 @@ func GenerateContentHandler(svc *proxy.Service, authSvc *auth.Service) gin.Handl
 			return
 		}
 
-		ctx := requestcontext.WithClientIdentity(c.Request.Context(), proxy.ClientIdentityFromHeaders(c.Request.Header))
-		ctx = proxy.ResolveUserFromContext(ctx, authSvc, middleware.InstallationFrom(c), middleware.APIKeyFrom(c))
-		ctx, err = proxy.ResolveRoutingAssignment(ctx, authSvc, middleware.InstallationFrom(c))
+		ctx := requestcontext.WithClientIdentity(c.Request.Context(), requestcontext.ClientIdentityFromHeaders(c.Request.Header))
+		ctx = auth.ResolveUserFromContext(ctx, authSvc, middleware.InstallationFrom(c), middleware.APIKeyFrom(c), requestcontext.CallerFrom(ctx))
+		ctx, err = auth.ResolveRoutingAssignment(ctx, authSvc, middleware.InstallationFrom(c), requestcontext.CallerFrom(ctx))
 		if err != nil {
 			log.Error("Failed to resolve routing assignment", "installation_id", middleware.InstallationFrom(c).ID, "err", err)
 			c.Header("Retry-After", "1")
@@ -67,8 +70,8 @@ func GenerateContentHandler(svc *proxy.Service, authSvc *auth.Service) gin.Handl
 		c.Request = c.Request.WithContext(ctx)
 
 		if err := svc.ProxyGeminiGenerateContent(c.Request.Context(), body, c.Writer, c.Request); err != nil {
-			cls, ok := proxy.ClassifyDispatchError(err)
-			if ok && cls.Kind == proxy.DispatchErrorUpstreamStatus {
+			cls, ok := vocab.Classify(err)
+			if ok && cls.Kind == ingress.DispatchErrorUpstreamStatus {
 				if c.Writer.Written() {
 					return
 				}
@@ -76,26 +79,26 @@ func GenerateContentHandler(svc *proxy.Service, authSvc *auth.Service) gin.Handl
 				return
 			}
 			if c.Writer.Written() {
-				log.Error("Proxy failed mid-stream", "err", err)
+				log.Error("Proxy failed mid-stream", "err", logsafe.Error(err))
 				return
 			}
-			if errors.Is(err, proxy.ErrGeminiCrossFormatUnsupported) {
+			if errors.Is(err, ingress.ErrGeminiCrossFormatUnsupported) {
 				writeGeminiError(c, http.StatusNotImplemented, "UNIMPLEMENTED", "Cross-format request not supported by the upstream Gemini provider.")
 				return
 			}
 			if ok {
-				proxy.LogDispatchErrorClass(log, cls, err)
+				ingress.LogDispatchErrorClass(log, cls, err)
 				if cls.RetryAfter {
 					c.Header("Retry-After", "1")
 				}
 				if cls.NoClientRetry {
 					c.Header("x-should-retry", "false")
 				}
-				writeGeminiError(c, cls.Status, geminiErrorStatus(cls.Kind), cls.Message)
+				writeGeminiError(c, cls.Status, geminiErrorStatus(cls), cls.Message)
 				return
 			}
-			log.Error("Gemini proxy failed", "err", err)
-			writeGeminiError(c, http.StatusBadGateway, "UPSTREAM_ERROR", proxy.TerminalErrorMessage(err))
+			log.Error("Gemini proxy failed", "err", logsafe.Error(err))
+			writeGeminiError(c, http.StatusBadGateway, "UPSTREAM_ERROR", vocab.TerminalMessage(err))
 		}
 	}
 }
@@ -117,6 +120,9 @@ func splitModelAction(modelAction string) (model string, stream bool, ok bool) {
 }
 
 func injectModelAndStream(body []byte, model string, stream bool) ([]byte, error) {
+	if err := ingress.ValidateJSONObject(body); err != nil {
+		return nil, err
+	}
 	out, err := sjson.SetBytes(body, "model", model)
 	if err != nil {
 		return nil, err
@@ -128,23 +134,22 @@ func injectModelAndStream(body []byte, model string, stream bool) ([]byte, error
 	return out, nil
 }
 
-// geminiErrorStatus maps a classified dispatch error to the Gemini native
-// error envelope's "status" field. Gemini's taxonomy is finer-grained than
-// Anthropic/OpenAI's two-way split, so this switches on Kind directly rather
-// than reusing DispatchErrorKind.IsClientError.
-func geminiErrorStatus(kind proxy.DispatchErrorKind) string {
-	switch kind {
-	case proxy.DispatchErrorNotImplemented:
+func geminiErrorStatus(cls ingress.DispatchErrorClass) string {
+	if cls.Refusal != nil {
+		return cls.Refusal.GeminiStatus()
+	}
+	switch cls.Kind {
+	case ingress.DispatchErrorNotImplemented:
 		return "UNIMPLEMENTED"
-	case proxy.DispatchErrorProviderNotConfigured:
+	case ingress.DispatchErrorProviderNotConfigured:
 		return "FAILED_PRECONDITION"
-	case proxy.DispatchErrorRequestNotJSONObject, proxy.DispatchErrorContextWindowExceeded:
+	case ingress.DispatchErrorRequestNotJSONObject, ingress.DispatchErrorContextWindowExceeded, ingress.DispatchErrorToolSchemaTooLarge:
 		return "INVALID_ARGUMENT"
-	case proxy.DispatchErrorNoEligibleProvider:
+	case ingress.DispatchErrorNoEligibleProvider:
 		return "FAILED_PRECONDITION"
-	case proxy.DispatchErrorInvalidRoutingKnobs, proxy.DispatchErrorPlanOverrideRejected:
+	case ingress.DispatchErrorInvalidRoutingKnobs, ingress.DispatchErrorPlanOverrideRejected:
 		return "INVALID_ARGUMENT"
-	case proxy.DispatchErrorRLPolicyUnavailable, proxy.DispatchErrorBanditUnavailable, proxy.DispatchErrorHMMUnavailable, proxy.DispatchErrorDecisionModelUnavailable, proxy.DispatchErrorPolicyUnavailable, proxy.DispatchErrorClusterUnavailable, proxy.DispatchErrorPlanUnresolvable, proxy.DispatchErrorPolicyPinUnavailable:
+	case ingress.DispatchErrorHMMUnavailable, ingress.DispatchErrorDecisionModelUnavailable, ingress.DispatchErrorPolicyUnavailable, ingress.DispatchErrorClusterUnavailable, ingress.DispatchErrorPlanUnresolvable:
 		return "UNAVAILABLE"
 	default:
 		return "UPSTREAM_ERROR"

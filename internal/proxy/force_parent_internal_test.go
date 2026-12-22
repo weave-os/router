@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"testing"
 	"time"
+	"weave-os/router/internal/routingpolicy"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
@@ -21,7 +23,7 @@ func TestForceParentRoutesChildrenAndSupportsScopeTransitions(t *testing.T) {
 	const apiKeyID = "parent-scope-test-key"
 	installationID := uuid.New()
 	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{SessionID: "shared-parent-session"})
-	ctx = router.WithStrategy(ctx, router.StrategyCluster)
+	ctx = router.WithStrategy(ctx, router.StrategyHMMEmbedding)
 	parent, err := translate.ParseAnthropic([]byte(fmt.Sprintf(`{"model":%q,"max_tokens":4096,"messages":[{"role":"user","content":"Implement a synthetic feature"}]}`, catalog.ModelIDClaudeOpus48.String())))
 	require.NoError(t, err)
 	child, err := translate.ParseAnthropic([]byte(fmt.Sprintf(`{"model":%q,"max_tokens":4096,"messages":[{"role":"user","content":"Research a synthetic helper"}]}`, catalog.ModelIDClaudeOpus48.String())))
@@ -33,17 +35,17 @@ func TestForceParentRoutesChildrenAndSupportsScopeTransitions(t *testing.T) {
 	require.Equal(t, controlKey, deriveForceModelSessionKeyForRequest(ctx, child, apiKeyID, childKey))
 	store := newForceModelMapStore()
 	scorer := &tierProbeRouter{available: map[string]struct{}{catalog.ModelIDClaudeHaiku45.String(): {}}}
-	svc := NewService(scorer, nil, nil, false, nil, store, false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil)
+	svc := withHMMPorts(NewService(scorer, dispatch.NewClients(nil), nil, store, false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil))
 	apply := func(command translate.ForceModelResult) string {
 		t.Helper()
-		_, ack, err := svc.applyForceModelCommand(ctx, command, installationID, parentKey, controlKey)
+		_, ack, err := (forceModelCommands{s: svc}).apply(ctx, router.StrategyFromContext(ctx), command, installationID, parentKey, controlKey)
 		require.NoError(t, err)
 		return ack.render(parent.SourceFormat())
 	}
-	route := func(env *translate.RequestEnvelope) turnLoopResult {
+	route := func(env *translate.RequestEnvelope) routingpolicy.TurnRoute {
 		t.Helper()
-		features := env.RoutingFeatures(false)
-		routed, err := svc.runTurnLoop(ctx, env, features, apiKeyID, installationID, "", nil, router.Request{RequestedModel: features.Model})
+		features := env.RoutingFeatures()
+		routed, err := svc.runTurnLoop(ctx, env, features, testTurnRequest(ctx, apiKeyID, installationID), "", nil, router.Request{RequestedModel: features.Model})
 		require.NoError(t, err)
 		return routed
 	}
@@ -58,8 +60,8 @@ func TestForceParentRoutesChildrenAndSupportsScopeTransitions(t *testing.T) {
 	ack := apply(translate.ForceModelResult{Model: "opus-4-8:high", ParentOnly: true})
 	assert.Contains(t, ack, "force-parent applied:")
 	assert.Contains(t, ack, "Subagents use automatic routing")
-	features := parent.RoutingFeatures(false)
-	inheritedChild, err := svc.runTurnLoop(ctx, parent, features, apiKeyID, installationID, "explore", nil, router.Request{RequestedModel: features.Model})
+	features := parent.RoutingFeatures()
+	inheritedChild, err := svc.runTurnLoop(ctx, parent, features, testTurnRequest(ctx, apiKeyID, installationID), "explore", nil, router.Request{RequestedModel: features.Model})
 	require.NoError(t, err)
 	assert.Equal(t, catalog.ModelIDClaudeHaiku45.String(), inheritedChild.Decision.Model, "identified subagents must route even when they inherit the parent transcript")
 	parentRoute := route(parent)
@@ -92,55 +94,22 @@ func TestForceParentDoesNotOverrideChildCompaction(t *testing.T) {
 	compaction, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-4-6","max_tokens":4096,"messages":[{"role":"user","content":"Implement the parser"},{"role":"assistant","content":"Inspecting the source"},{"role":"user","content":"Your task is to create a detailed summary. Do not call any tools."}]}`))
 	require.NoError(t, err)
 	store := newForceModelMapStore()
-	svc := NewService(nil, nil, nil, false, nil, store, false, providers.ProviderAnthropic, catalog.ModelIDClaudeSonnet46.String(), nil).WithCompactionHardPin(true)
+	scored := router.Decision{Provider: providers.ProviderAnthropic, Model: catalog.ModelIDClaudeSonnet46.String()}
+	svc := withHMMPorts(NewService(fixedRouter{decision: scored}, dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil}), nil, store, false, providers.ProviderAnthropic, catalog.ModelIDClaudeSonnet46.String(), nil))
 	parentKey := deriveSessionKeyForRequest(ctx, parent, apiKeyID)
 	require.Equal(t, parentKey, deriveSessionKeyForRequest(ctx, compaction, apiKeyID))
-	features := compaction.RoutingFeatures(false)
-	route := func() turnLoopResult {
+	features := compaction.RoutingFeatures()
+	route := func() routingpolicy.TurnRoute {
 		t.Helper()
-		turn, err := svc.runTurnLoop(ctx, compaction, features, apiKeyID, installationID, "explore", nil, router.Request{RequestedModel: features.Model})
+		turn, err := svc.runTurnLoop(ctx, compaction, features, testTurnRequest(ctx, apiKeyID, installationID), "explore", nil, router.Request{RequestedModel: features.Model})
 		require.NoError(t, err)
 		return turn
 	}
 	baseline := route()
 	controlKey := deriveForceModelSessionKeyForRequest(ctx, parent, apiKeyID, parentKey)
-	_, _, err = svc.applyForceModelCommand(ctx, translate.ForceModelResult{Model: catalog.ModelIDClaudeOpus48.String(), ParentOnly: true}, installationID, parentKey, controlKey)
+	_, _, err = (forceModelCommands{s: svc}).apply(ctx, router.StrategyFromContext(ctx), translate.ForceModelResult{Model: catalog.ModelIDClaudeOpus48.String(), ParentOnly: true}, installationID, parentKey, controlKey)
 	require.NoError(t, err)
 	child := route()
 	assert.Equal(t, baseline.Decision.Model, child.Decision.Model, "a parent force must not change the child's compaction model")
 	assert.NotEqual(t, translate.ReasonUserForceModel, child.Decision.Reason)
-}
-
-func TestForceParentPreservesChildLoopRescue(t *testing.T) {
-	for _, test := range []struct {
-		name       string
-		parentOnly bool
-		child      bool
-		wantAction string
-	}{
-		{"parent-only child", true, true, loopActionEscalated},
-		{"parent-only parent", true, false, loopActionUserForced},
-		{"conversation-wide child", false, true, loopActionUserForced},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := context.Background()
-			installationID := uuid.New()
-			threadKey, controlKey := loopTestKey(50), loopTestKey(51)
-			store := newForceModelMapStore()
-			events := &recordingLoopStore{}
-			svc := NewService(nil, nil, nil, false, nil, store, false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil).WithLoopEscalationStore(events)
-			_, _, err := svc.applyForceModelCommand(ctx, translate.ForceModelResult{Model: catalog.ModelIDClaudeSonnet46.String(), ParentOnly: test.parentOnly}, installationID, threadKey, controlKey)
-			require.NoError(t, err)
-			svc.handleLoopEscalation(ctx, loopTestSig, 24, 0.2, 30, installationID, threadKey, sessionpin.DefaultRole, catalog.ModelIDClaudeHaiku45.String(), test.child, controlKey)
-			require.Len(t, events.events, 1)
-			assert.Equal(t, test.wantAction, events.events[0].Action)
-			if test.wantAction == loopActionEscalated {
-				assert.Equal(t, catalog.ModelIDClaudeHaiku45.String(), events.events[0].LoopingModel)
-				pin, found, err := store.Get(ctx, threadKey, sessionpin.DefaultRole)
-				require.NoError(t, err)
-				require.True(t, found)
-				assert.Equal(t, escalateModel, pin.Model)
-			}
-		})
-	}
 }

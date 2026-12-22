@@ -5,8 +5,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"weave-os/router/internal/policyregistry"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/switchpolicy"
 )
 
@@ -19,9 +21,9 @@ func TestAgreementShadowStrategyLabelsPreserveVotes(t *testing.T) {
 			ctx := agreementContext(policyregistry.TargetInternal, true)
 			telemetry, turn := agreementFixture()
 			turn.Fresh.Metadata.Strategy = string(strategies[0])
-			applyAgreementShadowTelemetry(ctx, &telemetry, turn)
-			require.NotNil(t, telemetry.agreementShadow)
-			snapshot, first, err := switchpolicy.EvaluateShadow(switchpolicy.ShadowSnapshot{}, false, telemetry.agreementShadow.Observation)
+			applyAgreementShadowTelemetry(hmm.ServingPorts(), ctx, &telemetry, turn)
+			require.NotNil(t, telemetry.AgreementShadow)
+			snapshot, first, err := switchpolicy.EvaluateShadow(switchpolicy.ShadowSnapshot{}, false, telemetry.AgreementShadow.Observation)
 			require.NoError(t, err)
 			require.False(t, first.TwoUp.Switched)
 			require.Equal(t, 1, first.TwoUp.Votes)
@@ -29,8 +31,8 @@ func TestAgreementShadowStrategyLabelsPreserveVotes(t *testing.T) {
 			telemetry.RequestID = "second-synthetic-request"
 			telemetry.Timestamp = telemetry.Timestamp.Add(time.Second)
 			turn.Fresh.Metadata.Strategy = string(strategies[1])
-			applyAgreementShadowTelemetry(ctx, &telemetry, turn)
-			_, second, err := switchpolicy.EvaluateShadow(snapshot, true, telemetry.agreementShadow.Observation)
+			applyAgreementShadowTelemetry(hmm.ServingPorts(), ctx, &telemetry, turn)
+			_, second, err := switchpolicy.EvaluateShadow(snapshot, true, telemetry.AgreementShadow.Observation)
 			require.NoError(t, err)
 			require.Equal(t, switchpolicy.ShadowGapNone, second.Gap)
 			require.Equal(t, first.SegmentID, second.SegmentID)
@@ -56,16 +58,16 @@ func TestAgreementShadowPolicyChangesStillResetVotes(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := agreementContext(policyregistry.TargetInternal, true)
 			telemetry, turn := agreementFixture()
-			applyAgreementShadowTelemetry(ctx, &telemetry, turn)
-			snapshot, first, err := switchpolicy.EvaluateShadow(switchpolicy.ShadowSnapshot{}, false, telemetry.agreementShadow.Observation)
+			applyAgreementShadowTelemetry(hmm.ServingPorts(), ctx, &telemetry, turn)
+			snapshot, first, err := switchpolicy.EvaluateShadow(switchpolicy.ShadowSnapshot{}, false, telemetry.AgreementShadow.Observation)
 			require.NoError(t, err)
 			require.Equal(t, 1, first.TwoUp.Votes)
 
 			telemetry.RequestID = "changed-synthetic-request"
 			telemetry.Timestamp = telemetry.Timestamp.Add(time.Second)
 			test.change(turn.Fresh.Metadata)
-			applyAgreementShadowTelemetry(ctx, &telemetry, turn)
-			_, second, err := switchpolicy.EvaluateShadow(snapshot, true, telemetry.agreementShadow.Observation)
+			applyAgreementShadowTelemetry(hmm.ServingPorts(), ctx, &telemetry, turn)
+			_, second, err := switchpolicy.EvaluateShadow(snapshot, true, telemetry.AgreementShadow.Observation)
 			require.NoError(t, err)
 			require.Equal(t, switchpolicy.ShadowGapPolicyChanged, second.Gap)
 			require.Equal(t, first.SegmentID, second.InvalidatedSegment)

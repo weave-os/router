@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
@@ -28,7 +30,7 @@ import (
 func TestNativeSearchCapturePreservesStatusAndSafeHeaders(t *testing.T) {
 	b := &nativeSearchBuffer{header: make(http.Header)}
 	b.Header().Set("Retry-After", "17")
-	b.Header().Set(HeaderRouterModel, "served-model")
+	b.Header().Set(requestcontext.HeaderRouterModel, "served-model")
 	b.Header().Set("Set-Cookie", "synthetic-cookie")
 	b.WriteHeader(http.StatusTooManyRequests)
 	_, err := b.Write([]byte(`{"error":{"type":"rate_limit_error"}}`))
@@ -38,7 +40,7 @@ func TestNativeSearchCapturePreservesStatusAndSafeHeaders(t *testing.T) {
 	rec := httptest.NewRecorder()
 	copyNativeSearchHeaders(rec, b.header)
 	assert.Equal(t, "17", rec.Header().Get("Retry-After"))
-	assert.Equal(t, "served-model", rec.Header().Get(HeaderRouterModel))
+	assert.Equal(t, "served-model", rec.Header().Get(requestcontext.HeaderRouterModel))
 	assert.Empty(t, rec.Header().Get("Set-Cookie"))
 }
 
@@ -76,7 +78,7 @@ func TestNativeSearchErrorsUseAnthropicEnvelope(t *testing.T) {
 		cause := errors.New("synthetic dispatch failure")
 		response := nativeSearchErrorResponse(status, []byte(`{"error":{"message":"synthetic provider detail","type":"invalid_request","code":"provider-specific"}}`), cause)
 		assert.Equal(t, status, response.Status)
-		assert.ErrorIs(t, response, cause)
+		require.ErrorIs(t, response, cause)
 		assert.Equal(t, "error", gjson.GetBytes(response.Body, "type").String())
 		assert.Equal(t, kind, gjson.GetBytes(response.Body, "error.type").String())
 		assert.Equal(t, "synthetic provider detail", gjson.GetBytes(response.Body, "error.message").String())
@@ -89,7 +91,7 @@ func TestNativeSearchErrorsUseAnthropicEnvelope(t *testing.T) {
 func TestNativeSearchPreservesRoutingPassthroughWithoutPins(t *testing.T) {
 	spy := &blindExperimentRouterSpy{err: errors.New("scorer must not run")}
 	pins := newStubPinStore()
-	service := NewService(spy, nil, nil, false, nil, pins, false, providers.ProviderOpenAI, catalog.ModelIDGPT56Luna.String(), nil)
+	service := withHMMPorts(NewService(spy, dispatch.NewClients(nil), nil, pins, false, providers.ProviderOpenAI, catalog.ModelIDGPT56Luna.String(), nil))
 	authService := auth.NewService(nil, nil, nil, nil, nil, nil, time.Now).WithRoutingPolicies(routingPolicyStub{mode: auth.RoutingPolicyPassthrough}, nil)
 	ctx, err := authService.WithRoutingPolicy(context.Background(), "installation")
 	require.NoError(t, err)
@@ -98,7 +100,7 @@ func TestNativeSearchPreservesRoutingPassthroughWithoutPins(t *testing.T) {
 	envelope, err := translate.ParseOpenAI(body)
 	require.NoError(t, err)
 	request := router.Request{RequestedModel: catalog.ModelIDGPT56Luna.String(), EnabledProviders: map[string]struct{}{providers.ProviderOpenAI: {}}}
-	turn, err := service.runTurnLoop(ctx, envelope, envelope.RoutingFeatures(false), "api-key", uuid.New(), "", http.Header{}, request)
+	turn, err := service.runTurnLoop(ctx, envelope, envelope.RoutingFeatures(), testTurnRequest(ctx, "api-key", uuid.New()), "", http.Header{}, request)
 	require.NoError(t, err)
 	assert.True(t, turn.CallerModelPassthrough)
 	assert.True(t, turn.HardPinned)
@@ -107,4 +109,13 @@ func TestNativeSearchPreservesRoutingPassthroughWithoutPins(t *testing.T) {
 	assert.Zero(t, spy.routeCalls)
 	assert.Empty(t, pins.getRoles)
 	assert.Empty(t, pins.upserts)
+}
+
+func TestNativeSearchInvalidRequestKeepsDomainFilterClientMessage(t *testing.T) {
+	_, err := websearch.ResponsesRequest([]byte(`{"model":"caller","system":"You are an assistant for performing a web search tool use","messages":[{"role":"user","content":"Perform a web search for the query: a public query"}],"tools":[{"type":"web_search_20250305","name":"web_search","allowed_domains":["example.com/docs"]}]}`), "selected")
+	require.ErrorIs(t, err, websearch.ErrDomainFilterNotHostname)
+
+	var upstream *providers.UpstreamErrorResponse
+	require.ErrorAs(t, nativeSearchInvalidRequest(err), &upstream)
+	assert.JSONEq(t, `{"type":"error","error":{"type":"invalid_request_error","message":"Codex web search requires hostname-only domain filters"}}`, string(upstream.Body))
 }

@@ -1,19 +1,20 @@
 package admin
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/observability"
-	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/providers"
+	"weave-os/router/internal/router/catalog"
 
 	"github.com/gin-gonic/gin"
 )
 
-// ProviderExclusionOverrideSource reports the deployment-wide ROUTER_EXCLUDED_PROVIDERS
-// override, if active. Implemented by *proxy.Service.
 type ProviderExclusionOverrideSource interface {
 	HasExcludedProvidersOverride() bool
 	ExcludedProvidersOverride() []string
@@ -29,28 +30,35 @@ type updateExcludedProvidersRequest struct {
 	Excluded []string `json:"excluded"`
 }
 
-// deployedProvidersDTO returns distinct provider names from the deployed-models
-// registry, sorted, so GET and PUT responses can't drift apart.
-func deployedProvidersDTO(models DeployedModelsSource) []string {
+func deployedProvidersDTO(ctx context.Context, models HMMRosterSource) ([]string, error) {
+	entries, err := models.HMMDeployedModels(ctx)
+	if err != nil {
+		return nil, err
+	}
 	seen := make(map[string]struct{})
-	out := make([]string, 0)
-	for _, e := range models.DefaultDeployedModels() {
-		if _, dup := seen[e.Provider]; dup {
-			continue
+	for _, e := range entries {
+		for _, provider := range catalog.ServingProviders(e.Model, e.Provider) {
+			seen[provider] = struct{}{}
 		}
-		seen[e.Provider] = struct{}{}
-		out = append(out, e.Provider)
+	}
+	out := make([]string, 0, len(seen))
+	for provider := range seen {
+		out = append(out, provider)
 	}
 	sort.Strings(out)
-	return out
+	return out, nil
 }
 
-// GetExcludedProvidersHandler returns deployed providers and the installation's
-// exclusion list. `env_override_active` tells the UI to render read-only.
-func GetExcludedProvidersHandler(authSvc *auth.Service, models DeployedModelsSource, override ProviderExclusionOverrideSource) gin.HandlerFunc {
+func GetExcludedProvidersHandler(authSvc *auth.Service, models HMMRosterSource, override ProviderExclusionOverrideSource) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		installation, ok := resolveInstallation(c, authSvc)
 		if !ok {
+			return
+		}
+
+		available, err := deployedProvidersDTO(c.Request.Context(), models)
+		if err != nil {
+			abortRosterUnavailable(c, err)
 			return
 		}
 
@@ -60,6 +68,7 @@ func GetExcludedProvidersHandler(authSvc *auth.Service, models DeployedModelsSou
 			excluded = override.ExcludedProvidersOverride()
 		} else {
 			excluded = append([]string{}, installation.ExcludedProviders...)
+			excluded = slices.DeleteFunc(excluded, providers.IsRetired)
 			sort.Strings(excluded)
 		}
 		if excluded == nil {
@@ -67,16 +76,14 @@ func GetExcludedProvidersHandler(authSvc *auth.Service, models DeployedModelsSou
 		}
 
 		c.JSON(http.StatusOK, excludedProvidersResponse{
-			Available:         deployedProvidersDTO(models),
+			Available:         available,
 			Excluded:          excluded,
 			EnvOverrideActive: envActive,
 		})
 	}
 }
 
-// UpdateExcludedProvidersHandler replaces the installation's exclusion list.
-// 400 on unknown providers; 403 if the env override is active.
-func UpdateExcludedProvidersHandler(authSvc *auth.Service, models DeployedModelsSource, override ProviderExclusionOverrideSource) gin.HandlerFunc {
+func UpdateExcludedProvidersHandler(authSvc *auth.Service, models HMMRosterSource, override ProviderExclusionOverrideSource) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
 		installation, ok := resolveInstallation(c, authSvc)
@@ -96,12 +103,19 @@ func UpdateExcludedProvidersHandler(authSvc *auth.Service, models DeployedModels
 			return
 		}
 
-		available := deployedProvidersDTO(models)
+		available, err := deployedProvidersDTO(c.Request.Context(), models)
+		if err != nil {
+			abortRosterUnavailable(c, err)
+			return
+		}
 		allowed := make(map[string]struct{}, len(available))
 		for _, p := range available {
 			allowed[p] = struct{}{}
 		}
 
+		req.Excluded = slices.DeleteFunc(req.Excluded, func(provider string) bool {
+			return providers.IsRetired(provider) && slices.Contains(installation.ExcludedProviders, provider)
+		})
 		stored, err := authSvc.SetInstallationExcludedProviders(c.Request.Context(), installation.ExternalID, installation.ID, req.Excluded, allowed)
 		if err != nil {
 			if errors.Is(err, auth.ErrUnknownProvider) {
@@ -121,4 +135,7 @@ func UpdateExcludedProvidersHandler(authSvc *auth.Service, models DeployedModels
 	}
 }
 
-var _ ProviderExclusionOverrideSource = (*proxy.Service)(nil)
+func abortRosterUnavailable(c *gin.Context, err error) {
+	observability.FromGin(c).Error("Serving model roster unavailable", "err", err)
+	c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "Model roster unavailable; retry shortly."})
+}

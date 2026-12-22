@@ -11,23 +11,32 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+	"weave-os/router/internal/routingpolicy"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
+	commonv1 "go.opentelemetry.io/proto/otlp/common/v1"
 	"google.golang.org/protobuf/proto"
 
-	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
-
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/observability/otel"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
-	"weave-os/router/internal/router/escalation"
-	"weave-os/router/internal/router/llmescalation"
 	"weave-os/router/internal/router/planner"
 	"weave-os/router/internal/router/sessionpin"
-
-	commonv1 "go.opentelemetry.io/proto/otlp/common/v1"
+	"weave-os/router/internal/telemetry"
+	"weave-os/router/internal/telemetry/capture"
 )
+
+func attrsByTelemetryKey(attrs []telemetry.Attr) map[string]telemetry.AttrValue {
+	out := make(map[string]telemetry.AttrValue, len(attrs))
+	for _, attr := range attrs {
+		out[attr.Key] = attr.Value
+	}
+	return out
+}
 
 func attrsByKey(attrs []*commonv1.KeyValue) map[string]*commonv1.AnyValue {
 	out := make(map[string]*commonv1.AnyValue, len(attrs))
@@ -38,34 +47,34 @@ func attrsByKey(attrs []*commonv1.KeyValue) map[string]*commonv1.AnyValue {
 }
 
 func TestParseCaptureMode(t *testing.T) {
-	assert.Equal(t, CaptureOff, ParseCaptureMode(""))
-	assert.Equal(t, CaptureOff, ParseCaptureMode("nonsense"))
-	assert.Equal(t, CaptureHashed, ParseCaptureMode("hashed"))
-	assert.Equal(t, CaptureFull, ParseCaptureMode("FULL"))
-	assert.Equal(t, CaptureFull, ParseCaptureMode(" full "))
-	assert.Equal(t, "off", CaptureOff.String())
-	assert.Equal(t, "hashed", CaptureHashed.String())
-	assert.Equal(t, "full", CaptureFull.String())
+	assert.Equal(t, capture.Off, capture.ParseMode(""))
+	assert.Equal(t, capture.Off, capture.ParseMode("nonsense"))
+	assert.Equal(t, capture.Hashed, capture.ParseMode("hashed"))
+	assert.Equal(t, capture.Full, capture.ParseMode("FULL"))
+	assert.Equal(t, capture.Full, capture.ParseMode(" full "))
+	assert.Equal(t, "off", capture.Off.String())
+	assert.Equal(t, "hashed", capture.Hashed.String())
+	assert.Equal(t, "full", capture.Full.String())
 }
 
 func TestZdrLogField_BlanksOnlyWhenEffectiveOff(t *testing.T) {
-	deploymentModes := []ContentCaptureMode{CaptureOff, CaptureHashed, CaptureFull}
+	deploymentModes := []capture.Mode{capture.Off, capture.Hashed, capture.Full}
 	for _, deployment := range deploymentModes {
-		s := &Service{captureMode: deployment}
-		if deployment == CaptureOff {
+		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), captureMode: deployment}
+		if deployment == capture.Off {
 			assert.Empty(t, s.zdrLogField(context.Background(), "secret"))
 		} else {
 			assert.Equal(t, "secret", s.zdrLogField(context.Background(), "secret"))
 		}
 		// Installation off must blank the field even under a Full deployment.
-		ctx := context.WithValue(context.Background(), InstallationCaptureModeContextKey{}, CaptureOff)
+		ctx := context.WithValue(context.Background(), requestcontext.InstallationCaptureModeContextKey{}, capture.Off)
 		assert.Empty(t, s.zdrLogField(ctx, "secret"),
 			"deployment %v with installation off must blank content-bearing log fields", deployment)
 	}
 }
 
 func TestMaybeCaptureResponse_OffReturnsNil(t *testing.T) {
-	s := &Service{captureMode: CaptureOff}
+	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), captureMode: capture.Off}
 	rec := httptest.NewRecorder()
 	sink, cw := s.maybeCaptureResponse(context.Background(), rec)
 	assert.Nil(t, cw)
@@ -77,13 +86,13 @@ func TestMaybeCaptureResponse_OffReturnsNil(t *testing.T) {
 }
 
 func TestEffectiveCaptureMode_OverrideOnlyTightens(t *testing.T) {
-	modes := []ContentCaptureMode{CaptureOff, CaptureHashed, CaptureFull}
+	modes := []capture.Mode{capture.Off, capture.Hashed, capture.Full}
 	for _, deployment := range modes {
-		s := &Service{captureMode: deployment}
+		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), captureMode: deployment}
 		assert.Equal(t, deployment, s.effectiveCaptureMode(context.Background()),
 			"no installation override must leave the deployment mode untouched")
 		for _, override := range modes {
-			ctx := context.WithValue(context.Background(), InstallationCaptureModeContextKey{}, override)
+			ctx := context.WithValue(context.Background(), requestcontext.InstallationCaptureModeContextKey{}, override)
 			got := s.effectiveCaptureMode(ctx)
 			assert.LessOrEqual(t, int(got), int(deployment),
 				"override %v must never widen deployment %v", override, deployment)
@@ -93,9 +102,9 @@ func TestEffectiveCaptureMode_OverrideOnlyTightens(t *testing.T) {
 }
 
 func TestMaybeCaptureResponse_InstallationOffSkipsCaptureUnderFullDeployment(t *testing.T) {
-	s := &Service{captureMode: CaptureFull, captureMaxBytes: 1024}
+	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), captureMode: capture.Full, captureMaxBytes: 1024}
 	rec := httptest.NewRecorder()
-	ctx := context.WithValue(context.Background(), InstallationCaptureModeContextKey{}, CaptureOff)
+	ctx := context.WithValue(context.Background(), requestcontext.InstallationCaptureModeContextKey{}, capture.Off)
 
 	sink, cw := s.maybeCaptureResponse(ctx, rec)
 
@@ -104,7 +113,7 @@ func TestMaybeCaptureResponse_InstallationOffSkipsCaptureUnderFullDeployment(t *
 }
 
 func TestMaybeCaptureResponse_CapturesAndTruncates(t *testing.T) {
-	s := &Service{captureMode: CaptureFull, captureMaxBytes: 1024}
+	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), captureMode: capture.Full, captureMaxBytes: 1024}
 	rec := httptest.NewRecorder()
 	sink, cw := s.maybeCaptureResponse(context.Background(), rec)
 	require.NotNil(t, cw)
@@ -115,7 +124,7 @@ func TestMaybeCaptureResponse_CapturesAndTruncates(t *testing.T) {
 	assert.Equal(t, "hello world", rec.Body.String())
 
 	// Over-cap response is dropped and flagged truncated.
-	small := &Service{captureMode: CaptureFull, captureMaxBytes: 4}
+	small := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), captureMode: capture.Full, captureMaxBytes: 4}
 	rec2 := httptest.NewRecorder()
 	sink2, cap2 := small.maybeCaptureResponse(context.Background(), rec2)
 	_, _ = sink2.Write([]byte("way too long"))
@@ -209,7 +218,7 @@ func (c *logCollector) count(t *testing.T) int {
 	return n
 }
 
-func newServiceWithEmitter(t *testing.T, mode ContentCaptureMode, redactor Redactor, endpoint string) (*Service, *otel.Emitter) {
+func newServiceWithEmitter(t *testing.T, mode capture.Mode, redactor capture.Redactor, endpoint string) (*Service, *otel.Emitter) {
 	t.Helper()
 	em, err := otel.NewEmitter(otel.EmitterConfig{
 		Endpoint:      endpoint,
@@ -220,18 +229,18 @@ func newServiceWithEmitter(t *testing.T, mode ContentCaptureMode, redactor Redac
 		FlushInterval: time.Second,
 	})
 	require.NoError(t, err)
-	return &Service{emitter: em, captureMode: mode, captureMaxBytes: 1 << 20, redactor: redactor}, em
+	return &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), turnTelemetry: turnTelemetry{emitter: em}, captureMode: mode, captureMaxBytes: 1 << 20, redactor: redactor}, em
 }
 
 func TestRecordCallLog_OffEmitsNothing(t *testing.T) {
 	coll := newLogCollector(t)
-	s, em := newServiceWithEmitter(t, CaptureOff, nil, coll.server.URL)
+	s, em := newServiceWithEmitter(t, capture.Off, nil, coll.server.URL)
 
 	buf := otel.NewBuffer(em)
-	ctx := buf.WithContext(context.Background())
-	base := otel.NewAttrBuilder(1).String("decision.model", "claude-opus-4-8").Build()
+	ctx := telemetry.WithRecorder(context.Background(), buf)
+	base := telemetry.NewAttrBuilder(1).String("decision.model", "claude-opus-4-8").Build()
 	s.recordCallLog(ctx, base, 42, nil, []byte("req"), []byte("resp"), false)
-	otel.Flush(ctx)
+	telemetry.Flush(ctx)
 
 	require.NoError(t, em.Shutdown(context.Background()))
 	assert.Equal(t, 0, coll.count(t))
@@ -239,10 +248,10 @@ func TestRecordCallLog_OffEmitsNothing(t *testing.T) {
 
 func TestRecordCallLog_InstallationOffEmitsPermanentErrorResponse(t *testing.T) {
 	coll := newLogCollector(t)
-	s, em := newServiceWithEmitter(t, CaptureFull, nil, coll.server.URL)
+	s, em := newServiceWithEmitter(t, capture.Full, nil, coll.server.URL)
 	buf := otel.NewBuffer(em)
-	ctx := context.WithValue(buf.WithContext(context.Background()), InstallationCaptureModeContextKey{}, CaptureOff)
-	base := otel.NewAttrBuilder(15).
+	ctx := context.WithValue(telemetry.WithRecorder(context.Background(), buf), requestcontext.InstallationCaptureModeContextKey{}, capture.Off)
+	base := telemetry.NewAttrBuilder(15).
 		String("request_id", "req-1").
 		String("external_id", "org-1").
 		String("client.session_id", "sess-1").
@@ -269,7 +278,7 @@ func TestRecordCallLog_InstallationOffEmitsPermanentErrorResponse(t *testing.T) 
 		Body: upstreamErrorBody,
 	}
 	s.recordCallLog(ctx, base, 42, proxyErr, []byte("secret-request"), []byte("secret-response"), false)
-	otel.Flush(ctx)
+	telemetry.Flush(ctx)
 	require.NoError(t, em.Shutdown(context.Background()))
 
 	require.Equal(t, 1, coll.count(t))
@@ -314,14 +323,14 @@ func TestRecordCallLog_InstallationOffEmitsPermanentErrorResponse(t *testing.T) 
 
 func TestRecordCallLog_OffDoesNotAlertRetryableFailures(t *testing.T) {
 	coll := newLogCollector(t)
-	s, em := newServiceWithEmitter(t, CaptureOff, nil, coll.server.URL)
+	s, em := newServiceWithEmitter(t, capture.Off, nil, coll.server.URL)
 	buf := otel.NewBuffer(em)
-	ctx := buf.WithContext(context.Background())
+	ctx := telemetry.WithRecorder(context.Background(), buf)
 	for _, status := range []int64{408, 429, 503} {
-		base := otel.NewAttrBuilder(1).Int64("upstream.status_code", status).Build()
+		base := telemetry.NewAttrBuilder(1).Int64("upstream.status_code", status).Build()
 		s.recordCallLog(ctx, base, 42, &providers.UpstreamErrorResponse{Status: int(status)}, []byte("secret-request"), []byte("secret-response"), false)
 	}
-	otel.Flush(ctx)
+	telemetry.Flush(ctx)
 	require.NoError(t, em.Shutdown(context.Background()))
 	assert.Zero(t, coll.count(t))
 }
@@ -335,7 +344,7 @@ func TestPermanentErrorDiagnostics_LogsResponseWithoutTrustingUnknownProviderTyp
 		},
 		Body: []byte(`{"error":{"type":"private-type-value","message":"private-message-value"}}`),
 	}
-	attrs := attrsByKey(permanentErrorDiagnosticAttrs(proxyErr, 23, nil))
+	attrs := attrsByTelemetryKey(permanentErrorDiagnosticAttrs(proxyErr, 23, nil))
 
 	assert.Equal(t, string(permanentErrorClassUnclassified), attrs["upstream.error_class"].GetStringValue())
 	assert.Equal(t, string(errorBodyFormatJSON), attrs["upstream.error_body_format"].GetStringValue())
@@ -348,16 +357,16 @@ func TestPermanentErrorDiagnostics_LogsResponseWithoutTrustingUnknownProviderTyp
 func TestPermanentErrorDiagnostics_BoundsAndRedactsErrorResponse(t *testing.T) {
 	responseBody := []byte(strings.Repeat("x", maxLoggedErrorResponseBytes+10))
 	proxyErr := &providers.UpstreamErrorResponse{Status: http.StatusBadRequest, Body: responseBody}
-	redact := func(content string, kind ContentKind) string {
+	redact := func(content string, kind capture.ContentKind) string {
 		assert.Equal(t, string(responseBody), content)
-		assert.Equal(t, ContentKindResponse, kind)
+		assert.Equal(t, capture.ContentKindResponse, kind)
 		return strings.Repeat("r", maxLoggedErrorResponseBytes+10)
 	}
 
-	attrs := attrsByKey(permanentErrorDiagnosticAttrs(proxyErr, 1, redact))
+	attrs := attrsByTelemetryKey(permanentErrorDiagnosticAttrs(proxyErr, 1, redact))
 
 	assert.Equal(t, strings.Repeat("r", maxLoggedErrorResponseBytes), attrs["upstream.error_response"].GetStringValue())
-	assert.Equal(t, true, attrs["upstream.error_response_truncated"].GetBoolValue())
+	assert.True(t, attrs["upstream.error_response_truncated"].GetBoolValue())
 }
 
 func TestPermanentErrorDiagnostics_TruncatesOnUTF8Boundary(t *testing.T) {
@@ -366,7 +375,7 @@ func TestPermanentErrorDiagnostics_TruncatesOnUTF8Boundary(t *testing.T) {
 		Status: http.StatusBadRequest,
 		Body:   responseBody,
 	}
-	attrs := attrsByKey(permanentErrorDiagnosticAttrs(proxyErr, 1, nil))
+	attrs := attrsByTelemetryKey(permanentErrorDiagnosticAttrs(proxyErr, 1, nil))
 	response := attrs["upstream.error_response"].GetStringValue()
 	assert.LessOrEqual(t, len(response), maxLoggedErrorResponseBytes)
 	assert.True(t, utf8.ValidString(response))
@@ -376,14 +385,14 @@ func TestPermanentErrorDiagnostics_TruncatesOnUTF8Boundary(t *testing.T) {
 
 func TestPermanentErrorDiagnostics_ClassifiesCappedJSONAndGeminiStatus(t *testing.T) {
 	cappedJSON := append([]byte(`{"error":{"type":"invalid_request_error","message":"`), bytes.Repeat([]byte("x"), providers.MaxBufferedErrorBytes)...)
-	attrs := attrsByKey(permanentErrorDiagnosticAttrs(&providers.UpstreamErrorResponse{
+	attrs := attrsByTelemetryKey(permanentErrorDiagnosticAttrs(&providers.UpstreamErrorResponse{
 		Status: http.StatusBadRequest, Body: cappedJSON, BodyBytes: int64(len(cappedJSON)), BodyCapped: true,
 	}, 1, nil))
 	assert.Equal(t, string(permanentErrorClassInvalidRequest), attrs["upstream.error_class"].GetStringValue())
 	assert.Equal(t, string(errorBodyFormatJSON), attrs["upstream.error_body_format"].GetStringValue())
 	assert.True(t, attrs["upstream.error_body_capped"].GetBoolValue())
 
-	geminiAttrs := attrsByKey(permanentErrorDiagnosticAttrs(&providers.UpstreamErrorResponse{
+	geminiAttrs := attrsByTelemetryKey(permanentErrorDiagnosticAttrs(&providers.UpstreamErrorResponse{
 		Status: http.StatusBadRequest, Body: []byte(`{"error":{"status":"INVALID_ARGUMENT"}}`),
 	}, 1, nil))
 	assert.Equal(t, string(permanentErrorClassInvalidRequest), geminiAttrs["upstream.error_class"].GetStringValue())
@@ -415,13 +424,13 @@ func TestRequestSizeBucketFor(t *testing.T) {
 
 func TestRecordCallLog_FullCapturesBodies(t *testing.T) {
 	coll := newLogCollector(t)
-	s, em := newServiceWithEmitter(t, CaptureFull, nil, coll.server.URL)
+	s, em := newServiceWithEmitter(t, capture.Full, nil, coll.server.URL)
 
 	buf := otel.NewBuffer(em)
-	ctx := buf.WithContext(context.Background())
-	base := otel.NewAttrBuilder(1).String("decision.model", "claude-opus-4-8").Build()
+	ctx := telemetry.WithRecorder(context.Background(), buf)
+	base := telemetry.NewAttrBuilder(1).String("decision.model", "claude-opus-4-8").Build()
 	s.recordCallLog(ctx, base, 42, nil, []byte(`{"req":1}`), []byte(`{"resp":2}`), false)
-	otel.Flush(ctx)
+	telemetry.Flush(ctx)
 
 	require.NoError(t, em.Shutdown(context.Background()))
 	require.Equal(t, 1, coll.count(t))
@@ -435,12 +444,12 @@ func TestRecordCallLog_FullCapturesBodies(t *testing.T) {
 
 func TestRecordCallLog_HashedOmitsRawText(t *testing.T) {
 	coll := newLogCollector(t)
-	s, em := newServiceWithEmitter(t, CaptureHashed, nil, coll.server.URL)
+	s, em := newServiceWithEmitter(t, capture.Hashed, nil, coll.server.URL)
 
 	buf := otel.NewBuffer(em)
-	ctx := buf.WithContext(context.Background())
+	ctx := telemetry.WithRecorder(context.Background(), buf)
 	s.recordCallLog(ctx, nil, 42, nil, []byte("secret-prompt"), []byte("secret-response"), false)
-	otel.Flush(ctx)
+	telemetry.Flush(ctx)
 
 	require.NoError(t, em.Shutdown(context.Background()))
 	a := coll.attrs(t)
@@ -452,24 +461,24 @@ func TestRecordCallLog_HashedOmitsRawText(t *testing.T) {
 
 func TestDeferredCallLog_ReadsBodyAtRunTime(t *testing.T) {
 	coll := newLogCollector(t)
-	s, em := newServiceWithEmitter(t, CaptureFull, nil, coll.server.URL)
+	s, em := newServiceWithEmitter(t, capture.Full, nil, coll.server.URL)
 
 	ctx, h := withDeferredCallLog(context.Background())
 	require.NotNil(t, deferredCallLogFrom(ctx), "holder must be retrievable from ctx")
 
 	buf := otel.NewBuffer(em)
-	ctx = buf.WithContext(ctx)
+	ctx = telemetry.WithRecorder(ctx, buf)
 
 	// Simulate the ProxyOpenAIChatCompletion tail: capture writer is wired, but
 	// the (buffered) ResponsesWriter hasn't written the body yet — the emit is
 	// deferred rather than run inline.
 	rec := httptest.NewRecorder()
 	_, cw := s.maybeCaptureResponse(context.Background(), rec)
-	base := otel.NewAttrBuilder(1).String("decision.model", "m").Build()
+	base := telemetry.NewAttrBuilder(1).String("decision.model", "m").Build()
 	h.fn = func() {
 		body, trunc := capturedResponse(cw)
 		s.recordCallLog(ctx, base, 42, nil, []byte("req"), body, trunc)
-		otel.Flush(ctx)
+		telemetry.Flush(ctx)
 	}
 
 	// Body arrives during "Finalize", after the deferral was registered.
@@ -490,18 +499,18 @@ func TestDeferredCallLog_SafeWhenAbsent(t *testing.T) {
 
 func TestRecordCallLog_RedactorApplied(t *testing.T) {
 	coll := newLogCollector(t)
-	redactor := func(content string, kind ContentKind) string {
-		if kind == ContentKindRequest {
+	redactor := func(content string, kind capture.ContentKind) string {
+		if kind == capture.ContentKindRequest {
 			return "REDACTED-REQ"
 		}
 		return "REDACTED-RESP"
 	}
-	s, em := newServiceWithEmitter(t, CaptureFull, redactor, coll.server.URL)
+	s, em := newServiceWithEmitter(t, capture.Full, redactor, coll.server.URL)
 
 	buf := otel.NewBuffer(em)
-	ctx := buf.WithContext(context.Background())
+	ctx := telemetry.WithRecorder(context.Background(), buf)
 	s.recordCallLog(ctx, nil, 42, nil, []byte("raw-req"), []byte("raw-resp"), false)
-	otel.Flush(ctx)
+	telemetry.Flush(ctx)
 
 	require.NoError(t, em.Shutdown(context.Background()))
 	a := coll.attrs(t)
@@ -514,14 +523,14 @@ func TestApplyRoutingStateAttrs_EmitsExactThreadAndTransition(t *testing.T) {
 	for i := range key {
 		key[i] = byte(i + 1)
 	}
-	res := turnLoopResult{
+	res := routingpolicy.TurnRoute{
 		SessionKey:       key,
 		PinRole:          "default_high",
 		PriorServedModel: "claude-haiku-4-5",
 	}
-	b := otel.NewAttrBuilder(4)
+	b := telemetry.NewAttrBuilder(4)
 	applyRoutingStateAttrs(b, res, "claude-opus-4-7", key)
-	attrs := attrsByKey(b.Build())
+	attrs := attrsByTelemetryKey(b.Build())
 
 	assert.Equal(t, "0102030405060708090a0b0c0d0e0f10", attrs["routing.session_key"].GetStringValue())
 	assert.Equal(t, "default_high", attrs["routing.pin_role"].GetStringValue())
@@ -530,49 +539,35 @@ func TestApplyRoutingStateAttrs_EmitsExactThreadAndTransition(t *testing.T) {
 }
 
 func TestApplyRoutingStateAttrs_FirstSelectionIsNotAChange(t *testing.T) {
-	b := otel.NewAttrBuilder(4)
-	applyRoutingStateAttrs(b, turnLoopResult{PinRole: sessionpin.DefaultRole}, "claude-haiku-4-5", [sessionpin.SessionKeyLen]byte{})
-	attrs := attrsByKey(b.Build())
+	b := telemetry.NewAttrBuilder(4)
+	applyRoutingStateAttrs(b, routingpolicy.TurnRoute{PinRole: sessionpin.DefaultRole}, "claude-haiku-4-5", [sessionpin.SessionKeyLen]byte{})
+	attrs := attrsByTelemetryKey(b.Build())
 
 	assert.Empty(t, attrs["routing.session_key"].GetStringValue())
 	assert.Empty(t, attrs["routing.prior_served_model"].GetStringValue())
 	assert.False(t, attrs["routing.model_changed"].GetBoolValue())
 }
 
-func TestApplyRoutingStateAttrs_MarksOnlyTheLLMEscalationApplyingTurn(t *testing.T) {
-	tests := []struct {
-		name string
-		turn *llmEscalationTurn
-		want bool
-	}{
-		{name: "verdict applied this turn", turn: &llmEscalationTurn{active: true, applied: true}, want: true},
-		{name: "floor already in force", turn: &llmEscalationTurn{active: true, session: llmescalation.Session{Floor: escalation.Maximum}}, want: false},
-		{name: "no classifier", turn: nil, want: false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			b := otel.NewAttrBuilder(5)
-			applyRoutingStateAttrs(b, turnLoopResult{llmEscalation: tt.turn}, "gpt-5.5", [sessionpin.SessionKeyLen]byte{})
-			attrs := attrsByKey(b.Build())
-
-			assert.Equal(t, tt.want, attrs["routing.llm_escalation_applied"].GetBoolValue())
-		})
-	}
+func TestApplyRoutingStateAttrs_OmitsLLMEscalationWithoutClassifier(t *testing.T) {
+	b := telemetry.NewAttrBuilder(5)
+	applyRoutingStateAttrs(b, routingpolicy.TurnRoute{}, "gpt-5.5", [sessionpin.SessionKeyLen]byte{})
+	attrs := attrsByTelemetryKey(b.Build())
+	assert.False(t, attrs["routing.llm_escalation_applied"].GetBoolValue())
 }
 
 func TestApplyRoutingStateAttrs_UsesRequestKeyWhenRoutingKeyIsEmpty(t *testing.T) {
 	key := [sessionpin.SessionKeyLen]byte{1, 2, 3}
-	b := otel.NewAttrBuilder(4)
-	applyRoutingStateAttrs(b, turnLoopResult{}, "claude-haiku-4-5", key)
-	attrs := attrsByKey(b.Build())
+	b := telemetry.NewAttrBuilder(4)
+	applyRoutingStateAttrs(b, routingpolicy.TurnRoute{}, "claude-haiku-4-5", key)
+	attrs := attrsByTelemetryKey(b.Build())
 
 	assert.Equal(t, "01020300000000000000000000000000", attrs["routing.session_key"].GetStringValue())
 }
 
 func TestApplyPlannerAttrs_OmitsDetailsWhenSkipped(t *testing.T) {
-	b := otel.NewAttrBuilder(8)
-	applyPlannerAttrs(b, turnLoopResult{PlannerDecision: planner.Decision{Reason: planner.ReasonNoPin}})
-	attrs := attrsByKey(b.Build())
+	b := telemetry.NewAttrBuilder(8)
+	applyPlannerAttrs(b, routingpolicy.TurnRoute{PlannerDecision: planner.Decision{Reason: planner.ReasonNoPin}})
+	attrs := attrsByTelemetryKey(b.Build())
 
 	assert.Contains(t, attrs, "planner.outcome")
 	assert.NotContains(t, attrs, "planner.shadow_outcome")
@@ -583,7 +578,7 @@ func TestApplyPlannerAttrs_OmitsDetailsWhenSkipped(t *testing.T) {
 }
 
 func TestApplyPlannerAttrs_EmitsDetailsWhenEvaluated(t *testing.T) {
-	res := turnLoopResult{
+	res := routingpolicy.TurnRoute{
 		Decision:     router.Decision{Model: "claude-haiku-4-5"},
 		Fresh:        router.Decision{Model: "claude-opus-4-7"},
 		PinModel:     "claude-haiku-4-5",
@@ -602,9 +597,9 @@ func TestApplyPlannerAttrs_EmitsDetailsWhenEvaluated(t *testing.T) {
 			PinCacheCold:        false,
 		},
 	}
-	b := otel.NewAttrBuilder(16)
+	b := telemetry.NewAttrBuilder(16)
 	applyPlannerAttrs(b, res)
-	attrs := attrsByKey(b.Build())
+	attrs := attrsByTelemetryKey(b.Build())
 
 	assert.Equal(t, "stay", attrs["planner.outcome"].GetStringValue())
 	assert.Equal(t, planner.ReasonEVNegative, attrs["planner.reason"].GetStringValue())

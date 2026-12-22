@@ -28,6 +28,8 @@ func wifContext(baseURL string) context.Context {
 	})
 }
 
+const gatewayURL = "https://acct.snowflakecomputing.com"
+
 const agentResponse = `{
   "role": "assistant",
   "content": [
@@ -51,12 +53,12 @@ func TestSearchSendsWIFAuthenticatedAgentRun(t *testing.T) {
 		gotRole = r.Header.Get("X-Snowflake-Role")
 		gotBody, _ = io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, agentResponse)
+		_, _ = io.WriteString(w, agentResponse)
 	}))
 	defer srv.Close()
 
-	client := cortexagents.NewClient("", cortexagents.WithRole("ROUTER_AGENT"), cortexagents.WithHostSuffix("127.0.0.1"))
-	resp, err := client.Search(wifContext(srv.URL+"/api/v2/cortex"), websearch.Query{Text: "cortex agents web search", MaxResults: 5})
+	client := cortexagents.NewStubClient(srv, cortexagents.WithRole("ROUTER_AGENT"))
+	resp, err := client.Search(wifContext(gatewayURL+"/api/v2/cortex"), websearch.Query{Text: "cortex agents web search", MaxResults: 5})
 	if err != nil {
 		t.Fatalf("Search: %v", err)
 	}
@@ -107,13 +109,13 @@ func TestSearchDropsInferenceVersionSegmentFromBaseURL(t *testing.T) {
 	var gotPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
-		io.WriteString(w, `{"content":[]}`)
+		_, _ = io.WriteString(w, `{"content":[]}`)
 	}))
 	defer srv.Close()
 
 	// A gateway key configured for /v1/messages carries the /v1 segment;
 	// agent:run is mounted on the Cortex root instead.
-	if _, err := cortexagents.NewClient("", cortexagents.WithHostSuffix("127.0.0.1")).Search(wifContext(srv.URL+"/api/v2/cortex/v1"), websearch.Query{Text: "q"}); err != nil {
+	if _, err := cortexagents.NewStubClient(srv).Search(wifContext(gatewayURL+"/api/v2/cortex/v1"), websearch.Query{Text: "q"}); err != nil {
 		t.Fatalf("Search: %v", err)
 	}
 	if gotPath != "/api/v2/cortex/agent:run" {
@@ -125,14 +127,14 @@ func TestSearchRunsAgentOnCortexRootForAIGatewayBaseURL(t *testing.T) {
 	var gotPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
-		io.WriteString(w, `{"content":[]}`)
+		_, _ = io.WriteString(w, `{"content":[]}`)
 	}))
 	defer srv.Close()
 
 	// The AI Gateway serves inference only; agent:run stays on the account's Cortex REST root.
 	for _, base := range []string{"/api/v2/aigateways/ENG", "/api/v2/aigateways/ENG/v1/"} {
 		gotPath = ""
-		if _, err := cortexagents.NewClient("", cortexagents.WithHostSuffix("127.0.0.1")).Search(wifContext(srv.URL+base), websearch.Query{Text: "q"}); err != nil {
+		if _, err := cortexagents.NewStubClient(srv).Search(wifContext(gatewayURL+base), websearch.Query{Text: "q"}); err != nil {
 			t.Fatalf("Search(%s): %v", base, err)
 		}
 		if gotPath != "/api/v2/cortex/agent:run" {
@@ -150,10 +152,10 @@ func TestSearchCapsResultsAtRequestedMax(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write(payload) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(payload) }))
 	defer srv.Close()
 
-	resp, err := cortexagents.NewClient("", cortexagents.WithHostSuffix("127.0.0.1")).Search(wifContext(srv.URL), websearch.Query{Text: "q", MaxResults: 3})
+	resp, err := cortexagents.NewStubClient(srv).Search(wifContext(gatewayURL), websearch.Query{Text: "q", MaxResults: 3})
 	if err != nil {
 		t.Fatalf("Search: %v", err)
 	}
@@ -162,14 +164,38 @@ func TestSearchCapsResultsAtRequestedMax(t *testing.T) {
 	}
 }
 
+func TestSearchClipsLongSnippetsOnCharacterBoundaries(t *testing.T) {
+	// 500 three-byte characters: a byte cut at 400 lands inside a character.
+	long := strings.Repeat("検", 500)
+	payload, err := json.Marshal(map[string]any{"content": []any{map[string]any{"type": "tool_result", "results": []map[string]string{
+		{"title": "hit", "url": "https://example.com/ja", "snippet": long},
+	}}}})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(payload) }))
+	defer srv.Close()
+
+	resp, err := cortexagents.NewStubClient(srv).Search(wifContext(gatewayURL), websearch.Query{Text: "q"})
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(resp.Results) != 1 {
+		t.Fatalf("results = %d, want 1", len(resp.Results))
+	}
+	if want := strings.Repeat("検", 400) + "…"; resp.Results[0].Snippet != want {
+		t.Fatalf("snippet = %q (%d bytes), want the first 400 characters plus an ellipsis", resp.Results[0].Snippet, len(resp.Results[0].Snippet))
+	}
+}
+
 func TestSearchSurfacesUpstreamError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
-		io.WriteString(w, `{"message":"Agent web search is not enabled for this account"}`)
+		_, _ = io.WriteString(w, `{"message":"Agent web search is not enabled for this account"}`)
 	}))
 	defer srv.Close()
 
-	_, err := cortexagents.NewClient("", cortexagents.WithHostSuffix("127.0.0.1")).Search(wifContext(srv.URL), websearch.Query{Text: "q"})
+	_, err := cortexagents.NewStubClient(srv).Search(wifContext(gatewayURL), websearch.Query{Text: "q"})
 	if err == nil {
 		t.Fatal("expected an error for a 403")
 	}
@@ -191,7 +217,7 @@ func TestSearchRequiresCredentialAndQuery(t *testing.T) {
 func TestSearchRefusesNonSnowflakeGateway(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("a non-Snowflake gateway must never be probed for agent:run")
-		io.WriteString(w, `{"content":[]}`)
+		_, _ = io.WriteString(w, `{"content":[]}`)
 	}))
 	defer srv.Close()
 
@@ -203,13 +229,13 @@ func TestSearchRefusesNonSnowflakeGateway(t *testing.T) {
 
 func TestSearchAcceptsMixedCaseGatewayHost(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		io.WriteString(w, `{"content":[]}`)
+		_, _ = io.WriteString(w, `{"content":[]}`)
 	}))
 	defer srv.Close()
 
 	// DNS is case-insensitive, and a BYOK base URL is whatever the tenant typed.
-	url := strings.Replace(srv.URL, "127.0.0.1", "LocalHost", 1)
-	if _, err := cortexagents.NewClient("", cortexagents.WithHostSuffix("LOCALHOST")).Search(wifContext(url), websearch.Query{Text: "q"}); err != nil {
+	url := "https://Acct.SnowflakeComputing.com"
+	if _, err := cortexagents.NewStubClient(srv).Search(wifContext(url), websearch.Query{Text: "q"}); err != nil {
 		t.Fatalf("Search: %v", err)
 	}
 }
@@ -219,15 +245,14 @@ func TestSearchToleratesSlowFirstByte(t *testing.T) {
 	// guard shorter than the run budget expires it and costs the turn a 400.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(150 * time.Millisecond)
-		io.WriteString(w, agentResponse)
+		_, _ = io.WriteString(w, agentResponse)
 	}))
 	defer srv.Close()
 
-	client := cortexagents.NewClient("",
-		cortexagents.WithHostSuffix("127.0.0.1"),
+	client := cortexagents.NewStubClient(srv,
 		cortexagents.WithTimeout(5*time.Second),
 	)
-	resp, err := client.Search(wifContext(srv.URL), websearch.Query{Text: "q"})
+	resp, err := client.Search(wifContext(gatewayURL), websearch.Query{Text: "q"})
 	if err != nil {
 		t.Fatalf("Search: %v", err)
 	}
@@ -239,15 +264,14 @@ func TestSearchToleratesSlowFirstByte(t *testing.T) {
 func TestSearchFailsFastPastItsTimeout(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(2 * time.Second)
-		io.WriteString(w, agentResponse)
+		_, _ = io.WriteString(w, agentResponse)
 	}))
 	defer srv.Close()
 
-	client := cortexagents.NewClient("",
-		cortexagents.WithHostSuffix("127.0.0.1"),
+	client := cortexagents.NewStubClient(srv,
 		cortexagents.WithTimeout(100*time.Millisecond),
 	)
-	if _, err := client.Search(wifContext(srv.URL), websearch.Query{Text: "q"}); err == nil {
+	if _, err := client.Search(wifContext(gatewayURL), websearch.Query{Text: "q"}); err == nil {
 		t.Fatal("expected the run budget to bound a hung agent")
 	}
 }
@@ -257,16 +281,16 @@ func TestSearchOmitsRoleHeaderAndTokenTypeWhenNotApplicable(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, hasRole = r.Header["X-Snowflake-Role"]
 		_, hasTokenType = r.Header[http.CanonicalHeaderKey(auth.WIFTokenTypeHeader)]
-		io.WriteString(w, `{"content":[]}`)
+		_, _ = io.WriteString(w, `{"content":[]}`)
 	}))
 	defer srv.Close()
 
 	ctx := context.WithValue(context.Background(), requestcontext.CredentialsContextKey{}, &requestcontext.Credentials{
 		APIKey:   []byte("static-pat"),
-		BaseURL:  srv.URL,
+		BaseURL:  gatewayURL,
 		AuthType: auth.AuthTypeBearer,
 	})
-	if _, err := cortexagents.NewClient("", cortexagents.WithHostSuffix("127.0.0.1")).Search(ctx, websearch.Query{Text: "q"}); err != nil {
+	if _, err := cortexagents.NewStubClient(srv).Search(ctx, websearch.Query{Text: "q"}); err != nil {
 		t.Fatalf("Search: %v", err)
 	}
 	if hasRole {
@@ -282,13 +306,13 @@ func TestSearchForwardsClientCorrelationHeaders(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotApp = r.Header.Get("X-SNOWFLAKE-APPLICATION")
 		gotBaggage = r.Header.Get("X-SNOWFLAKE-BAGGAGE")
-		io.WriteString(w, `{"content":[]}`)
+		_, _ = io.WriteString(w, `{"content":[]}`)
 	}))
 	defer srv.Close()
 
 	ctx := context.WithValue(context.Background(), requestcontext.CredentialsContextKey{}, &requestcontext.Credentials{
 		APIKey:                 []byte("static-pat"),
-		BaseURL:                srv.URL,
+		BaseURL:                gatewayURL,
 		AuthType:               auth.AuthTypeBearer,
 		ForwardedClientHeaders: []string{"X-SNOWFLAKE-APPLICATION"},
 		BaggageHeader:          "X-SNOWFLAKE-BAGGAGE",
@@ -300,7 +324,7 @@ func TestSearchForwardsClientCorrelationHeaders(t *testing.T) {
 		ForwardedClientHeaders: []string{"X-SNOWFLAKE-APPLICATION"},
 	}}, inbound)
 
-	if _, err := cortexagents.NewClient("", cortexagents.WithHostSuffix("127.0.0.1")).Search(ctx, websearch.Query{Text: "q"}); err != nil {
+	if _, err := cortexagents.NewStubClient(srv).Search(ctx, websearch.Query{Text: "q"}); err != nil {
 		t.Fatalf("Search: %v", err)
 	}
 	if gotApp != "cortex-cli/1.2.3" {

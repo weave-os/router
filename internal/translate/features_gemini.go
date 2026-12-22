@@ -6,31 +6,30 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// Gemini wire format reference:
-//   - systemInstruction: { parts: [ {text: ...} ] }
-//   - contents: [ { role: "user"|"model", parts: [...] } ]
-//   - tools / generationConfig: top-level
-// Streaming choice is encoded in the URL path, not the body.
-
-func (e *RequestEnvelope) geminiRoutingFeatures(extractOnlyUser bool) RoutingFeatures {
+func (e *RequestEnvelope) geminiRoutingFeatures() RoutingFeatures {
 	contents := gjson.GetBytes(e.body, "contents")
 
 	var b strings.Builder
 	appendText(&b, geminiSystemText(e.body))
 
 	var (
-		msgCount  int
-		lastMsg   gjson.Result
-		onlyUserB strings.Builder
+		msgCount               int
+		assistantToolCallCount int
+		lastMsg                gjson.Result
+		onlyUserB              strings.Builder
 	)
 	contents.ForEach(func(_, msg gjson.Result) bool {
 		msgCount++
-		appendText(&b, geminiPartsText(msg.Get("parts")))
+		parts := msg.Get("parts")
+		appendText(&b, geminiPartsText(parts))
 		lastMsg = msg
-		if extractOnlyUser && msg.Get("role").String() == "user" {
-			if text := geminiPartsText(msg.Get("parts")); text != "" {
+		switch msg.Get("role").String() {
+		case "user":
+			if text := geminiPartsText(parts); text != "" {
 				appendText(&onlyUserB, text)
 			}
+		case "model":
+			assistantToolCallCount += countGeminiAssistantToolCalls(parts)
 		}
 		return true
 	})
@@ -38,14 +37,15 @@ func (e *RequestEnvelope) geminiRoutingFeatures(extractOnlyUser bool) RoutingFea
 
 	imageCount := e.ImageCount()
 	feats := RoutingFeatures{
-		Tokens:       len(text) / 4,
-		Model:        e.Model(),
-		HasTools:     e.HasTools(),
-		HasImages:    imageCount > 0,
-		ImageCount:   imageCount,
-		PromptText:   text,
-		MessageCount: msgCount,
-		MaxTokens:    intGJSON(gjson.GetBytes(e.body, "generationConfig.maxOutputTokens")),
+		Tokens:                 len(text) / 4,
+		Model:                  e.Model(),
+		HasTools:               e.HasTools(),
+		HasImages:              imageCount > 0,
+		ImageCount:             imageCount,
+		PromptText:             text,
+		MessageCount:           msgCount,
+		AssistantToolCallCount: assistantToolCallCount,
+		MaxTokens:              intGJSON(gjson.GetBytes(e.body, "generationConfig.maxOutputTokens")),
 	}
 
 	if msgCount > 0 {
@@ -60,26 +60,22 @@ func (e *RequestEnvelope) geminiRoutingFeatures(extractOnlyUser bool) RoutingFea
 	return feats
 }
 
-// classifyLastMessageGemini maps a Gemini contents[] entry to the shared
-// LastKind enum. Mirrors the Anthropic classifier: any functionResponse part
-// makes the turn a tool-flow continuation regardless of accompanying text.
 func classifyLastMessageGemini(msg gjson.Result) string {
-	if msg.Get("role").String() == "model" {
-		return "assistant"
-	}
 	parts := msg.Get("parts")
+	role := msg.Get("role").String()
 	if !parts.IsArray() {
+		if role == "model" {
+			return "assistant"
+		}
 		return "user_prompt"
 	}
-	hasToolResult := false
-	parts.ForEach(func(_, part gjson.Result) bool {
-		if part.Get("functionResponse").Exists() {
-			hasToolResult = true
-			return false
+	if role == "model" {
+		if geminiToolResultTurn(parts) {
+			return "tool_result"
 		}
-		return true
-	})
-	if hasToolResult {
+		return "assistant"
+	}
+	if geminiPartsHaveToolResult(parts) {
 		return "tool_result"
 	}
 	return "user_prompt"
@@ -88,7 +84,7 @@ func classifyLastMessageGemini(msg gjson.Result) string {
 func geminiSystemText(body []byte) string {
 	parts := gjson.GetBytes(body, "systemInstruction.parts")
 	if !parts.IsArray() {
-		// Some clients send systemInstruction as a bare string or {text}.
+
 		text := gjson.GetBytes(body, "systemInstruction.text")
 		if text.Exists() {
 			return text.String()
@@ -110,7 +106,6 @@ func geminiSystemText(body []byte) string {
 	return b.String()
 }
 
-// geminiPartsText concatenates every text-bearing part.
 func geminiPartsText(parts gjson.Result) string {
 	if !parts.IsArray() {
 		return ""
@@ -130,8 +125,6 @@ func geminiPartsText(parts gjson.Result) string {
 	return b.String()
 }
 
-// geminiImageCount counts contents[] parts carrying inline or referenced
-// media, in either camelCase or snake_case spelling.
 func geminiImageCount(body []byte) int {
 	count := 0
 	gjson.GetBytes(body, "contents").ForEach(func(_, content gjson.Result) bool {
@@ -147,16 +140,21 @@ func geminiImageCount(body []byte) int {
 	return count
 }
 
-// geminiLastUserMessage walks contents[] backwards for the last role=="user" entry.
 func geminiLastUserMessage(body []byte) LastUserMessageInfo {
 	contents := gjson.GetBytes(body, "contents")
 	if !contents.IsArray() {
 		return LastUserMessageInfo{}
 	}
 	var lastUser gjson.Result
+	lastUserIsToolResult := false
 	contents.ForEach(func(_, msg gjson.Result) bool {
-		if msg.Get("role").String() == "user" {
+		switch {
+		case msg.Get("role").String() == "user":
 			lastUser = msg
+			lastUserIsToolResult = false
+		case geminiToolResultTurn(msg.Get("parts")):
+			lastUser = msg
+			lastUserIsToolResult = true
 		}
 		return true
 	})
@@ -170,10 +168,13 @@ func geminiLastUserMessage(body []byte) LastUserMessageInfo {
 	info := LastUserMessageInfo{}
 	var b strings.Builder
 	parts.ForEach(func(_, part gjson.Result) bool {
-		if part.Get("functionResponse").Exists() {
+		if response, ok := geminiResponsePart(part); ok {
 			info.HasToolResult = true
 			info.ToolResultCount++
-			info.ToolResultBytes += len(part.Get("functionResponse").Raw)
+			info.ToolResultBytes += len(response.Raw)
+			return true
+		}
+		if lastUserIsToolResult && part.Get("thought").Bool() {
 			return true
 		}
 		text := part.Get("text").String()
@@ -193,7 +194,6 @@ func geminiLastUserMessage(body []byte) LastUserMessageInfo {
 	return info
 }
 
-// geminiFirstUserMessageText returns the text of the first role=="user" contents entry.
 func geminiFirstUserMessageText(body []byte) string {
 	contents := gjson.GetBytes(body, "contents")
 	if !contents.IsArray() {

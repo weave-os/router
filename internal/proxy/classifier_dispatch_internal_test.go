@@ -13,20 +13,23 @@ import (
 	"github.com/tidwall/gjson"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/armid"
 	"weave-os/router/internal/router/catalog"
-	"weave-os/router/internal/router/cluster"
 	"weave-os/router/internal/router/escalation"
-	"weave-os/router/internal/router/hmm/armid"
-	"weave-os/router/internal/router/hmm/rosterdata"
 	"weave-os/router/internal/router/hmm/selection"
 	"weave-os/router/internal/router/policy"
+	"weave-os/router/internal/router/rosterdata"
 	"weave-os/router/internal/router/turntype"
+	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/translate"
 )
 
-type classifierResponseProvider struct{ betaCaptureProvider }
+type classifierResponseProvider struct{ captureTestProvider }
 
 func (p *classifierResponseProvider) Proxy(_ context.Context, decision router.Decision, request providers.PreparedRequest, w http.ResponseWriter, _ *http.Request) error {
 	p.body = append([]byte(nil), request.Body...)
@@ -82,8 +85,8 @@ func TestClassifierDispatchAcrossProtocols(t *testing.T) {
 				return classifierMedium(ctx, input)
 			})
 			upstream := &classifierResponseProvider{}
-			baseline := &betaTestRouter{}
-			svc := NewService(baseline, map[string]providers.Client{test.provider: upstream}, nil, false, nil, nil, false, test.provider, test.model, nil)
+			baseline := &captureTestRouter{}
+			svc := withHMMPorts(NewService(baseline, dispatch.NewClients(map[string]providers.Client{test.provider: upstream}), nil, nil, false, test.provider, test.model, nil))
 			require.NoError(t, svc.WithClassifierSessions(fixtureService.classifierSessions.config, store, fixtureService.classifierSessions.classifier))
 			escalationClasses := []string{string(escalation.Low), string(escalation.Medium), string(escalation.High), string(escalation.Maximum)}
 			roster := &rosterdata.Roster{SchemaVersion: rosterdata.SchemaVersionPolicyV1, SHA256: strings.Repeat("b", 64), ClassOrder: escalationClasses, Clusters: map[string]rosterdata.Cluster{}}
@@ -101,7 +104,7 @@ func TestClassifierDispatchAcrossProtocols(t *testing.T) {
 			for _, body := range []string{test.firstBody, test.firstBody, test.nextBody} {
 				upstream.body = nil
 				recorder := httptest.NewRecorder()
-				err := test.proxyRequest(svc, ctx, []byte(body), recorder, httptest.NewRequest(http.MethodPost, test.path, nil))
+				err := test.proxyRequest(svc, ctx, []byte(body), recorder, httptest.NewRequestWithContext(t.Context(), http.MethodPost, test.path, nil))
 				require.NoError(t, err)
 				require.NotEmpty(t, upstream.body, "selection must reach the dispatch boundary")
 				require.Equal(t, test.model, recorder.Header().Get("X-Router-Model"))
@@ -116,7 +119,7 @@ func TestClassifierDispatchAcrossProtocols(t *testing.T) {
 			third := strings.TrimSuffix(toolLoop, "]}") + "," + test.thirdUser + "]}"
 			for index, body := range []string{toolLoop, toolLoop, third} {
 				upstream.body = nil
-				err := test.proxyRequest(svc, ctx, []byte(body), httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, test.path, nil))
+				err := test.proxyRequest(svc, ctx, []byte(body), httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, test.path, nil))
 				require.NoError(t, err)
 				require.NotEmpty(t, upstream.body)
 				if index < 2 {
@@ -131,7 +134,7 @@ func TestClassifierDispatchAcrossProtocols(t *testing.T) {
 			if test.name == "messages" {
 				for _, body := range []string{classifierSearchBody, classifierSearchBody, third} {
 					upstream.body = nil
-					err := test.proxyRequest(svc, ctx, []byte(body), httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, test.path, nil))
+					err := test.proxyRequest(svc, ctx, []byte(body), httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, test.path, nil))
 					require.NoError(t, err)
 					require.NotEmpty(t, upstream.body)
 					if body == classifierSearchBody {
@@ -146,7 +149,7 @@ func TestClassifierDispatchAcrossProtocols(t *testing.T) {
 			classificationCount := len(inputs)
 			upstream.body = nil
 			compacted := strings.ReplaceAll(test.firstBody, "first", "compacted")
-			err := test.proxyRequest(svc, ctx, []byte(compacted), httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, test.path, nil))
+			err := test.proxyRequest(svc, ctx, []byte(compacted), httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, test.path, nil))
 			require.ErrorIs(t, err, router.ErrClassifierHistoryUnavailable)
 			require.Empty(t, upstream.body)
 			require.Len(t, inputs, classificationCount)
@@ -155,7 +158,7 @@ func TestClassifierDispatchAcrossProtocols(t *testing.T) {
 					return router.ClassifierPrediction{}, failure
 				})
 				failureCtx := classifierAdmit(t, svc, principal)
-				err := test.proxyRequest(svc, failureCtx, []byte(test.firstBody), httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, test.path, nil))
+				err := test.proxyRequest(svc, failureCtx, []byte(test.firstBody), httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, test.path, nil))
 				require.ErrorIs(t, err, failure)
 				require.Empty(t, upstream.body, "classification failure must not dispatch a provider")
 				require.Zero(t, baseline.calls)
@@ -168,12 +171,12 @@ func TestClassifierDispatchUsesConfiguredSubscriptionState(t *testing.T) {
 	const model = "claude-sonnet-4-6"
 	fixtureService, principal, store := classifierSessionFixture(t, classifierMedium)
 	upstream := &classifierResponseProvider{}
-	svc := NewService(nil, map[string]providers.Client{providers.ProviderAnthropic: upstream}, nil, false, nil, nil, false, "", "", nil)
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: upstream}), nil, nil, false, "", "", nil))
 	require.NoError(t, svc.WithClassifierSessions(fixtureService.classifierSessions.config, store, fixtureService.classifierSessions.classifier))
 	ctx := classifierAdmit(t, svc, principal)
-	ctx = context.WithValue(ctx, InstallationSubscriptionModelsWhenActiveContextKey{}, []string{model})
-	ctx = context.WithValue(ctx, InstallationSubscriptionModelsWhenInactiveContextKey{}, []string{})
-	ctx = context.WithValue(ctx, ManagedSubscriptionProvidersContextKey{}, map[auth.SubscriptionProvider]struct{}{auth.SubscriptionProviderClaude: {}})
+	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenActiveContextKey{}, []string{model})
+	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenInactiveContextKey{}, []string{})
+	ctx = context.WithValue(ctx, credentials.ManagedSubscriptionProvidersContextKey{}, map[auth.SubscriptionProvider]struct{}{auth.SubscriptionProviderClaude: {}})
 	modelRecord, found := catalog.ByID(model)
 	require.True(t, found)
 	arm := armid.ForModel(modelRecord)
@@ -187,8 +190,8 @@ func TestClassifierDispatchUsesConfiguredSubscriptionState(t *testing.T) {
 	routing := policy.NewSidecarRouter(policy.SidecarRouterConfig{Strategy: router.StrategyLLMClassifier, Unavailable: router.ErrClassifierUnavailable, ClassifierArtifactID: "llm-classifier-v1.0.0", ClassifierArtifactSHA256: strings.Repeat("a", 64), SelectionPolicyReleaseID: "llm-classifier-v1.0.0", SelectionPolicySHA256: roster.SHA256}, policy.AtomicClassifierFacts{Release: "llm-classifier-v1.0.0", ReleaseSHA256: strings.Repeat("a", 64)}, resolver).WithCapabilities(capabilities).WithArmSelector(selection.Selector(roster))
 	svc.WithPolicyStrategy(policy.StrategySpec{Strategy: router.StrategyLLMClassifier, Router: routing, Capabilities: capabilities, Unavailable: router.ErrClassifierUnavailable})
 	recorder := httptest.NewRecorder()
-	err := svc.ProxyMessages(ctx, []byte(`{"model":"claude-sonnet-4-6","max_tokens":1024,"messages":[{"role":"user","content":"first"}]}`), recorder, httptest.NewRequest(http.MethodPost, "/v1/messages", nil))
-	require.ErrorIs(t, err, cluster.ErrAllowlistEmptiesPool, "a classifier-selected model outside both configured state sets must be refused")
+	err := svc.ProxyMessages(ctx, []byte(`{"model":"claude-sonnet-4-6","max_tokens":1024,"messages":[{"role":"user","content":"first"}]}`), recorder, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil))
+	require.ErrorIs(t, err, router.ErrAllowlistEmptiesPool, "a classifier-selected model outside both configured state sets must be refused")
 	require.Empty(t, upstream.body)
 }
 
@@ -197,7 +200,7 @@ func TestClassifierRecapServesWithoutAnchoringPin(t *testing.T) {
 	fixtureService, principal, store := classifierSessionFixture(t, classifierMedium)
 	upstream := &classifierResponseProvider{}
 	pins := newStubPinStore()
-	svc := NewService(&betaTestRouter{}, map[string]providers.Client{providers.ProviderAnthropic: upstream}, nil, false, nil, pins, false, providers.ProviderAnthropic, model, nil)
+	svc := withHMMPorts(NewService(&captureTestRouter{}, dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: upstream}), nil, pins, false, providers.ProviderAnthropic, model, nil))
 	require.NoError(t, svc.WithClassifierSessions(fixtureService.classifierSessions.config, store, fixtureService.classifierSessions.classifier))
 	escalationClasses := []string{string(escalation.Low), string(escalation.Medium), string(escalation.High), string(escalation.Maximum)}
 	roster := &rosterdata.Roster{SchemaVersion: rosterdata.SchemaVersionPolicyV1, SHA256: strings.Repeat("b", 64), ClassOrder: escalationClasses, Clusters: map[string]rosterdata.Cluster{}}
@@ -215,7 +218,8 @@ func TestClassifierRecapServesWithoutAnchoringPin(t *testing.T) {
 	send := func(body string) {
 		t.Helper()
 		upstream.body = nil
-		err := svc.ProxyMessages(classifierAdmit(t, svc, principal), []byte(body), httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/messages", nil))
+		admitted := classifierAdmit(t, svc, principal)
+		err := svc.ProxyMessages(admitted, []byte(body), httptest.NewRecorder(), httptest.NewRequestWithContext(admitted, http.MethodPost, "/v1/messages", nil))
 		require.NoError(t, err)
 		require.NotEmpty(t, upstream.body, "selection must reach the dispatch boundary")
 	}
@@ -236,24 +240,23 @@ func TestClassifierInputRejectsControlBypasses(t *testing.T) {
 	svc, ctx, _ := classifierSessionFixture(t, classifierMedium)
 	ctx = classifierAdmit(t, svc, ctx)
 	for _, body := range []string{
-		`{"messages":[{"role":"user","content":"/beta"}]}`,
 		`{"messages":[{"role":"user","content":"/force-model example"}]}`,
 		`{"messages":[{"role":"user","content":"first"}],"weave_handoff":"ticket"}`,
 		`{"messages":[{"role":"user","content":"first"}],"weave_session":"ticket"}`,
 	} {
-		_, err := svc.withClassifierInput(ctx, []byte(body), router.EndpointAnthropicMessages)
+		_, err := svc.withClassifierInput(ctx, router.StrategyFromContext(ctx), []byte(body), router.EndpointAnthropicMessages)
 		require.Error(t, err, gjson.Get(body, "messages.0.content").String())
 	}
-	for _, command := range []string{"/beta", "/force-model example", "/router-session", "/router-models"} {
+	for _, command := range []string{"/force-model example", "/router-session", "/router-help"} {
 		body := fmt.Sprintf(`{"model":"auto","input":[{"role":"user","content":%q}]}`, command)
-		err := svc.ProxyOpenAIResponses(ctx, []byte(body), httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/responses", nil))
+		err := svc.ProxyOpenAIResponses(ctx, []byte(body), httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil))
 		require.Error(t, err, command)
 	}
 	for _, override := range []context.Context{
-		context.WithValue(ctx, AgentShadowEvalContextKey{}, AgentShadowEvaluation{Model: catalog.ModelIDGPT55.String(), RolloutID: "fixture", StateID: "fixture"}),
+		context.WithValue(ctx, requestcontext.AgentShadowEvalContextKey{}, requestcontext.AgentShadowEvaluation{Model: catalog.ModelIDGPT55.String(), RolloutID: "fixture", StateID: "fixture"}),
 		router.WithPolicyPinRequest(ctx, router.PolicyPinRequest{Authorized: true, Pin: router.PolicyPin{ArtifactSHA256: strings.Repeat("a", 64), RosterSHA256: strings.Repeat("b", 64)}}),
 	} {
-		_, err := svc.withClassifierInput(override, []byte(`{"messages":[{"role":"user","content":"first"}]}`), router.EndpointAnthropicMessages)
+		_, err := svc.withClassifierInput(override, router.StrategyFromContext(override), []byte(`{"messages":[{"role":"user","content":"first"}]}`), router.EndpointAnthropicMessages)
 		require.ErrorIs(t, err, router.ErrClassifierThreadInvalid)
 	}
 }
@@ -262,9 +265,9 @@ func TestClassifierUtilityRequestsDoNotEstablishThreadRoot(t *testing.T) {
 	const utilityModel catalog.ModelID = "claude-sonnet-4-6"
 	fixture, principal, store := classifierSessionFixture(t, classifierMedium)
 	upstream := &classifierResponseProvider{}
-	baseline := &betaTestRouter{}
+	baseline := &captureTestRouter{}
 	pins := newStubPinStore()
-	svc := NewService(baseline, map[string]providers.Client{providers.ProviderAnthropic: upstream}, nil, false, nil, pins, false, providers.ProviderAnthropic, utilityModel.String(), nil)
+	svc := withHMMPorts(NewService(baseline, dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: upstream}), nil, pins, false, providers.ProviderAnthropic, utilityModel.String(), nil))
 	require.NoError(t, svc.WithClassifierSessions(fixture.classifierSessions.config, store, fixture.classifierSessions.classifier))
 	ctx := classifierAdmit(t, svc, principal)
 	for _, utility := range []struct {
@@ -277,7 +280,7 @@ func TestClassifierUtilityRequestsDoNotEstablishThreadRoot(t *testing.T) {
 		{turntype.Compaction, `{"model":"auto","max_tokens":1024,"system":"Your task is to create a detailed summary","messages":[{"role":"user","content":"summary"}]}`},
 	} {
 		t.Run(string(utility.turn), func(t *testing.T) {
-			err := svc.ProxyMessages(ctx, []byte(utility.body), httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/messages", nil))
+			err := svc.ProxyMessages(ctx, []byte(utility.body), httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", nil))
 			require.ErrorIs(t, err, router.ErrClassifierHistoryUnavailable)
 			status, classified := ClassifyDispatchError(err)
 			require.True(t, classified)
@@ -292,7 +295,7 @@ func TestClassifierUtilityRequestsDoNotEstablishThreadRoot(t *testing.T) {
 			require.Empty(t, pins.upserts)
 		})
 	}
-	input, err := classifierContextForCall(classifierTestObservation(classifierTestText(translate.EscalationRoleUser, "real request")))
+	input, err := routingpolicy.ClassifierContextForCall(classifierTestObservation(classifierTestText(translate.EscalationRoleUser, "real request")))
 	require.NoError(t, err)
 	prediction, err := svc.classifyThread(ctx, input)
 	require.NoError(t, err)

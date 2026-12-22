@@ -144,7 +144,31 @@ func (f *fakeExternalAPIKeyRepo) UpdateModelAliases(ctx context.Context, install
 
 func (f *fakeExternalAPIKeyRepo) MarkUsed(ctx context.Context, id string) error { return nil }
 
+func (f *fakeExternalAPIKeyRepo) UpdateFundingPriority(ctx context.Context, installationID, id string, priority auth.FundingPriority) (*auth.ExternalAPIKey, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	for _, k := range f.keys {
+		if k.ID == id && k.InstallationID == installationID {
+			k.FundingPriority = priority
+			return k, nil
+		}
+	}
+	return nil, auth.ErrExternalAPIKeyNotFound
+}
+
+func (f *fakeExternalAPIKeyRepo) ActiveFundingPriority(ctx context.Context, installationID, provider string) (auth.FundingPriority, error) {
+	for _, k := range f.keys {
+		if k.InstallationID == installationID && k.Provider == provider {
+			return k.FundingPriority, nil
+		}
+	}
+	return "", f.err
+}
+
 type fakeInstallationRepository struct {
+	preferredProviderByID           map[string]string
+	preferredProviderExternalByID   map[string]string
 	excludedModelsByID              map[string][]string
 	excludedModelsExternalByID      map[string]string
 	allowedModelsByID               map[string][]string
@@ -211,6 +235,14 @@ func (f *fakeInstallationRepository) UpdateExcludedModels(ctx context.Context, e
 	f.excludedModelsExternalByID[id] = externalID
 	return nil
 }
+func (f *fakeInstallationRepository) UpdateRouteRequestsPerMinute(context.Context, string, *int) error {
+	return nil
+}
+
+func (f *fakeInstallationRepository) UpdateRouteDecisionModelAliases(context.Context, string, string, map[string]string) error {
+	return f.updateErr
+}
+
 func (f *fakeInstallationRepository) UpdateFastModeModels(ctx context.Context, externalID, id string, models []string) error {
 	if f.updateErr != nil {
 		return f.updateErr
@@ -247,6 +279,20 @@ func (f *fakeInstallationRepository) UpdateExcludedProviders(ctx context.Context
 	}
 	f.excludedProvidersByID[id] = append([]string{}, providerNames...)
 	f.excludedProvidersExternalByID[id] = externalID
+	return nil
+}
+func (f *fakeInstallationRepository) UpdatePreferredProvider(ctx context.Context, externalID, id string, provider string) error {
+	if f.updateErr != nil {
+		return f.updateErr
+	}
+	if f.preferredProviderByID == nil {
+		f.preferredProviderByID = map[string]string{}
+	}
+	if f.preferredProviderExternalByID == nil {
+		f.preferredProviderExternalByID = map[string]string{}
+	}
+	f.preferredProviderByID[id] = provider
+	f.preferredProviderExternalByID[id] = externalID
 	return nil
 }
 func (f *fakeInstallationRepository) UpdateRoutingPreference(ctx context.Context, externalID, id string, qualityWeight *float64) error {
@@ -490,6 +536,20 @@ func TestService_VerifyAPIKey_RejectsUnknownToken(t *testing.T) {
 		"a rk_ token whose hash isn't in the repo must return ErrInvalidToken")
 }
 
+func TestService_VerifyAPIKey_RejectionReasons(t *testing.T) {
+	cache := newRecordingAPIKeyCache()
+	svc, repo := makeServiceWithCacheAndCounter(t, cache)
+
+	_, _, _, _, err := svc.VerifyAPIKey(context.Background(), "rk_unknown")
+	assert.Equal(t, auth.RejectionUnknownAPIKey, auth.RejectionReasonOf(err))
+	_, _, _, _, err = svc.VerifyAPIKey(context.Background(), "rk_unknown")
+	assert.Equal(t, auth.RejectionUnknownAPIKey, auth.RejectionReasonOf(err), "a negative cache hit keeps the reason")
+	assert.Equal(t, 1, repo.getCalls, "the second lookup is served from the negative cache")
+	assert.Equal(t, 1, cache.hits)
+	_, _, _, _, err = svc.VerifyAPIKey(context.Background(), "not-a-router-key")
+	assert.Equal(t, auth.RejectionInvalidPrefix, auth.RejectionReasonOf(err))
+}
+
 func TestService_VerifyAPIKey_PropagatesNonNotFoundRepoError(t *testing.T) {
 	svc, apiKeys := makeService(t)
 	repoErr := errors.New("postgres connection refused")
@@ -498,9 +558,9 @@ func TestService_VerifyAPIKey_PropagatesNonNotFoundRepoError(t *testing.T) {
 	_, _, _, _, err := svc.VerifyAPIKey(context.Background(), "rk_anything")
 
 	require.Error(t, err)
-	assert.NotErrorIs(t, err, auth.ErrInvalidToken,
+	require.NotErrorIs(t, err, auth.ErrInvalidToken,
 		"infrastructure failures must surface as their own errors, not as ErrInvalidToken")
-	assert.NotErrorIs(t, err, auth.ErrInvalidPrefix)
+	require.NotErrorIs(t, err, auth.ErrInvalidPrefix)
 	assert.Contains(t, err.Error(), "postgres connection refused",
 		"original repo error must propagate so on-call can identify infrastructure failures")
 }
@@ -781,12 +841,12 @@ func TestService_VerifyAPIKey_DoesNotCacheTransportErrors(t *testing.T) {
 	rawToken := "rk_db_will_error"
 	cache := newRecordingAPIKeyCache()
 	svc, repo := makeServiceWithCacheAndCounter(t, cache)
-	repo.fakeAPIKeyRepository.override = errors.New("postgres connection refused")
+	repo.override = errors.New("postgres connection refused")
 
 	_, _, _, _, err := svc.VerifyAPIKey(context.Background(), rawToken)
 
 	require.Error(t, err)
-	assert.NotErrorIs(t, err, auth.ErrInvalidToken,
+	require.NotErrorIs(t, err, auth.ErrInvalidToken,
 		"a transport error must not collapse into ErrInvalidToken")
 	assert.Empty(t, cache.setSnapshot(),
 		"transport errors must NOT populate the cache; the next request might succeed")
@@ -970,7 +1030,7 @@ func TestService_SetInstallationExcludedModels(t *testing.T) {
 	t.Run("rejects unknown model with ErrUnknownModel", func(t *testing.T) {
 		_, err := svc.SetInstallationExcludedModels(context.Background(), "ext-1", "inst-1", []string{"gemini-nope"}, allowed)
 		require.Error(t, err)
-		assert.True(t, errors.Is(err, auth.ErrUnknownModel))
+		assert.ErrorIs(t, err, auth.ErrUnknownModel)
 	})
 
 	t.Run("nil allowed skips validation", func(t *testing.T) {
@@ -1005,7 +1065,7 @@ func TestService_SetInstallationExcludedProviders(t *testing.T) {
 	t.Run("rejects unknown provider with ErrUnknownProvider", func(t *testing.T) {
 		_, err := svc.SetInstallationExcludedProviders(context.Background(), "ext-1", "inst-1", []string{"acme-cloud"}, allowed)
 		require.Error(t, err)
-		assert.True(t, errors.Is(err, auth.ErrUnknownProvider))
+		assert.ErrorIs(t, err, auth.ErrUnknownProvider)
 	})
 
 	t.Run("nil allowed skips validation", func(t *testing.T) {
@@ -1031,7 +1091,7 @@ func TestService_SetInstallationRoutingPreference(t *testing.T) {
 		err := svc.SetInstallationRoutingPreference(context.Background(), "ext-1", "inst-1", &quality)
 		require.NoError(t, err)
 		require.NotNil(t, installRepo.routingQualityByID["inst-1"])
-		assert.Equal(t, 0.6, *installRepo.routingQualityByID["inst-1"])
+		assert.InDelta(t, 0.6, *installRepo.routingQualityByID["inst-1"], 1e-9)
 	})
 
 	t.Run("nil clears the preference", func(t *testing.T) {
@@ -1072,7 +1132,7 @@ func TestService_SetInstallationFlagOverrides(t *testing.T) {
 	svc := auth.NewService(installRepo, &fakeAPIKeyRepository{byHash: map[string]fakeKeyRow{}}, nil, nil, auth.NoOpAPIKeyCache{}, nil, frozenClock())
 
 	t.Run("persists a registered override", func(t *testing.T) {
-		set := flags.Overrides{Bools: map[flags.Key]bool{flags.KeyStruggleShadowEnabled: false}}
+		set := flags.Overrides{Bools: map[flags.Key]bool{flags.KeyTurnSignalCapture: false}}
 		require.NoError(t, svc.SetInstallationFlagOverrides(context.Background(), "ext-1", "inst-1", set))
 		assert.Equal(t, set, installRepo.flagOverridesByID["inst-1"])
 	})
@@ -1286,4 +1346,74 @@ func TestService_VerifyAPIKey_ClusterModelListFetchErrorSkipsCache(t *testing.T)
 	assert.Nil(t, lists, "a failed fetch must serve artifact-default routing (nil lists)")
 	assert.Empty(t, cache.setSnapshot(),
 		"a transient cluster-list fetch error must NOT be cached, so the next request retries")
+}
+
+func TestService_VerifyAPIKey_ExternalKeyFetchErrorSkipsCache(t *testing.T) {
+	rawToken := "rk_extkey_fetch_error"
+	keyHash := auth.HashAPIKeySHA256(rawToken)
+	wantInstall := &auth.Installation{ID: "install_extskip", ExternalID: "org_extskip", Name: "extskip-tenant"}
+	wantKey := &auth.APIKey{ID: "key_extskip", InstallationID: wantInstall.ID, ExternalID: wantInstall.ExternalID, KeyHash: keyHash}
+	externalKey := &auth.ExternalAPIKey{
+		ID:             "ext-skip-1",
+		InstallationID: wantInstall.ID,
+		Provider:       "openai",
+		Plaintext:      []byte("sk-openai-test"),
+	}
+
+	cache := newRecordingAPIKeyCache()
+	fakeExternal := &fakeExternalAPIKeyRepo{err: errors.New("external key repo unavailable")}
+	apiKeys := &fakeAPIKeyRepository{byHash: map[string]fakeKeyRow{keyHash: {apiKey: wantKey, installation: wantInstall}}}
+	svc := auth.NewService(
+		&fakeInstallationRepository{},
+		apiKeys,
+		fakeExternal,
+		nil,
+		cache,
+		nil,
+		frozenClock(),
+	)
+
+	_, _, externalKeys, _, err := svc.VerifyAPIKey(context.Background(), rawToken)
+
+	require.NoError(t, err, "an external key fetch error must not fail authentication")
+	assert.Nil(t, externalKeys, "a failed fetch serves this request without BYOK keys")
+	assert.Empty(t, cache.setSnapshot(),
+		"a transient external-key fetch error must NOT be cached, so the next request retries")
+
+	fakeExternal.err = nil
+	fakeExternal.keys = []*auth.ExternalAPIKey{externalKey}
+
+	_, _, externalKeys, _, err = svc.VerifyAPIKey(context.Background(), rawToken)
+
+	require.NoError(t, err)
+	require.Len(t, externalKeys, 1,
+		"once the external-key store recovers, the next request must get the installation's BYOK keys")
+	assert.Equal(t, externalKey.ID, externalKeys[0].ID)
+}
+
+func TestService_SetInstallationPreferredProvider(t *testing.T) {
+	installRepo := &fakeInstallationRepository{}
+	svc := auth.NewService(installRepo, &fakeAPIKeyRepository{byHash: map[string]fakeKeyRow{}}, nil, nil, auth.NoOpAPIKeyCache{}, nil, frozenClock())
+
+	allowed := map[string]struct{}{"anthropic": {}, "openrouter": {}}
+
+	t.Run("persists provider scoped by external_id", func(t *testing.T) {
+		err := svc.SetInstallationPreferredProvider(context.Background(), "ext-1", "inst-1", "openrouter", allowed)
+		require.NoError(t, err)
+		assert.Equal(t, "openrouter", installRepo.preferredProviderByID["inst-1"])
+		assert.Equal(t, "ext-1", installRepo.preferredProviderExternalByID["inst-1"],
+			"external_id must be propagated to the repo for cross-tenant scoping")
+	})
+
+	t.Run("rejects unknown provider with ErrUnknownProvider", func(t *testing.T) {
+		err := svc.SetInstallationPreferredProvider(context.Background(), "ext-1", "inst-1", "acme-cloud", allowed)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, auth.ErrUnknownProvider)
+	})
+
+	t.Run("empty provider clears the preference", func(t *testing.T) {
+		err := svc.SetInstallationPreferredProvider(context.Background(), "ext-1", "inst-1", "", allowed)
+		require.NoError(t, err)
+		assert.Empty(t, installRepo.preferredProviderByID["inst-1"])
+	})
 }

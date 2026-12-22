@@ -6,18 +6,27 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func (t *ResponsesWriter) PreserveNativeConversationCompletion() {
+	t.preserveConversationCompletion = true
+}
+
 func (t *ResponsesWriter) validateNativeResponsesEvent(event gjson.Result) error {
-	// Inspect provider content before badges or footers can make an empty turn
-	// look usable. Some providers omit already streamed output from the terminal.
 	if nativeResponsesEventHasUsableOutput(event) {
 		t.hasUpstreamOutput = true
 	}
-	switch responsesEventType(event.Get("type").Str) {
+	switch eventType := responsesEventType(event.Get("type").Str); eventType {
 	case responsesCompleted, responsesIncomplete:
-		if !t.hasUpstreamOutput && nativeResponsesIsEmptyTerminal(event.Get("response")) {
+		resp := event.Get("response")
+		status := resp.Get("status")
+		if t.preserveConversationCompletion && eventType == responsesCompleted &&
+			(!status.Exists() || nativeResponsesStatus(status.Str) == nativeResponsesStatusCompleted) {
+			return nil
+		}
+		if !t.hasUpstreamOutput && nativeResponsesIsEmptyTerminal(resp) {
 			t.nativeEmptyRejected = true
 			return emptyCompletionOpenAIError()
 		}
+	default:
 	}
 	return nil
 }
@@ -36,6 +45,7 @@ func nativeResponsesEventHasUsableOutput(event gjson.Result) bool {
 		return event.Get("part.text").Str != ""
 	case responsesOutputItemAdded, responsesOutputItemDone:
 		return nativeResponsesItemHasUsableOutput(event.Get("item"))
+	default:
 	}
 	return false
 }
@@ -48,7 +58,7 @@ func (t *ResponsesWriter) writeNativeResponsesFrame(event, delimiter []byte) err
 		return err
 	}
 	t.nativeStreamStarted = true
-	_, payload := sse.ParseEvent(event)
+	_, payload := sse.ParseJSONEvent(event)
 	if !gjson.ValidBytes(payload) {
 		return nil
 	}
@@ -56,7 +66,6 @@ func (t *ResponsesWriter) writeNativeResponsesFrame(event, delimiter []byte) err
 	if id := root.Get("response.id").Str; id != "" {
 		t.nativeResponseID = id
 	}
-	// Held footer events may be written after events with higher sequences.
 	if sequence := root.Get("sequence_number"); sequence.Type == gjson.Number && (!t.nativeLastSequenceSet || sequence.Int() > t.nativeLastSequence) {
 		t.nativeLastSequence = sequence.Int()
 		t.nativeLastSequenceSet = true
@@ -64,6 +73,65 @@ func (t *ResponsesWriter) writeNativeResponsesFrame(event, delimiter []byte) err
 	switch responsesEventType(root.Get("type").Str) {
 	case responsesCompleted, responsesIncomplete, responsesFailed:
 		t.completedEmitted = true
+	default:
 	}
 	return nil
+}
+
+func (t *ResponsesWriter) shouldHoldNativeEvent(eventType responsesEventType, itemType responsesItemType) bool {
+	if t.footerText == "" || t.sawToolCall {
+		return false
+	}
+	switch eventType {
+	case responsesOutputTextDone, responsesContentPartDone:
+		return true
+	case responsesOutputItemDone:
+		return itemType == responsesMessageItem || itemType == ""
+	default:
+	}
+	return false
+}
+
+func (t *ResponsesWriter) processFinalPassthroughSSETail() error {
+	if t.buf.Len() > 0 {
+		event := append([]byte(nil), t.buf.Bytes()...)
+		t.buf.Reset()
+		t.nativeStreamScanner.Reset()
+		if err := t.writeNativeResponsesEvent(event, nil); err != nil {
+			return err
+		}
+	} else {
+		t.nativeStreamScanner.Reset()
+	}
+	return t.flushNativeHeldEvents(t.footerText != "" && !t.sawToolCall)
+}
+
+func (t *ResponsesWriter) ResetUncommitted() {
+	if t.finalized {
+		return
+	}
+	t.bw.Reset(t.inner)
+	t.httpHeadersSent = false
+	t.statusCode = 0
+	t.streaming = false
+	t.headersEmitted = false
+	t.badgePrepended = false
+	t.seq = 0
+	t.outputIndexOffset = 0
+	t.textItem = nil
+	t.nativePreludeCreated = false
+	t.nativeSequenceShift = 0
+	t.nativeOutputIndexShift = 0
+	t.nativeSyntheticBadgeEmitted = false
+	t.nativeBadgeTargetSelected = false
+	t.nativeBadgeDeltaPrepended = false
+	t.nativeBadgeItemID = ""
+	t.nativeBadgeOutputIndex = 0
+	t.nativeBadgeHasOutputIndex = false
+	t.nativeBadgeContentIndex = 0
+	t.nativeBadgeHasContentIndex = false
+	t.nativeNoticeItems = nil
+	t.lifecycle = NewStreamLifecycle()
+	t.toolLedger = NewToolCallLedger()
+	t.ResetAttempt()
 }

@@ -9,9 +9,6 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// TranslationRequirements extracts the semantic contract carried by an
-// already-parsed request. It does not decide eligibility; proxy combines this
-// value with configured provider families and catalog capabilities.
 func (e *RequestEnvelope) TranslationRequirements(endpoint router.TranslationEndpoint) router.TranslationRequirements {
 	req := router.TranslationRequirements{
 		Endpoint:      endpoint,
@@ -21,6 +18,7 @@ func (e *RequestEnvelope) TranslationRequirements(endpoint router.TranslationEnd
 	switch e.format {
 	case FormatAnthropic:
 		req.SourceFormat = router.WireFormatAnthropic
+		req.RestrictedToolCallers = anthropicRestrictedToolCallers(e.body)
 		req.ReasoningReplay = gjson.GetBytes(e.body, "thinking").Exists() || hasContentType(e.body, "thinking")
 		req.ReasoningSignature = gjson.GetBytes(e.body, "messages.#(content.#.signature!=\"\")").Exists()
 		req.PromptCacheControl = containsKey(e.body, "cache_control")
@@ -36,10 +34,12 @@ func (e *RequestEnvelope) TranslationRequirements(endpoint router.TranslationEnd
 		req.CitationsOrSearch = len(e.NativeServerTools()) > 0
 	case FormatGemini:
 		req.SourceFormat = router.WireFormatGemini
+		req.NativeOnly = geminiReferencesCachedContent(gjson.ParseBytes(e.body))
 		req.ReasoningSignature = containsKey(e.body, "thoughtSignature") || containsKey(e.body, "thought_signature")
-		req.StructuredOutput = gjson.GetBytes(e.body, "generationConfig.responseSchema").Exists()
+		req.StructuredOutput = geminiStructuredOutput(e.body)
 		req.CitationsOrSearch = len(e.NativeServerTools()) > 0
 		req.Audio, req.Files = geminiMediaRequirements(e.body)
+	case FormatOpenAIResponses:
 	}
 	return req
 }
@@ -62,8 +62,6 @@ func containsAnyKey(body []byte, keys ...string) bool {
 	return false
 }
 
-// anthropicMediaRequirements identifies non-image content blocks; files and audio
-// need separate constraints because text translation can silently discard them.
 func anthropicMediaRequirements(body []byte) (audio, files bool) {
 	gjson.GetBytes(body, "messages").ForEach(func(_, message gjson.Result) bool {
 		message.Get("content").ForEach(func(_, block gjson.Result) bool {
@@ -80,15 +78,17 @@ func anthropicMediaRequirements(body []byte) (audio, files bool) {
 	return audio, files
 }
 
-// openAIMediaRequirements covers both Chat content parts and the Responses
-// input union. The latter is scanned recursively because Responses message
-// items nest their content under input[].content rather than messages[].
+const maxOpenAIMediaDepth = 8
+
 func openAIMediaRequirements(body []byte) (audio, files bool) {
-	visitOpenAIMedia(gjson.ParseBytes(body), &audio, &files)
+	visitOpenAIMedia(gjson.ParseBytes(body), 0, &audio, &files)
 	return audio, files
 }
 
-func visitOpenAIMedia(value gjson.Result, audio, files *bool) {
+func visitOpenAIMedia(value gjson.Result, depth int, audio, files *bool) {
+	if depth > maxOpenAIMediaDepth {
+		return
+	}
 	if value.IsObject() {
 		typ := value.Get("type").String()
 		switch typ {
@@ -98,22 +98,19 @@ func visitOpenAIMedia(value gjson.Result, audio, files *bool) {
 			*files = true
 		}
 		value.ForEach(func(_, nested gjson.Result) bool {
-			visitOpenAIMedia(nested, audio, files)
+			visitOpenAIMedia(nested, depth+1, audio, files)
 			return !*audio || !*files
 		})
 		return
 	}
 	if value.IsArray() {
 		value.ForEach(func(_, nested gjson.Result) bool {
-			visitOpenAIMedia(nested, audio, files)
+			visitOpenAIMedia(nested, depth+1, audio, files)
 			return !*audio || !*files
 		})
 	}
 }
 
-// geminiMediaRequirements categorizes native Gemini media by MIME type. An
-// unknown media type is treated as a file, which is conservative: unlike an
-// image, it has no portable translation path today.
 func geminiMediaRequirements(body []byte) (audio, files bool) {
 	gjson.GetBytes(body, "contents").ForEach(func(_, content gjson.Result) bool {
 		content.Get("parts").ForEach(func(_, part gjson.Result) bool {
@@ -137,7 +134,7 @@ func geminiMediaRequirements(body []byte) (audio, files bool) {
 			switch {
 			case strings.HasPrefix(mimeType, "audio/"):
 				audio = true
-			case !strings.HasPrefix(mimeType, "image/"):
+			case !strings.HasPrefix(mimeType, "image/") || !geminiMediaFetchable(media):
 				files = true
 			}
 			return !audio || !files
@@ -145,4 +142,29 @@ func geminiMediaRequirements(body []byte) (audio, files bool) {
 		return !audio || !files
 	})
 	return audio, files
+}
+
+func geminiReferencesCachedContent(root gjson.Result) bool {
+	for _, field := range [...]string{"cachedContent", "cached_content"} {
+		value := root.Get(field)
+		if value.Type != gjson.Null && (value.Type != gjson.String || value.Str != "") {
+			return true
+		}
+	}
+	return false
+}
+
+func geminiStructuredOutput(body []byte) bool {
+	config := geminiPartField(gjson.ParseBytes(body), "generationConfig", "generation_config")
+	return geminiPartField(config, "responseSchema", "response_schema").Exists() ||
+		geminiPartField(config, "responseJsonSchema", "response_json_schema").Exists() ||
+		strings.EqualFold(geminiPartField(config, "responseMimeType", "response_mime_type").String(), "application/json")
+}
+
+func geminiMediaFetchable(media gjson.Result) bool {
+	uri := media.Get("fileUri").String()
+	if uri == "" {
+		uri = media.Get("file_uri").String()
+	}
+	return uri == "" || strings.HasPrefix(uri, "https://") || strings.HasPrefix(uri, "http://")
 }

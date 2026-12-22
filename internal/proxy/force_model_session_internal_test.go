@@ -6,10 +6,13 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"weave-os/router/internal/routingpolicy"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
+	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/translate"
 
@@ -63,7 +66,7 @@ func (s *forceModelMapStore) Consume(_ context.Context, sessionKey [sessionpin.S
 	defer s.mu.Unlock()
 	key := forceModelMapKey(sessionKey, role)
 	pin, found := s.pins[key]
-	if !found || !pin.PinnedUntil.After(time.Now()) || (pin.Strategy != expected && !(pin.Strategy == "" && expected != router.StrategyHMMBeta)) {
+	if !found || !pin.PinnedUntil.After(time.Now()) || (pin.Strategy != expected && (pin.Strategy != "" || expected == router.StrategyHMMBeta)) {
 		return sessionpin.Pin{}, false, nil
 	}
 	delete(s.pins, key)
@@ -94,7 +97,7 @@ func (s *forceModelMapStore) UpdateUsage(_ context.Context, sessionKey [sessionp
 	defer s.mu.Unlock()
 	key := forceModelMapKey(sessionKey, role)
 	pin, found := s.pins[key]
-	if !found || (pin.Strategy != usage.Strategy && !(pin.Strategy == "" && usage.Strategy != router.StrategyHMMBeta)) {
+	if !found || (pin.Strategy != usage.Strategy && (pin.Strategy != "" || usage.Strategy == router.StrategyHMMBeta)) {
 		return nil
 	}
 	s.usageKeys = append(s.usageKeys, sessionKey)
@@ -171,21 +174,23 @@ func TestRunTurnLoop_ForceModelSessionPinAppliesAcrossChildThreads(t *testing.T)
 		Provider:          providers.ProviderAnthropic,
 		Model:             forcedModel,
 		Reason:            translate.ReasonUserForceModel,
-		Strategy:          router.StrategyCluster,
-		PinnedUntil:       pinNeverExpires,
+		Strategy:          router.StrategyHMMEmbedding,
+		PinnedUntil:       routingpolicy.PinNeverExpires,
 		LastOutputTokens:  32000,
 		LastTurnEndedAt:   endedAt,
 		LastOutputLimitAt: endedAt,
 	}
 	freshRouter := &tierProbeRouter{available: map[string]struct{}{"claude-haiku-4-5": {}}}
-	svc := NewService(freshRouter, nil, nil, false, nil, store, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
-	features := child.RoutingFeatures(false)
+	svc := withHMMPorts(NewService(freshRouter, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+
+	features := child.RoutingFeatures()
 
 	ctx = router.WithStrategy(ctx, router.StrategyHMMBeta)
-	result, err := svc.runTurnLoop(ctx, child, features, apiKeyID, installationID, "", nil, router.Request{
+	result, err := svc.runTurnLoop(ctx, child, features, testTurnRequest(ctx, apiKeyID, installationID), "", nil, router.Request{
 		RequestedModel: features.Model,
 	})
+
 	require.NoError(t, err)
 
 	assert.Equal(t, forcedModel, result.Decision.Model)
@@ -199,10 +204,10 @@ func TestRunTurnLoop_ForceModelSessionPinAppliesAcrossChildThreads(t *testing.T)
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	_, controlStillPresent := store.pins[forceModelMapKey(forceSessionKey, forceModelSessionRole)]
-	_, historyPresent := store.pins[forceModelMapKey(childThreadKey, forceModelHistoryRole(result.PinRole))]
+	_, historyPresent := store.pins[forceModelMapKey(childThreadKey, routingpolicy.ForceModelHistoryRole(result.PinRole))]
 	assert.True(t, controlStillPresent)
 	assert.True(t, historyPresent)
-	assert.Equal(t, pinNeverExpires, store.pins[forceModelMapKey(childThreadKey, forceModelHistoryRole(result.PinRole))].PinnedUntil)
+	assert.Equal(t, routingpolicy.PinNeverExpires, store.pins[forceModelMapKey(childThreadKey, routingpolicy.ForceModelHistoryRole(result.PinRole))].PinnedUntil)
 }
 
 func TestRunTurnLoop_DroppedSessionForcePreservesThreadPin(t *testing.T) {
@@ -214,7 +219,7 @@ func TestRunTurnLoop_DroppedSessionForcePreservesThreadPin(t *testing.T) {
 		"messages":[{"role":"user","content":"task"}]
 	}`))
 	require.NoError(t, err)
-	features := env.RoutingFeatures(false)
+	features := env.RoutingFeatures()
 	threadKey := deriveSessionKeyForRequest(ctx, env, apiKeyID)
 	forceKey := deriveForceModelSessionKeyForRequest(ctx, env, apiKeyID, threadKey)
 	role := roleForTier(catalog.TierFor(features.Model))
@@ -226,7 +231,7 @@ func TestRunTurnLoop_DroppedSessionForcePreservesThreadPin(t *testing.T) {
 		Provider:       providers.ProviderAnthropic,
 		Model:          "claude-opus-5",
 		Reason:         translate.ReasonUserForceModel,
-		PinnedUntil:    pinNeverExpires,
+		PinnedUntil:    routingpolicy.PinNeverExpires,
 	}
 	store.pins[forceModelMapKey(threadKey, role)] = sessionpin.Pin{
 		SessionKey:     threadKey,
@@ -235,28 +240,30 @@ func TestRunTurnLoop_DroppedSessionForcePreservesThreadPin(t *testing.T) {
 		Provider:       providers.ProviderOpenAI,
 		Model:          "gpt-5.5",
 		Reason:         "cluster:existing",
-		Strategy:       router.StrategyCluster,
+		Strategy:       router.StrategyHMMEmbedding,
 		PinnedUntil:    time.Now().Add(time.Hour),
 	}
-	store.pins[forceModelMapKey(threadKey, hmmHistoryRole(role))] = sessionpin.Pin{
+	store.pins[forceModelMapKey(threadKey, hmm.HistoryRole(role))] = sessionpin.Pin{
 		SessionKey: threadKey,
-		Role:       hmmHistoryRole(role),
+		Role:       hmm.HistoryRole(role),
 		DemotionCooldowns: map[string]time.Time{
 			catalog.ModelGPT6Luna: time.Now().Add(-time.Minute),
 		},
 	}
 	freshRouter := &tierProbeRouter{available: map[string]struct{}{"claude-haiku-4-5": {}}}
-	svc := NewService(freshRouter, nil, nil, false, nil, store, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
-	svc.WithTransientRateLimit(true, 45)
-	ctx = router.WithStrategy(ctx, router.StrategyCluster)
+	svc := withHMMPorts(NewService(freshRouter, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
 
-	result, err := svc.runTurnLoop(ctx, env, features, apiKeyID, installationID, "", nil, router.Request{
+	svc.WithTransientRateLimit(true, 45)
+	ctx = router.WithStrategy(ctx, router.StrategyHMMEmbedding)
+
+	result, err := svc.runTurnLoop(ctx, env, features, testTurnRequest(ctx, apiKeyID, installationID), "", nil, router.Request{
 		RequestedModel: features.Model,
 		EnabledProviders: map[string]struct{}{
 			providers.ProviderOpenAI: {},
 		},
 	})
+
 	require.NoError(t, err)
 	assert.Equal(t, "gpt-5.5", result.Decision.Model)
 	assert.True(t, result.StickyHit)
@@ -270,13 +277,13 @@ func TestRunTurnLoop_ClearTombstoneBlocksLegacyForce(t *testing.T) {
 	const apiKeyID = "api-key"
 	installationID := uuid.New()
 	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{SessionID: "client-session"})
-	ctx = router.WithStrategy(ctx, router.StrategyCluster)
+	ctx = router.WithStrategy(ctx, router.StrategyHMMEmbedding)
 	env, err := translate.ParseAnthropic([]byte(`{
 		"model":"claude-opus-4-8",
 		"messages":[{"role":"user","content":"task after unforce"}]
 	}`))
 	require.NoError(t, err)
-	features := env.RoutingFeatures(false)
+	features := env.RoutingFeatures()
 	threadKey := deriveSessionKeyForRequest(ctx, env, apiKeyID)
 	forceKey := deriveForceModelSessionKeyForRequest(ctx, env, apiKeyID, threadKey)
 	role := roleForTier(catalog.TierFor(features.Model))
@@ -285,25 +292,26 @@ func TestRunTurnLoop_ClearTombstoneBlocksLegacyForce(t *testing.T) {
 		SessionKey:     forceKey,
 		Role:           forceModelSessionRole,
 		InstallationID: installationID,
-		Reason:         userUnforcedReason,
-		PinnedUntil:    pinNeverExpires,
+		Reason:         routingpolicy.ReasonUserUnforced,
+		PinnedUntil:    routingpolicy.PinNeverExpires,
 	}
-	store.pins[forceModelMapKey(threadKey, forceModelHistoryRole(role))] = sessionpin.Pin{
+	store.pins[forceModelMapKey(threadKey, routingpolicy.ForceModelHistoryRole(role))] = sessionpin.Pin{
 		SessionKey:      threadKey,
-		Role:            forceModelHistoryRole(role),
+		Role:            routingpolicy.ForceModelHistoryRole(role),
 		LastServedModel: "claude-opus-5",
 		LastTurnEndedAt: time.Now(),
-		PinnedUntil:     pinNeverExpires,
+		PinnedUntil:     routingpolicy.PinNeverExpires,
 	}
 	freshRouter := &tierProbeRouter{
 		available: map[string]struct{}{"claude-haiku-4-5": {}},
 	}
-	svc := NewService(freshRouter, nil, nil, false, nil, store, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	svc := withHMMPorts(NewService(freshRouter, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
 
-	result, err := svc.runTurnLoop(ctx, env, features, apiKeyID, installationID, "", nil, router.Request{
+	result, err := svc.runTurnLoop(ctx, env, features, testTurnRequest(ctx, apiKeyID, installationID), "", nil, router.Request{
 		RequestedModel: features.Model,
 	})
+
 	require.NoError(t, err)
 	assert.Equal(t, "claude-haiku-4-5", result.Decision.Model)
 	assert.NotEqual(t, translate.ReasonUserForceModel, result.Decision.Reason)
@@ -331,16 +339,18 @@ func TestRunTurnLoop_SessionForceOverridesAuxiliaryHardPin(t *testing.T) {
 		Provider:       providers.ProviderAnthropic,
 		Model:          "claude-opus-5",
 		Reason:         translate.ReasonUserForceModel,
-		PinnedUntil:    pinNeverExpires,
+		PinnedUntil:    routingpolicy.PinNeverExpires,
 	}
 	freshRouter := &tierProbeRouter{available: map[string]struct{}{"claude-haiku-4-5": {}}}
-	svc := NewService(freshRouter, nil, nil, false, nil, store, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
-	features := env.RoutingFeatures(false)
+	svc := withHMMPorts(NewService(freshRouter, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
 
-	result, err := svc.runTurnLoop(ctx, env, features, apiKeyID, installationID, "", nil, router.Request{
+	features := env.RoutingFeatures()
+
+	result, err := svc.runTurnLoop(ctx, env, features, testTurnRequest(ctx, apiKeyID, installationID), "", nil, router.Request{
 		RequestedModel: features.Model,
 	})
+
 	require.NoError(t, err)
 	assert.Equal(t, "claude-opus-5", result.Decision.Model)
 	assert.Equal(t, translate.ReasonUserForceModel, result.Decision.Reason)
@@ -352,8 +362,8 @@ func TestRunTurnLoop_SessionForceOverridesAuxiliaryHardPin(t *testing.T) {
 func TestApplyForceModelCommand_FableThenAstraWritesAndClearsSessionControl(t *testing.T) {
 	const (
 		apiKeyID     = "api-key"
-		fableModelID = "claude-fable-5-1"
-		astraModelID = "gpt-6-astra"
+		fableModelID = "claude-fable-5-2"
+		astraModelID = "gpt-6.3-astra"
 	)
 	installationID := uuid.New()
 	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{SessionID: "client-session"})
@@ -365,10 +375,10 @@ func TestApplyForceModelCommand_FableThenAstraWritesAndClearsSessionControl(t *t
 	threadKey := deriveSessionKeyForRequest(ctx, env, apiKeyID)
 	forceKey := deriveForceModelSessionKeyForRequest(ctx, env, apiKeyID, threadKey)
 	store := newForceModelMapStore()
-	svc := NewService(nil, nil, nil, false, nil, store, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
 
-	forcedModel, _, err := svc.applyForceModelCommand(ctx, translate.ForceModelResult{Model: "fable"}, installationID, threadKey, forceKey)
+	forcedModel, _, err := (forceModelCommands{s: svc}).apply(ctx, router.StrategyFromContext(ctx), translate.ForceModelResult{Model: "fable"}, installationID, threadKey, forceKey)
 	require.NoError(t, err)
 	assert.Equal(t, fableModelID, forcedModel)
 	pin, found, err := store.Get(ctx, forceKey, forceModelSessionRole)
@@ -377,14 +387,14 @@ func TestApplyForceModelCommand_FableThenAstraWritesAndClearsSessionControl(t *t
 	assert.Equal(t, fableModelID, pin.Model)
 	assert.Equal(t, providers.ProviderAnthropic, pin.Provider)
 	assert.Equal(t, translate.ReasonUserForceModel, pin.Reason)
-	assert.Equal(t, pinNeverExpires, pin.PinnedUntil)
+	assert.Equal(t, routingpolicy.PinNeverExpires, pin.PinnedUntil)
 	for _, role := range forceModelClearRoles() {
 		_, threadForceFound, getErr := store.Get(ctx, threadKey, role)
 		require.NoError(t, getErr)
 		assert.False(t, threadForceFound, "new force state must have only one authoritative row")
 	}
 
-	nextModel, _, err := svc.applyForceModelCommand(ctx, translate.ForceModelResult{Model: "astra"}, installationID, threadKey, forceKey)
+	nextModel, _, err := (forceModelCommands{s: svc}).apply(ctx, router.StrategyFromContext(ctx), translate.ForceModelResult{Model: "astra"}, installationID, threadKey, forceKey)
 	require.NoError(t, err)
 	assert.Equal(t, astraModelID, nextModel)
 	switched, found, err := store.Get(ctx, forceKey, forceModelSessionRole)
@@ -393,22 +403,23 @@ func TestApplyForceModelCommand_FableThenAstraWritesAndClearsSessionControl(t *t
 	assert.Equal(t, fableModelID, switched.LastServedModel)
 	assert.Equal(t, providers.ProviderOpenAI, switched.Provider)
 
-	_, _, err = svc.applyForceModelCommand(ctx, translate.ForceModelResult{Clear: true}, installationID, threadKey, forceKey)
+	_, _, err = (forceModelCommands{s: svc}).apply(ctx, router.StrategyFromContext(ctx), translate.ForceModelResult{Clear: true}, installationID, threadKey, forceKey)
 	require.NoError(t, err)
 	cleared, found, err := store.Get(ctx, forceKey, forceModelSessionRole)
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, pinNeverExpires, cleared.PinnedUntil, "the clear tombstone prevents legacy child pins from reviving")
+	assert.Equal(t, routingpolicy.PinNeverExpires, cleared.PinnedUntil, "the clear tombstone prevents legacy child pins from reviving")
 	assert.Empty(t, cleared.Model)
 	assert.Equal(t, astraModelID, cleared.LastServedModel)
 	assert.True(t, cleared.HasEverSwitched)
-	assert.Equal(t, userUnforcedReason, cleared.Reason)
+	assert.Equal(t, routingpolicy.ReasonUserUnforced, cleared.Reason)
 }
 
 func TestRecordTurnUsage_ForcedDecisionWritesThreadHistoryOnly(t *testing.T) {
 	store := newForceModelMapStore()
-	svc := NewService(nil, nil, nil, false, nil, store, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+
 	threadKey := [sessionpin.SessionKeyLen]byte{1}
 	controlKey := [sessionpin.SessionKeyLen]byte{2}
 	role := roleForTier(catalog.TierFor("claude-opus-5"))
@@ -419,12 +430,12 @@ func TestRecordTurnUsage_ForcedDecisionWritesThreadHistoryOnly(t *testing.T) {
 		Model:      "claude-opus-5",
 		Reason:     translate.ReasonUserForceModel,
 	}
-	store.pins[forceModelMapKey(threadKey, forceModelHistoryRole(role))] = sessionpin.Pin{
+	store.pins[forceModelMapKey(threadKey, routingpolicy.ForceModelHistoryRole(role))] = sessionpin.Pin{
 		SessionKey: threadKey,
-		Role:       forceModelHistoryRole(role),
+		Role:       routingpolicy.ForceModelHistoryRole(role),
 	}
 
-	svc.recordTurnUsage(context.Background(), turnLoopResult{
+	svc.recordTurnUsage(context.Background(), routingpolicy.TurnRoute{
 		SessionKey: threadKey,
 		PinRole:    role,
 		Decision: router.Decision{
@@ -436,7 +447,7 @@ func TestRecordTurnUsage_ForcedDecisionWritesThreadHistoryOnly(t *testing.T) {
 
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	require.Equal(t, []string{forceModelHistoryRole(role)}, store.usageRoles)
+	require.Equal(t, []string{routingpolicy.ForceModelHistoryRole(role)}, store.usageRoles)
 	require.Equal(t, [][sessionpin.SessionKeyLen]byte{threadKey}, store.usageKeys)
 	assert.Empty(t, store.pins[forceModelMapKey(controlKey, forceModelSessionRole)].LastServedModel)
 }

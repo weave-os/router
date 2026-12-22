@@ -5,14 +5,10 @@ import (
 	"errors"
 
 	"weave-os/router/internal/router"
-	"weave-os/router/internal/router/hmm/armid"
-	"weave-os/router/internal/router/hmm/rosterdata"
 	"weave-os/router/internal/router/policy"
+	"weave-os/router/internal/router/rosterdata"
 )
 
-// PrepareWorker validates the immutable bootstrap closure without contacting
-// classifiers. A reused revision must cold-start after its bootstrap classifier
-// retires. Private destination validation and admission load the live runtime.
 func (c *ServingRuntimeCache) PrepareWorker(ctx context.Context, identity WorkerIdentity, ref ObjectRef) (*Snapshot, error) {
 	set, err := readSelectionSetView(ctx, c.store, ref)
 	if err != nil {
@@ -36,7 +32,7 @@ func (c *ServingRuntimeCache) PrepareWorker(ctx context.Context, identity Worker
 		if err := identity.ValidateBinding(prepared.Target, prepared.Binding); err != nil {
 			return nil, err
 		}
-		if diagnostics := armid.ValidateRosterIDs(prepared.Policy.AllArms()); len(diagnostics) != 0 {
+		if diagnostics := prepared.Policy.CatalogDiagnostics(); len(diagnostics) != 0 {
 			return nil, errors.New("prepared policy contains arms absent from the worker catalog")
 		}
 		if profileKey == "" {
@@ -46,35 +42,30 @@ func (c *ServingRuntimeCache) PrepareWorker(ctx context.Context, identity Worker
 	return baseline, nil
 }
 
-// AdmittedRosterSource exposes the requesting installation's exact roster only.
-// A request without admission cannot obtain a default or another customer's roster.
 type AdmittedRosterSource struct{}
 
-// DistributionRoster exposes the same immutable customer policy used by selection.
-func (AdmittedRosterSource) DistributionRoster(ctx context.Context) (*rosterdata.Roster, error) {
+func (AdmittedRosterSource) DistributionRoster(ctx context.Context, strategy router.Strategy) (*rosterdata.Roster, error) {
 	snapshot := ServingSnapshotFromContext(ctx)
 	if snapshot == nil || snapshot.Policy == nil {
 		return nil, ErrNoActivePolicy
 	}
-	roster, _ := snapshot.policyForStrategy(router.StrategyFromContext(ctx))
+	roster, _ := snapshot.policyForStrategy(strategy)
 	return roster, nil
 }
 
-// ClusterRoster supplies the admitted policy to discovery and escalation.
-func (AdmittedRosterSource) ClusterRoster(ctx context.Context) (policy.RosterSnapshot, error) {
+func (AdmittedRosterSource) ClusterRoster(ctx context.Context, strategy router.Strategy) (policy.RosterSnapshot, error) {
 	snapshot := ServingSnapshotFromContext(ctx)
 	if snapshot == nil {
 		return policy.RosterSnapshot{}, ErrNoActivePolicy
 	}
-	return snapshotRoster(snapshot, router.StrategyFromContext(ctx)), nil
+	return snapshotRoster(snapshot, strategy), nil
 }
 
-// Roster supplies the complete arm union without a mutable cross-profile cache.
-func (AdmittedRosterSource) Roster(ctx context.Context) ([]string, error) {
+func (AdmittedRosterSource) Roster(ctx context.Context, strategy router.Strategy) ([]string, error) {
 	snapshot := ServingSnapshotFromContext(ctx)
 	if snapshot == nil {
 		return nil, ErrNoActivePolicy
 	}
-	roster, _ := snapshot.policyForStrategy(router.StrategyFromContext(ctx))
+	roster, _ := snapshot.policyForStrategy(strategy)
 	return roster.AllArms(), nil
 }

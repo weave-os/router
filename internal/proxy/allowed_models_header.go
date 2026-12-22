@@ -3,59 +3,46 @@ package proxy
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
+	"weave-os/router/internal/observability"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/candidates"
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/translate"
 )
 
-// AllowedModelsHeader restricts routing for one request to a comma-separated
-// subset of catalog IDs or aliases. The subset is intersected with the
-// installation's allowed_models and never widens it.
-const AllowedModelsHeader = "x-weave-allowed-models"
-
-// AllowlistOverrideReasonPrefix is prepended to the persisted decision reason
-// when a request-level allowlist narrowed the candidate pool.
 const AllowlistOverrideReasonPrefix = "allowlist_override:"
 
-// RequestAllowedModelsContextKey carries the RequestAllowedModels parsed from
-// AllowedModelsHeader by the middleware.
-type RequestAllowedModelsContextKey struct{}
-
-// RequestAllowedModels is the resolved request-level allowlist. Requested is
-// every canonical model the caller named; Effective is Requested intersected
-// with the installation allowlist and is never empty.
 type RequestAllowedModels struct {
 	Requested []string
 	Effective []string
+	Caller    []string
 }
 
-// AllowedModelsHeaderError is a client-input problem with AllowedModelsHeader
-// (unknown alias or an empty intersection with the installation allowlist).
 type AllowedModelsHeaderError struct {
 	Reason string
 }
 
-// Error implements error.
 func (e *AllowedModelsHeaderError) Error() string {
-	return fmt.Sprintf("invalid %s header: %s", AllowedModelsHeader, e.Reason)
+	return fmt.Sprintf("invalid %s header: %s", requestcontext.AllowedModelsHeader, e.Reason)
 }
 
-// ParseAllowedModelsHeader resolves a comma-separated list of catalog IDs or
-// aliases and intersects it with installationAllowed (an empty installation
-// allowlist means unrestricted). Unknown entries and an empty intersection are
-// rejected instead of falling back to the full roster.
-func ParseAllowedModelsHeader(raw string, installationAllowed []string) (RequestAllowedModels, error) {
+func ParseAllowedModelsHeader(raw string, installationAllowed []string, routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) (RequestAllowedModels, error) {
 	requested := make([]string, 0, 4)
 	seen := make(map[string]struct{}, 4)
+	fromAlias := returnedModelNameResolver(routeDecisionAliases, gatewayModelAliases)
 	for _, part := range strings.Split(raw, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
-		canonical, _, known := resolveForceModel(part)
+		canonical, _, known := resolveForceModel(fromAlias(part))
 		if !known {
 			return RequestAllowedModels{}, &AllowedModelsHeaderError{Reason: fmt.Sprintf("%q is not a known model", part)}
 		}
@@ -86,11 +73,63 @@ func ParseAllowedModelsHeader(raw string, installationAllowed []string) (Request
 			}
 		}
 	}
-	return RequestAllowedModels{Requested: requested, Effective: effective}, nil
+	return RequestAllowedModels{Requested: requested, Effective: effective, Caller: requested}, nil
+}
+
+type returnedModelNameIndex struct {
+	exact  map[string]string
+	folded map[string]string
+}
+
+func returnedModelNameResolver(routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) func(string) string {
+	installation := indexReturnedModelNames(routeDecisionAliases)
+	gatewayNames := indexReturnableGatewayNames(routeDecisionAliases, gatewayModelAliases)
+	return func(name string) string {
+		key := foldRouteDecisionAlias(name)
+		for _, index := range []returnedModelNameIndex{installation, gatewayNames} {
+			if model, ok := index.exact[name]; ok {
+				return model
+			}
+			if model, ok := index.folded[key]; ok {
+				return model
+			}
+		}
+		return name
+	}
+}
+
+func indexReturnedModelNames(aliases map[string]string) returnedModelNameIndex {
+	index := returnedModelNameIndex{exact: make(map[string]string, len(aliases)), folded: make(map[string]string, len(aliases))}
+	ambiguous := make(map[string]struct{})
+	ambiguousFolded := make(map[string]struct{})
+	for model, alias := range aliases {
+		alias = strings.TrimSpace(alias)
+		addReturnedModelName(index.exact, ambiguous, alias, model)
+		addReturnedModelName(index.folded, ambiguousFolded, foldRouteDecisionAlias(alias), model)
+	}
+	for name := range ambiguous {
+		delete(index.exact, name)
+	}
+	for key := range ambiguousFolded {
+		delete(index.folded, key)
+	}
+	return index
+}
+
+func addReturnedModelName(names map[string]string, ambiguous map[string]struct{}, name, model string) {
+	if existing, ok := names[name]; ok && existing != model {
+		ambiguous[name] = struct{}{}
+	}
+	names[name] = model
+}
+
+func foldRouteDecisionAlias(name string) string {
+	_, name = routingpolicy.StripEffortSuffix(name)
+	return routingpolicy.FoldModelSpelling(strings.ToLower(strings.TrimSpace(name)))
 }
 
 func requestAllowedModelsFromContext(ctx context.Context) (RequestAllowedModels, bool) {
-	v, ok := ctx.Value(RequestAllowedModelsContextKey{}).(RequestAllowedModels)
+	v, ok := ctx.Value(requestcontext.RequestAllowedModelsContextKey{}).(RequestAllowedModels)
 	return v, ok && len(v.Effective) > 0
 }
 
@@ -106,8 +145,6 @@ func requestAllowedModelSet(ctx context.Context) map[string]struct{} {
 	return out
 }
 
-// modelInRequestSubset reports whether model may be served under the
-// request-level allowlist; true when no subset was sent.
 func modelInRequestSubset(ctx context.Context, model string) bool {
 	subset := requestAllowedModelSet(ctx)
 	if subset == nil {
@@ -117,8 +154,6 @@ func modelInRequestSubset(ctx context.Context, model string) bool {
 	return ok
 }
 
-// requestedAllowedModelsForTelemetry returns the caller's canonical request
-// allowlist, sorted, or nil when the header was absent.
 func requestedAllowedModelsForTelemetry(ctx context.Context) []string {
 	ram, ok := requestAllowedModelsFromContext(ctx)
 	if !ok {
@@ -129,22 +164,13 @@ func requestedAllowedModelsForTelemetry(ctx context.Context) []string {
 	return out
 }
 
-// telemetryDecisionReason prefixes reason with AllowlistOverrideReasonPrefix
-// when a request allowlist narrowed the pool. A user force is a strict pin
-// that ignores the allowlist, so its reason is left untouched.
 func telemetryDecisionReason(ctx context.Context, reason string) string {
-	if _, ok := requestAllowedModelsFromContext(ctx); !ok || isUserForcedReason(reason) {
+	if _, ok := requestAllowedModelsFromContext(ctx); !ok || routingpolicy.IsUserForcedReason(reason) {
 		return reason
 	}
 	return AllowlistOverrideReasonPrefix + reason
 }
 
-// readmitForcedModel lifts a forced model's exclusion when it stems only from
-// the request allowlist, or from the installation allowlist under
-// gateway-exclusive routing: the force is a strict pin and outranks both.
-// Callers must already have validated the model against installation policy
-// (forcedModelBinding); a policy, context-window, advisor-pairing or
-// unsigned-history exclusion is never lifted.
 func (s *Service) readmitForcedModel(
 	ctx context.Context,
 	req router.Request,
@@ -152,9 +178,9 @@ func (s *Service) readmitForcedModel(
 	feats translate.RoutingFeatures,
 	pin sessionpin.Pin,
 ) map[string]struct{} {
-	excluded := req.ExcludedModels
+	excluded := req.Candidates.ExcludedModels
 	bypassesAllowlist := len(s.gatewayProvidersForRequest(ctx)) > 0 && !modelPermittedByAllowlist(ctx, pin.Model)
-	if modelInRequestSubset(ctx, pin.Model) && !bypassesAllowlist {
+	if !bypassesAllowlist || !callerAllowsModel(ctx, pin.Model) {
 		return excluded
 	}
 	if _, ok := excluded[pin.Model]; !ok {
@@ -163,10 +189,10 @@ func (s *Service) readmitForcedModel(
 	if _, ok := s.forcePolicyExcludedModels(ctx)[pin.Model]; ok {
 		return excluded
 	}
-	if advisorRejectsModel(env, pin.Model) {
+	if candidates.AdvisorRejectsModel(env, pin.Model) {
 		return excluded
 	}
-	if gemini3xRequiresSignedHistory(pin.Model) && env.HasUnsignedToolCallHistory() {
+	if catalog.RequiresSignedToolHistory(pin.Model) && env.HasUnsignedToolCallHistory() {
 		return excluded
 	}
 	outputReserve := contextWindowOutputReserve
@@ -174,10 +200,10 @@ func (s *Service) readmitForcedModel(
 		outputReserve = feats.MaxTokens
 	}
 	estimate := env.ContextOverflowTokenEstimate()
-	if modelStripsAnthropicSignatures(pin.Model) {
+	if candidates.StripsAnthropicSignatures(pin.Model) {
 		estimate -= env.SignatureTokenSavings()
 	}
-	if estimate+outputReserve > contextWindowForRequest(pin.Model, pin.Provider) {
+	if estimate+outputReserve > candidates.ContextWindow(pin.Model, pin.Provider) {
 		return excluded
 	}
 	out := make(map[string]struct{}, len(excluded))
@@ -188,11 +214,38 @@ func (s *Service) readmitForcedModel(
 	return out
 }
 
-// requestAllowedModelsPresent reports whether the request carries an
-// x-weave-allowed-models subset. Such requests bypass the semantic cache: the
-// subset is not part of the cache key, so a hit could serve a body produced by
-// a model outside it.
 func requestAllowedModelsPresent(ctx context.Context) bool {
 	_, ok := requestAllowedModelsFromContext(ctx)
 	return ok
+}
+
+type requestSubsetForcePins struct {
+	ctx context.Context
+	res *routingpolicy.TurnRoute
+}
+
+const forcedPinDropOutsideAllowedModels = "outside_request_allowed_models"
+
+func callerAllowsModel(ctx context.Context, model string) bool {
+	allowed, _ := ctx.Value(requestcontext.RequestAllowedModelsContextKey{}).(RequestAllowedModels)
+	return len(allowed.Caller) == 0 || slices.Contains(allowed.Caller, model)
+}
+
+func (r requestSubsetForcePins) serves(pin sessionpin.Pin) bool {
+	if callerAllowsModel(r.ctx, pin.Model) {
+		return true
+	}
+	r.res.ForcedPinDropped = true
+	r.res.ForcedPinModel = pin.Model
+	r.res.ForcedPinDropReason = forcedPinDropOutsideAllowedModels
+	observability.FromContext(r.ctx).Info("Forced session pin dropped for this turn", "pin_model", pin.Model, "pin_provider", pin.Provider, "drop_reason", forcedPinDropOutsideAllowedModels)
+	return false
+}
+
+func (r requestSubsetForcePins) load(pin sessionpin.Pin, found, cleared bool) (sessionpin.Pin, bool, bool) {
+	return pin, found && r.serves(pin), cleared
+}
+
+func (r requestSubsetForcePins) suppressed(pin sessionpin.Pin, cleared bool) bool {
+	return cleared || !r.serves(pin)
 }

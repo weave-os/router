@@ -9,14 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/policyregistry"
+	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/server/middleware"
+
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
-	"weave-os/router/internal/auth"
-	"weave-os/router/internal/policyregistry"
-	"weave-os/router/internal/proxy"
-	"weave-os/router/internal/requestcontext"
-	"weave-os/router/internal/server/middleware"
 )
 
 type forbiddenTestSecrets struct{ fakeExternalAPIKeyRepository }
@@ -47,6 +48,8 @@ func (r *assignedTestRoutingPolicyRepo) HasAssignment(context.Context, string, s
 
 func TestDirectTestAuthSkipsEmailSubscriptionsAndProviderSecrets(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	middleware.Configure(middleware.Config{InferenceOrganizationAllowlist: []string{"org-not-the-test-installation"}})
+	t.Cleanup(func() { middleware.Configure(middleware.Config{}) })
 	const credential = "rk_synthetic_test"
 	subject, session, launch := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	key := &auth.APIKey{ID: "test-key", InstallationID: "test-installation", CredentialSubjectID: subject}
@@ -64,7 +67,7 @@ func TestDirectTestAuthSkipsEmailSubscriptionsAndProviderSecrets(t *testing.T) {
 	}
 	for _, scenario := range []string{"valid", "spoofed grant", "disabled budget", "wrong credential subject", "invalid credential"} {
 		t.Run(scenario, func(t *testing.T) {
-			request := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{}`))
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(`{}`))
 			requestCredential := credential
 			if scenario == "invalid credential" {
 				requestCredential = "rk_invalid_test"
@@ -85,7 +88,7 @@ func TestDirectTestAuthSkipsEmailSubscriptionsAndProviderSecrets(t *testing.T) {
 			engine.POST("/v1/messages", middleware.WithAuth(service, true, &middleware.ServingAdmissionConfig{Decisions: &policyregistry.AdmissionDecisionCache{}, Identity: policyregistry.WorkerIdentity{Target: policyregistry.TargetStable}, TestPlans: testGrantAdmitter{scope: scope}, TestBudgetEnabled: scenario != "disabled budget"}), func(c *gin.Context) {
 				require.Empty(t, middleware.SubscriptionOwnerFrom(c).SubscriberID)
 				require.False(t, auth.RoutingPassthroughFrom(c.Request.Context()), "signed test launches force Router plan routing")
-				require.Nil(t, c.Request.Context().Value(proxy.ExternalAPIKeysContextKey{}))
+				require.Nil(t, c.Request.Context().Value(credentials.ExternalAPIKeysContextKey{}))
 				identity := requestcontext.ClientIdentity{Email: "customer@example.com", AccountID: "spoofed", SessionID: "old-session"}
 				ctx := requestcontext.WithClientIdentity(c.Request.Context(), identity)
 				require.Equal(t, subject, requestcontext.ClientIdentityFrom(ctx).AccountID)

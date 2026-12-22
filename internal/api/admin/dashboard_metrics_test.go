@@ -5,12 +5,13 @@ import (
 	"testing"
 	"time"
 
-	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/router"
+	"weave-os/router/internal/telemetry/turnrecord"
 )
 
 func TestFactPointsCostTypeRepricesOnlyRouterPickedAPITurns(t *testing.T) {
 	bucket := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
-	facts := []proxy.TelemetryDashboardFact{
+	facts := []turnrecord.TelemetryDashboardFact{
 		{Bucket: bucket, DecisionModel: "claude-sonnet-5", DecisionType: string(dashboardDecisionRouterPick), RequestCount: 1, InputTokens: 1_000_000, ActualCostUSD: 1},
 		{Bucket: bucket, DecisionModel: "claude-sonnet-5", DecisionType: "forced", RequestCount: 1, InputTokens: 1_000_000, ActualCostUSD: 2},
 		{Bucket: bucket, DecisionModel: "claude-sonnet-5", DecisionType: string(dashboardDecisionRouterPick), SubscriptionServed: true, RequestCount: 1, InputTokens: 1_000_000, ActualCostUSD: 5},
@@ -33,7 +34,7 @@ func TestFactPointsCostTypeRepricesOnlyRouterPickedAPITurns(t *testing.T) {
 
 func TestFactPointsTotalCollapsesBuckets(t *testing.T) {
 	first := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
-	facts := []proxy.TelemetryDashboardFact{
+	facts := []turnrecord.TelemetryDashboardFact{
 		{Bucket: first, DecisionModel: "a", RequestCount: 2},
 		{Bucket: first.AddDate(0, 0, 1), DecisionModel: "a", RequestCount: 3},
 		{Bucket: first, DecisionModel: "b", SubscriptionServed: true, RequestCount: 4},
@@ -50,7 +51,7 @@ func TestFactPointsTotalCollapsesBuckets(t *testing.T) {
 }
 
 func TestFactsInGroupKeepsOnlyThatLabel(t *testing.T) {
-	facts := []proxy.TelemetryDashboardFact{
+	facts := []turnrecord.TelemetryDashboardFact{
 		{DecisionType: string(dashboardDecisionRouterPick), ActualCostUSD: 1},
 		{DecisionType: string(dashboardDecisionPassthrough), ActualCostUSD: 2},
 		{DecisionType: "forced", ActualCostUSD: 4},
@@ -68,7 +69,7 @@ func TestFactsInGroupKeepsOnlyThatLabel(t *testing.T) {
 }
 
 func TestListPriceSpendIgnoresLongContextTierForBucketSums(t *testing.T) {
-	facts := []proxy.TelemetryDashboardFact{
+	facts := []turnrecord.TelemetryDashboardFact{
 		{DecisionModel: "claude-haiku-5-5", RequestCount: 20, InputTokens: 1_000_000},
 	}
 
@@ -77,5 +78,49 @@ func TestListPriceSpendIgnoresLongContextTierForBucketSums(t *testing.T) {
 	// 1M fresh input tokens across 20 turns at the $0.10/MTok base rate, not the $0.50 long-context rate.
 	if len(points) != 1 || points[0].Value != 0.10 {
 		t.Fatalf("points = %+v, want 0.10", points)
+	}
+}
+
+func TestComparisonCostPricesAutoEfficientTurnsAtItsOwnModel(t *testing.T) {
+	automatic := turnrecord.TelemetryDashboardFact{DecisionModel: "claude-haiku-5-5", DecisionType: string(dashboardDecisionRouterPick), RequestCount: 1, InputTokens: 1_000_000, ActualCostUSD: 1}
+	efficient := automatic
+	efficient.ComparisonRoutingModel = string(router.ModelAutoEfficient)
+
+	if got := comparisonCost(automatic); got != 4 {
+		t.Fatalf("weave-auto comparison = %v, want Opus 5.5's $4 per million fresh input tokens", got)
+	}
+	if got := comparisonCost(efficient); got != 2 {
+		t.Fatalf("weave-auto-efficient comparison = %v, want Sonnet 5.5's $2 per million fresh input tokens", got)
+	}
+}
+
+func TestReportSummaryNamesTheComparisonModelItUsed(t *testing.T) {
+	automatic := turnrecord.TelemetryDashboardFact{DecisionModel: "claude-haiku-5-5", DecisionType: string(dashboardDecisionRouterPick), RequestCount: 1, InputTokens: 1_000_000, ActualCostUSD: 1}
+	efficient := automatic
+	efficient.ComparisonRoutingModel = string(router.ModelAutoEfficient)
+
+	if got := reportSummary([]turnrecord.TelemetryDashboardFact{automatic}).ComparisonModel; got != "Claude Opus 5.5" {
+		t.Fatalf("weave-auto report comparison model = %q", got)
+	}
+	if got := reportSummary([]turnrecord.TelemetryDashboardFact{efficient}).ComparisonModel; got != "Claude Sonnet 5.5" {
+		t.Fatalf("weave-auto-efficient report comparison model = %q", got)
+	}
+	if got := reportSummary(nil).ComparisonModel; got != "Claude Opus 5.5" {
+		t.Fatalf("empty report comparison model = %q", got)
+	}
+
+	mixed := reportSummary([]turnrecord.TelemetryDashboardFact{automatic, efficient})
+	if want := "mixed (Claude Opus 5.5 / Claude Sonnet 5.5)"; mixed.ComparisonModel != want {
+		t.Fatalf("mixed report comparison model = %q, want %q", mixed.ComparisonModel, want)
+	}
+	want := []dashboardComparisonSavings{
+		{ComparisonModel: "Claude Opus 5.5", ComparisonCostUSD: 4, SavingsUSD: 3},
+		{ComparisonModel: "Claude Sonnet 5.5", ComparisonCostUSD: 2, SavingsUSD: 1},
+	}
+	if !slices.Equal(mixed.ComparisonModels, want) {
+		t.Fatalf("mixed report breakdown = %+v, want %+v", mixed.ComparisonModels, want)
+	}
+	if mixed.ComparisonCostUSD != 6 || mixed.SavingsUSD != 4 {
+		t.Fatalf("mixed report totals = comparison %v savings %v, want 6 and 4", mixed.ComparisonCostUSD, mixed.SavingsUSD)
 	}
 }

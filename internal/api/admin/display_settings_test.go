@@ -7,9 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
+	"weave-os/router/internal/credentials/usage"
 
 	"weave-os/router/internal/api/admin"
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/requestcontext"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -35,10 +38,10 @@ func TestDisplaySettingsHandler(t *testing.T) {
 			engine := gin.New()
 			engine.GET("/v1/display-settings", func(c *gin.Context) {
 				c.Set("router_installation", &auth.Installation{ID: "inst-1", HideTerminalSurfaces: hide})
-			}, admin.DisplaySettingsHandler(&fakeAccountLister{}, nil, nil))
+			}, admin.DisplaySettingsHandler(&fakeAccountLister{}, nil, nil, nil))
 
 			rec := httptest.NewRecorder()
-			engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/display-settings", nil))
+			engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/display-settings", nil))
 
 			require.Equal(t, http.StatusOK, rec.Code)
 			var body struct {
@@ -60,10 +63,10 @@ func TestDisplaySettingsHandler(t *testing.T) {
 				c.Set("router_installation", &auth.Installation{ID: "inst-1"})
 			}, admin.DisplaySettingsHandler(&fakeAccountLister{}, func(c *gin.Context) context.Context {
 				return context.WithValue(c.Request.Context(), auth.BlindExperimentContextKey{}, state)
-			}, nil))
+			}, nil, nil))
 
 			rec := httptest.NewRecorder()
-			engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/display-settings", nil))
+			engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/display-settings", nil))
 
 			require.Equal(t, http.StatusOK, rec.Code)
 			var body struct {
@@ -93,10 +96,10 @@ func TestDisplaySettingsHandler(t *testing.T) {
 					return c.Request.Context()
 				}
 				return context.WithValue(c.Request.Context(), auth.UserIDContextKey{}, tc.userID)
-			}, fakeExperimentChecker{enabled: tc.experimentEnabled}))
+			}, fakeExperimentChecker{enabled: tc.experimentEnabled}, nil))
 
 			rec := httptest.NewRecorder()
-			engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/display-settings", nil))
+			engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/display-settings", nil))
 
 			require.Equal(t, http.StatusOK, rec.Code)
 			var body struct {
@@ -109,10 +112,10 @@ func TestDisplaySettingsHandler(t *testing.T) {
 
 	t.Run("unauthenticated without an installation", func(t *testing.T) {
 		engine := gin.New()
-		engine.GET("/v1/display-settings", admin.DisplaySettingsHandler(&fakeAccountLister{}, nil, nil))
+		engine.GET("/v1/display-settings", admin.DisplaySettingsHandler(&fakeAccountLister{}, nil, nil, nil))
 
 		rec := httptest.NewRecorder()
-		engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/display-settings", nil))
+		engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/display-settings", nil))
 
 		require.Equal(t, http.StatusUnauthorized, rec.Code)
 	})
@@ -159,10 +162,10 @@ func getDisplaySettings(t *testing.T, lister *fakeAccountLister) struct {
 	engine.GET("/v1/display-settings", func(c *gin.Context) {
 		c.Set("router_installation", &auth.Installation{ID: "inst-1"})
 		c.Set("router_api_key", &auth.APIKey{ID: "key-1", CredentialSubjectID: "subscriber-1"})
-	}, admin.DisplaySettingsHandler(lister, nil, nil))
+	}, admin.DisplaySettingsHandler(lister, nil, nil, nil))
 
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/display-settings", nil))
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/display-settings", nil))
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	var body struct {
@@ -176,4 +179,171 @@ type fakeExperimentChecker struct{ enabled bool }
 
 func (f fakeExperimentChecker) InstallationBlindExperimentEnabled(context.Context, string) bool {
 	return f.enabled
+}
+
+type fakeSeatUsageReader struct {
+	seats map[string][]usage.SeatUsage
+}
+
+func (f fakeSeatUsageReader) ListSeatUsage(_ context.Context, routerUserID string) ([]usage.SeatUsage, error) {
+	return f.seats[routerUserID], nil
+}
+
+func TestDisplaySettingsHandlerReportsOwnSeats(t *testing.T) {
+	observedAt := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
+	reader := fakeSeatUsageReader{seats: map[string][]usage.SeatUsage{
+		"user-a": {{Provider: "claude", Snapshot: usage.Snapshot{
+			Primary:    usage.Window{UsedPercent: 0.42, WindowMinutes: 300},
+			Secondary:  usage.Window{UsedPercent: 0.29, WindowMinutes: 10080},
+			ObservedAt: observedAt,
+		}}},
+	}}
+	for _, tc := range []struct {
+		name      string
+		userID    string
+		wantSeats int
+	}{
+		{name: "identified caller sees their own seat", userID: "user-a", wantSeats: 1},
+		{name: "another caller sees none", userID: "user-b", wantSeats: 0},
+		{name: "unidentified caller sees none", userID: "", wantSeats: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			engine := gin.New()
+			engine.GET("/v1/display-settings", func(c *gin.Context) {
+				c.Set("router_installation", &auth.Installation{ID: "inst-1"})
+			}, admin.DisplaySettingsHandler(&fakeAccountLister{}, func(c *gin.Context) context.Context {
+				return context.WithValue(c.Request.Context(), auth.UserIDContextKey{}, tc.userID)
+			}, nil, reader))
+
+			rec := httptest.NewRecorder()
+			engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/display-settings", nil))
+
+			require.Equal(t, http.StatusOK, rec.Code)
+			var body struct {
+				OwnSeats []struct {
+					Provider             string    `json:"provider"`
+					PrimaryUsedPercent   float64   `json:"primary_used_percent"`
+					SecondaryUsedPercent float64   `json:"secondary_used_percent"`
+					ObservedAt           time.Time `json:"observed_at"`
+				} `json:"own_seats"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+			require.Len(t, body.OwnSeats, tc.wantSeats)
+			if tc.wantSeats == 1 {
+				require.Equal(t, "claude", body.OwnSeats[0].Provider)
+				require.InDelta(t, 42.0, body.OwnSeats[0].PrimaryUsedPercent, 1e-9)
+				require.GreaterOrEqual(t, body.OwnSeats[0].SecondaryUsedPercent, 29.0)
+				require.InDelta(t, 29.0, body.OwnSeats[0].SecondaryUsedPercent, 1e-9)
+				require.True(t, observedAt.Equal(body.OwnSeats[0].ObservedAt))
+			}
+		})
+	}
+}
+
+func TestDisplaySettingsNamesTheReleaseOnlyForAnOptedInVisibleCaller(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const (
+		releaseDigest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		policyDigest  = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	)
+	for name, tc := range map[string]struct {
+		optIn                  bool
+		hide                   bool
+		blind                  bool
+		userID                 string
+		installationExperiment bool
+		noChecker              bool
+		wantHeaders            bool
+	}{
+		"opted in installation sees its release and policy":                                              {optIn: true, wantHeaders: true},
+		"installation that has not opted in sees nothing":                                                {},
+		"hidden terminal surfaces hide the release":                                                      {optIn: true, hide: true},
+		"an active blind experiment hides the release":                                                   {optIn: true, blind: true},
+		"identified caller without an active experiment state is hidden while the installation runs one": {optIn: true, userID: "user-1", installationExperiment: true},
+		"unidentified caller is hidden while the installation runs an experiment":                        {optIn: true, installationExperiment: true},
+		"a missing experiment checker fails closed":                                                      {optIn: true, userID: "user-1", noChecker: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var experimentChecker admin.InstallationExperimentChecker = fakeExperimentChecker{enabled: tc.installationExperiment}
+			if tc.noChecker {
+				experimentChecker = nil
+			}
+			engine := gin.New()
+			engine.GET("/v1/display-settings", func(c *gin.Context) {
+				c.Set("router_installation", &auth.Installation{ID: "inst-1", HideTerminalSurfaces: tc.hide})
+				ctx := requestcontext.WithServingIdentity(c.Request.Context(), requestcontext.ServingIdentity{
+					Target: "prod/stable", ReleaseID: releaseDigest, Recipe: requestcontext.ServingRecipe{PolicySHA256: policyDigest},
+				})
+				if tc.optIn {
+					ctx = context.WithValue(ctx, requestcontext.InstallationServingReleaseHeadersContextKey{}, true)
+				}
+				c.Request = c.Request.WithContext(ctx)
+			}, admin.DisplaySettingsHandler(&fakeAccountLister{}, func(c *gin.Context) context.Context {
+				callerCtx := c.Request.Context()
+				if tc.userID != "" {
+					callerCtx = context.WithValue(callerCtx, auth.UserIDContextKey{}, tc.userID)
+				}
+				if tc.blind {
+					callerCtx = context.WithValue(callerCtx, auth.BlindExperimentContextKey{}, auth.BlindExperimentState{Active: true, Arm: auth.BlindExperimentArmRouterOn})
+				}
+				return callerCtx
+			}, experimentChecker, nil))
+
+			rec := httptest.NewRecorder()
+			engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/display-settings", nil))
+
+			require.Equal(t, http.StatusOK, rec.Code)
+			if !tc.wantHeaders {
+				require.Empty(t, rec.Header().Get(requestcontext.HeaderServingReleaseSHA))
+				require.Empty(t, rec.Header().Get(requestcontext.HeaderServingPolicySHA))
+				return
+			}
+			require.Equal(t, releaseDigest[:12], rec.Header().Get(requestcontext.HeaderServingReleaseSHA))
+			require.Equal(t, policyDigest[:12], rec.Header().Get(requestcontext.HeaderServingPolicySHA))
+		})
+	}
+}
+
+func TestDisplaySettingsHidesWeaveAutoOnlyFromBlindExperimentSubjects(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name              string
+		installation      auth.Installation
+		state             *auth.BlindExperimentState
+		userID            string
+		experimentEnabled bool
+		want              bool
+	}{
+		{name: "installation hides terminal surfaces only", installation: auth.Installation{ID: "inst-1", HideTerminalSurfaces: true}},
+		{name: "passthrough arm subject", installation: auth.Installation{ID: "inst-1"}, state: &auth.BlindExperimentState{Active: true, Arm: auth.BlindExperimentArmPassthrough}, want: true},
+		{name: "router_on arm subject", installation: auth.Installation{ID: "inst-1"}, state: &auth.BlindExperimentState{Active: true, Arm: auth.BlindExperimentArmRouterOn}, want: true},
+		{name: "inactive experiment", installation: auth.Installation{ID: "inst-1"}, state: &auth.BlindExperimentState{Arm: auth.BlindExperimentArmRouterOn}},
+		{name: "unidentified caller, experiment enabled", installation: auth.Installation{ID: "inst-1"}, experimentEnabled: true, want: true},
+		{name: "identified non-subject, experiment enabled", installation: auth.Installation{ID: "inst-1"}, userID: "user-1", experimentEnabled: true},
+	} {
+		engine := gin.New()
+		engine.GET("/v1/display-settings", func(c *gin.Context) {
+			c.Set("router_installation", &tc.installation)
+		}, admin.DisplaySettingsHandler(&fakeAccountLister{}, func(c *gin.Context) context.Context {
+			ctx := c.Request.Context()
+			if tc.state != nil {
+				ctx = context.WithValue(ctx, auth.BlindExperimentContextKey{}, *tc.state)
+			}
+			if tc.userID != "" {
+				ctx = context.WithValue(ctx, auth.UserIDContextKey{}, tc.userID)
+			}
+			return ctx
+		}, fakeExperimentChecker{enabled: tc.experimentEnabled}, nil))
+
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/display-settings", nil))
+
+		require.Equal(t, http.StatusOK, rec.Code, tc.name)
+		var body struct {
+			HideWeaveAuto *bool `json:"hide_weave_auto"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body), tc.name)
+		require.NotNil(t, body.HideWeaveAuto, tc.name)
+		require.Equal(t, tc.want, *body.HideWeaveAuto, tc.name)
+	}
 }

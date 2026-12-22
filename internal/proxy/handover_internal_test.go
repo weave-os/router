@@ -1,18 +1,19 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
-	"errors"
 	"io"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/observability"
@@ -127,6 +128,52 @@ func TestProviderSummarizer_SuccessReturnsAssistantText(t *testing.T) {
 	assert.Equal(t, "Refactor in progress: step 1 done, step 2 pending.", got)
 }
 
+func TestHandoverPreservesHistoryOnSummaryCutoff(t *testing.T) {
+	tests := []struct {
+		reason   string
+		fallback bool
+	}{
+		{reason: "max_tokens", fallback: true},
+		{reason: "model_context_window_exceeded", fallback: true},
+		{reason: "end_turn"},
+		{reason: "stop_sequence"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.reason, func(t *testing.T) {
+			env, err := translate.ParseAnthropic([]byte(sampleConversation))
+			require.NoError(t, err)
+			opts := translate.EmitOptions{TargetModel: "fresh-model"}
+			before, err := env.PrepareAnthropic(nil, opts)
+			require.NoError(t, err)
+			beforeBody := bytes.Clone(before.Body)
+
+			response, err := sjson.Set(canonicalAnthropicResponse, "stop_reason", tc.reason)
+			require.NoError(t, err)
+			fake := &fakeHandoverProvider{respBody: response}
+			summarizer := newTestSummarizer(t, fake, "", time.Second).WithMaxTokens(17)
+			out, rewritten := (conversation.ModelSwitchSummary{
+				Summarizer: summarizer,
+				Access:     summarizerAccess{s: &Service{}},
+				Now:        time.Now,
+			}).Run(t.Context(), env, router.Request{}, "original-model", "fresh-model")
+			after, err := env.PrepareAnthropic(nil, opts)
+			require.NoError(t, err)
+			require.Equal(t, 1, fake.calls)
+			require.Equal(t, []int64{17}, fake.maxTokens)
+			require.True(t, out.Invoked)
+			require.Equal(t, tc.fallback, out.FallbackToFullHistory)
+			require.Equal(t, !tc.fallback, rewritten)
+			if tc.fallback {
+				require.Equal(t, beforeBody, after.Body)
+				require.Zero(t, out.SummaryUsage)
+			} else {
+				require.Contains(t, string(after.Body), "[handover summary]")
+				require.Equal(t, 17, out.SummaryUsage.OutputTokens)
+			}
+		})
+	}
+}
+
 func TestProviderSummarizer_TimeoutReturnsError(t *testing.T) {
 	t.Parallel()
 
@@ -145,7 +192,7 @@ func TestProviderSummarizer_TimeoutReturnsError(t *testing.T) {
 	assert.Empty(t, got)
 	// Either the ctx.Err() bubble or the fake's own ctx-aware return both
 	// surface DeadlineExceeded.
-	assert.True(t, errors.Is(err, context.DeadlineExceeded), "expected DeadlineExceeded, got %v", err)
+	assert.ErrorIs(t, err, context.DeadlineExceeded, "expected DeadlineExceeded, got %v", err)
 }
 
 func TestProviderSummarizer_Non2xxReturnsError(t *testing.T) {
@@ -163,7 +210,7 @@ func TestProviderSummarizer_Non2xxReturnsError(t *testing.T) {
 	got, _, err := s.Summarize(context.Background(), env, router.Request{})
 	require.Error(t, err)
 	assert.Empty(t, got)
-	assert.True(t, strings.Contains(err.Error(), "500"), "error must mention upstream status 500; got %v", err)
+	assert.Contains(t, err.Error(), "500", "error must mention upstream status 500; got %v", err)
 }
 
 func TestProviderSummarizer_EmptyContentReturnsErrEmptySummary(t *testing.T) {
@@ -182,7 +229,7 @@ func TestProviderSummarizer_EmptyContentReturnsErrEmptySummary(t *testing.T) {
 
 	got, _, err := s.Summarize(context.Background(), env, router.Request{})
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrEmptySummary)
+	require.ErrorIs(t, err, ErrEmptySummary)
 	assert.Empty(t, got)
 }
 
@@ -277,25 +324,6 @@ func TestProviderSummarizer_AttemptEventsCarryRequestID(t *testing.T) {
 	assert.Equal(t, "req-handover-1", events[0].RequestID)
 }
 
-// newTestCompactionSummarizer deploys every model in models so the compaction
-// cascade's candidates are all resolvable bindings.
-func newTestCompactionSummarizer(t *testing.T, fake providers.Client, compactionModel string, models ...string) *ProviderSummarizer {
-	t.Helper()
-	available := map[string]struct{}{providers.ProviderAnthropic: {}}
-	deployed := map[string]struct{}{policy.HandoverSummaryDefaultModel: {}}
-	for _, m := range models {
-		deployed[m] = struct{}{}
-	}
-	plans, err := policy.NewPlanResolver(policy.DefaultRegistry(), policy.NewResolver(
-		deployed, available, func(m catalog.Model) string { return m.ID }, policy.ProviderPolicy{}))
-	require.NoError(t, err)
-	executor, err := dispatch.NewExecutor(dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: fake}))
-	require.NoError(t, err)
-	return NewProviderSummarizer(plans, executor, providers.ProviderAnthropic, "", 200*time.Millisecond).
-		WithCompactionModel(compactionModel).
-		WithCompactionTimeout(200 * time.Millisecond)
-}
-
 func TestProviderSummarizer_RequestScopeExcludesSummaryModelBeforeIO(t *testing.T) {
 	t.Parallel()
 
@@ -306,7 +334,7 @@ func TestProviderSummarizer_RequestScopeExcludesSummaryModelBeforeIO(t *testing.
 	s := newTestSummarizer(t, fake, "", 200*time.Millisecond)
 
 	scopes := map[string]router.Request{
-		"excluded_model":    {ExcludedModels: map[string]struct{}{policy.HandoverSummaryDefaultModel: {}}},
+		"excluded_model":    {Candidates: router.Candidates{ExcludedModels: map[string]struct{}{policy.HandoverSummaryDefaultModel: {}}}},
 		"provider_disabled": {EnabledProviders: map[string]struct{}{providers.ProviderOpenAI: {}}},
 	}
 	for name, scope := range scopes {
@@ -327,21 +355,4 @@ func TestProviderSummarizer_RequestScopeExcludesSummaryModelBeforeIO(t *testing.
 	require.NoError(t, err)
 	assert.Equal(t, "Refactor in progress: step 1 done, step 2 pending.", got)
 	assert.Equal(t, 1, fake.calls)
-}
-
-func TestProviderSummarizer_CompactionHandoverUsesCompactionPolicy(t *testing.T) {
-	t.Parallel()
-
-	env, err := translate.ParseAnthropic([]byte(sampleConversation))
-	require.NoError(t, err)
-
-	fake := &fakeHandoverProvider{respBody: canonicalAnthropicResponse, respStatus: http.StatusOK}
-	s := newTestCompactionSummarizer(t, fake, policy.PrecompactionDefaultModel, policy.PrecompactionDefaultModel)
-
-	got, usage, err := s.CompactionHandover().Summarize(context.Background(), env, router.Request{})
-	require.NoError(t, err)
-	assert.NotEmpty(t, got)
-	assert.Equal(t, []string{policy.PrecompactionDefaultModel}, fake.wireModels)
-	assert.Equal(t, policy.PrecompactionDefaultModel, usage.Model)
-	assert.Equal(t, int64(DefaultHandoverMaxTokens), fake.maxTokens[0])
 }

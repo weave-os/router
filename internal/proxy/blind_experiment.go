@@ -4,40 +4,33 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"weave-os/router/internal/routingpolicy"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/observability"
-	"weave-os/router/internal/observability/otel"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
-	"weave-os/router/internal/router/cluster"
 	"weave-os/router/internal/router/policy"
+	"weave-os/router/internal/telemetry"
 )
 
 const blindExperimentPublicDecisionReason = "cluster_argmax"
 
-const automaticProbeModel = "auto"
+const automaticProbeModel = router.ModelAutomaticAlias
 
-// ErrPassthroughModelUnknown is returned when passthrough must serve the
-// requested model verbatim but it names no catalog model (e.g. a harness's
-// "auto" placeholder), so it isn't misreported as missing provider keys.
 var ErrPassthroughModelUnknown = errors.New("passthrough requested model is not a known model")
 
-// PassthroughModelUnknownError carries the unresolvable value so the
-// dispatch classifier can quote it back. RoutingPolicyPassthrough is false
-// for blind-experiment passthrough, whose arm must stay undisclosed and which
-// no admin routing change would fix.
 type PassthroughModelUnknownError struct {
 	Model                    string
 	RoutingPolicyPassthrough bool
 }
 
-// Error implements error.
 func (e *PassthroughModelUnknownError) Error() string {
 	return fmt.Sprintf("%q is not a known model", e.Model)
 }
 
-// Unwrap ties the typed error to ErrPassthroughModelUnknown for errors.Is.
 func (e *PassthroughModelUnknownError) Unwrap() error { return ErrPassthroughModelUnknown }
 
 func blindExperimentPassthroughActive(ctx context.Context) bool {
@@ -45,13 +38,13 @@ func blindExperimentPassthroughActive(ctx context.Context) bool {
 	return active && state.Arm == auth.BlindExperimentArmPassthrough
 }
 
-func blindExperimentModelSource(ctx context.Context, routed *turnLoopResult) auth.BlindExperimentModelSource {
+func blindExperimentModelSource(ctx context.Context, routed *routingpolicy.TurnRoute) auth.BlindExperimentModelSource {
 	switch {
 	case routed == nil || routed.Decision.Model == "":
 		return auth.BlindExperimentModelSourceNotDispatched
 	case routed.UsageBypass:
 		return auth.BlindExperimentModelSourceUsageBypass
-	case isUserForcedReason(routed.Decision.Reason):
+	case routingpolicy.IsUserForcedReason(routed.Decision.Reason):
 		return auth.BlindExperimentModelSourceForceModel
 	case routed.HardPinned:
 		return auth.BlindExperimentModelSourceHardPin
@@ -73,12 +66,15 @@ type blindExperimentOutcome struct {
 	modelChanged     *bool
 }
 
-func blindExperimentOutcomeFor(ctx context.Context, state auth.BlindExperimentState, routed *turnLoopResult, requestedModel, servedModel string) blindExperimentOutcome {
+func blindExperimentOutcomeFor(ctx context.Context, state auth.BlindExperimentState, routed *routingpolicy.TurnRoute, requestedModel, servedModel string) blindExperimentOutcome {
 	source := blindExperimentModelSource(ctx, routed)
 	outcome := blindExperimentOutcome{
 		source:           source,
 		treatmentApplied: blindExperimentTreatmentApplied(state.Arm, source),
-		baselineModel:    blindExperimentBaselineModel(ctx, requestedModel),
+		baselineModel:    blindExperimentDetectedBaselineModel(ctx, requestedModel),
+	}
+	if control := blindExperimentControlModel(ctx); control != "" && source == auth.BlindExperimentModelSourceExperimentPassthrough && controlModelApplies(requestedModel) && routed.Decision.Model == control {
+		outcome.baselineModel = control
 	}
 	if source != auth.BlindExperimentModelSourceNotDispatched && outcome.baselineModel != "" {
 		if servedModel == "" {
@@ -90,10 +86,7 @@ func blindExperimentOutcomeFor(ctx context.Context, state auth.BlindExperimentSt
 	return outcome
 }
 
-// blindExperimentBaselineModel is the model the client would run without
-// routing: its requested model, or its default for an automatic-routing alias
-// or an id the catalog no longer serves. Empty for an automatic-routing alias from a client with no default.
-func blindExperimentBaselineModel(ctx context.Context, requestedModel string) string {
+func blindExperimentDetectedBaselineModel(ctx context.Context, requestedModel string) string {
 	baseline := clientRequestedModel(ctx, requestedModel)
 	if router.IsRoutingModel(baseline) {
 		return ""
@@ -106,9 +99,15 @@ func blindExperimentBaselineModel(ctx context.Context, requestedModel string) st
 	return baseline
 }
 
-// applyBlindExperimentOutcomeAttrs records the assigned arm and what actually
-// chose the model. Spans are internal, so this does not disclose the arm to clients.
-func applyBlindExperimentOutcomeAttrs(ctx context.Context, b *otel.AttrBuilder, routed *turnLoopResult, requestedModel, servedModel string) {
+func blindExperimentControlModel(ctx context.Context) string {
+	state, active := auth.BlindExperimentFrom(ctx)
+	if !active {
+		return ""
+	}
+	return state.ControlModel
+}
+
+func applyBlindExperimentOutcomeAttrs(ctx context.Context, b *telemetry.AttrBuilder, routed *routingpolicy.TurnRoute, requestedModel, servedModel string) {
 	state, active := auth.BlindExperimentFrom(ctx)
 	if !active {
 		return
@@ -147,45 +146,39 @@ const (
 	callerRoutingSourceClientModel   callerRoutingSource = "client_model"
 )
 
-// callerRoutingState mirrors withUserSettings precedence: an explicit routing
-// policy suppresses the blind experiment, which otherwise decides the arm.
 func callerRoutingState(ctx context.Context) (passthrough bool, source callerRoutingSource) {
-	if auth.ClientModelPassthroughFrom(ctx) {
-		return true, callerRoutingSourceClientModel
-	}
 	mode := auth.RoutingPolicyFrom(ctx).Mode
 	if mode == auth.RoutingPolicyPassthrough || mode == auth.RoutingPolicyAssigned {
+		if auth.ClientModelPassthroughFrom(ctx) {
+			return true, callerRoutingSourceClientModel
+		}
 		return auth.RoutingPassthroughFrom(ctx), callerRoutingSourceRoutingPolicy
 	}
 	state, active := auth.BlindExperimentFrom(ctx)
-	if !active {
-		return false, callerRoutingSourceDefault
+	if active {
+		source = callerRoutingSourceExperiment
+		if state.CohortExperimentID != "" {
+			source = callerRoutingSourceCohort
+		}
+		return state.Arm == auth.BlindExperimentArmPassthrough, source
 	}
-	source = callerRoutingSourceExperiment
-	if state.CohortExperimentID != "" {
-		source = callerRoutingSourceCohort
+	if auth.ClientModelPassthroughFrom(ctx) {
+		return true, callerRoutingSourceClientModel
 	}
-	return state.Arm == auth.BlindExperimentArmPassthrough, source
+	return false, callerRoutingSourceDefault
 }
 
-// applyCallerRoutingAttrs records the caller's assigned state, not the turn's
-// outcome: force-model and policy pins still rewrite some experiment-passthrough
-// turns. Spans are internal, so this does not disclose the blind arm to clients.
-func applyCallerRoutingAttrs(ctx context.Context, b *otel.AttrBuilder) *otel.AttrBuilder {
+func applyCallerRoutingAttrs(ctx context.Context, b *telemetry.AttrBuilder) {
 	passthrough, source := callerRoutingState(ctx)
-	return b.Bool("routing.caller_passthrough", passthrough).
+	b.Bool("routing.caller_passthrough", passthrough).
 		String("routing.caller_routing_source", string(source))
 }
 
-// policyTrainingAllowedForRequest excludes passthrough outcomes because the
-// served model was selected by the caller, not by the routing policy.
 func policyTrainingAllowedForRequest(ctx context.Context) bool {
-	trainingAllowed, _ := ctx.Value(PolicyTrainingAllowedContextKey{}).(bool)
+	trainingAllowed, _ := ctx.Value(requestcontext.PolicyTrainingAllowedContextKey{}).(bool)
 	return trainingAllowed && !callerModelPassthroughActive(ctx)
 }
 
-// blindExperimentPassthroughDecision resolves the requested model without
-// exposing the experiment arm in the client-visible decision reason.
 func (s *Service) blindExperimentPassthroughDecision(ctx context.Context, req router.Request) (router.Decision, bool, error) {
 	if !blindExperimentPassthroughActive(ctx) {
 		return router.Decision{}, false, nil
@@ -194,16 +187,20 @@ func (s *Service) blindExperimentPassthroughDecision(ctx context.Context, req ro
 	return decision, true, err
 }
 
-// passthroughDecision serves the requested model as-is when the request must
-// keep it. A client-picked model the installation cannot serve as-is routes
-// instead, unless a routing policy still requires passthrough.
 func (s *Service) passthroughDecision(ctx context.Context, req router.Request) (context.Context, router.Decision, bool, error) {
-	if !auth.RoutingPassthroughFrom(ctx) {
+	if _, pinned := router.HonouredPolicyPin(ctx); pinned || !auth.RoutingPassthroughFrom(ctx) {
 		return ctx, router.Decision{}, false, nil
 	}
 	decision, err := s.callerModelPassthroughDecision(ctx, req)
 	if err == nil || !auth.ClientModelPassthroughFrom(ctx) {
 		return ctx, decision, true, err
+	}
+	if _, known := catalog.ByID(catalog.CurrentModelID(req.RequestedModel)); !known &&
+		req.RequestedModel != "" && req.RequestedModel != automaticProbeModel && !router.IsRoutingModel(req.RequestedModel) {
+		return ctx, router.Decision{}, true, &PassthroughModelUnknownError{
+			Model:                    req.RequestedModel,
+			RoutingPolicyPassthrough: auth.RoutingPassthroughFrom(auth.WithoutClientModelPassthrough(ctx)),
+		}
 	}
 	observability.FromContext(ctx).Info("Client-selected model cannot be served as-is; routing instead", "model", req.RequestedModel, "err", err)
 	ctx = auth.WithoutClientModelPassthrough(ctx)
@@ -214,34 +211,48 @@ func (s *Service) passthroughDecision(ctx context.Context, req router.Request) (
 	return ctx, decision, true, err
 }
 
-func (s *Service) callerModelPassthroughDecision(ctx context.Context, req router.Request) (router.Decision, error) {
-	// A passthrough arm or router-off policy keeps a Weave Auto user on the
-	// model their client would run without Weave.
-	req.RequestedModel = clientRequestedModel(ctx, req.RequestedModel)
+func passthroughServedModel(ctx context.Context, req router.Request) string {
+	requested := catalog.CurrentModelID(clientRequestedModel(ctx, req.RequestedModel))
 	experimentArm := blindExperimentPassthroughActive(ctx) && !auth.RoutingPassthroughFrom(ctx) && !auth.ClientModelPassthroughFrom(ctx)
-	if experimentArm && len(req.GatewayProviders) == 0 {
-		if baseline := blindExperimentBaselineModel(ctx, req.RequestedModel); baseline != "" {
-			req.RequestedModel = baseline
-		}
+	if !experimentArm {
+		return requested
 	}
-	if !modelPermittedByAllowlist(ctx, req.RequestedModel) || !modelInRequestSubset(ctx, req.RequestedModel) {
-		return router.Decision{}, fmt.Errorf("requested model %q is not allowed: %w", req.RequestedModel, cluster.ErrAllowlistEmptiesPool)
+	callerCredentials := len(req.GatewayProviders) > 0 || len(req.SubscriptionProviders) > 0 || len(credentials.ExternalKeysFromContext(ctx)) > 0
+	if control := blindExperimentControlModel(ctx); control != "" && !callerCredentials && controlModelApplies(req.RequestedModel) && catalog.PermittedBy(req.ProductEligibility, control) {
+		return control
 	}
-	if _, excluded := req.ExcludedModels[req.RequestedModel]; excluded {
-		return router.Decision{}, fmt.Errorf("requested model %q cannot serve this request: %w", req.RequestedModel, cluster.ErrNoEligibleProvider)
+	if len(req.GatewayProviders) > 0 {
+		return requested
 	}
-	if _, excluded := req.SafetyExcludedModels[req.RequestedModel]; excluded {
-		return router.Decision{}, fmt.Errorf("requested model %q cannot serve this request: %w", req.RequestedModel, cluster.ErrNoEligibleProvider)
+	if baseline := blindExperimentDetectedBaselineModel(ctx, requested); baseline != "" {
+		return baseline
+	}
+	return requested
+}
+
+func controlModelApplies(requestedModel string) bool {
+	return router.CanonicalRoutingModel(requestedModel) == router.ModelAutomatic
+}
+
+func (s *Service) callerModelPassthroughDecision(ctx context.Context, req router.Request) (router.Decision, error) {
+	req.RequestedModel = passthroughServedModel(ctx, req)
+	if !modelPermittedByAllowlist(ctx, req.RequestedModel) || !modelInRequestSubset(ctx, req.RequestedModel) || !catalog.PermittedBy(req.ProductEligibility, req.RequestedModel) {
+		return router.Decision{}, fmt.Errorf("requested model %q is not allowed: %w", req.RequestedModel, router.ErrAllowlistEmptiesPool)
+	}
+	if _, excluded := req.Candidates.ExcludedModels[req.RequestedModel]; excluded {
+		return router.Decision{}, fmt.Errorf("requested model %q cannot serve this request: %w", req.RequestedModel, router.ErrNoEligibleProvider)
+	}
+	if _, excluded := req.Candidates.SafetyExcludedModels[req.RequestedModel]; excluded {
+		return router.Decision{}, fmt.Errorf("requested model %q cannot serve this request: %w", req.RequestedModel, router.ErrNoEligibleProvider)
 	}
 	if req.HasImages && (!catalog.AcceptsImages(req.RequestedModel) ||
 		req.ImageCount > 0 && !catalog.AcceptsImageCount(req.RequestedModel, req.ImageCount, req.EnabledProviders)) {
-		return router.Decision{}, fmt.Errorf("requested model %q cannot accept images: %w", req.RequestedModel, cluster.ErrNoEligibleProvider)
+		return router.Decision{}, fmt.Errorf("requested model %q cannot accept images: %w", req.RequestedModel, router.ErrNoEligibleProvider)
 	}
 	if len(req.GatewayProviders) > 0 {
 		provider, found := gatewayProviderFor(req.RequestedModel, req.CustomBindings, req.GatewayProviders)
 		if !found {
-			// Passthrough serves the client's model as-is, so aliases retired from routing still count.
-			provider, found = gatewayProviderFor(req.RequestedModel, aliasedBindingsFromKeys(externalKeysFromContext(ctx), true), req.GatewayProviders)
+			provider, found = gatewayProviderFor(req.RequestedModel, credentials.AliasedBindings(credentials.ExternalKeysFromContext(ctx), true), req.GatewayProviders)
 		}
 		if !found {
 			return router.Decision{}, fmt.Errorf("requested model %q has no available gateway alias: %w", req.RequestedModel, policy.ErrGatewayServesNoDeployedModel)
@@ -263,11 +274,11 @@ func (s *Service) callerModelPassthroughDecision(ctx context.Context, req router
 
 	availableProviders := req.EnabledProviders
 	if availableProviders == nil {
-		availableProviders = s.deploymentKeyedProviders
+		availableProviders = s.credentials.KeyedProviders
 	}
 	if availableProviders == nil {
 		if model.PrimaryProvider() == "" {
-			return router.Decision{}, fmt.Errorf("requested model %q has no available provider: %w", req.RequestedModel, cluster.ErrNoEligibleProvider)
+			return router.Decision{}, fmt.Errorf("requested model %q has no available provider: %w", req.RequestedModel, router.ErrNoEligibleProvider)
 		}
 		return router.Decision{
 			Provider: model.PrimaryProvider(),
@@ -276,9 +287,9 @@ func (s *Service) callerModelPassthroughDecision(ctx context.Context, req router
 		}, nil
 	}
 
-	binding, found := catalog.ResolveBindingWithCustom(req.RequestedModel, availableProviders, req.CustomBindings)
+	binding, found := catalog.ResolveBindingWithCustomPreferring(req.RequestedModel, availableProviders, req.CustomBindings, catalog.PreferredProviderFor(req.RequestedModel, req.PreferredProvider, req.PlanProviders))
 	if !found {
-		return router.Decision{}, fmt.Errorf("requested model %q has no available provider: %w", req.RequestedModel, cluster.ErrNoEligibleProvider)
+		return router.Decision{}, fmt.Errorf("requested model %q has no available provider: %w", req.RequestedModel, router.ErrNoEligibleProvider)
 	}
 	return router.Decision{
 		Provider: binding.Provider,
@@ -286,6 +297,3 @@ func (s *Service) callerModelPassthroughDecision(ctx context.Context, req router
 		Reason:   blindExperimentPublicDecisionReason,
 	}, nil
 }
-
-// blindExperimentLoopStopMessage stops a looping turn without naming a model or the router.
-const blindExperimentLoopStopMessage = "Stopped this turn: the last several responses made no progress. Send a follow-up message describing what's still needed.\n\n"

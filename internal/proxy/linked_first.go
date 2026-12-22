@@ -4,45 +4,49 @@ import (
 	"context"
 
 	"weave-os/router/internal/billing"
-	"weave-os/router/internal/inference"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/candidates"
+	"weave-os/router/internal/subscriptionlane"
 )
 
-// linkedFirst reports whether the turn is subscription-only because the
-// caller's linked plan pays by preference — the one reason that still has
-// organization credits behind it.
-func linkedFirst(ctx context.Context) bool {
-	reason, ok := billing.SubscriptionOnlyReasonFromContext(ctx)
-	return ok && reason == billing.SubscriptionOnlyLinkedFirst
+func paidFallbackForbidden(ctx context.Context) bool {
+	return !servingCommitted(ctx, paidFallbackBinding(ctx), subscriptionlane.OrganizationCreditsServed)
 }
 
-// paidFallbackForbidden reports whether a live subscription failure may not be
-// rescued on metered capacity. A credits_depleted turn has nowhere to fall
-// through to, and a picked model stays on the caller's own login. Configured
-// subscription sets also forbid the ordinary same-model paid rescue; their
-// dispatcher separately authorizes the exhausted model set.
-// Enterprise-only Claude turns also forbid metered recovery after a refusal.
-func paidFallbackForbidden(ctx context.Context) bool {
-	return claudeEnterpriseTurn(ctx) || pickedModelOnOwnPlan(ctx) || subscriptionAttemptOnly(ctx) || subscriptionStateModelsEnabled(ctx) && !subscriptionAPIOnly(ctx) || billing.SubscriptionOnlyFromContext(ctx) && !linkedFirst(ctx)
+func paidFallbackForbiddenByPlan(ctx context.Context) bool {
+	return !paidFallbackBinding(ctx).Admits(subscriptionlane.OrganizationCreditsServed)
+}
+
+func paidFallbackForbiddenFor(ctx context.Context, provider string) bool {
+	return !servingCommitted(ctx, paidFallbackBinding(ctx), payableServingEvent(ctx, paidFallbackEvent(credentials.UsableBYOK(ctx, provider))))
+}
+
+func paidAttemptForbidden(ctx context.Context, creds *requestcontext.Credentials) bool {
+	return !servingCommitted(ctx, paidFallbackBinding(ctx), payableServingEvent(ctx, servingEvent(creds)))
+}
+
+func subscriptionOnlyUnservable(ctx context.Context, provider, model string) bool {
+	return !credentials.ServedOnSubscription(ctx) && !servedOnUnfundedKey(ctx) && !credentials.ManagedSubscriptionCanServe(ctx, provider, model)
 }
 
 func paidFallbackForbiddenForModel(ctx context.Context, model string) bool {
-	if claudeEnterpriseTarget(ctx, inference.Target{CatalogID: model}) || pickedModelOnOwnPlan(ctx) || subscriptionAttemptOnly(ctx) || billing.SubscriptionOnlyFromContext(ctx) && !linkedFirst(ctx) {
-		return true
-	}
-	if !subscriptionStateModelsEnabled(ctx) || subscriptionAPIOnly(ctx) {
-		return false
-	}
-	_, exhaustedModel := modelSet(installationSubscriptionModelsWhenInactiveFromContext(ctx))[model]
-	return !exhaustedModel
+	return paidFallbackForbiddenForModelOnProvider(ctx, "", model)
 }
 
-// subscriptionStatePaidRescueContext permits paid recovery only when its target
-// is explicitly present in the installation's exhausted-state model set.
+func paidFallbackForbiddenForModelOnProvider(ctx context.Context, provider, model string) bool {
+	event := subscriptionlane.OrganizationCreditsServed
+	if provider != "" && credentials.PaidCapacityUnfunded(ctx) {
+		event = payableServingEvent(ctx, paidFallbackEvent(credentials.UsableBYOK(ctx, provider)))
+	}
+	return !servingCommitted(ctx, paidFallbackBindingForModel(ctx, model), event)
+}
+
 func subscriptionStatePaidRescueContext(ctx context.Context, model string) context.Context {
-	if _, exhaustedModel := modelSet(installationSubscriptionModelsWhenInactiveFromContext(ctx))[model]; exhaustedModel {
-		return context.WithValue(ctx, subscriptionAPIOnlyKey{}, true)
+	if _, exhaustedModel := candidates.ModelSet(installationSubscriptionModelsWhenInactiveFromContext(ctx))[model]; exhaustedModel {
+		return context.WithValue(ctx, credentials.SubscriptionAPIOnlyKey{}, true)
 	}
 	return ctx
 }
@@ -60,13 +64,8 @@ func subscriptionStatePaidRescueDecisions(ctx context.Context, candidates []rout
 	return allowedDecisions
 }
 
-// releaseUnservableLinkedFirst drops a linked-first mark after routing when the
-// turn did not resolve onto the caller's subscription (a force-model pin or
-// hard-pin to an uncovered model, a managed pool with no seat). The balance
-// gate already admitted a linked-first turn against organization credits, so
-// serving it paid is funded; only a credits_depleted turn is refused.
 func releaseUnservableLinkedFirst(ctx context.Context, decision router.Decision) (context.Context, bool) {
-	if !linkedFirst(ctx) {
+	if !credentials.LinkedFirst(ctx) {
 		return ctx, false
 	}
 	observability.FromContext(ctx).Info("Linked subscription cannot serve the routed model; continuing on organization credits",
@@ -74,15 +73,13 @@ func releaseUnservableLinkedFirst(ctx context.Context, decision router.Decision)
 	return billing.ReleaseLinkedFirst(ctx), true
 }
 
-// releaseThrottledLinkedFirst drops a linked-first mark when the caller's plan
-// refused the turn live — a retryable 429 the observer had not yet recorded,
-// which is usually the first exhaustion signal, or a model-access or
-// third-party-client refusal the bypass reroutes — so the reroute that follows
-// runs on organization credits instead of being refused as if they were gone.
-func releaseThrottledLinkedFirst(ctx context.Context) (context.Context, bool) {
-	if !linkedFirst(ctx) {
-		return ctx, false
+func payableServingEvent(ctx context.Context, event subscriptionlane.Event) subscriptionlane.Event {
+	if event == subscriptionlane.CustomerKeyServed && billing.ByokFeeUnpayable(ctx) {
+		return subscriptionlane.OrganizationCreditsServed
 	}
-	observability.FromContext(ctx).Info("Linked subscription rejected the turn; rerouting on organization credits")
-	return billing.ReleaseLinkedFirst(ctx), true
+	return event
+}
+
+func servedOnUnfundedKey(ctx context.Context) bool {
+	return credentials.PaidCapacityUnfunded(ctx) && credentials.UnfundedKeyFunds(ctx, credentials.CredentialsFromContext(ctx))
 }

@@ -1,10 +1,12 @@
 package admin
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
-	"os"
 	"time"
 
 	"weave-os/router/internal/auth"
@@ -13,8 +15,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// remotePeerIP returns the immediate TCP peer's IP so rate limiting can't be bypassed by spoofing
-// X-Forwarded-For. Returns the unstripped address if the peer lacks "host:port" shape.
 func remotePeerIP(c *gin.Context) string {
 	addr := c.Request.RemoteAddr
 	if host, _, err := net.SplitHostPort(addr); err == nil {
@@ -22,6 +22,8 @@ func remotePeerIP(c *gin.Context) string {
 	}
 	return addr
 }
+
+const maxAdminLoginBodyBytes = 4 << 10
 
 type loginRequest struct {
 	Password string `json:"password"`
@@ -37,9 +39,7 @@ type meResponse struct {
 	Subject       string `json:"subject,omitempty"`
 }
 
-// LoginHandler verifies the password against ROUTER_ADMIN_PASSWORD and sets a signed HttpOnly session cookie.
-// Returns 503 when admin login isn't configured so the dashboard can render a hint instead of a 401 loop.
-func LoginHandler(authSvc *auth.Service) gin.HandlerFunc {
+func LoginHandler(authSvc *auth.Service, cfg Config) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !authSvc.AdminLoginEnabled() {
 			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
@@ -48,13 +48,22 @@ func LoginHandler(authSvc *auth.Service) gin.HandlerFunc {
 			})
 			return
 		}
-		var req loginRequest
-		if err := c.ShouldBindJSON(&req); err != nil || req.Password == "" {
+		body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxAdminLoginBodyBytes))
+		if err != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(err, &maxBytesErr) {
+				c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request_too_large"})
+				return
+			}
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "missing_password"})
 			return
 		}
-		// Use raw TCP peer (not c.ClientIP) — X-Forwarded-For is attacker-controlled when the
-		// router is reached directly, letting a brute-forcer rotate IPs and bypass the per-IP cap.
+		var req loginRequest
+		dec := json.NewDecoder(bytes.NewReader(body))
+		if err := dec.Decode(&req); err != nil || dec.Decode(new(any)) != io.EOF || req.Password == "" {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "missing_password"})
+			return
+		}
 		peerIP := remotePeerIP(c)
 		if err := authSvc.VerifyAdminPasswordFromIP(peerIP, req.Password); err != nil {
 			if errors.Is(err, auth.ErrAdminLoginRateLimited) {
@@ -75,20 +84,20 @@ func LoginHandler(authSvc *auth.Service) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "session_issue_failed"})
 			return
 		}
-		setAdminSessionCookie(c, token, expiresAt)
+		setAdminSessionCookie(c, token, expiresAt, cfg.secureCookie())
 		observability.FromGin(c).Info("Admin login succeeded")
 		c.JSON(http.StatusOK, loginResponse{OK: true, ExpiresAt: expiresAt})
 	}
 }
 
-func LogoutHandler() gin.HandlerFunc {
+func LogoutHandler(cfg Config) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		clearAdminSessionCookie(c)
+		clearAdminSessionCookie(c, cfg.secureCookie())
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 	}
 }
 
-func MeHandler(authSvc *auth.Service) gin.HandlerFunc {
+func MeHandler(authSvc *auth.Service, cfg Config) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !authSvc.AdminLoginEnabled() {
 			c.JSON(http.StatusOK, meResponse{Authenticated: false})
@@ -104,7 +113,7 @@ func MeHandler(authSvc *auth.Service) gin.HandlerFunc {
 			if !errors.Is(err, auth.ErrAdminSessionInvalid) {
 				observability.FromGin(c).Error("Admin session verify errored", "err", err)
 			}
-			clearAdminSessionCookie(c)
+			clearAdminSessionCookie(c, cfg.secureCookie())
 			c.JSON(http.StatusOK, meResponse{Authenticated: false})
 			return
 		}
@@ -112,13 +121,7 @@ func MeHandler(authSvc *auth.Service) gin.HandlerFunc {
 	}
 }
 
-// cookieSecure controls whether admin session cookies are minted with the Secure flag. Default true so
-// self-hosters never accidentally serve plaintext cookies; dev behind non-HTTPS can set
-// ROUTER_COOKIE_INSECURE=true. Not derived from X-Forwarded-Proto: that header is attacker-controlled
-// when the router is reached directly, and a wrong value silently downgrades cookie transport.
-var cookieSecure = os.Getenv("ROUTER_COOKIE_INSECURE") != "true"
-
-func setAdminSessionCookie(c *gin.Context, token string, expiresAt time.Time) {
+func setAdminSessionCookie(c *gin.Context, token string, expiresAt time.Time, cookieSecure bool) {
 	maxAge := int(time.Until(expiresAt).Seconds())
 	if maxAge < 0 {
 		maxAge = 0
@@ -127,7 +130,7 @@ func setAdminSessionCookie(c *gin.Context, token string, expiresAt time.Time) {
 	c.SetCookie(auth.AdminSessionCookieName, token, maxAge, "/", "", cookieSecure, true)
 }
 
-func clearAdminSessionCookie(c *gin.Context) {
+func clearAdminSessionCookie(c *gin.Context, cookieSecure bool) {
 	c.SetSameSite(http.SameSiteLaxMode)
 	c.SetCookie(auth.AdminSessionCookieName, "", -1, "/", "", cookieSecure, true)
 }

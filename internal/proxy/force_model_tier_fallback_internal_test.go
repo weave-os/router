@@ -7,9 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
+	"weave-os/router/internal/router/continuity"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/translate"
 
@@ -31,7 +34,7 @@ func (r *tierProbeRouter) Route(_ context.Context, req router.Request) (router.D
 	best := ""
 	bestTier := catalog.TierHigh + 1
 	for m := range r.available {
-		if _, excluded := req.ExcludedModels[m]; excluded {
+		if _, excluded := req.Candidates.ExcludedModels[m]; excluded {
 			continue
 		}
 		if t := catalog.TierFor(m); best == "" || t < bestTier {
@@ -150,21 +153,24 @@ func TestRunTurnLoop_ForcedModelContextOverflow_StaysInTier(t *testing.T) {
 		Reason:      translate.ReasonUserForceModel,
 		PinnedUntil: time.Now().Add(time.Hour),
 	}}
-	svc := NewService(fr, nil, nil, false, nil, store, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil).
+	svc := withHMMPorts(NewService(fr, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
 		WithAvailableModels(fr.available).
-		WithPlannerEnabled(false)
+		EditContinuityConfig(func(c *continuity.Config) { c.PlannerEnabled = false })
 
 	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-opus-5","messages":[{"role":"user","content":"hello"}]}`))
 	require.NoError(t, err)
-	feats := env.RoutingFeatures(false)
+	feats := env.RoutingFeatures()
 
 	// The context-window pre-filter would add the forced model to ExcludedModels
 	// on the turn its window is breached; simulate that here.
-	res, err := svc.runTurnLoop(context.Background(), env, feats, "key-1", uuid.New(), "", nil, router.Request{
+	res, err := svc.runTurnLoop(context.Background(), env, feats, testTurnRequest(context.Background(), "key-1", uuid.New()), "", nil, router.Request{
 		RequestedModel: feats.Model,
-		ExcludedModels: map[string]struct{}{forced: {}},
+		Candidates: router.Candidates{
+			ExcludedModels: map[string]struct{}{forced: {}},
+		},
 	})
+
 	require.NoError(t, err)
 
 	assert.Equal(t, "claude-opus-5", res.Decision.Model,
@@ -175,9 +181,9 @@ func TestRunTurnLoop_ForcedModelContextOverflow_StaysInTier(t *testing.T) {
 	// The scorer must have been handed a tier-constrained denylist: the
 	// low-tier candidate is excluded so it can never be chosen.
 	require.Len(t, fr.captured, 1, "exactly one (constrained) scorer call")
-	_, haikuExcluded := fr.captured[0].ExcludedModels["claude-haiku-4-5"]
+	_, haikuExcluded := fr.captured[0].Candidates.ExcludedModels["claude-haiku-4-5"]
 	assert.True(t, haikuExcluded, "tier constraint must exclude the low-tier model from the scorer pool")
-	_, opusExcluded := fr.captured[0].ExcludedModels["claude-opus-5"]
+	_, opusExcluded := fr.captured[0].Candidates.ExcludedModels["claude-opus-5"]
 	assert.False(t, opusExcluded, "the same-tier replacement must remain eligible")
 }
 
@@ -189,18 +195,15 @@ func TestRunTurnLoop_ForcedModelOverridesHardPin(t *testing.T) {
 		PinnedUntil: time.Now().Add(time.Hour),
 	}}
 	fr := &tierProbeRouter{available: map[string]struct{}{"claude-haiku-4-5": {}}}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		fr,
-		nil,
-		nil,
-		false,
+		dispatch.NewClients(nil),
 		nil,
 		store,
 		false,
 		providers.ProviderAnthropic,
 		"claude-haiku-4-5",
-		nil,
-	)
+		nil))
 
 	env, err := translate.ParseAnthropic([]byte(`{
 		"model":"claude-opus-4-8",
@@ -208,11 +211,12 @@ func TestRunTurnLoop_ForcedModelOverridesHardPin(t *testing.T) {
 		"messages":[{"role":"user","content":"summarize"}]
 	}`))
 	require.NoError(t, err)
-	feats := env.RoutingFeatures(false)
+	feats := env.RoutingFeatures()
 
-	res, err := svc.runTurnLoop(context.Background(), env, feats, "key-1", uuid.New(), "", nil, router.Request{
+	res, err := svc.runTurnLoop(context.Background(), env, feats, testTurnRequest(context.Background(), "key-1", uuid.New()), "", nil, router.Request{
 		RequestedModel: feats.Model,
 	})
+
 	require.NoError(t, err)
 
 	assert.Equal(t, "claude-opus-4-8", res.Decision.Model,
@@ -235,30 +239,28 @@ func TestRunTurnLoop_ForcedModelServesDespiteDisabledProvider(t *testing.T) {
 		DisabledProviders: []string{providers.ProviderAnthropic},
 	}}
 	fr := &tierProbeRouter{available: map[string]struct{}{"claude-haiku-4-5": {}}}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		fr,
-		nil,
-		nil,
-		false,
+		dispatch.NewClients(nil),
 		nil,
 		store,
 		false,
 		providers.ProviderAnthropic,
 		"claude-haiku-4-5",
-		nil,
-	)
+		nil))
 
 	env, err := translate.ParseAnthropic([]byte(`{
 		"model":"claude-opus-4-8",
 		"messages":[{"role":"user","content":"hello"}]
 	}`))
 	require.NoError(t, err)
-	feats := env.RoutingFeatures(false)
+	feats := env.RoutingFeatures()
 
-	res, err := svc.runTurnLoop(context.Background(), env, feats, "key-1", uuid.New(), "", nil, router.Request{
+	res, err := svc.runTurnLoop(context.Background(), env, feats, testTurnRequest(context.Background(), "key-1", uuid.New()), "", nil, router.Request{
 		RequestedModel:   feats.Model,
 		EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}},
 	})
+
 	require.NoError(t, err)
 
 	assert.Equal(t, "claude-opus-4-8", res.Decision.Model,
@@ -277,18 +279,15 @@ func TestForceModelHeader_OverridesHardPin(t *testing.T) {
 		PinnedUntil: time.Now().Add(time.Hour),
 	}, found: true}
 	fr := &tierProbeRouter{available: map[string]struct{}{"claude-haiku-4-5": {}}}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		fr,
-		nil,
-		nil,
-		false,
+		dispatch.NewClients(nil),
 		nil,
 		store,
 		false,
 		providers.ProviderAnthropic,
 		"claude-haiku-4-5",
-		nil,
-	)
+		nil))
 
 	env, err := translate.ParseAnthropic([]byte(`{
 		"model":"claude-opus-4-8",
@@ -297,54 +296,21 @@ func TestForceModelHeader_OverridesHardPin(t *testing.T) {
 	}`))
 	require.NoError(t, err)
 	key := DeriveSessionKey(env, "key-1")
-	headerReq, err := http.NewRequest(http.MethodPost, "/v1/messages", nil)
+	headerReq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
 	require.NoError(t, err)
-	headerReq.Header.Set(ForceModelHeader, "opus")
-	_, _, forceErr := svc.applyForceModelHeader(context.Background(), headerReq, uuid.New(), key)
+	headerReq.Header.Set(requestcontext.ForceModelHeader, "opus")
+	_, _, forceErr := svc.applyForceModelHeader(context.Background(), "", headerReq, uuid.New(), key)
 	require.NoError(t, forceErr)
 
-	feats := env.RoutingFeatures(false)
-	res, err := svc.runTurnLoop(context.Background(), env, feats, "key-1", uuid.New(), "", headerReq.Header, router.Request{
+	feats := env.RoutingFeatures()
+	res, err := svc.runTurnLoop(context.Background(), env, feats, testTurnRequest(context.Background(), "key-1", uuid.New()), "", headerReq.Header, router.Request{
 		RequestedModel: feats.Model,
 	})
+
 	require.NoError(t, err)
 
-	assert.Equal(t, "claude-opus-5-5", res.Decision.Model,
+	assert.Equal(t, "claude-opus-5-6", res.Decision.Model,
 		"the x-weave-force-model pin must outrank the automatic compaction hard-pin")
 	assert.Equal(t, translate.ReasonUserForceModel, res.Decision.Reason)
 	assert.False(t, res.HardPinned)
-}
-
-// Guards the empty-pool escape hatch: with no in-tier candidate, the helper
-// must return ok=false rather than hand the scorer an empty pool.
-func TestRestrictToTier_FallsBackWhenNoInTierCandidate(t *testing.T) {
-	svc := NewService(nil, nil, nil, false, nil, nil, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil).
-		WithAvailableModels(map[string]struct{}{"claude-haiku-4-5": {}})
-
-	excluded := map[string]struct{}{"deepseek/deepseek-v4-pro": {}}
-	out, ok := svc.restrictToTier(excluded, catalog.TierHigh)
-	assert.False(t, ok, "no high-tier model is available, so the constraint must not apply")
-	assert.Equal(t, excluded, out, "the original denylist is returned unchanged on fallback")
-}
-
-// Every available model outside the target tier gets excluded; in-tier
-// models stay eligible.
-func TestRestrictToTier_ExcludesOtherTiers(t *testing.T) {
-	svc := NewService(nil, nil, nil, false, nil, nil, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil).
-		WithAvailableModels(map[string]struct{}{
-			"claude-opus-5":     {}, // high
-			"claude-haiku-4-5":  {}, // low
-			"claude-sonnet-4-6": {}, // mid
-		})
-
-	out, ok := svc.restrictToTier(nil, catalog.TierHigh)
-	require.True(t, ok)
-	_, haikuExcluded := out["claude-haiku-4-5"]
-	_, sonnetExcluded := out["claude-sonnet-4-6"]
-	_, opusExcluded := out["claude-opus-5"]
-	assert.True(t, haikuExcluded, "low-tier excluded")
-	assert.True(t, sonnetExcluded, "mid-tier excluded")
-	assert.False(t, opusExcluded, "high-tier stays eligible")
 }

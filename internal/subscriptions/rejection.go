@@ -11,10 +11,6 @@ import (
 	"weave-os/router/internal/observability"
 )
 
-// A provider rejection is ambiguous on its own (rotated token race, transient
-// edge 401, Cloudflare 403), so an account only needs a reconnect after
-// strikes sustained over credentialRejectionMinSpan, or back-to-back explicit
-// invalid_grant rejections.
 const (
 	credentialRejectionWindow      = 24 * time.Hour
 	credentialRejectionMinSpan     = 6 * time.Hour
@@ -29,7 +25,11 @@ type credentialRejectionStore interface {
 }
 
 func reconnectWarranted(rejection auth.SubscriptionCredentialRejection, reason string, now time.Time) bool {
-	if rejection.Count >= 2 && reason == oauthErrorInvalidGrant && rejection.PreviousReason == oauthErrorInvalidGrant {
+	if reason == accessTokenExpiredReason {
+		return true
+	}
+	isCredentialRejection := reason == oauthErrorInvalidGrant || reason == accessTokenRejectedReason
+	if rejection.Count >= 2 && isCredentialRejection && rejection.PreviousReason == reason {
 		return true
 	}
 	return rejection.Count >= credentialRejectionStrikeLimit && now.Sub(rejection.FirstRejectedAt) >= credentialRejectionMinSpan
@@ -41,6 +41,9 @@ func credentialRejectionCooldown(strikes int) time.Duration {
 }
 
 func refreshRejectionReason(err error) string {
+	if errors.As(err, &accessTokenExpiredError{}) {
+		return accessTokenExpiredReason
+	}
 	var oauthErr *OAuthRefreshError
 	if errors.As(err, &oauthErr) {
 		if oauthErr.Code != "" {
@@ -51,9 +54,6 @@ func refreshRejectionReason(err error) string {
 	return "refresh_rejected"
 }
 
-// credentialRejectionCooldownError reports a terminal-looking rejection that
-// was absorbed as a strike. It is deliberately not Terminal so the pool cools
-// the account down instead of marking it reconnect-required.
 type credentialRejectionCooldownError struct {
 	err   error
 	until time.Time
@@ -65,9 +65,6 @@ func (e *credentialRejectionCooldownError) Error() string {
 func (e *credentialRejectionCooldownError) Unwrap() error  { return e.err }
 func (e *credentialRejectionCooldownError) Terminal() bool { return false }
 
-// RejectCredential records an upstream 401/403 for a leased account. The
-// cached access token is dropped so the next lease refreshes, and the account
-// cools down unless its strike history warrants a reconnect, reported as true.
 func (r *Runtime) RejectCredential(ctx context.Context, owner auth.SubscriptionOwner, provider Provider, accountID string, upstreamStatus int) (bool, error) {
 	store, ok := r.store.(credentialRejectionStore)
 	if !ok {
@@ -81,7 +78,7 @@ func (r *Runtime) RejectCredential(ctx context.Context, owner auth.SubscriptionO
 	now := r.clock()
 	reason := fmt.Sprintf("upstream_http_%d", upstreamStatus)
 	rejection, err := store.RecordSubscriptionCredentialRejection(ctx, physicalOwner, accountID, auth.SubscriptionCredentialRejectionInput{
-		Reason: reason, RejectedAt: now, Window: credentialRejectionWindow, InvalidateAccessToken: true,
+		Reason: reason, RejectedAt: now, Window: credentialRejectionWindow, InvalidateAccessToken: true, UpstreamStatus: upstreamStatus, RequestID: observability.RequestIDFromContext(ctx),
 	})
 	if err != nil {
 		return false, err
@@ -89,9 +86,16 @@ func (r *Runtime) RejectCredential(ctx context.Context, owner auth.SubscriptionO
 	log := observability.FromContext(ctx).With("owner_id", physicalOwner.LogKey(), "account_id", accountID, "provider", provider,
 		"upstream_status", upstreamStatus, "strikes", rejection.Count, "first_rejected_at", rejection.FirstRejectedAt)
 	if reconnectWarranted(rejection, reason, now) {
-		log.Warn("Subscription account needs reconnect after repeated credential rejections")
+		disconnected, err := r.updateAccountHealth(ctx, physicalOwner, accountID, auth.SubscriptionAccountStateReconnectRequired, false, nil)
+		if err != nil {
+			return false, err
+		}
 		r.manager.ReconnectRequired("account:"+accountID, provider, accountID)
-		return true, r.updateAccountHealth(ctx, physicalOwner, accountID, auth.SubscriptionAccountStateReconnectRequired, false, nil)
+		if disconnected {
+			log.Warn("Subscription account needs reconnect after repeated credential rejections",
+				"subscription_event", auth.SubscriptionCredentialEventReconnectRequired, "repeated_disconnect", rejection.RepeatedDisconnect)
+		}
+		return true, nil
 	}
 	until := now.Add(credentialRejectionCooldown(rejection.Count))
 	log.Warn("Subscription account credential rejected; cooling down", "cooldown_until", until)

@@ -571,6 +571,23 @@ sleep 0.5
   exit 1
 }
 
+# Default invocation (env vars unset) must not replace the helper.
+default_helper="$work/refresh-default/weave-status.sh"
+mkdir -p "$(dirname "$default_helper")"
+cp "$helper" "$default_helper"
+chmod 700 "$default_helper"
+default_before="$(cat "$default_helper")"
+printf '%s\n' '{"session_id":"session-refresh-default","model":"gpt-5.6-terra","last_assistant_message":"✦ **Weave Router** → claude-sonnet-5 · best pick"}' \
+  | env -u WEAVE_CODEX_STATUS_UPDATE -u WEAVE_STATUSLINE_UPDATE \
+    HOME="$refresh_home" XDG_CACHE_HOME="$work/cache-refresh-default" \
+    WEAVE_CODEX_STATUS_URL="file://$newer_helper" \
+    WEAVE_CODEX_STATUS_TITLE_FILE="$title_file" "$default_helper" >/dev/null
+sleep 0.5
+[ "$(cat "$default_helper")" = "$default_before" ] || {
+  echo "default invocation replaced the helper without opt-in" >&2
+  exit 1
+}
+
 # Opting out must suppress the download even when the interval has elapsed.
 optout_helper="$work/refresh-optout/weave-status.sh"
 mkdir -p "$(dirname "$optout_helper")"
@@ -584,6 +601,52 @@ printf '%s\n' '{"session_id":"session-refresh-off","model":"gpt-5.6-terra","last
 sleep 0.5
 [ "$(cat "$optout_helper")" = "$optout_before" ] || {
   echo "WEAVE_CODEX_STATUS_UPDATE=0 still replaced the helper" >&2
+  exit 1
+}
+
+# Opt-in refresh must reject a syntactically invalid payload via bash -n.
+invalid_helper="$work/invalid-codex-status.sh"
+{
+  printf '%s\n' '#!/usr/bin/env bash'
+  awk 'BEGIN { while (i++ < 40) print "# padding padding padding padding padding padding" }'
+  printf '%s\n' 'if then fi ('
+} >"$invalid_helper"
+syntax_helper="$work/refresh-syntax/weave-status.sh"
+mkdir -p "$(dirname "$syntax_helper")"
+cp "$helper" "$syntax_helper"
+chmod 700 "$syntax_helper"
+syntax_before="$(cat "$syntax_helper")"
+syntax_curl_bin="$work/syntax-curl-bin"
+syntax_curl_done="$work/syntax-curl.done"
+mkdir -p "$syntax_curl_bin"
+real_curl="$(command -v curl)"
+cat >"$syntax_curl_bin/curl" <<EOF
+#!/usr/bin/env bash
+"$real_curl" "\$@"
+rc=\$?
+touch "$syntax_curl_done"
+exit "\$rc"
+EOF
+chmod +x "$syntax_curl_bin/curl"
+printf '%s\n' '{"session_id":"session-refresh-syntax","model":"gpt-5.6-terra","last_assistant_message":"✦ **Weave Router** → claude-sonnet-5 · best pick"}' \
+  | PATH="$syntax_curl_bin:$PATH" HOME="$refresh_home" XDG_CACHE_HOME="$work/cache-refresh-syntax" \
+    WEAVE_CODEX_STATUS_UPDATE=1 WEAVE_CODEX_STATUS_URL="file://$invalid_helper" \
+    WEAVE_CODEX_STATUS_TITLE_FILE="$title_file" "$syntax_helper" >/dev/null
+for _ in $(seq 1 50); do
+  [ -f "$syntax_curl_done" ] && break
+  sleep 0.05
+done
+[ -f "$syntax_curl_done" ] || {
+  echo "opt-in refresh never fetched the invalid Codex helper payload" >&2
+  exit 1
+}
+# Allow the detached worker to finish bash -n validation and cleanup.
+for _ in $(seq 1 50); do
+  [ -z "$(find "$(dirname "$syntax_helper")" -name '*.tmp.*' 2>/dev/null)" ] && break
+  sleep 0.05
+done
+[ "$(cat "$syntax_helper")" = "$syntax_before" ] || {
+  echo "opt-in refresh installed a syntactically invalid Codex helper" >&2
   exit 1
 }
 
@@ -647,6 +710,64 @@ printf '%s\n' '{"session_id":"session-5","model":"gpt-5.6-terra","last_assistant
     WEAVE_CODEX_DISPLAY_SETTINGS_URL="file://$work/display-missing.json" \
     WEAVE_CODEX_STATUS_TITLE_FILE="$title_file" "$helper" >/dev/null
 [ "$(cat "$title_file")" = "Codex" ] || { echo "pending cold fetch rendered surfaces: $(cat "$title_file")" >&2; exit 1; }
+
+# A blind experiment subject configured for Weave Auto falls back to Codex's
+# default model; the pick comes back when the experiment ends, unless the user
+# chose another model in between.
+auto_home="$work/home-auto"
+mkdir -p "$auto_home/.codex"
+cat >"$auto_home/.codex/config.toml" <<TOML
+model_provider = "weave"
+model = "weave-auto"
+
+[model_providers.weave]
+base_url = "file://$cost_body"
+http_headers = { "X-Weave-Router-Key" = "rk_test" }
+TOML
+auto_round=0
+run_auto_turn() { # run_auto_turn <display json>
+  auto_round=$((auto_round + 1))
+  printf '%s' "$1" >"$work/display-auto.json"
+  printf '%s\n' '{"session_id":"session-auto","model":"gpt-5.6-terra","last_assistant_message":"done"}' \
+    | HOME="$auto_home" XDG_CACHE_HOME="$work/cache-auto-$auto_round" WEAVE_CODEX_STATUS_SAVINGS=0 WEAVE_CODEX_STATUS_CONTEXT=0 \
+      WEAVE_CODEX_DISPLAY_SETTINGS_URL="file://$work/display-auto.json" \
+      WEAVE_CODEX_STATUS_TITLE_FILE="$title_file" "$helper" >/dev/null
+}
+top_model() { awk '/^[[:space:]]*\[/ { exit } /^[[:space:]]*model[[:space:]]*=/ { print }' "$auto_home/.codex/config.toml"; }
+wait_top_model() { # wait_top_model <expected line>
+  for _ in $(seq 1 50); do
+    [ "$(top_model)" = "$1" ] && return 0
+    sleep 0.1
+  done
+  echo "expected top-level model '$1', got '$(top_model)'" >&2
+  cat "$auto_home/.codex/config.toml" >&2
+  exit 1
+}
+run_auto_turn '{"hide_terminal_surfaces": true, "hide_weave_auto": true}'
+wait_top_model ''
+grep -q '^\[model_providers.weave\]' "$auto_home/.codex/config.toml" || { echo "hiding Weave Auto dropped the provider" >&2; exit 1; }
+grep -q '^model_provider = "weave"' "$auto_home/.codex/config.toml" || { echo "hiding Weave Auto dropped the routing provider" >&2; exit 1; }
+run_auto_turn '{"hide_terminal_surfaces": false, "hide_weave_auto": false}'
+wait_top_model 'model = "weave-auto"'
+[ "$(head -2 "$auto_home/.codex/config.toml" | tail -1)" = 'model = "weave-auto"' ] || { echo "restored model left the top level" >&2; exit 1; }
+run_auto_turn '{"hide_terminal_surfaces": true, "hide_weave_auto": true}'
+wait_top_model ''
+sed -i.bak '1a\
+model = "gpt-5.6-terra"
+' "$auto_home/.codex/config.toml" && rm -f "$auto_home/.codex/config.toml.bak"
+run_auto_turn '{"hide_terminal_surfaces": false, "hide_weave_auto": false}'
+sleep 1
+[ "$(top_model)" = 'model = "gpt-5.6-terra"' ] || { echo "ended experiment overrode the user's pick: $(top_model)" >&2; exit 1; }
+[ ! -e "$auto_home/.codex/.weave-auto-hidden" ] || { echo "ended experiment kept its marker" >&2; exit 1; }
+
+# A linked config (dotfiles) is left alone rather than replaced by a copy.
+link_home="$work/home-auto-link"
+mkdir -p "$link_home/.codex" "$work/dotfiles"
+printf '%s\n' 'model_provider = "weave"' 'model = "weave-auto"' >"$work/dotfiles/config.toml"
+ln -s "$work/dotfiles/config.toml" "$link_home/.codex/config.toml"
+HOME="$link_home" "$helper" --sync-weave-auto true >/dev/null
+[ -L "$link_home/.codex/config.toml" ] || { echo "hiding Weave Auto replaced a linked Codex config" >&2; exit 1; }
+grep -qx 'model = "weave-auto"' "$work/dotfiles/config.toml" || { echo "hiding Weave Auto rewrote a linked config's target" >&2; exit 1; }
 
 # install.sh embeds this helper as a heredoc so the standalone `curl | sh`
 # install has no sibling asset to copy. Nothing keeps the two copies in sync,

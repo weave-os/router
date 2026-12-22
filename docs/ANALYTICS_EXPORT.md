@@ -1,5 +1,18 @@
 # Routing decision export
 
+> **Deprecated.** The public `/v1/analytics/*` routes and `ra_` analytics keys
+> are deprecated as of 2026-12-01 and will be removed. Responses carry a
+> `Deprecation: @1796083200` header.
+>
+> - **Managed:** use the Weave public API instead: `GET /router/usage` with a
+>   `wv_` Weave API key returns aggregated per-day usage by user, API key and
+>   model.
+> - **Self-hosted:** there is no supported export going forward. The routes
+>   keep working until removal, but nothing replaces them.
+>
+> The router serves the aggregate to Weave on the internal-only
+> `GET /internal/v1/analytics/usage`, which is not callable with customer keys.
+
 The analytics export streams the router's **raw routing decisions** — one row
 per upstream action, nothing aggregated, nothing rounded — so your team can
 load them into a warehouse and do its own analysis.
@@ -84,7 +97,9 @@ done
 
 Persist `cursor` between runs. A job that stores its cursor and polls every few
 minutes is a complete incremental pipeline — the same loop does the initial
-backfill and the steady-state tail.
+backfill and the steady-state tail. Each page is built in full before the first
+byte is sent; if a connection drops mid-page, retry the same cursor, which is safe
+because rows are immutable.
 
 **Rate limit:** 60 requests per minute per key, returning `429` with
 `Retry-After` when exceeded. At the maximum page size that is 600k rows a
@@ -177,7 +192,7 @@ Field groups:
 | Outcome | `upstream_status_code`, `upstream_finish_reason`, `stop_reason`, `tool_use_blocks`, `invalid_tool_args_blocks` |
 | Trial git context | `client_git_head_sha`, `client_git_branch`, `client_git_dirty` — the client-reported starting tree, stamped on the first turn of a session for installations in trial mode only; null everywhere else. `client_git_head_sha` is abbreviated as the client printed it, so compare by prefix. |
 
-The export deliberately omits the scorer's internals (cluster assignments,
+The export deliberately omits the routing policy's internals (cluster assignments,
 per-candidate scores, exploration propensities, policy artifact identifiers),
 shadow and counterfactual evaluations, and every credential-bearing field.
 

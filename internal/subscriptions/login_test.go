@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -35,7 +36,7 @@ func TestCodexBrowserLoginPollsUntilApprovedThenReturnsIdentity(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"authorization_code":"auth-code","code_verifier":"verifier"}`))
 		case "/oauth/token":
-			require.NoError(t, r.ParseForm())
+			assert.NoError(t, r.ParseForm())
 			exchanged = r.PostForm
 			idToken := unsignedJWT(t, map[string]any{"email": "dev@example.com", "https://api.openai.com/auth": map[string]any{"chatgpt_account_id": "workspace-1"}})
 			_, _ = w.Write([]byte(`{"access_token":"at","refresh_token":"rt","id_token":"` + idToken + `"}`))
@@ -47,7 +48,7 @@ func TestCodexBrowserLoginPollsUntilApprovedThenReturnsIdentity(t *testing.T) {
 	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
 	client := NewOAuthClient(issuer.Client(), issuer.URL+"/oauth/token", "", func() time.Time { return now })
 
-	started, err := client.StartLogin(context.Background(), ProviderCodex)
+	started, err := client.StartLogin(context.Background(), ProviderCodex, LoginOptions{})
 	require.NoError(t, err)
 	require.Equal(t, issuer.URL+"/codex/device", started.VerificationURL)
 	require.Equal(t, "ABCD-1234", started.UserCode)
@@ -71,13 +72,13 @@ func TestCodexBrowserLoginPollsUntilApprovedThenReturnsIdentity(t *testing.T) {
 func TestClaudeBrowserLoginExchangesPastedCodeForItsOwnState(t *testing.T) {
 	var exchanged map[string]string
 	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&exchanged))
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&exchanged))
 		_, _ = w.Write([]byte(`{"refresh_token":"rt","account":{"uuid":"11111111-1111-4111-8111-111111111111","email_address":"dev@example.com"},"organization":{"uuid":"22222222-2222-4222-8222-222222222222","name":"Acme"}}`))
 	}))
 	defer tokenServer.Close()
 	client := NewOAuthClient(tokenServer.Client(), "", tokenServer.URL, time.Now)
 
-	started, err := client.StartLogin(context.Background(), ProviderClaude)
+	started, err := client.StartLogin(context.Background(), ProviderClaude, LoginOptions{})
 	require.NoError(t, err)
 	authorize, err := url.Parse(started.VerificationURL)
 	require.NoError(t, err)

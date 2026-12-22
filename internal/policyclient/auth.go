@@ -20,14 +20,9 @@ const (
 	cloudPlatformScope        = "https://www.googleapis.com/auth/cloud-platform"
 	externalAccountCredsType  = "external_account"
 	impersonationURLJSONField = "service_account_impersonation_url"
-	// Cloud Run tagged revision URLs are <tag>---<service host>; IAM only
-	// verifies ID tokens whose audience is the service host itself.
-	cloudRunTagSeparator = "---"
+	cloudRunTagSeparator      = "---"
 )
 
-// NewGoogleIDToken builds a Client that attaches a Google-signed ID token
-// (audience = sidecar service origin, with any revision tag stripped) to every
-// request; for Cloud Run sidecars only.
 func NewGoogleIDToken(baseURL string, timeout time.Duration, opts ...Option) (*Client, error) {
 	normalizedBaseURL, audience, err := googleIDTokenURLs(baseURL)
 	if err != nil {
@@ -36,8 +31,6 @@ func NewGoogleIDToken(baseURL string, timeout time.Duration, opts ...Option) (*C
 	return newGoogleIDTokenClient(normalizedBaseURL, audience, timeout, opts...)
 }
 
-// NewGoogleIDTokenForAudience uses a prepared binding's explicit service audience.
-// Managed revisions must not infer authority from mutable URL conventions.
 func NewGoogleIDTokenForAudience(baseURL, audience string, timeout time.Duration, opts ...Option) (*Client, error) {
 	normalizedBaseURL, _, err := googleIDTokenURLs(baseURL)
 	if err != nil {
@@ -65,10 +58,6 @@ func newGoogleIDTokenClient(normalizedBaseURL, audience string, timeout time.Dur
 	return New(normalizedBaseURL, httpClient, timeout, opts...), nil
 }
 
-// idtoken.NewCredentials cannot mint ID tokens from workload identity
-// federation credentials (it calls IAM generateIdToken without a bearer), so
-// that case exchanges the federated token itself and impersonates the target
-// service account explicitly.
 func newGoogleIDTokenCredentials(audience string) (*auth.Credentials, error) {
 	detected, err := credentials.DetectDefault(&credentials.DetectOptions{Scopes: []string{cloudPlatformScope}})
 	if err != nil {
@@ -81,10 +70,7 @@ func newGoogleIDTokenCredentials(audience string) (*auth.Credentials, error) {
 	if federated == nil {
 		return idtoken.NewCredentials(&idtoken.Options{Audience: audience})
 	}
-	sourceCredentials, err := credentials.DetectDefault(&credentials.DetectOptions{
-		CredentialsJSON: federated.sourceCredentialsJSON,
-		Scopes:          []string{cloudPlatformScope},
-	})
+	sourceCredentials, err := federatedSourceCredentials(federated.sourceCredentialsJSON)
 	if err != nil {
 		return nil, fmt.Errorf("build federated source credentials: %w", err)
 	}
@@ -96,14 +82,17 @@ func newGoogleIDTokenCredentials(audience string) (*auth.Credentials, error) {
 	})
 }
 
+func federatedSourceCredentials(sourceCredentialsJSON []byte) (*auth.Credentials, error) {
+	return credentials.NewCredentialsFromJSON(credentials.ExternalAccount, sourceCredentialsJSON, &credentials.DetectOptions{
+		Scopes: []string{cloudPlatformScope},
+	})
+}
+
 type workloadIdentityFederation struct {
 	targetServiceAccount  string
 	sourceCredentialsJSON []byte
 }
 
-// parseWorkloadIdentityFederation returns nil for credentials that are not an
-// external_account file with service-account impersonation (metadata server,
-// service-account key, user credentials).
 func parseWorkloadIdentityFederation(credentialsJSON []byte) (*workloadIdentityFederation, error) {
 	if len(credentialsJSON) == 0 {
 		return nil, nil
@@ -169,9 +158,38 @@ func cloudRunServiceHost(host string) string {
 	return strings.TrimPrefix(host, tag+cloudRunTagSeparator)
 }
 
+type bearerTransport struct {
+	base  http.RoundTripper
+	token string
+}
+
+func (t bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set("Authorization", "Bearer "+t.token)
+	return t.base.RoundTrip(req)
+}
+
+func NewBearer(baseURL, token string, client *http.Client, timeout time.Duration, opts ...Option) *Client {
+	if timeout <= 0 {
+		timeout = DefaultTimeout
+	}
+	authenticated := http.Client{Timeout: timeout}
+	if client != nil {
+		authenticated = *client
+	}
+	base := authenticated.Transport
+	if base == nil {
+		base = sharedTransport()
+	}
+	authenticated.Transport = bearerTransport{base: base, token: token}
+	authenticated.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return New(baseURL, &authenticated, timeout, opts...)
+}
+
 func newGoogleIDTokenHTTPClient(idTokenCredentials *auth.Credentials, timeout time.Duration) (*http.Client, error) {
 	client := &http.Client{
-		Timeout: timeout,
+		Timeout:   timeout,
+		Transport: sharedTransport(),
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

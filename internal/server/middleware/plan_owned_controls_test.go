@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"weave-os/router/internal/auth"
-	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/server/middleware"
@@ -31,16 +30,15 @@ func TestMaxServingForcesProfileStrategyAndIgnoresCustomerHeaders(t *testing.T) 
 			c.Set("router_installation", &auth.Installation{
 				ID:                           "installation",
 				PolicyHeaderOverridesEnabled: true,
-				RoutingStrategy:              router.StrategyRL,
+				RoutingStrategy:              router.Strategy("rl"),
 			})
 			ctx := requestcontext.WithServingIdentity(c.Request.Context(), requestcontext.ServingIdentity{Plan: string(plan)})
 			c.Request = c.Request.WithContext(ctx)
 			c.Next()
 		})
 		engine.Use(
-			middleware.WithClusterVersionOverride(),
-			middleware.WithRouterStrategyDefault(router.StrategyCluster, allRegisteredLive, router.StrategyHMM, router.StrategyRL),
-			middleware.WithAllowedModelsOverride(planOwnedAllowedModelsGate{}),
+			middleware.WithRouterStrategyDefault(router.Strategy("cluster"), allRegisteredLive, router.StrategyHMM, router.Strategy("rl")),
+			middleware.WithAllowedModelsOverride(planOwnedAllowedModelsGate{}, nil),
 			middleware.WithRoutingKnobsOverride(),
 			middleware.WithForceEffortOverride(),
 			middleware.WithPolicyPinOverride(),
@@ -51,10 +49,9 @@ func TestMaxServingForcesProfileStrategyAndIgnoresCustomerHeaders(t *testing.T) 
 			c.Status(http.StatusOK)
 		})
 
-		request := httptest.NewRequest(http.MethodGet, "/probe", nil)
-		request.Header.Set(middleware.RouterStrategyOverrideHeader, "bandit")
-		request.Header.Set(middleware.ClusterVersionOverrideHeader, "customer-roster")
-		request.Header.Set(proxy.AllowedModelsHeader, "unknown-model")
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/probe", nil)
+		request.Header.Set(middleware.RouterStrategyOverrideHeader, "rl")
+		request.Header.Set(requestcontext.AllowedModelsHeader, "unknown-model")
 		request.Header.Set(middleware.HeaderAlpha, "not-a-number")
 		request.Header.Set(middleware.ForceEffortOverrideHeader, "invalid")
 		request.Header.Set(middleware.PolicyPinOverrideHeader, "invalid")
@@ -74,7 +71,7 @@ func TestBoostServingUsesInstallationStrategyAndAuthorizedOverride(t *testing.T)
 		header string
 		want   router.Strategy
 	}{
-		{name: "installation default", want: router.StrategyRL},
+		{name: "installation default", want: router.Strategy("rl")},
 		{name: "authorized override", header: string(router.StrategyHMM), want: router.StrategyHMM},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -82,20 +79,20 @@ func TestBoostServingUsesInstallationStrategyAndAuthorizedOverride(t *testing.T)
 			engine.Use(func(c *gin.Context) {
 				c.Set("router_installation", &auth.Installation{
 					ID: "installation", PolicyHeaderOverridesEnabled: true,
-					RoutingStrategy: router.StrategyRL,
+					RoutingStrategy: router.Strategy("rl"),
 				})
 				ctx := requestcontext.WithServingIdentity(c.Request.Context(), requestcontext.ServingIdentity{Plan: string(entitlement.PlanBoost)})
 				c.Request = c.Request.WithContext(ctx)
 				c.Next()
 			})
-			engine.Use(middleware.WithRouterStrategyDefault(router.StrategyCluster, allRegisteredLive, router.StrategyHMM, router.StrategyRL))
+			engine.Use(middleware.WithRouterStrategyDefault(router.Strategy("cluster"), allRegisteredLive, router.StrategyHMM, router.Strategy("rl")))
 			var strategy router.Strategy
 			engine.GET("/probe", func(c *gin.Context) {
 				strategy = router.StrategyFromContext(c.Request.Context())
 				c.Status(http.StatusOK)
 			})
 
-			request := httptest.NewRequest(http.MethodGet, "/probe", nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/probe", nil)
 			if tc.header != "" {
 				request.Header.Set(middleware.RouterStrategyOverrideHeader, tc.header)
 			}
@@ -118,11 +115,11 @@ func TestPlanOwnedServingRejectsUnknownPlan(t *testing.T) {
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	})
-	engine.Use(middleware.WithRouterStrategyDefault(router.StrategyCluster, allRegisteredLive, router.StrategyHMM))
+	engine.Use(middleware.WithRouterStrategyDefault(router.Strategy("cluster"), allRegisteredLive, router.StrategyHMM))
 	engine.GET("/probe", func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	response := httptest.NewRecorder()
-	engine.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/probe", nil))
+	engine.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/probe", nil))
 
 	assert.Equal(t, http.StatusServiceUnavailable, response.Code)
 }

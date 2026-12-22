@@ -7,10 +7,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/telemetry/turnrecord"
 )
 
-// individualTopModels matches the hosted Individuals page's routed-models column.
 const individualTopModels = 3
 
 type dashboardActivityPoint struct {
@@ -47,10 +46,7 @@ type dashboardIndividualsResponse struct {
 	Individuals []dashboardIndividual `json:"individuals"`
 }
 
-// MetricsIndividualsHandler serves each person's usage totals, per-bucket
-// activity and routed-model mix over the window, plus everyone who can route
-// but sent nothing in it.
-func MetricsIndividualsHandler(proxySvc *proxy.Service) gin.HandlerFunc {
+func MetricsIndividualsHandler(queries turnrecord.Queries) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		granularity := c.DefaultQuery("granularity", "day")
 		if granularity != "hour" && granularity != "day" && granularity != "week" {
@@ -62,12 +58,12 @@ func MetricsIndividualsHandler(proxySvc *proxy.Service) gin.HandlerFunc {
 			return
 		}
 		ctx := c.Request.Context()
-		facts, err := proxySvc.MetricsIndividualFacts(ctx, installationID, from, to, granularity)
+		facts, err := queries.MetricsIndividualFacts(ctx, installationID, from, to, granularity)
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch individuals."})
 			return
 		}
-		people, err := proxySvc.MetricsPeople(ctx, installationID)
+		people, err := queries.MetricsPeople(ctx, installationID)
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch people."})
 			return
@@ -81,7 +77,7 @@ type individualActivity struct {
 	models                      map[string]int64
 }
 
-func dashboardIndividuals(facts []proxy.TelemetryIndividualFact, people []proxy.TelemetryPerson) []dashboardIndividual {
+func dashboardIndividuals(facts []turnrecord.TelemetryIndividualFact, people []turnrecord.TelemetryPerson) []dashboardIndividual {
 	byID := map[string]*dashboardIndividual{}
 	activity := map[string]*individualActivity{}
 	individualFor := func(id string, linked bool, displayName, email string) *dashboardIndividual {
@@ -142,7 +138,6 @@ func activityPoints(values map[int64]float64) []dashboardActivityPoint {
 	return points
 }
 
-// topModels keeps the most-requested routed models and sums the rest.
 func topModels(requestsByModel map[string]int64) ([]dashboardIndividualModel, int64) {
 	models := make([]dashboardIndividualModel, 0, len(requestsByModel))
 	for model, requests := range requestsByModel {

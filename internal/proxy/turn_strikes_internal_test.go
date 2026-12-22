@@ -2,19 +2,25 @@ package proxy
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/routingpolicy"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/hmm"
+	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/translate"
 )
@@ -50,17 +56,18 @@ const toolResultTurnBody = `{"model":"claude-opus-4-8","messages":[` +
 	`{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"make"}}]},` +
 	`{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}]}`
 
-func runTurnLoopWithBody(t *testing.T, svc *Service, body string) turnLoopResult {
+func runTurnLoopWithBody(t *testing.T, svc *Service, body string) routingpolicy.TurnRoute {
 	t.Helper()
 	env, err := translate.ParseAnthropic([]byte(body))
 	require.NoError(t, err)
-	features := env.RoutingFeatures(false)
-	res, err := svc.runTurnLoop(context.Background(), env, features, "api-key", uuid.New(), "", http.Header{}, router.Request{
+	features := env.RoutingFeatures()
+	res, err := svc.runTurnLoop(context.Background(), env, features, testTurnRequest(context.Background(), "api-key", uuid.New()), "", http.Header{}, router.Request{
 		RequestedModel:       features.Model,
 		EstimatedInputTokens: features.Tokens,
 		HasTools:             features.HasTools,
 		ConversationMessages: conversationMessagesForRouting(env),
 	})
+
 	require.NoError(t, err)
 	return res
 }
@@ -83,7 +90,7 @@ func TestTurnLoopKeepsTurnStrikeOutUntilUserPrompt(t *testing.T) {
 
 	require.NotEmpty(t, scorer.requests)
 	for _, req := range scorer.requests {
-		assert.Contains(t, req.AutomaticExcludedModels, demotedPinModel)
+		assert.Contains(t, req.Candidates.AutomaticExcludedModels, demotedPinModel)
 	}
 	assert.Contains(t, res.SessionDemotedModels, demotedPinModel)
 	assert.Empty(t, store.cleared)
@@ -100,10 +107,10 @@ func TestTurnLoopUserPromptClearsTurnStrikes(t *testing.T) {
 	res := runDemotionTurnLoop(t, svc, context.Background())
 
 	for _, req := range scorer.requests {
-		assert.NotContains(t, req.AutomaticExcludedModels, demotedPinModel)
+		assert.NotContains(t, req.Candidates.AutomaticExcludedModels, demotedPinModel)
 	}
 	assert.NotContains(t, res.SessionDemotedModels, demotedPinModel)
-	assert.ElementsMatch(t, []string{sessionpin.DefaultRole, hmmHistoryRole(sessionpin.DefaultRole)}, store.cleared)
+	assert.ElementsMatch(t, []string{sessionpin.DefaultRole, hmm.HistoryRole(sessionpin.DefaultRole)}, store.cleared)
 }
 
 // With session-lifetime demotion off, a rescued primary failure is still kept
@@ -111,7 +118,7 @@ func TestTurnLoopUserPromptClearsTurnStrikes(t *testing.T) {
 func TestRescuedFailureStrikesModelForAgentTurn(t *testing.T) {
 	store := &turnStrikePinStore{}
 	svc := newRescuedDemotionTestService(store, false)
-	ctx := withTurnFailures(context.Background())
+	ctx := requestcontext.WithTurnFailures(context.Background())
 
 	demoted, _ := strikeRescuedPrimary(svc, ctx, &providers.UpstreamErrorResponse{Status: http.StatusServiceUnavailable, Headers: http.Header{}})
 	assert.Empty(t, demoted, "no session-lifetime demotion while the flag is off")
@@ -119,8 +126,8 @@ func TestRescuedFailureStrikesModelForAgentTurn(t *testing.T) {
 	served := router.Decision{Model: freshTurnModel, Reason: "cluster:v0.2"}
 	svc.strikeRescuedModelsForTurn(ctx, nil, served, false, nonZeroSessionKey(), sessionpin.DefaultRole, sessionpin.DefaultRole)
 	assert.Equal(t, map[string][]string{
-		sessionpin.DefaultRole:                 {demotedArm},
-		hmmHistoryRole(sessionpin.DefaultRole): {demotedArm},
+		sessionpin.DefaultRole:                  {demotedArm},
+		hmm.HistoryRole(sessionpin.DefaultRole): {demotedArm},
 	}, store.strikes)
 }
 
@@ -141,8 +148,8 @@ func TestTurnStrikeSkippedWhenTurnFailedOrPinned(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			store := &turnStrikePinStore{}
 			svc := newRescuedDemotionTestService(store, false)
-			ctx := withTurnFailures(context.Background())
-			recordTurnFailure(ctx, demotedArm)
+			ctx := requestcontext.WithTurnFailures(context.Background())
+			requestcontext.RecordTurnFailure(ctx, demotedArm)
 			strike(svc, ctx)
 			assert.Empty(t, store.strikes)
 		})
@@ -187,21 +194,84 @@ func TestSiblingRescueRecordsEveryFailedModel(t *testing.T) {
 			CandidateProviders: map[string]string{"gpt-5.6-luna": providers.ProviderOpenAI, "claude-sonnet-5-5": providers.ProviderAnthropic},
 		},
 	}
-	svc := NewService(staticRouter{decision: decision}, map[string]providers.Client{
+	svc := withHMMPorts(NewService(staticRouter{decision: decision}, dispatch.NewClients(map[string]providers.Client{
 		providers.ProviderAnthropic: anthropicClient,
 		providers.ProviderOpenAI:    openAIClient,
-	}, nil, false, nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil).
+	}), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
 		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenAI: {}})
-	svc.retrySleep = noopSleep
-	ctx := withTurnFailures(context.Background())
+	svc.engine.SetRetrySleep(noopSleep)
+	ctx := requestcontext.WithTurnFailures(context.Background())
 
 	body := `{"model":"claude-opus-5","max_tokens":1024,"stream":true,"messages":[{"role":"user","content":"read main.go"}]}`
 	rec := httptest.NewRecorder()
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(body), rec,
-		httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))))
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(body))))
 
 	require.Contains(t, rec.Body.String(), "rescued")
 	require.Contains(t, anthropicClient.failed, "claude-opus-5")
 	require.Contains(t, openAIClient.failed, "gpt-5.6-luna", "the first sibling fails before the second serves")
-	assert.ElementsMatch(t, []string{"claude-opus-5", "gpt-5.6-luna"}, turnFailuresFromContext(ctx).models)
+	assert.ElementsMatch(t, []string{"claude-opus-5", "gpt-5.6-luna"}, requestcontext.TurnFailedModels(ctx))
+}
+
+type policyRejectionClient struct {
+	err   error
+	calls int
+}
+
+func (c *policyRejectionClient) Proxy(context.Context, router.Decision, providers.PreparedRequest, http.ResponseWriter, *http.Request) error {
+	c.calls++
+	return c.err
+}
+
+func (c *policyRejectionClient) Passthrough(context.Context, providers.PreparedRequest, http.ResponseWriter, *http.Request) error {
+	return providers.ErrNotImplemented
+}
+
+// Policy, routing, and dispatch-guard rejections are router-side refusals, not
+// retryable upstream failures: sibling/baseline rescue must not bypass them or
+// strike an unattempted primary model for the rest of the turn.
+func TestSiblingRescueDoesNotRetryOrStrikeRouterRejections(t *testing.T) {
+	for name, rejection := range map[string]error{
+		"context window exceeded": fmt.Errorf("hmm_embedding: no eligible candidate: %w", policy.ErrContextWindowExceeded),
+		"image limit exceeded":    fmt.Errorf("hmm_embedding: no eligible candidate: %w", policy.ErrImageLimitExceeded),
+		"no routable models":      fmt.Errorf("hmm_embedding: no eligible candidate: %w", policy.ErrNoRoutableModels),
+		"no eligible arm":         fmt.Errorf("hmm_embedding: arm selection: %w", policy.ErrNoEligibleArm),
+		"allowlist empties pool":  router.ErrAllowlistEmptiesPool,
+		"no eligible provider":    router.ErrNoEligibleProvider,
+		"policy pin unavailable":  router.ErrPolicyPinUnavailable,
+		"invalid routing knobs":   router.ErrInvalidRoutingKnobs,
+		"target mismatch":         dispatch.ErrTargetMismatch,
+		"authorization denied":    dispatch.ErrAuthorizationDenied,
+	} {
+		t.Run(name, func(t *testing.T) {
+			primary := &policyRejectionClient{err: rejection}
+			sibling := &siblingChainClient{}
+			decision := router.Decision{
+				Provider: providers.ProviderOpenAI,
+				Model:    "gpt-5.6-luna",
+				Reason:   "test",
+				Metadata: &router.RoutingMetadata{
+					CandidateModels:    []string{"gpt-5.6-luna", "claude-sonnet-5-5"},
+					CandidateProviders: map[string]string{"gpt-5.6-luna": providers.ProviderOpenAI, "claude-sonnet-5-5": providers.ProviderAnthropic},
+				},
+			}
+			svc := withHMMPorts(NewService(staticRouter{decision: decision}, dispatch.NewClients(map[string]providers.Client{
+				providers.ProviderOpenAI:    primary,
+				providers.ProviderAnthropic: sibling,
+			}), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
+				WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderOpenAI: {}, providers.ProviderAnthropic: {}})
+			svc.engine.SetRetrySleep(noopSleep)
+			ctx := requestcontext.WithTurnFailures(context.Background())
+
+			body := `{"model":"gpt-5.6-luna","max_tokens":1024,"stream":true,"messages":[{"role":"user","content":"read main.go"}]}`
+			rec := httptest.NewRecorder()
+			err := svc.ProxyMessages(ctx, []byte(body), rec,
+				httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(body)))
+
+			require.ErrorIs(t, err, rejection)
+			assert.Equal(t, 1, primary.calls, "policy rejections must not retry the same binding")
+			assert.NotContains(t, rec.Body.String(), "rescued", "policy rejections must not rescue to a sibling or baseline")
+			assert.Empty(t, requestcontext.TurnFailedModels(ctx), "unattempted primary model must not be struck for the turn")
+		})
+	}
 }

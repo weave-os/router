@@ -32,8 +32,8 @@ import {
 	resolveIdentity,
 	resolveRouterKey,
 	ROUTED_MODEL_STDERR_PREFIX,
-	SUBAGENT_MODEL,
 	SUBAGENT_TIMEOUT_MS,
+	WEAVE_AUTO_MODEL_ID,
 } from "./config.js";
 
 /**
@@ -126,6 +126,27 @@ function finalAssistantText(messages: Message[]): string {
 	return "";
 }
 
+/**
+ * Normalize and filter a subagent's requested tool list before passing it to
+ * `pi --tools`. Pi splits `--tools` on commas and trims each token, so we must
+ * split and trim here first; otherwise an entry like `"read,bash"` would pass
+ * an element-level check and still activate `bash` in the child.
+ */
+export function sanitizeSubagentTools(requestedTools: readonly string[]): string[] {
+	const seen = new Set<string>();
+	const sanitized: string[] = [];
+	for (const entry of requestedTools) {
+		for (const rawToken of entry.split(",")) {
+			const token = rawToken.trim();
+			if (!token) continue;
+			if (DANGEROUS_SUBAGENT_TOOLS.has(token.toLowerCase()) || seen.has(token)) continue;
+			seen.add(token);
+			sanitized.push(token);
+		}
+	}
+	return sanitized.length > 0 ? sanitized : [...DEFAULT_READONLY_TOOLS];
+}
+
 function runChild(
 	selfPath: string,
 	task: { prompt: string; tools?: string[]; cwd?: string },
@@ -136,7 +157,7 @@ function runChild(
 	index: number,
 	lspEnv: Record<string, string> | undefined,
 ): Promise<ChildResult> {
-	const args = ["--print", "--mode", "json", "--no-session", "-e", selfPath, "--model", `${PROVIDER_NAME}/${SUBAGENT_MODEL}`];
+	const args = ["--print", "--mode", "json", "--no-session", "-e", selfPath, "--model", `${PROVIDER_NAME}/${WEAVE_AUTO_MODEL_ID}`];
 
 	// Secure-by-default tool gating. Task input is model-influenced, so without an
 	// explicit opt-in we never hand a child write/exec tools: model-requested
@@ -154,10 +175,7 @@ function runChild(
 		tools = undefined; // readOnly:false + opt-in => full toolset
 	}
 	if (tools && !allowDangerousTools) {
-		// Trim first: pi's `--tools` parser trims each entry, so " bash" would slip
-		// past a non-trimmed check here and then get re-enabled downstream.
-		tools = tools.map((t) => t.trim()).filter((t) => t !== "" && !DANGEROUS_SUBAGENT_TOOLS.has(t.toLowerCase()));
-		if (tools.length === 0) tools = DEFAULT_READONLY_TOOLS;
+		tools = sanitizeSubagentTools(tools);
 	}
 	// All five lsp operations are read-only, so granting it does not widen the
 	// capability gate above. Only offered when the parent actually has a broker

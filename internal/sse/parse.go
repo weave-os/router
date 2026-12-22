@@ -2,13 +2,10 @@ package sse
 
 import "bytes"
 
-// SplitNext returns the next complete SSE event in buf (without delimiter) and the total bytes consumed; n=0 means no complete event yet. Accepts both LF (\n\n) and CRLF (\r\n\r\n) boundaries.
 func SplitNext(buf []byte) (event []byte, n int) {
 	return splitFrom(buf, 0)
 }
 
-// Search LF candidates in order; checking the preceding CR preserves the
-// earliest-delimiter rule without scanning the whole suffix twice.
 func splitFrom(buf []byte, start int) (event []byte, n int) {
 	for i := start; i < len(buf); i++ {
 		offset := bytes.IndexByte(buf[i:], '\n')
@@ -26,28 +23,42 @@ func splitFrom(buf []byte, start int) (event []byte, n int) {
 	return nil, 0
 }
 
-// ParseEvent extracts the event type and data payload from a single SSE
-// event without allocating. Both return values are subslices of the input.
-// Multi-line data: fields return only the first line's content, which is
-// sufficient for the single-line JSON payloads both Anthropic and OpenAI emit.
-func ParseEvent(event []byte) (eventType, data []byte) {
-	remaining := event
-	for len(remaining) > 0 {
-		var line []byte
-		if idx := bytes.IndexByte(remaining, '\n'); idx >= 0 {
-			line = remaining[:idx]
-			remaining = remaining[idx+1:]
-		} else {
-			line = remaining
-			remaining = nil
-		}
-		line = bytes.TrimRight(line, "\r")
+func ParseJSONEvent(event []byte) (eventType, data []byte) {
+	eventType, data = ParseEventWithMultilineData(event)
+	return eventType, bytes.TrimSpace(data)
+}
 
-		if bytes.HasPrefix(line, []byte("event:")) {
-			eventType = bytes.TrimSpace(line[6:])
-		} else if data == nil && bytes.HasPrefix(line, []byte("data:")) {
-			data = bytes.TrimSpace(line[5:])
+func ParseEventWithMultilineData(event []byte) (eventType, data []byte) {
+	for line := range bytes.Lines(event) {
+		line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
+		if value, ok := bytes.CutPrefix(line, []byte("event:")); ok {
+			eventType = bytes.TrimSpace(value)
+			continue
 		}
+		value, ok := dataValue(line)
+		if !ok {
+			continue
+		}
+		if data == nil {
+			data = value[:len(value):len(value)]
+			continue
+		}
+		if cap(data) == len(data) {
+			joined := make([]byte, len(data), len(event))
+			copy(joined, data)
+			data = joined
+		}
+		data = append(data, '\n')
+		data = append(data, value...)
 	}
 	return eventType, data
+}
+
+func dataValue(line []byte) ([]byte, bool) {
+	if bytes.Equal(line, []byte("data")) {
+		return line[:0], true
+	}
+	value, ok := bytes.CutPrefix(line, []byte("data:"))
+	value, _ = bytes.CutPrefix(value, []byte(" "))
+	return value, ok
 }

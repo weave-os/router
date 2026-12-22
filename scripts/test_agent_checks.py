@@ -190,6 +190,18 @@ class AgentChecksTest(unittest.TestCase):
             self.assertNotEqual(0, mixed.returncode)
             self.assertIn("separately", mixed.stderr)
 
+    def test_missing_venv_support_blocks_docs_and_tooling(self):
+        for suite in CHECKS.SUITES:
+            if suite.id not in (CHECKS.SuiteID.DOCS, CHECKS.SuiteID.TOOLING):
+                continue
+            with self.subTest(suite=suite.id), patch(
+                "importlib.util.find_spec", return_value=None
+            ), patch.object(CHECKS, "run_command") as run:
+                receipt = CHECKS.run_suite(Path.cwd(), suite, False)
+                self.assertEqual(CHECKS.Outcome.BLOCKED, receipt["outcome"])
+                self.assertIn("python3-venv", receipt["reason"])
+                run.assert_not_called()
+
     def test_missing_prerequisite_is_blocked_not_passed(self):
         suite = next(suite for suite in CHECKS.SUITES if suite.id == CHECKS.SuiteID.GO)
         with patch.object(CHECKS.shutil, "which", return_value=None):
@@ -347,7 +359,7 @@ class AgentChecksTest(unittest.TestCase):
             executable_dir = root / "bin"
             executable_dir.mkdir()
             probe_output = root / "probe.jsonl"
-            fields = list(poisoned) + ["GOCACHE", "ROUTER_ONNX_ASSETS_DIR"]
+            fields = list(poisoned) + ["GOCACHE"]
             probe = (
                 f"#!{sys.executable}\nimport json, os, sys\nfrom pathlib import Path\n"
                 f"observed = {{key: os.environ[key] for key in {fields!r} if key in os.environ}}\n"
@@ -376,7 +388,6 @@ class AgentChecksTest(unittest.TestCase):
             fixture_environment = poisoned | {
                 "PATH": f"{executable_dir}:{os.environ['PATH']}",
                 "VALIDATION_PROBE_OUTPUT": str(probe_output),
-                "ROUTER_ONNX_ASSETS_DIR": "/synthetic/native/assets",
             }
             with patch.dict(os.environ, fixture_environment):
                 for suite_id in (
@@ -403,9 +414,6 @@ class AgentChecksTest(unittest.TestCase):
             for observed in probes:
                 environment = observed["environment"]
                 self.assertEqual(inherited_cache, environment.get("GOCACHE"))
-                self.assertEqual(
-                    "/synthetic/native/assets", environment["ROUTER_ONNX_ASSETS_DIR"]
-                )
                 self.assertEqual("-mod=readonly", environment["GOFLAGS"])
                 for key in poisoned.keys() - {"GOFLAGS", "SMOKE_PROXY_MODE"}:
                     self.assertNotIn(key, environment, observed["argv"])

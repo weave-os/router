@@ -7,17 +7,22 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"weave-os/router/internal/routingpolicy"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/inference"
+	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/router/turntype"
+	"weave-os/router/internal/telemetry/turnrecord"
 	"weave-os/router/internal/translate"
 )
 
@@ -48,7 +53,7 @@ func TestApplyPolicyPinTelemetry(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			params := InsertTelemetryParams{}
+			params := turnrecord.InsertTelemetryParams{}
 			applyPolicyPinTelemetry(tc.ctx, &params, tc.metadata)
 			assert.Equal(t, tc.wantRequested, params.PolicyPinRequested)
 			assert.Equal(t, tc.wantHonoured, params.PolicyPinHonoured)
@@ -64,17 +69,17 @@ func (r pinnedStubRouter) Route(context.Context, router.Request) (router.Decisio
 
 func TestRouteWithStrategyRefusesDecisionsThatDidNotServeThePin(t *testing.T) {
 	unpinned := pinnedStubRouter{decision: router.Decision{Provider: "anthropic", Model: "claude-sonnet-5"}}
-	svc := &Service{router: unpinned}
+	svc := serviceWithDefaultRouter(unpinned)
 
-	_, err := svc.routeWithStrategy(pinnedContext(true), router.StrategyCluster, router.Request{})
-	assert.ErrorIs(t, err, router.ErrPolicyPinUnavailable, "the cluster router cannot serve an artifact pin; falling through silently is forbidden")
+	_, err := svc.routeWithStrategy(pinnedContext(true), router.StrategyHMMEmbedding, router.Request{})
+	require.ErrorIs(t, err, router.ErrPolicyPinUnavailable, "a router that ignores an artifact pin must not be served silently")
 
-	decision, err := svc.routeWithStrategy(pinnedContext(false), router.StrategyCluster, router.Request{})
+	decision, err := svc.routeWithStrategy(pinnedContext(false), router.StrategyHMMEmbedding, router.Request{})
 	require.NoError(t, err, "an unauthorized pin must not affect routing")
 	assert.Equal(t, "claude-sonnet-5", decision.Model)
 
-	svc.router = pinnedStubRouter{decision: router.Decision{Model: "m", Metadata: &router.RoutingMetadata{PolicyPinHonoured: true}}}
-	_, err = svc.routeWithStrategy(pinnedContext(true), router.StrategyCluster, router.Request{})
+	svc = serviceWithDefaultRouter(pinnedStubRouter{decision: router.Decision{Model: "m", Metadata: &router.RoutingMetadata{PolicyPinHonoured: true}}})
+	_, err = svc.routeWithStrategy(pinnedContext(true), router.StrategyHMMEmbedding, router.Request{})
 	assert.NoError(t, err)
 }
 
@@ -82,18 +87,18 @@ func TestClassifyDispatchError_PolicyPinUnavailableIs503WithTypedReason(t *testi
 	cls, ok := ClassifyDispatchError(errors.Join(errors.New("hmm: arm selection"), router.ErrPolicyPinUnavailable))
 
 	require.True(t, ok)
-	assert.Equal(t, DispatchErrorPolicyPinUnavailable, cls.Kind)
+	assert.Equal(t, ingress.DispatchErrorPolicyPinUnavailable, cls.Kind)
 	assert.Equal(t, http.StatusServiceUnavailable, cls.Status)
 	assert.Contains(t, cls.Message, router.PolicyPinUnavailableReason)
 }
 
 func TestRecordPolicyPinRouteFailureWritesHonouredFalseRow(t *testing.T) {
 	sink := newBypassCaptureTelemetry()
-	svc := &Service{telemetry: sink}
+	svc := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), turnTelemetry: turnTelemetry{repo: sink}}
 	installationID := uuid.New()
-	ctx := context.WithValue(pinnedContext(true), InstallationIDContextKey{}, installationID.String())
+	ctx := context.WithValue(pinnedContext(true), requestcontext.InstallationIDContextKey{}, installationID.String())
 
-	svc.recordPolicyPinRouteFailure(ctx, "req-pin", time.Now(), "claude-sonnet-5", turntype.TurnType("interactive"), true, router.ErrPolicyPinUnavailable)
+	svc.recordPolicyPinRouteFailure(ctx, routeFailureRequest{RequestID: "req-pin", RequestStart: time.Now(), RequestedModel: "claude-sonnet-5", Strategy: router.StrategyFromContext(ctx)}, turntype.TurnType("interactive"), true, router.ErrPolicyPinUnavailable)
 
 	select {
 	case <-sink.notify:
@@ -113,10 +118,10 @@ func TestRecordPolicyPinRouteFailureWritesHonouredFalseRow(t *testing.T) {
 
 func TestRecordPolicyPinRouteFailureIsSilentWithoutAPin(t *testing.T) {
 	sink := newBypassCaptureTelemetry()
-	svc := &Service{telemetry: sink}
-	ctx := context.WithValue(context.Background(), InstallationIDContextKey{}, uuid.New().String())
+	svc := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), turnTelemetry: turnTelemetry{repo: sink}}
+	ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, uuid.New().String())
 
-	svc.recordPolicyPinRouteFailure(ctx, "req-plain", time.Now(), "claude-sonnet-5", turntype.TurnType("interactive"), false, errors.New("routing failed"))
+	svc.recordPolicyPinRouteFailure(ctx, routeFailureRequest{RequestID: "req-plain", RequestStart: time.Now(), RequestedModel: "claude-sonnet-5", Strategy: router.StrategyFromContext(ctx)}, turntype.TurnType("interactive"), false, errors.New("routing failed"))
 
 	select {
 	case <-sink.notify:
@@ -138,14 +143,14 @@ func (r *countingPinnedRouter) Route(context.Context, router.Request) (router.De
 func pinnedTurnLoopService(t *testing.T, rt router.Router, store sessionpin.Store) *Service {
 	t.Helper()
 	clients := map[string]providers.Client{providers.ProviderAnthropic: nil, providers.ProviderOpenAI: nil}
-	return NewService(rt, clients, nil, false, nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	return withHMMPorts(NewService(rt, dispatch.NewClients(clients), nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil))
 }
 
 func pinnedTurnLoopEnvelope(t *testing.T) (*translate.RequestEnvelope, translate.RoutingFeatures) {
 	t.Helper()
 	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-opus-4-7","system":"sys","messages":[{"role":"user","content":"original prompt"}],"max_tokens":8192}`))
 	require.NoError(t, err)
-	return env, env.RoutingFeatures(false)
+	return env, env.RoutingFeatures()
 }
 
 func TestRunTurnLoop_HonouredPinBypassesStickyPinAndScoresFresh(t *testing.T) {
@@ -160,7 +165,7 @@ func TestRunTurnLoop_HonouredPinBypassesStickyPinAndScoresFresh(t *testing.T) {
 	}}
 	svc := pinnedTurnLoopService(t, rt, store)
 
-	res, err := svc.runTurnLoop(pinnedContext(true), env, feats, "key", uuid.Nil, "", nil, router.Request{RequestedModel: feats.Model})
+	res, err := svc.runTurnLoop(pinnedContext(true), env, feats, testTurnRequest(pinnedContext(true), "key", uuid.Nil), "", nil, router.Request{RequestedModel: feats.Model})
 	require.NoError(t, err)
 	assert.Equal(t, 1, rt.calls, "a pinned turn must be scored by the pinned policy, not served from the sticky pin")
 	assert.Equal(t, "gpt-5.5", res.Decision.Model)
@@ -169,7 +174,7 @@ func TestRunTurnLoop_HonouredPinBypassesStickyPinAndScoresFresh(t *testing.T) {
 	require.NotNil(t, res.Decision.Metadata)
 	assert.True(t, res.Decision.Metadata.PolicyPinHonoured)
 
-	unpinnedRes, err := svc.runTurnLoop(context.Background(), env, feats, "key", uuid.Nil, "", nil, router.Request{RequestedModel: feats.Model})
+	unpinnedRes, err := svc.runTurnLoop(context.Background(), env, feats, testTurnRequest(context.Background(), "key", uuid.Nil), "", nil, router.Request{RequestedModel: feats.Model})
 	require.NoError(t, err)
 	assert.Equal(t, stickyModel, unpinnedRes.Decision.Model, "without a pin the sticky session pin still serves")
 }
@@ -185,19 +190,19 @@ func TestRunTurnLoop_HonouredPinKeepsSessionIdentity(t *testing.T) {
 	svc := pinnedTurnLoopService(t, rt, store)
 	var zeroKey [sessionpin.SessionKeyLen]byte
 
-	first, err := svc.runTurnLoop(pinnedContext(true), env, feats, "key", uuid.Nil, "", nil, router.Request{RequestedModel: feats.Model})
+	first, err := svc.runTurnLoop(pinnedContext(true), env, feats, testTurnRequest(pinnedContext(true), "key", uuid.Nil), "", nil, router.Request{RequestedModel: feats.Model})
 	require.NoError(t, err)
 	assert.NotEqual(t, zeroKey, first.SessionKey, "a pinned turn must keep the thread session key for telemetry and history writeback")
 	assert.True(t, first.SessionFirstTurn, "no stored pin state is the session's first turn")
 
 	store.byRole[role] = sessionpin.Pin{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5", Reason: "hmm_policy", PinnedUntil: time.Now().Add(time.Hour)}
-	later, err := svc.runTurnLoop(pinnedContext(true), env, feats, "key", uuid.Nil, "", nil, router.Request{RequestedModel: feats.Model})
+	later, err := svc.runTurnLoop(pinnedContext(true), env, feats, testTurnRequest(pinnedContext(true), "key", uuid.Nil), "", nil, router.Request{RequestedModel: feats.Model})
 	require.NoError(t, err)
 	assert.Equal(t, first.SessionKey, later.SessionKey)
 	assert.False(t, later.SessionFirstTurn)
 	assert.Equal(t, "gpt-5.5", later.Decision.Model, "session state is carried, not consulted for the decision")
 
-	noStore, err := pinnedTurnLoopService(t, rt, nil).runTurnLoop(pinnedContext(true), env, feats, "key", uuid.Nil, "", nil, router.Request{RequestedModel: feats.Model})
+	noStore, err := pinnedTurnLoopService(t, rt, nil).runTurnLoop(pinnedContext(true), env, feats, testTurnRequest(pinnedContext(true), "key", uuid.Nil), "", nil, router.Request{RequestedModel: feats.Model})
 	require.NoError(t, err)
 	assert.Equal(t, zeroKey, noStore.SessionKey, "no-pin-store mode keeps the session key zero")
 	assert.False(t, noStore.SessionFirstTurn)
@@ -206,7 +211,7 @@ func TestRunTurnLoop_HonouredPinKeepsSessionIdentity(t *testing.T) {
 func TestRunTurnLoop_HonouredPinClassifierKeepsSessionKeyZero(t *testing.T) {
 	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-haiku-4-5","max_tokens":5,"messages":[{"role":"user","content":"hello"}]}`))
 	require.NoError(t, err)
-	feats := env.RoutingFeatures(false)
+	feats := env.RoutingFeatures()
 	rt := &countingPinnedRouter{decision: router.Decision{
 		Provider: providers.ProviderOpenAI, Model: "gpt-5.5",
 		Metadata: &router.RoutingMetadata{PolicyPinHonoured: true},
@@ -215,7 +220,7 @@ func TestRunTurnLoop_HonouredPinClassifierKeepsSessionKeyZero(t *testing.T) {
 	svc := pinnedTurnLoopService(t, rt, store)
 	var zeroKey [sessionpin.SessionKeyLen]byte
 
-	res, err := svc.runTurnLoop(pinnedContext(true), env, feats, "key", uuid.Nil, "", nil, router.Request{RequestedModel: feats.Model})
+	res, err := svc.runTurnLoop(pinnedContext(true), env, feats, testTurnRequest(pinnedContext(true), "key", uuid.Nil), "", nil, router.Request{RequestedModel: feats.Model})
 	require.NoError(t, err)
 	assert.Equal(t, turntype.Classifier, res.TurnType)
 	assert.Equal(t, 1, rt.calls, "a pinned classifier is still scored by the pinned policy")
@@ -234,12 +239,12 @@ func TestRunTurnLoop_HonouredPinBypassesForceModel(t *testing.T) {
 	svc := pinnedTurnLoopService(t, rt, &rolePinStore{byRole: map[string]sessionpin.Pin{}})
 	req := router.Request{RequestedModel: feats.Model, ForceModel: "claude-sonnet-5"}
 
-	res, err := svc.runTurnLoop(pinnedContext(true), env, feats, "key", uuid.Nil, "", nil, req)
+	res, err := svc.runTurnLoop(pinnedContext(true), env, feats, testTurnRequest(pinnedContext(true), "key", uuid.Nil), "", nil, req)
 	require.NoError(t, err)
 	assert.Equal(t, 1, rt.calls)
 	assert.Equal(t, "gpt-5.5", res.Decision.Model, "/force-model must not outrank an honoured policy pin")
 
-	forced, err := svc.runTurnLoop(context.Background(), env, feats, "key", uuid.Nil, "", nil, req)
+	forced, err := svc.runTurnLoop(context.Background(), env, feats, testTurnRequest(context.Background(), "key", uuid.Nil), "", nil, req)
 	require.NoError(t, err)
 	assert.Equal(t, "claude-sonnet-5", forced.Decision.Model)
 	assert.Equal(t, 1, rt.calls)
@@ -251,15 +256,16 @@ func TestRunTurnLoop_HonouredPinScoresAutomaticProbesWithoutConversationState(t 
 			t.Run(model+"/"+forceModel, func(t *testing.T) {
 				env, err := translate.ParseAnthropic([]byte(`{"model":"` + model + `","max_tokens":1,"messages":[{"role":"user","content":"ping"}]}`))
 				require.NoError(t, err)
-				feats := env.RoutingFeatures(false)
+				feats := env.RoutingFeatures()
 				rt := &countingPinnedRouter{decision: router.Decision{
 					Provider: providers.ProviderOpenAI, Model: catalog.ModelIDGPT55.String(),
 					Metadata: &router.RoutingMetadata{PolicyPinHonoured: true},
 				}}
 				store := newStubPinStore()
 				svc := pinnedTurnLoopService(t, rt, store)
-				res, err := svc.runTurnLoop(pinnedContext(true), env, feats, "key", uuid.Nil, "", nil,
+				res, err := svc.runTurnLoop(pinnedContext(true), env, feats, testTurnRequest(pinnedContext(true), "key", uuid.Nil), "", nil,
 					router.Request{RequestedModel: model, ForceModel: forceModel})
+
 				require.NoError(t, err)
 				assert.Equal(t, 1, rt.calls)
 				assert.Equal(t, catalog.ModelIDGPT55.String(), res.Decision.Model)
@@ -269,9 +275,10 @@ func TestRunTurnLoop_HonouredPinScoresAutomaticProbesWithoutConversationState(t 
 				assert.False(t, res.UsageBypass)
 				assert.False(t, res.StickyHit)
 				rt.decision.Metadata = nil
-				_, err = svc.runTurnLoop(pinnedContext(true), env, feats, "key", uuid.Nil, "", nil,
+				_, err = svc.runTurnLoop(pinnedContext(true), env, feats, testTurnRequest(pinnedContext(true), "key", uuid.Nil), "", nil,
 					router.Request{RequestedModel: model, ForceModel: forceModel})
-				assert.ErrorIs(t, err, router.ErrPolicyPinUnavailable)
+
+				require.ErrorIs(t, err, router.ErrPolicyPinUnavailable)
 				store.mu.Lock()
 				defer store.mu.Unlock()
 				if forceModel == "" {
@@ -289,22 +296,22 @@ func TestRunTurnLoop_HonouredPinNeverServes200WithHonouredFalse(t *testing.T) {
 	rt := &countingPinnedRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-5"}}
 	svc := pinnedTurnLoopService(t, rt, &rolePinStore{byRole: map[string]sessionpin.Pin{}})
 
-	_, err := svc.runTurnLoop(pinnedContext(true), env, feats, "key", uuid.Nil, "", nil, router.Request{RequestedModel: feats.Model})
-	assert.ErrorIs(t, err, router.ErrPolicyPinUnavailable)
+	_, err := svc.runTurnLoop(pinnedContext(true), env, feats, testTurnRequest(pinnedContext(true), "key", uuid.Nil), "", nil, router.Request{RequestedModel: feats.Model})
+	require.ErrorIs(t, err, router.ErrPolicyPinUnavailable)
 
-	_, err = svc.runTurnLoop(pinnedContext(false), env, feats, "key", uuid.Nil, "", nil, router.Request{RequestedModel: feats.Model})
+	_, err = svc.runTurnLoop(pinnedContext(false), env, feats, testTurnRequest(pinnedContext(false), "key", uuid.Nil), "", nil, router.Request{RequestedModel: feats.Model})
 	assert.NoError(t, err, "an unauthorized pin must not fail the turn")
 }
 
 func TestPolicyPinServedGuard(t *testing.T) {
-	served := turnLoopResult{Decision: router.Decision{Model: "m", Metadata: &router.RoutingMetadata{PolicyPinHonoured: true}}}
-	sticky := turnLoopResult{Decision: router.Decision{Model: "m"}, StickyHit: true, PinTier: "sticky"}
-	bypass := turnLoopResult{Decision: router.Decision{Model: "m"}, UsageBypass: true}
-	utility := turnLoopResult{Decision: router.Decision{Model: "m"}, HardPinned: true, Purpose: inference.Purpose("title_generation")}
+	served := routingpolicy.TurnRoute{Decision: router.Decision{Model: "m", Metadata: &router.RoutingMetadata{PolicyPinHonoured: true}}}
+	sticky := routingpolicy.TurnRoute{Decision: router.Decision{Model: "m"}, StickyHit: true, PinTier: "sticky"}
+	bypass := routingpolicy.TurnRoute{Decision: router.Decision{Model: "m"}, UsageBypass: true}
+	utility := routingpolicy.TurnRoute{Decision: router.Decision{Model: "m"}, HardPinned: true, Purpose: inference.Purpose("title_generation")}
 
-	assert.NoError(t, policyPinServed(pinnedContext(true), served))
-	assert.ErrorIs(t, policyPinServed(pinnedContext(true), sticky), router.ErrPolicyPinUnavailable)
-	assert.ErrorIs(t, policyPinServed(pinnedContext(true), bypass), router.ErrPolicyPinUnavailable)
+	require.NoError(t, policyPinServed(pinnedContext(true), served))
+	require.ErrorIs(t, policyPinServed(pinnedContext(true), sticky), router.ErrPolicyPinUnavailable)
+	require.ErrorIs(t, policyPinServed(pinnedContext(true), bypass), router.ErrPolicyPinUnavailable)
 	assert.NoError(t, policyPinServed(pinnedContext(true), utility), "utility hard pins are never policy-scored")
 	assert.NoError(t, policyPinServed(pinnedContext(false), sticky))
 	assert.NoError(t, policyPinServed(context.Background(), sticky))

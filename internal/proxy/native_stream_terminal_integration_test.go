@@ -8,9 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/hmm"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -62,11 +64,11 @@ func scriptedStream(attempts ...[]string) *fakeProvider {
 }
 
 func nativeSurfaceService(provider *fakeProvider, providerName, model string) *proxy.Service {
-	return proxy.NewService(
+	return proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: router.Decision{Provider: providerName, Model: model, Reason: "test"}},
-		map[string]providers.Client{providerName: provider},
-		nil, false, nil, nil, false, providerName, model, nil,
-	).WithOpenAIResponsesBroad(providerName == providers.ProviderOpenAI).
+		dispatch.NewClients(map[string]providers.Client{providerName: provider}),
+		nil, nil, false, providerName, model, nil), hmm.ServingPorts()).
+		WithIngress(responsesBroadFormats(providerName == providers.ProviderOpenAI)).
 		WithRetrySleep(noRetrySleep)
 }
 
@@ -81,7 +83,7 @@ func TestProxyMessages_NativeStreamWithoutMessageStopFailsInStream(t *testing.T)
 	)
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(streamCutTurnBody))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(streamCutTurnBody))
 	require.Error(t, svc.ProxyMessages(context.Background(), []byte(streamCutTurnBody), rec, req))
 
 	assert.Equal(t, http.StatusOK, rec.Code)
@@ -99,12 +101,54 @@ func TestProxyMessages_EmptyNativeStreamRetriedBeforeCommit(t *testing.T) {
 	)
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(streamCutTurnBody))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(streamCutTurnBody))
 	require.NoError(t, svc.ProxyMessages(context.Background(), []byte(streamCutTurnBody), rec, req))
 
 	assert.Len(t, provider.proxyBodies, 2, "an empty 200 put nothing on the wire, so it is retried")
 	assert.Contains(t, rec.Body.String(), "message_stop")
 	assert.NotContains(t, rec.Body.String(), "event: error")
+}
+
+func TestProxyMessages_NativeStreamDeliversUnterminatedMessageStop(t *testing.T) {
+	frames := append(append([]string{}, anthropicCutFrames...),
+		"event: message_stop\ndata: {\"type\":\"message_stop\"}")
+	provider := scriptedStream(frames)
+	svc := makeProxyService(
+		router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-4-8", Reason: "test"},
+		map[string]providers.Client{providers.ProviderAnthropic: provider},
+	)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(streamCutTurnBody))
+	require.NoError(t, svc.ProxyMessages(context.Background(), []byte(streamCutTurnBody), rec, req))
+
+	assert.Contains(t, rec.Body.String(), "message_stop")
+	assert.NotContains(t, rec.Body.String(), "event: error")
+}
+
+func TestProxyMessages_NativeJSONBodyOnStreamRequestIsDelivered(t *testing.T) {
+	body := `{"id":"msg_json","type":"message","role":"assistant","model":"claude-opus-4-8","content":[{"type":"text","text":"` +
+		strings.Repeat("x", 6000) + `"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":2}}`
+	provider := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, body)
+	}}
+	svc := makeProxyService(
+		router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-4-8", Reason: "test"},
+		map[string]providers.Client{providers.ProviderAnthropic: provider},
+	)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(streamCutTurnBody))
+	require.NoError(t, svc.ProxyMessages(context.Background(), []byte(streamCutTurnBody), rec, req))
+
+	// The routing notice prelude is buffered, not committed; a JSON body must
+	// discard it rather than prepend SSE frames to the JSON response.
+	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+	assert.NotContains(t, rec.Body.String(), "event: message_start")
+	assert.Equal(t, len(body), rec.Body.Len())
+	assert.JSONEq(t, body, rec.Body.String())
 }
 
 func TestProxyOpenAIChatCompletion_NativeStreamWithoutFinishReasonFailsInStream(t *testing.T) {
@@ -113,7 +157,7 @@ func TestProxyOpenAIChatCompletion_NativeStreamWithoutFinishReasonFailsInStream(
 	body := []byte(`{"model":"` + nativeChatModel + `","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
 
 	rec := httptest.NewRecorder()
-	err := svc.ProxyOpenAIChatCompletion(authedCtx(uuid.NewString()), body, rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
+	err := svc.ProxyOpenAIChatCompletion(authedCtx(uuid.NewString()), body, rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", nil))
 
 	require.Error(t, err)
 	require.Equal(t, []providers.Endpoint{providers.EndpointChatCompletions}, provider.proxyEndpoints)
@@ -127,7 +171,7 @@ func TestProxyOpenAIChatCompletion_EmptyNativeStreamRetriedBeforeCommit(t *testi
 	body := []byte(`{"model":"` + nativeChatModel + `","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
 
 	rec := httptest.NewRecorder()
-	require.NoError(t, svc.ProxyOpenAIChatCompletion(authedCtx(uuid.NewString()), body, rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)))
+	require.NoError(t, svc.ProxyOpenAIChatCompletion(authedCtx(uuid.NewString()), body, rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", nil)))
 
 	assert.Len(t, provider.proxyBodies, 2)
 	assert.Contains(t, rec.Body.String(), `"finish_reason":"stop"`)
@@ -140,7 +184,7 @@ func TestProxyOpenAIResponses_NativeStreamWithoutTerminalFailsInStream(t *testin
 	body := []byte(`{"model":"auto","stream":true,"input":"hi"}`)
 
 	rec := httptest.NewRecorder()
-	err := svc.ProxyOpenAIResponses(authedCtx(uuid.NewString()), body, rec, httptest.NewRequest(http.MethodPost, "/v1/responses", nil))
+	err := svc.ProxyOpenAIResponses(authedCtx(uuid.NewString()), body, rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil))
 
 	require.Error(t, err)
 	require.Equal(t, []providers.Endpoint{providers.EndpointResponses}, provider.proxyEndpoints)
@@ -154,9 +198,36 @@ func TestProxyOpenAIResponses_EmptyNativeStreamRetriedBeforeCommit(t *testing.T)
 	body := []byte(`{"model":"auto","stream":true,"input":"hi"}`)
 
 	rec := httptest.NewRecorder()
-	require.NoError(t, svc.ProxyOpenAIResponses(authedCtx(uuid.NewString()), body, rec, httptest.NewRequest(http.MethodPost, "/v1/responses", nil)))
+	require.NoError(t, svc.ProxyOpenAIResponses(authedCtx(uuid.NewString()), body, rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil)))
 
 	assert.Equal(t, []providers.Endpoint{providers.EndpointResponses, providers.EndpointResponses}, provider.proxyEndpoints)
 	assert.Contains(t, rec.Body.String(), "response.completed")
 	assert.NotContains(t, rec.Body.String(), "response.failed")
+}
+
+// Anthropic sends stop_reason in message_delta, before its message_stop
+// terminal, so an upstream that hangs up between the two cut the turn itself.
+func TestProxyMessages_NativeCutAfterMessageDeltaIsProviderOwned(t *testing.T) {
+	logBuf := captureCompletionLog(t)
+	provider := scriptedStream(append(append([]string{}, anthropicCutFrames...),
+		"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n"))
+	svc := makeProxyService(
+		router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-4-8", Reason: "test"},
+		map[string]providers.Client{providers.ProviderAnthropic: provider},
+	)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(streamCutTurnBody))
+	require.Error(t, svc.ProxyMessages(context.Background(), []byte(streamCutTurnBody), rec, req))
+
+	var completion string
+	for _, line := range strings.Split(logBuf.String(), "\n") {
+		if strings.Contains(line, `msg="ProxyMessages complete"`) {
+			completion = line
+		}
+	}
+	require.NotEmpty(t, completion)
+	assert.Contains(t, completion, "error_class=stream_cut")
+	assert.Contains(t, completion, "upstream_finish_reason=end_turn")
+	assert.Contains(t, completion, "failure_owner=provider")
 }

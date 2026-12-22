@@ -10,11 +10,17 @@ import (
 	"testing"
 	"time"
 
+	"weave-os/router/internal/credentials/usage"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
-	"weave-os/router/internal/proxy/usage"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/policy"
+	"weave-os/router/internal/telemetry"
+	"weave-os/router/internal/telemetry/capture"
+	"weave-os/router/internal/telemetry/turnrecord"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -25,13 +31,13 @@ import (
 // notify channel is the rendezvous for the async goroutine.
 type captureTelemetry struct {
 	mu           sync.Mutex
-	rows         []proxy.InsertTelemetryParams
-	shadowRows   []proxy.PolicyShadowDecision
+	rows         []turnrecord.InsertTelemetryParams
+	shadowRows   []telemetry.PolicyShadowDecision
 	notify       chan struct{}
 	shadowNotify chan struct{}
 	// seqResult and seqErr configure GetTelemetryBySessionSequence; seqCalls
 	// records the sequence arguments the code under test resolved against.
-	seqResult proxy.TelemetryTurnResult
+	seqResult turnrecord.TelemetryTurnResult
 	seqErr    error
 	seqCalls  []int
 }
@@ -43,7 +49,7 @@ func newCaptureTelemetry() *captureTelemetry {
 	}
 }
 
-func (c *captureTelemetry) InsertRequestTelemetry(_ context.Context, p proxy.InsertTelemetryParams) error {
+func (c *captureTelemetry) InsertRequestTelemetry(_ context.Context, p turnrecord.InsertTelemetryParams) error {
 	c.mu.Lock()
 	c.rows = append(c.rows, p)
 	c.mu.Unlock()
@@ -54,7 +60,7 @@ func (c *captureTelemetry) InsertRequestTelemetry(_ context.Context, p proxy.Ins
 	return nil
 }
 
-func (c *captureTelemetry) InsertPolicyShadowDecision(_ context.Context, event proxy.PolicyShadowDecision) error {
+func (c *captureTelemetry) InsertPolicyShadowDecision(_ context.Context, event telemetry.PolicyShadowDecision) error {
 	c.mu.Lock()
 	c.shadowRows = append(c.shadowRows, event)
 	c.mu.Unlock()
@@ -65,43 +71,43 @@ func (c *captureTelemetry) InsertPolicyShadowDecision(_ context.Context, event p
 	return nil
 }
 
-func (c *captureTelemetry) GetTelemetrySummary(context.Context, string, time.Time, time.Time) (proxy.TelemetrySummary, error) {
-	return proxy.TelemetrySummary{}, nil
+func (c *captureTelemetry) GetTelemetrySummary(context.Context, string, time.Time, time.Time) (turnrecord.TelemetrySummary, error) {
+	return turnrecord.TelemetrySummary{}, nil
 }
 
-func (c *captureTelemetry) GetTelemetryTimeseries(context.Context, string, time.Time, time.Time, string) ([]proxy.TelemetryBucket, error) {
+func (c *captureTelemetry) GetTelemetryTimeseries(context.Context, string, time.Time, time.Time, string) ([]turnrecord.TelemetryBucket, error) {
 	return nil, nil
 }
 
-func (c *captureTelemetry) GetTelemetrySummaryAll(context.Context, time.Time, time.Time) (proxy.TelemetrySummary, error) {
-	return proxy.TelemetrySummary{}, nil
+func (c *captureTelemetry) GetTelemetrySummaryAll(context.Context, time.Time, time.Time) (turnrecord.TelemetrySummary, error) {
+	return turnrecord.TelemetrySummary{}, nil
 }
 
-func (c *captureTelemetry) GetTelemetryTimeseriesAll(context.Context, time.Time, time.Time, string) ([]proxy.TelemetryBucket, error) {
+func (c *captureTelemetry) GetTelemetryTimeseriesAll(context.Context, time.Time, time.Time, string) ([]turnrecord.TelemetryBucket, error) {
 	return nil, nil
 }
 
-func (c *captureTelemetry) GetTelemetryRows(context.Context, string, time.Time, time.Time, int32) ([]proxy.TelemetryRow, error) {
+func (c *captureTelemetry) GetTelemetryRows(context.Context, string, time.Time, time.Time, int32) ([]turnrecord.TelemetryRow, error) {
 	return nil, nil
 }
 
-func (c *captureTelemetry) GetTelemetryRowsAll(context.Context, time.Time, time.Time, int32) ([]proxy.TelemetryRow, error) {
+func (c *captureTelemetry) GetTelemetryRowsAll(context.Context, time.Time, time.Time, int32) ([]turnrecord.TelemetryRow, error) {
 	return nil, nil
 }
 
-func (c *captureTelemetry) GetTelemetryModelBreakdown(context.Context, string, time.Time, time.Time, string) ([]proxy.TelemetryModelBucket, error) {
+func (c *captureTelemetry) GetTelemetryModelBreakdown(context.Context, string, time.Time, time.Time, string) ([]turnrecord.TelemetryModelBucket, error) {
 	return nil, nil
 }
 
-func (c *captureTelemetry) GetTelemetryModelBreakdownAll(context.Context, time.Time, time.Time, string) ([]proxy.TelemetryModelBucket, error) {
+func (c *captureTelemetry) GetTelemetryModelBreakdownAll(context.Context, time.Time, time.Time, string) ([]turnrecord.TelemetryModelBucket, error) {
 	return nil, nil
 }
 
-func (c *captureTelemetry) GetSessionCost(context.Context, string, string) (proxy.SessionCost, error) {
-	return proxy.SessionCost{}, proxy.ErrSessionCostNotFound
+func (c *captureTelemetry) GetSessionCost(context.Context, string, string) (turnrecord.SessionCost, error) {
+	return turnrecord.SessionCost{}, turnrecord.ErrSessionCostNotFound
 }
 
-func (c *captureTelemetry) GetTelemetryBySessionSequence(_ context.Context, _ uuid.UUID, _ []byte, _ string, seq int) (proxy.TelemetryTurnResult, error) {
+func (c *captureTelemetry) GetTelemetryBySessionSequence(_ context.Context, _ uuid.UUID, _ []byte, _ string, seq int) (turnrecord.TelemetryTurnResult, error) {
 	c.mu.Lock()
 	c.seqCalls = append(c.seqCalls, seq)
 	res := c.seqResult
@@ -110,7 +116,7 @@ func (c *captureTelemetry) GetTelemetryBySessionSequence(_ context.Context, _ uu
 	return res, err
 }
 
-func (c *captureTelemetry) firstRow(t *testing.T) proxy.InsertTelemetryParams {
+func (c *captureTelemetry) firstRow(t *testing.T) turnrecord.InsertTelemetryParams {
 	t.Helper()
 	select {
 	case <-c.notify:
@@ -123,7 +129,7 @@ func (c *captureTelemetry) firstRow(t *testing.T) proxy.InsertTelemetryParams {
 	return c.rows[0]
 }
 
-func (c *captureTelemetry) firstShadowRow(t *testing.T) proxy.PolicyShadowDecision {
+func (c *captureTelemetry) firstShadowRow(t *testing.T) telemetry.PolicyShadowDecision {
 	t.Helper()
 	select {
 	case <-c.shadowNotify:
@@ -167,19 +173,19 @@ func TestPolicyShadowComparisonSkipsDryRunAndCollectsServingRoute(t *testing.T) 
 	}
 	telem := newCaptureTelemetry()
 	shadowStrategy := router.Strategy("future-policy")
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: scorerDecision},
-		map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}},
-		nil, false, nil, nil, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", telem,
-	).WithPolicyStrategy(policy.StrategySpec{Strategy: shadowStrategy, Router: shadowRouter})
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
+		nil, nil, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", telem), hmm.ServingPorts()).
+		WithPolicyStrategy(policy.StrategySpec{Strategy: shadowStrategy, Router: shadowRouter})
 
-	ctx := context.WithValue(context.Background(), proxy.InstallationIDContextKey{}, installID)
-	ctx = context.WithValue(ctx, proxy.ExternalIDContextKey{}, "org-1")
-	ctx = context.WithValue(ctx, proxy.PolicyRolloutIDContextKey{}, "rollout-1")
-	ctx = context.WithValue(ctx, proxy.PolicyTrainingAllowedContextKey{}, true)
-	ctx = context.WithValue(ctx, proxy.PolicyDebugEnabledContextKey{}, true)
-	ctx = context.WithValue(ctx, proxy.PolicyShadowStrategyContextKey{}, shadowStrategy)
+	ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, installID)
+	ctx = context.WithValue(ctx, requestcontext.ExternalIDContextKey{}, "org-1")
+	ctx = context.WithValue(ctx, requestcontext.PolicyRolloutIDContextKey{}, "rollout-1")
+	ctx = context.WithValue(ctx, requestcontext.PolicyTrainingAllowedContextKey{}, true)
+	ctx = context.WithValue(ctx, requestcontext.PolicyDebugEnabledContextKey{}, true)
+	ctx = context.WithValue(ctx, requestcontext.PolicyShadowStrategyContextKey{}, shadowStrategy)
 
 	decision, err := svc.Route(ctx, router.Request{})
 
@@ -193,7 +199,7 @@ func TestPolicyShadowComparisonSkipsDryRunAndCollectsServingRoute(t *testing.T) 
 
 	recorder := httptest.NewRecorder()
 	body := []byte(`{"model":"claude-opus-4-7","tools":[],"output_config":{"format":{"type":"json_schema","schema":{"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}}},"messages":[{"role":"user","content":"hello"}]}`)
-	request := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, body, recorder, request))
 
 	shadowRequest := <-shadowRouter.requests
@@ -205,7 +211,7 @@ func TestPolicyShadowComparisonSkipsDryRunAndCollectsServingRoute(t *testing.T) 
 	assert.Equal(t, "org-1", row.OrganizationID)
 	assert.Equal(t, "rollout-1", row.RolloutID)
 	assert.True(t, row.TrainingAllowed)
-	assert.Equal(t, "cluster", row.ServingStrategy)
+	assert.Equal(t, string(router.StrategyHMMEmbedding), row.ServingStrategy)
 	assert.Equal(t, scorerDecision.Model, row.ServingModel)
 	assert.Equal(t, "future-policy", row.ShadowStrategy)
 	assert.Equal(t, "gpt-5.5", row.ShadowModel)
@@ -229,19 +235,19 @@ func TestPolicyShadowComparisonCollectsUsageBypassRoute(t *testing.T) {
 	observer.Record(observer.Key([]byte(bypassSubToken)), usage.Snapshot{
 		Primary: usage.Window{UsedPercent: 0.20, WindowMinutes: 300},
 	})
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: bypassScorerPickMdl}},
-		map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}},
-		nil, false, nil, nil, false,
-		providers.ProviderAnthropic, bypassScorerPickMdl, telem,
-	).WithUsageObserver(observer).
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
+		nil, nil, false,
+		providers.ProviderAnthropic, bypassScorerPickMdl, telem), hmm.ServingPorts()).
+		WithUsageObserver(observer).
 		WithPolicyStrategy(policy.StrategySpec{Strategy: shadowStrategy, Router: shadowRouter})
 
 	ctx := bypassCtx(0.80)
-	ctx = context.WithValue(ctx, proxy.InstallationIDContextKey{}, installID)
-	ctx = context.WithValue(ctx, proxy.ExternalIDContextKey{}, "org-bypass")
-	ctx = context.WithValue(ctx, proxy.PolicyTrainingAllowedContextKey{}, true)
-	ctx = context.WithValue(ctx, proxy.PolicyShadowStrategyContextKey{}, shadowStrategy)
+	ctx = context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, installID)
+	ctx = context.WithValue(ctx, requestcontext.ExternalIDContextKey{}, "org-bypass")
+	ctx = context.WithValue(ctx, requestcontext.PolicyTrainingAllowedContextKey{}, true)
+	ctx = context.WithValue(ctx, requestcontext.PolicyShadowStrategyContextKey{}, shadowStrategy)
 	recorder, request, body := bypassRequest(t)
 
 	require.NoError(t, svc.ProxyMessages(ctx, body, recorder, request))
@@ -253,9 +259,10 @@ func TestPolicyShadowComparisonCollectsUsageBypassRoute(t *testing.T) {
 	assert.False(t, row.ModelsAgree)
 }
 
-// TestProxyMessages_RecordsClusterObservation asserts cluster-routed decisions
-// surface every routing-brain field into the telemetry row (W-1339/W-1335).
-func TestProxyMessages_RecordsClusterObservation(t *testing.T) {
+// TestProxyMessages_RecordsRoutingObservation asserts scored decisions surface
+// every routing-brain field into the telemetry row, while the retired cluster
+// columns stay NULL even when a router still reports them.
+func TestProxyMessages_RecordsRoutingObservation(t *testing.T) {
 	const installID = "11111111-1111-1111-1111-111111111111"
 	decision := router.Decision{
 		Provider: providers.ProviderAnthropic,
@@ -271,32 +278,29 @@ func TestProxyMessages_RecordsClusterObservation(t *testing.T) {
 		},
 	}
 	telem := newCaptureTelemetry()
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: decision},
-		map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}},
-		nil,
-		false,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
 		nil,
 		nil,
 		false,
 		providers.ProviderAnthropic, "claude-haiku-4-5",
-		telem,
-	)
+		telem), hmm.ServingPorts())
 
-	ctx := context.WithValue(context.Background(), proxy.InstallationIDContextKey{}, installID)
+	ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, installID)
 	rec := httptest.NewRecorder()
 	body := []byte(`{"model":"claude-opus-4-7","messages":[{"role":"user","content":"hello"}]}`)
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, body, rec, httpReq))
 
 	row := telem.firstRow(t)
 	assert.Equal(t, installID, row.InstallationID)
 	assert.Equal(t, "claude-haiku-4-5", row.DecisionModel)
-	assert.Equal(t, []int32{3, 7}, row.ClusterIDs)
+	assert.Nil(t, row.ClusterIDs)
 	assert.Equal(t, []string{"claude-opus-4-7", "claude-haiku-4-5"}, row.CandidateModels)
 	require.NotNil(t, row.ChosenScore)
 	assert.InDelta(t, 0.85, *row.ChosenScore, 1e-6)
-	assert.Equal(t, "v-test", row.ClusterRouterVersion)
+	assert.Empty(t, row.ClusterRouterVersion)
 	// Propensity=&1.0 for the deterministic argmax scorer; candidate_scores is
 	// the pre-argmax vector — off-policy logging substrate.
 	require.NotNil(t, row.Propensity)
@@ -347,20 +351,20 @@ func TestProxyMessages_RecordsPolicyObservation(t *testing.T) {
 		},
 	}
 	telem := newCaptureTelemetry()
-	svc := proxy.NewService(
+	svc := proxy.WithDeps(proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: decision},
-		map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}},
-		nil, false, nil, nil, false,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
+		nil, nil, false,
 		providers.ProviderAnthropic, "claude-haiku-4-5",
-		telem,
-	).WithContentCapture(proxy.CaptureHashed, 0, nil)
+		telem), hmm.ServingPorts()),
+		proxy.Deps{Telemetry: proxy.TelemetryDeps{ContentCapture: capture.Hashed}})
 
-	ctx := context.WithValue(context.Background(), proxy.InstallationIDContextKey{}, installID)
-	ctx = context.WithValue(ctx, proxy.PolicyTrainingAllowedContextKey{}, true)
-	ctx = context.WithValue(ctx, proxy.PolicyDebugEnabledContextKey{}, true)
+	ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, installID)
+	ctx = context.WithValue(ctx, requestcontext.PolicyTrainingAllowedContextKey{}, true)
+	ctx = context.WithValue(ctx, requestcontext.PolicyDebugEnabledContextKey{}, true)
 	rec := httptest.NewRecorder()
 	body := []byte(`{"model":"claude-opus-4-7","messages":[{"role":"user","content":"hello"}]}`)
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, body, rec, httpReq))
 
 	row := telem.firstRow(t)
@@ -402,18 +406,17 @@ func TestProxyMessages_PersistsCacheTokens(t *testing.T) {
 			_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"model":"claude-haiku-4-5","stop_reason":"end_turn","usage":{"input_tokens":120,"output_tokens":7,"cache_creation_input_tokens":512,"cache_read_input_tokens":2048}}`))
 		},
 	}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: decision},
-		map[string]providers.Client{providers.ProviderAnthropic: provider},
-		nil, false, nil, nil, false,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: provider}),
+		nil, nil, false,
 		providers.ProviderAnthropic, "claude-haiku-4-5",
-		telem,
-	)
+		telem), hmm.ServingPorts())
 
-	ctx := context.WithValue(context.Background(), proxy.InstallationIDContextKey{}, installID)
+	ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, installID)
 	rec := httptest.NewRecorder()
 	body := []byte(`{"model":"claude-opus-4-7","messages":[{"role":"user","content":"hello"}]}`)
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, body, rec, httpReq))
 
 	row := telem.firstRow(t)
@@ -439,54 +442,50 @@ func TestProxyMessages_ChosenScoreZeroIsPersisted(t *testing.T) {
 		},
 	}
 	telem := newCaptureTelemetry()
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: decision},
-		map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}},
-		nil, false, nil, nil, false,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
+		nil, nil, false,
 		providers.ProviderAnthropic, "claude-haiku-4-5",
-		telem,
-	)
+		telem), hmm.ServingPorts())
 
-	ctx := context.WithValue(context.Background(), proxy.InstallationIDContextKey{}, installID)
+	ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, installID)
 	rec := httptest.NewRecorder()
 	body := []byte(`{"model":"claude-opus-4-7","messages":[{"role":"user","content":"hello"}]}`)
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, body, rec, httpReq))
 
 	row := telem.firstRow(t)
 	require.NotNil(t, row.ChosenScore, "zero ChosenScore must persist as &0, not be dropped")
-	assert.Equal(t, 0.0, *row.ChosenScore)
+	assert.InDelta(t, 0.0, *row.ChosenScore, 1e-9)
 }
 
 // TestProxyMessages_NoMetadataOmitsClusterFields: pinned/heuristic decisions
 // leave routing-brain columns NULL rather than synthesizing fake values.
 func TestProxyMessages_NoMetadataOmitsClusterFields(t *testing.T) {
 	const installID = "22222222-2222-2222-2222-222222222222"
-	require.NotEqual(t, uuid.Nil.String(), installID)
+	require.NotEqual(t, installID, uuid.Nil.String())
 
 	decision := router.Decision{
 		Provider: providers.ProviderAnthropic,
 		Model:    "claude-haiku-4-5",
 		Reason:   "pin",
-		// Metadata intentionally nil; matches pinDecision shape.
+		// Metadata intentionally nil; matches sessionpin.Pin.Decision shape.
 	}
 	telem := newCaptureTelemetry()
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: decision},
-		map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}},
-		nil,
-		false,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
 		nil,
 		nil,
 		false,
 		providers.ProviderAnthropic, "claude-haiku-4-5",
-		telem,
-	)
+		telem), hmm.ServingPorts())
 
-	ctx := context.WithValue(context.Background(), proxy.InstallationIDContextKey{}, installID)
+	ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, installID)
 	rec := httptest.NewRecorder()
 	body := []byte(`{"model":"claude-opus-4-7","messages":[{"role":"user","content":"hello"}]}`)
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, body, rec, httpReq))
 
 	row := telem.firstRow(t)
@@ -529,17 +528,16 @@ func TestProxyMessages_PersistsTurnType(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			telem := newCaptureTelemetry()
-			svc := proxy.NewService(
+			svc := proxy.WithStrategyPorts(proxy.NewService(
 				&fakeRouter{decision: decision},
-				map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}},
-				nil, false, nil, nil, false,
+				dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
+				nil, nil, false,
 				providers.ProviderAnthropic, "claude-haiku-4-5",
-				telem,
-			)
+				telem), hmm.ServingPorts())
 
-			ctx := context.WithValue(context.Background(), proxy.InstallationIDContextKey{}, installID)
+			ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, installID)
 			rec := httptest.NewRecorder()
-			httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+			httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 			require.NoError(t, svc.ProxyMessages(ctx, []byte(tc.body), rec, httpReq))
 
 			row := telem.firstRow(t)
@@ -559,20 +557,19 @@ func TestProxyMessages_PersistsRolloutID(t *testing.T) {
 		Reason:   "pin",
 	}
 	telem := newCaptureTelemetry()
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: decision},
-		map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}},
-		nil, false, nil, nil, false,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
+		nil, nil, false,
 		providers.ProviderAnthropic, "claude-haiku-4-5",
-		telem,
-	)
+		telem), hmm.ServingPorts())
 
-	ctx := context.WithValue(context.Background(), proxy.InstallationIDContextKey{}, installID)
-	ctx = context.WithValue(ctx, proxy.ClientIdentityContextKey{}, proxy.ClientIdentity{RolloutID: "client-rollout"})
-	ctx = context.WithValue(ctx, proxy.PolicyRolloutIDContextKey{}, rolloutID)
+	ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, installID)
+	ctx = context.WithValue(ctx, proxy.ClientIdentityContextKey{}, requestcontext.ClientIdentity{RolloutID: "client-rollout"})
+	ctx = context.WithValue(ctx, requestcontext.PolicyRolloutIDContextKey{}, rolloutID)
 	rec := httptest.NewRecorder()
 	body := []byte(`{"model":"claude-opus-4-7","messages":[{"role":"user","content":"hello"}]}`)
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, body, rec, httpReq))
 
 	row := telem.firstRow(t)
@@ -588,20 +585,19 @@ func TestProxyMessages_PersistedPolicyRolloutIDOverridesClientIdentity(t *testin
 		Reason:   "pin",
 	}
 	telem := newCaptureTelemetry()
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: decision},
-		map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}},
-		nil, false, nil, nil, false,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
+		nil, nil, false,
 		providers.ProviderAnthropic, "claude-haiku-4-5",
-		telem,
-	)
+		telem), hmm.ServingPorts())
 
-	ctx := context.WithValue(context.Background(), proxy.InstallationIDContextKey{}, installID)
-	ctx = context.WithValue(ctx, proxy.ClientIdentityContextKey{}, proxy.ClientIdentity{RolloutID: "header-rollout"})
-	ctx = context.WithValue(ctx, proxy.PolicyRolloutIDContextKey{}, rolloutID)
+	ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, installID)
+	ctx = context.WithValue(ctx, proxy.ClientIdentityContextKey{}, requestcontext.ClientIdentity{RolloutID: "header-rollout"})
+	ctx = context.WithValue(ctx, requestcontext.PolicyRolloutIDContextKey{}, rolloutID)
 	rec := httptest.NewRecorder()
 	body := []byte(`{"model":"claude-opus-4-7","messages":[{"role":"user","content":"hello"}]}`)
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, body, rec, httpReq))
 
 	row := telem.firstRow(t)
@@ -609,8 +605,7 @@ func TestProxyMessages_PersistedPolicyRolloutIDOverridesClientIdentity(t *testin
 }
 
 // TestProxyMessages_PersistsSessionKeyAndRole: session_key/role are the join
-// key to router.spiral_shadow_events, so they must match spiral's encoding
-// byte-for-byte. role is keyed off the *requested* model (opus-4-7 ->
+// key to session_pins, so they must match its encoding byte-for-byte. role is keyed off the *requested* model (opus-4-7 ->
 // "default_high"), not the cheaper model the router actually picked.
 func TestProxyMessages_PersistsSessionKeyAndRole(t *testing.T) {
 	const installID = "77777777-7777-7777-7777-777777777777"
@@ -620,18 +615,17 @@ func TestProxyMessages_PersistsSessionKeyAndRole(t *testing.T) {
 		Reason:   "pin",
 	}
 	telem := newCaptureTelemetry()
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: decision},
-		map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}},
-		nil, false, nil, nil, false,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
+		nil, nil, false,
 		providers.ProviderAnthropic, "claude-haiku-4-5",
-		telem,
-	)
+		telem), hmm.ServingPorts())
 
-	ctx := context.WithValue(context.Background(), proxy.InstallationIDContextKey{}, installID)
+	ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, installID)
 	rec := httptest.NewRecorder()
 	body := []byte(`{"model":"claude-opus-4-7","messages":[{"role":"user","content":"hello"}]}`)
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(ctx, body, rec, httpReq))
 
 	row := telem.firstRow(t)
@@ -643,9 +637,9 @@ func TestProxyMessages_PersistsSessionKeyAndRole(t *testing.T) {
 // TestNormalizeRolloutID covers the bound: oversized ids are rejected (not
 // truncated) so a stored id always joins back to a real rollout.
 func TestNormalizeRolloutID(t *testing.T) {
-	assert.Equal(t, "run/cond/0/iid", proxy.NormalizeRolloutID("  run/cond/0/iid "))
-	assert.Equal(t, "", proxy.NormalizeRolloutID(strings.Repeat("x", 257)))
-	assert.Equal(t, strings.Repeat("x", 256), proxy.NormalizeRolloutID(strings.Repeat("x", 256)))
+	assert.Equal(t, "run/cond/0/iid", requestcontext.NormalizeRolloutID("  run/cond/0/iid "))
+	assert.Empty(t, requestcontext.NormalizeRolloutID(strings.Repeat("x", 257)))
+	assert.Equal(t, strings.Repeat("x", 256), requestcontext.NormalizeRolloutID(strings.Repeat("x", 256)))
 }
 
 // TestProxyMessages_NativeAnthropicResponseSignals asserts the Anthropic-native
@@ -699,23 +693,23 @@ func TestProxyMessages_NativeAnthropicResponseSignals(t *testing.T) {
 				}
 			}}
 			telem := newCaptureTelemetry()
-			svc := proxy.NewService(
+			svc := proxy.WithDeps(proxy.WithStrategyPorts(proxy.NewService(
 				&fakeRouter{decision: decision},
-				map[string]providers.Client{providers.ProviderAnthropic: provider},
-				nil, false, nil, nil, false,
-				providers.ProviderAnthropic, "claude-opus-4-7", telem,
-			).WithNativeAnthropicResponseSignals(tt.enabled)
+				dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: provider}),
+				nil, nil, false,
+				providers.ProviderAnthropic, "claude-opus-4-7", telem), hmm.ServingPorts()),
+				proxy.Deps{Telemetry: proxy.TelemetryDeps{Flags: &proxy.TelemetryFlags{TurnSignalCapture: true, NativeAnthropicResponseSignals: tt.enabled, NativeOpenAIResponseSignals: true}}})
 
-			ctx := context.WithValue(context.Background(), proxy.InstallationIDContextKey{}, installID)
+			ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, installID)
 			rec := httptest.NewRecorder()
 			body := []byte(`{"model":"claude-opus-4-7","stream":true,"messages":[{"role":"user","content":"hello"}]}`)
-			httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+			httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 			err := svc.ProxyMessages(ctx, body, rec, httpReq)
 
 			row := telem.firstRow(t)
 			if tt.wantCut {
 				require.Error(t, err, "a stream without message_stop is not a served turn")
-				assert.Equal(t, proxy.TurnErrorStreamCut, row.ErrorClass)
+				assert.Equal(t, turnrecord.TurnErrorStreamCut, row.ErrorClass)
 			} else {
 				require.NoError(t, err)
 				assert.Empty(t, row.ErrorClass)
@@ -773,16 +767,15 @@ func TestProxyOpenAIChatCompletion_ResponseSignalTelemetry(t *testing.T) {
 				}
 			}}
 			telem := newCaptureTelemetry()
-			svc := proxy.NewService(
+			svc := proxy.WithStrategyPorts(proxy.NewService(
 				&fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-5.6-luna"}},
-				map[string]providers.Client{providers.ProviderOpenAI: provider},
-				nil, false, nil, nil, false,
-				providers.ProviderOpenAI, "gpt-5.6-sol", telem,
-			)
+				dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: provider}),
+				nil, nil, false,
+				providers.ProviderOpenAI, "gpt-5.6-sol", telem), hmm.ServingPorts())
 
-			ctx := context.WithValue(context.Background(), proxy.InstallationIDContextKey{}, installID)
+			ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, installID)
 			rec := httptest.NewRecorder()
-			httpReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(chatToolTurnBody))
+			httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(chatToolTurnBody))
 			_ = svc.ProxyOpenAIChatCompletion(ctx, []byte(chatToolTurnBody), rec, httpReq)
 
 			row := telem.firstRow(t)
@@ -791,6 +784,43 @@ func TestProxyOpenAIChatCompletion_ResponseSignalTelemetry(t *testing.T) {
 			assert.Equal(t, tt.wantInvalidArgsBlocks, row.InvalidToolArgsBlocks)
 		})
 	}
+}
+
+func TestProxyOpenAIChatCompletion_AnthropicTranslatedResponseSignals(t *testing.T) {
+	const installID = "99999999-9999-9999-9999-999999999999"
+	frames := []string{
+		`event: message_start` + "\n" + `data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-haiku-5-5","content":[],"usage":{"input_tokens":11,"output_tokens":1}}}`,
+		`event: content_block_start` + "\n" + `data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"read_file","input":{}}}`,
+		`event: content_block_delta` + "\n" + `data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"main.go\"}"}}`,
+		`event: content_block_stop` + "\n" + `data: {"type":"content_block_stop","index":0}`,
+		`event: message_delta` + "\n" + `data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":7}}`,
+		`event: message_stop` + "\n" + `data: {"type":"message_stop"}`,
+	}
+	provider := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		for _, f := range frames {
+			_, _ = w.Write([]byte(f + "\n\n"))
+		}
+	}}
+	telem := newCaptureTelemetry()
+	svc := proxy.WithStrategyPorts(proxy.NewService(
+		&fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-haiku-5-5"}},
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: provider}),
+		nil, nil, false,
+		providers.ProviderAnthropic, "claude-haiku-5-5", telem), hmm.ServingPorts())
+
+	ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, installID)
+	rec := httptest.NewRecorder()
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(chatToolTurnBody))
+	_ = svc.ProxyOpenAIChatCompletion(ctx, []byte(chatToolTurnBody), rec, httpReq)
+
+	assert.Contains(t, rec.Body.String(), `"finish_reason":"tool_calls"`, "client stream must carry the translated tool call")
+	row := telem.firstRow(t)
+	assert.True(t, row.CrossFormat)
+	assert.Equal(t, ptrTo("tool_use"), row.UpstreamFinishReason)
+	assert.Equal(t, ptrTo("tool_calls"), row.StopReason)
+	assert.Equal(t, ptrTo(int32(1)), row.ToolUseBlocks)
 }
 
 // TestProxyOpenAIChatCompletion_NativeChatResponseSignals covers the
@@ -850,19 +880,19 @@ func TestProxyOpenAIChatCompletion_NativeChatResponseSignals(t *testing.T) {
 				_, _ = w.Write([]byte("data: [DONE]\n\n"))
 			}}
 			telem := newCaptureTelemetry()
-			svc := proxy.NewService(
+			svc := proxy.WithDeps(proxy.WithStrategyPorts(proxy.NewService(
 				&fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-4.1"}},
-				map[string]providers.Client{providers.ProviderOpenAI: provider},
-				nil, false, nil, nil, false,
-				providers.ProviderOpenAI, "gpt-4.1", telem,
-			).WithNativeOpenAIResponseSignals(tt.enabled)
+				dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: provider}),
+				nil, nil, false,
+				providers.ProviderOpenAI, "gpt-4.1", telem), hmm.ServingPorts()),
+				proxy.Deps{Telemetry: proxy.TelemetryDeps{Flags: &proxy.TelemetryFlags{TurnSignalCapture: true, NativeAnthropicResponseSignals: true, NativeOpenAIResponseSignals: tt.enabled}}})
 
-			ctx := context.WithValue(context.Background(), proxy.InstallationIDContextKey{}, installID)
+			ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, installID)
 			rec := httptest.NewRecorder()
 			// A stop sequence has no Responses equivalent, so the turn stays on
 			// chat/completions and is served without a translator.
 			body := []byte(`{"model":"auto","stream":true,"stop":["END"],"messages":[{"role":"user","content":"read main.go"}]}`)
-			httpReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
+			httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
 			_ = svc.ProxyOpenAIChatCompletion(ctx, body, rec, httpReq)
 
 			require.Len(t, provider.proxyEndpoints, 1)
@@ -935,17 +965,17 @@ func TestProxyOpenAIResponses_NativeResponseSignals(t *testing.T) {
 				}
 			}}
 			telem := newCaptureTelemetry()
-			svc := proxy.NewService(
+			svc := proxy.WithDeps(proxy.WithStrategyPorts(proxy.NewService(
 				&fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-5.6-luna"}},
-				map[string]providers.Client{providers.ProviderOpenAI: provider},
-				nil, false, nil, nil, false,
-				providers.ProviderOpenAI, "gpt-5.6-sol", telem,
-			).WithNativeOpenAIResponseSignals(tt.enabled)
+				dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: provider}),
+				nil, nil, false,
+				providers.ProviderOpenAI, "gpt-5.6-sol", telem), hmm.ServingPorts()),
+				proxy.Deps{Telemetry: proxy.TelemetryDeps{Flags: &proxy.TelemetryFlags{TurnSignalCapture: true, NativeAnthropicResponseSignals: true, NativeOpenAIResponseSignals: tt.enabled}}})
 
-			ctx := context.WithValue(context.Background(), proxy.InstallationIDContextKey{}, installID)
+			ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, installID)
 			rec := httptest.NewRecorder()
 			body := []byte(`{"model":"auto","stream":true,"input":"read main.go","tools":[{"type":"function","name":"read_file","parameters":{"type":"object"}}]}`)
-			httpReq := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(""))
+			httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader(""))
 			_ = svc.ProxyOpenAIResponses(ctx, body, rec, httpReq)
 
 			require.Len(t, provider.proxyEndpoints, 1)
@@ -962,26 +992,26 @@ func TestProxyOpenAIResponses_NativeResponseSignals(t *testing.T) {
 
 func ptrTo[T any](v T) *T { return &v }
 
-func (*captureTelemetry) GetTelemetryDashboardFacts(context.Context, string, time.Time, time.Time, string) ([]proxy.TelemetryDashboardFact, error) {
+func (*captureTelemetry) GetTelemetryDashboardFacts(context.Context, string, time.Time, time.Time, string) ([]turnrecord.TelemetryDashboardFact, error) {
 	return nil, nil
 }
 
-func (*captureTelemetry) GetTelemetryDashboardActiveUsers(context.Context, string, time.Time, time.Time, string) ([]proxy.TelemetryActiveUsers, error) {
+func (*captureTelemetry) GetTelemetryDashboardActiveUsers(context.Context, string, time.Time, time.Time, string) ([]turnrecord.TelemetryActiveUsers, error) {
 	return nil, nil
 }
 
-func (*captureTelemetry) GetTelemetryDashboardPeople(context.Context, string) ([]proxy.TelemetryPerson, error) {
+func (*captureTelemetry) GetTelemetryDashboardPeople(context.Context, string) ([]turnrecord.TelemetryPerson, error) {
 	return nil, nil
 }
 
-func (*captureTelemetry) GetTelemetrySubscriptionPoolSeats(context.Context, string, time.Time, time.Time) ([]proxy.TelemetrySubscriptionSeat, error) {
+func (*captureTelemetry) GetTelemetrySubscriptionPoolSeats(context.Context, string, time.Time, time.Time) ([]turnrecord.TelemetrySubscriptionSeat, error) {
 	return nil, nil
 }
 
-func (*captureTelemetry) GetTelemetryDashboardDrillDown(context.Context, string, time.Time, time.Time) ([]proxy.TelemetryDrillDownRow, error) {
+func (*captureTelemetry) GetTelemetryDashboardDrillDown(context.Context, string, time.Time, time.Time) ([]turnrecord.TelemetryDrillDownRow, error) {
 	return nil, nil
 }
 
-func (*captureTelemetry) GetTelemetryDashboardIndividualFacts(context.Context, string, time.Time, time.Time, string) ([]proxy.TelemetryIndividualFact, error) {
+func (*captureTelemetry) GetTelemetryDashboardIndividualFacts(context.Context, string, time.Time, time.Time, string) ([]turnrecord.TelemetryIndividualFact, error) {
 	return nil, nil
 }

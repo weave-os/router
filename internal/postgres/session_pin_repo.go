@@ -17,14 +17,13 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// SessionPinRepo adapts sessionpin.Store to the SQLC-generated queries.
 type SessionPinRepo struct {
-	tx sqlc.DBTX
+	tx      sqlc.DBTX
+	columns sessionpin.StrategyColumnAccessor
 }
 
-// NewSessionPinRepo wires the adapter over a pgx pool or transaction.
-func NewSessionPinRepo(tx sqlc.DBTX) *SessionPinRepo {
-	return &SessionPinRepo{tx: tx}
+func NewSessionPinRepo(tx sqlc.DBTX, columns sessionpin.StrategyColumnAccessor) *SessionPinRepo {
+	return &SessionPinRepo{tx: tx, columns: columns}
 }
 
 var _ sessionpin.Store = (*SessionPinRepo)(nil)
@@ -32,6 +31,7 @@ var _ sessionpin.CooldownStore = (*SessionPinRepo)(nil)
 var _ sessionpin.RecoveryProbeStore = (*SessionPinRepo)(nil)
 var _ sessionpin.TurnStrikeStore = (*SessionPinRepo)(nil)
 var _ sessionpin.TokenizerCalibrationStore = (*SessionPinRepo)(nil)
+var _ sessionpin.RouteDecisionStore = (*SessionPinRepo)(nil)
 
 func (r *SessionPinRepo) Get(ctx context.Context, sessionKey [sessionpin.SessionKeyLen]byte, role string) (sessionpin.Pin, bool, error) {
 	q := dbbudget.Queries(r.tx)
@@ -45,10 +45,9 @@ func (r *SessionPinRepo) Get(ctx context.Context, sessionKey [sessionpin.Session
 		}
 		return sessionpin.Pin{}, false, err
 	}
-	return toSessionPin(row), true, nil
+	return r.pinFromRow(row), true, nil
 }
 
-// Consume atomically removes and returns an unexpired one-shot pin.
 func (r *SessionPinRepo) Consume(ctx context.Context, sessionKey [sessionpin.SessionKeyLen]byte, role string, expectedStrategy router.Strategy) (sessionpin.Pin, bool, error) {
 	q := dbbudget.Queries(r.tx)
 	row, err := q.DeleteSessionPin(ctx, sqlc.DeleteSessionPinParams{
@@ -62,11 +61,12 @@ func (r *SessionPinRepo) Consume(ctx context.Context, sessionKey [sessionpin.Ses
 		}
 		return sessionpin.Pin{}, false, err
 	}
-	return toSessionPin(row), true, nil
+	return r.pinFromRow(row), true, nil
 }
 
 func (r *SessionPinRepo) Upsert(ctx context.Context, p sessionpin.Pin) error {
 	q := dbbudget.Queries(r.tx)
+	columns := r.columns.Columns(p)
 	return q.UpsertSessionPin(ctx, sqlc.UpsertSessionPinParams{
 		SessionKey:                p.SessionKey[:],
 		Role:                      p.Role,
@@ -79,25 +79,25 @@ func (r *SessionPinRepo) Upsert(ctx context.Context, p sessionpin.Pin) error {
 		PairedModel:               p.PairedModel,
 		DecisionReason:            p.Reason,
 		RoutingStrategy:           string(p.Strategy),
-		PolicyGroup:               p.PolicyGroup,
+		PolicyGroup:               columns.PolicyGroup,
 		TurnCount:                 int32(p.TurnCount),
 		PinnedUntil:               pgtype.Timestamp{Time: p.PinnedUntil.UTC(), Valid: true},
-		ConsecutiveDowngradeVotes: int32(p.ConsecutiveDowngradeVotes),
-		ConsecutiveUpgradeVotes:   int32(p.ConsecutiveUpgradeVotes),
+		ConsecutiveDowngradeVotes: int32(columns.ConsecutiveDowngradeVotes),
+		ConsecutiveUpgradeVotes:   int32(columns.ConsecutiveUpgradeVotes),
 	})
 }
 
-// UpdateUsage records the previous turn's usage on the pin row. A missing
-// pin (evicted/swept/never created) is a no-op, not an error. A zero
-// EndedAt is stamped with time.Now when the caller omits it; the output-limit
-// marker is written from that same instant in the same statement.
 func (r *SessionPinRepo) UpdateUsage(ctx context.Context, sessionKey [sessionpin.SessionKeyLen]byte, role string, usage sessionpin.Usage) error {
 	endedAt := usage.EndedAt
 	if endedAt.IsZero() {
 		endedAt = time.Now()
 	}
+	cacheModel, cache, err := usageModelCache(usage, endedAt)
+	if err != nil {
+		return err
+	}
 	q := dbbudget.Queries(r.tx)
-	return q.UpdateSessionPinUsage(ctx, sqlc.UpdateSessionPinUsageParams{
+	updated, err := q.UpdateSessionPinUsage(ctx, sqlc.UpdateSessionPinUsageParams{
 		SessionKey:              sessionKey[:],
 		Role:                    role,
 		LastInputTokens:         int32(usage.InputTokens),
@@ -108,15 +108,41 @@ func (r *SessionPinRepo) UpdateUsage(ctx context.Context, sessionKey [sessionpin
 		OutputLimitReached:      usage.OutputLimitReached,
 		LastServedModel:         usage.ServedModel,
 		LastServedProvider:      usage.ServedProvider,
+		ClearPolicyGroup:        usage.ClearPolicyGroup,
 		PriorServedModel:        usage.PriorServedModel,
 		SessionEverSwitched:     usage.SessionEverSwitched,
 		ExpectedRoutingStrategy: string(usage.Strategy),
+		ModelCacheModel:         cacheModel,
+		ModelCache:              cache,
+		ExpectedTurnEndedAt:     pgtype.Timestamptz{Time: usage.ReplacesTurnEndedAt.UTC(), Valid: !usage.ReplacesTurnEndedAt.IsZero()},
+		ExpectedServedModel:     usage.ReplacesServedModel,
 	})
+	if err == nil && updated == 0 && !usage.ReplacesTurnEndedAt.IsZero() {
+		return sessionpin.ErrUsageSuperseded
+	}
+	return err
 }
 
-// IncrementUpstreamErrors atomically bumps the consecutive-error counter.
-// A missing pin (already evicted or never created) returns (0, nil): the
-// two-strike check treats it as a no-op since there's no row left to evict.
+func usageModelCache(usage sessionpin.Usage, endedAt time.Time) (string, []byte, error) {
+	model, state, ok := usage.ModelCache(endedAt)
+	if !ok {
+		return "", nil, nil
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return "", nil, fmt.Errorf("encode model cache state: %w", err)
+	}
+	return model, raw, nil
+}
+
+func modelCaches(raw []byte) sessionpin.ModelCaches {
+	var caches sessionpin.ModelCaches
+	if len(raw) == 0 || json.Unmarshal(raw, &caches) != nil {
+		return nil
+	}
+	return caches
+}
+
 func (r *SessionPinRepo) IncrementUpstreamErrors(ctx context.Context, sessionKey [sessionpin.SessionKeyLen]byte, role string, expectedStrategy router.Strategy) (int, error) {
 	q := dbbudget.Queries(r.tx)
 	count, err := q.IncrementSessionPinUpstreamErrors(ctx, sqlc.IncrementSessionPinUpstreamErrorsParams{
@@ -133,8 +159,6 @@ func (r *SessionPinRepo) IncrementUpstreamErrors(ctx context.Context, sessionKey
 	return int(count), nil
 }
 
-// ResetUpstreamErrors clears the consecutive-error counter after a
-// successful turn. Missing pin is a no-op, same as UpdateUsage.
 func (r *SessionPinRepo) ResetUpstreamErrors(ctx context.Context, sessionKey [sessionpin.SessionKeyLen]byte, role string, expectedStrategy router.Strategy) error {
 	q := dbbudget.Queries(r.tx)
 	return q.ResetSessionPinUpstreamErrors(ctx, sqlc.ResetSessionPinUpstreamErrorsParams{
@@ -144,8 +168,6 @@ func (r *SessionPinRepo) ResetUpstreamErrors(ctx context.Context, sessionKey [se
 	})
 }
 
-// IncrementOverloadErrors atomically bumps the consecutive-529-exhaustion
-// counter. A missing pin returns (0, nil), mirroring IncrementUpstreamErrors.
 func (r *SessionPinRepo) IncrementOverloadErrors(ctx context.Context, sessionKey [sessionpin.SessionKeyLen]byte, role string, expectedStrategy router.Strategy) (int, error) {
 	q := dbbudget.Queries(r.tx)
 	count, err := q.IncrementSessionPinOverloadErrors(ctx, sqlc.IncrementSessionPinOverloadErrorsParams{
@@ -162,8 +184,6 @@ func (r *SessionPinRepo) IncrementOverloadErrors(ctx context.Context, sessionKey
 	return int(count), nil
 }
 
-// ResetOverloadErrors clears the consecutive-529-exhaustion counter after a
-// successful turn. Missing pin is a no-op, same as ResetUpstreamErrors.
 func (r *SessionPinRepo) ResetOverloadErrors(ctx context.Context, sessionKey [sessionpin.SessionKeyLen]byte, role string, expectedStrategy router.Strategy) error {
 	q := dbbudget.Queries(r.tx)
 	return q.ResetSessionPinOverloadErrors(ctx, sqlc.ResetSessionPinOverloadErrorsParams{
@@ -173,9 +193,6 @@ func (r *SessionPinRepo) ResetOverloadErrors(ctx context.Context, sessionKey [se
 	})
 }
 
-// DisableProvider appends provider to disabled_providers (deduped) and
-// resets the overload strike counter in the same write. Missing pin is a
-// no-op: the eviction that accompanies this call has nothing left to guard.
 func (r *SessionPinRepo) DisableProvider(ctx context.Context, sessionKey [sessionpin.SessionKeyLen]byte, role, provider string, expectedStrategy router.Strategy) error {
 	q := dbbudget.Queries(r.tx)
 	return q.DisableSessionPinProvider(ctx, sqlc.DisableSessionPinProviderParams{
@@ -186,9 +203,6 @@ func (r *SessionPinRepo) DisableProvider(ctx context.Context, sessionKey [sessio
 	})
 }
 
-// ExpireAndDemoteModel seeds or expires the (session_key, role) row and
-// appends model to demoted_models in one statement. The ON CONFLICT update is
-// guarded by expired.Strategy, so a row another strategy owns is not touched.
 func (r *SessionPinRepo) ExpireAndDemoteModel(ctx context.Context, expired sessionpin.Pin, model string, _ sessionpin.DemotionReason) error {
 	q := dbbudget.Queries(r.tx)
 	return q.ExpireAndDemoteSessionPinModel(ctx, sqlc.ExpireAndDemoteSessionPinModelParams{
@@ -263,8 +277,6 @@ func (r *SessionPinRepo) ReleaseRecoveryProbe(ctx context.Context, sessionKey [s
 	})
 }
 
-// UpdateTokenizerCalibration replaces the row's tokenizer calibration. A
-// missing pin or a strategy mismatch is a no-op, matching UpdateUsage.
 func (r *SessionPinRepo) UpdateTokenizerCalibration(ctx context.Context, sessionKey [sessionpin.SessionKeyLen]byte, role string, expectedStrategy router.Strategy, cal sessionpin.TokenizerCalibration) error {
 	raw, err := json.Marshal(cal)
 	if err != nil {
@@ -287,7 +299,21 @@ func (r *SessionPinRepo) SweepExpired(ctx context.Context) error {
 	if err := q.SweepExpiredSessionPinRecoveryProbeLeases(ctx); err != nil {
 		return err
 	}
+	if err := q.SweepExpiredRouteDecisions(ctx); err != nil {
+		return err
+	}
+	if err := q.SweepExpiredRouteResponseSessions(ctx); err != nil {
+		return err
+	}
 	return q.SweepAgreementShadowStates(ctx)
+}
+
+func (r *SessionPinRepo) pinFromRow(row sqlc.RouterSessionPin) sessionpin.Pin {
+	return r.columns.WithColumns(toSessionPin(row), sessionpin.StrategyColumns{
+		PolicyGroup:               row.PolicyGroup,
+		ConsecutiveDowngradeVotes: int(row.ConsecutiveDowngradeVotes),
+		ConsecutiveUpgradeVotes:   int(row.ConsecutiveUpgradeVotes),
+	})
 }
 
 func toSessionPin(row sqlc.RouterSessionPin) sessionpin.Pin {
@@ -302,7 +328,6 @@ func toSessionPin(row sqlc.RouterSessionPin) sessionpin.Pin {
 		PairedModel:               row.PairedModel,
 		Reason:                    row.DecisionReason,
 		Strategy:                  router.Strategy(row.RoutingStrategy),
-		PolicyGroup:               row.PolicyGroup,
 		TurnCount:                 int(row.TurnCount),
 		PinnedUntil:               timestampOrZero(row.PinnedUntil),
 		FirstPinnedAt:             timestampOrZero(row.FirstPinnedAt),
@@ -317,22 +342,17 @@ func toSessionPin(row sqlc.RouterSessionPin) sessionpin.Pin {
 		HasEverSwitched:           row.HasEverSwitched,
 		ConsecutiveUpstreamErrors: int(row.ConsecutiveUpstreamErrors),
 		ConsecutiveOverloadErrors: int(row.ConsecutiveOverloadErrors),
-		ConsecutiveDowngradeVotes: int(row.ConsecutiveDowngradeVotes),
-		ConsecutiveUpgradeVotes:   int(row.ConsecutiveUpgradeVotes),
 		DisabledProviders:         row.DisabledProviders,
 		DemotedModels:             row.DemotedModels,
 		DemotionCooldowns:         demotionCooldowns(row.DemotionCooldowns),
 		TurnStrikes:               row.TurnStrikes,
 		TokenizerCalibration:      tokenizerCalibration(row.TokenizerCalibration),
+		ModelCaches:               modelCaches(row.ModelCaches),
 	}
-	// Bounded copy guards against a corrupt row panicking the request handler.
 	copy(pin.SessionKey[:], row.SessionKey)
 	return pin
 }
 
-// tokenizerCalibration decodes the tokenizer_calibration JSONB column. An
-// unreadable value yields an empty calibration rather than failing the pin
-// read: the only effect is one turn's usage reported uncalibrated.
 func tokenizerCalibration(raw []byte) sessionpin.TokenizerCalibration {
 	var cal sessionpin.TokenizerCalibration
 	if len(raw) == 0 || json.Unmarshal(raw, &cal) != nil {
@@ -341,9 +361,6 @@ func tokenizerCalibration(raw []byte) sessionpin.TokenizerCalibration {
 	return cal
 }
 
-// demotionCooldowns decodes the {model: RFC 3339 instant} JSONB column. An
-// unreadable value yields no cooldowns rather than failing the pin read: the
-// worst outcome is one turn that does not skip a throttled arm.
 func demotionCooldowns(raw []byte) map[string]time.Time {
 	if len(raw) == 0 {
 		return nil
@@ -355,8 +372,6 @@ func demotionCooldowns(raw []byte) map[string]time.Time {
 	return cooldowns
 }
 
-// timestamptzOrZero mirrors timestampOrZero for TIMESTAMPTZ columns:
-// NULL becomes the zero value instead of a pointer.
 func timestamptzOrZero(t pgtype.Timestamptz) time.Time {
 	if !t.Valid {
 		return time.Time{}

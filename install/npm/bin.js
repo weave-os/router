@@ -11,7 +11,7 @@ const packageName = JSON.parse(
   readFileSync(path.join(__dirname, "package.json"), "utf8"),
 ).name;
 
-const defaultEntrypointURL = "https://router.weaveos.com/start";
+const defaultEntrypointURL = "https://app.weaveos.com/start";
 
 if (packageName === "@weave-os/router" && args.length === 0) {
   openDefaultEntrypoint(defaultEntrypointURL);
@@ -22,6 +22,26 @@ if (packageName === "@workweave/router") {
   console.error(
     "warning: @workweave/router is deprecated; use @weave-os/router instead (npx @weave-os/router).",
   );
+}
+
+if (args.includes("--app")) {
+  if (args.includes("--vscode")) {
+    console.error("Weave Router: Pass either --app or --vscode, not both.");
+    process.exit(1);
+  }
+  const copilotApp = spawnSync(process.execPath, [path.join(__dirname, "copilot-app.js"), ...args], { stdio: "inherit" });
+  if (copilotApp.error) console.error("Weave Router:", copilotApp.error.message);
+  process.exit(copilotApp.status ?? 1);
+}
+
+if (args.includes("--vscode")) {
+  try {
+    require("./vscode.js").setupVSCode(args);
+  } catch (error) {
+    console.error("Weave Router:", error.message);
+    process.exit(1);
+  }
+  process.exit(0);
 }
 
 const uninstallIdx = args.indexOf("--uninstall");

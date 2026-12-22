@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"regexp"
 	"strconv"
 	"strings"
@@ -19,19 +18,16 @@ const (
 	responsesMaxToolAliasBytes    = 64
 )
 
-// ResponsesConversionOptions selects opt-in Responses ingress projections.
-// The zero value preserves ConvertResponsesToChatCompletions behavior.
 type ResponsesConversionOptions struct {
 	PortableCodex bool
+	LossyRescue   bool
 }
 
-// ConvertResponsesToChatCompletionsWithOptions projects a Responses request
-// into Chat Completions using the explicitly requested compatibility mode.
 func ConvertResponsesToChatCompletionsWithOptions(body []byte, options ResponsesConversionOptions) (ResponsesConversion, error) {
 	if !options.PortableCodex {
-		return ConvertResponsesToChatCompletions(body)
+		return requireNativeForPreviousResponse(ConvertResponsesToChatCompletions(body))
 	}
-	return convertPortableCodexResponses(body)
+	return requireNativeForPreviousResponse(convertPortableCodexResponses(body, options.LossyRescue))
 }
 
 type responsesToolIdentity struct {
@@ -41,13 +37,18 @@ type responsesToolIdentity struct {
 }
 
 type portableCodexResponsesConverter struct {
-	result          ResponsesConversion
-	toolAliases     map[responsesToolIdentity]string
-	declaredAliases map[string]struct{}
-	tools           []map[string]any
-	agentPath       string
-	routingRoles    map[int]EscalationRole
-	hostedWebSearch bool
+	schemaBudget            *schemaInlineBudget
+	lossy                   bool
+	result                  ResponsesConversion
+	toolAliases             map[responsesToolIdentity]string
+	declaredAliases         map[string]struct{}
+	tools                   []map[string]any
+	agentPath               string
+	routingRoles            map[int]EscalationRole
+	toolImageRoutingCallIDs map[int]string
+	routingOmitted          map[int]bool
+	pendingStandalone       []map[string]any
+	hostedWebSearch         bool
 }
 
 func codexFeedbackSkillInvocation(input gjson.Result) bool {
@@ -100,15 +101,10 @@ func codexFeedbackSkillInstructions(content gjson.Result) bool {
 	return codexDeveloperMarkerContent(content, "<skill>", "</skill>")
 }
 
-// Codex records a /model switch as a retained developer message wrapped in
-// <model_switch> markers; the model it launched with leaves no such trace.
 func codexModelSwitchPresent(input gjson.Result) bool {
 	return codexDeveloperMarkerPresent(input, "<model_switch>", "</model_switch>")
 }
 
-// A Codex session whose catalog came from model_catalog_url records a /model
-// switch as <model_instructions>. Other base-instruction changes reuse the
-// marker, so it is only a switch for clients that loaded that catalog.
 func codexModelInstructionsPresent(input gjson.Result) bool {
 	return codexDeveloperMarkerPresent(input, "<model_instructions>", "</model_instructions>")
 }
@@ -176,25 +172,28 @@ func routerFeedbackCommandFound(text string) bool {
 	return found
 }
 
-func convertPortableCodexResponses(body []byte) (ResponsesConversion, error) {
-	if err := validateResponsesRequest(body); err != nil {
+func convertPortableCodexResponses(original []byte, lossy bool) (ResponsesConversion, error) {
+	body, root, err := parseSignedResponsesRequest(original)
+	if err != nil {
 		return ResponsesConversion{}, err
 	}
-
-	root := gjson.ParseBytes(body)
 	converter := portableCodexResponsesConverter{
+		schemaBudget: newRequestSchemaInlineBudget(),
+		lossy:        lossy,
 		result: ResponsesConversion{
-			OriginalBody: body,
+			OriginalBody: original,
 			Requirements: router.TranslationRequirements{
 				SourceFormat: router.WireFormatOpenAI,
 				Endpoint:     router.EndpointOpenAIResponses,
 			},
 			ToolMappings: make(map[string]ResponsesToolMapping),
 		},
-		toolAliases:     make(map[responsesToolIdentity]string),
-		declaredAliases: make(map[string]struct{}),
-		agentPath:       codexCurrentAgentPath(root.Get("input")),
-		routingRoles:    make(map[int]EscalationRole),
+		toolAliases:             make(map[responsesToolIdentity]string),
+		declaredAliases:         make(map[string]struct{}),
+		agentPath:               codexCurrentAgentPath(root.Get("input")),
+		routingRoles:            make(map[int]EscalationRole),
+		toolImageRoutingCallIDs: make(map[int]string),
+		routingOmitted:          make(map[int]bool),
 	}
 	converter.result.TitleGeneration = requestRootRequestsCodexTitle(root)
 	converter.result.Requirements.Images = root.Get("input").Exists() && containsAnyKey(body, "image_url", "input_image")
@@ -216,7 +215,7 @@ func convertPortableCodexResponses(body []byte) (ResponsesConversion, error) {
 
 	converter.collectDeclaredTools(root)
 	converter.requireNativeForForcedWebSearch(root.Get("tool_choice"))
-	converter.result.CodexFeedbackSkill = codexFeedbackSkillInvocation(root.Get("input"))
+	converter.result.CodexSkill = codexSkillTurnFor(root.Get("input"))
 	converter.result.CodexModelSwitch = codexModelSwitchPresent(root.Get("input"))
 	converter.result.CodexModelInstructions = codexModelInstructionsPresent(root.Get("input"))
 	messages := converter.convertInput(root.Get("input"))
@@ -243,18 +242,8 @@ func convertPortableCodexResponses(body []byte) (ResponsesConversion, error) {
 		return ResponsesConversion{}, fmt.Errorf("marshal portable Codex chat completions: %w", err)
 	}
 	converter.result.Body = bodyOut
-	if len(converter.routingRoles) > 0 {
-		routingMessages := append([]map[string]any(nil), messages...)
-		for index, role := range converter.routingRoles {
-			index += len(systemMessages)
-			routingMessages[index] = maps.Clone(messages[index])
-			routingMessages[index]["role"] = role
-		}
-		out["messages"] = routingMessages
-		converter.result.RoutingBody, err = json.Marshal(out)
-		if err != nil {
-			return ResponsesConversion{}, fmt.Errorf("marshal Codex routing history: %w", err)
-		}
+	if converter.result.RoutingBody, err = converter.routingBody(out, messages, len(systemMessages)); err != nil {
+		return ResponsesConversion{}, err
 	}
 	if len(converter.result.ToolMappings) == 0 {
 		converter.result.ToolMappings = nil
@@ -301,10 +290,12 @@ func (c *portableCodexResponsesConverter) collectToolArray(tools gjson.Result, n
 		case "custom":
 			c.collectCustomTool(tool, namespace, toolPath)
 		case "web_search", "web_search_preview":
-			// OpenAI executes hosted search itself; scoped CitationsOrSearch keeps
-			// turns that actually searched on OpenAI, so other targets drop it.
 			c.hostedWebSearch = true
 			c.report("responses_hosted_web_search_dropped", "dropped", toolPath)
+		case "tool_search":
+			if !c.tryDropLossy("responses_unknown_tool_native_only", toolPath) {
+				c.result.Requirements.CustomTools = true
+			}
 		default:
 			c.result.Requirements.CustomTools = true
 			c.markNativeOnly("responses_unknown_tool_native_only", toolPath)
@@ -313,10 +304,7 @@ func (c *portableCodexResponsesConverter) collectToolArray(tools gjson.Result, n
 }
 
 func (c *portableCodexResponsesConverter) collectFunctionTool(tool gjson.Result, namespace, path string) {
-	name := tool.Get("name").Str
-	if name == "" {
-		name = tool.Get("function.name").Str
-	}
+	name := firstNonEmpty(tool.Get("name").Str, tool.Get("function.name").Str)
 	if name == "" {
 		c.markNativeOnly("responses_function_tool_native_only", path)
 		return
@@ -339,9 +327,8 @@ func (c *portableCodexResponsesConverter) collectFunctionTool(tool gjson.Result,
 			return
 		}
 		hadDefinitions := schemaContainsDefinitionsOrRefs(schema)
-		schema = inlineSchemaDefs(schema)
-		if schemaContainsDefinitionsOrRefs(schema) {
-			// Unresolvable refs can't be made self-contained; keep native.
+		schema, err := inlineSchemaDefsWithBudget(schema, c.schemaBudget.forTool())
+		if err != nil || schemaContainsDefinitionsOrRefs(schema) {
 			c.markNativeOnly("responses_function_schema_native_only", path+".parameters")
 			return
 		}
@@ -406,15 +393,10 @@ func (c *portableCodexResponsesConverter) convertInput(input gjson.Result) []map
 		return messages
 	}
 
-	// Chat role:tool content is text-only on most targets, so tool-output
-	// images ride in a user message after the whole run of tool results;
-	// emitting it mid-run would separate later results from their calls.
-	// Images are grouped and labelled per call ID so they stay
-	// distinguishable from user-authored content; code-mode notify() repeats
-	// a call ID across outputs, which must share one label.
 	var toolImageCalls []string
 	toolImages := map[string][]map[string]any{}
 	flushToolImages := func() {
+		defer func() { messages = c.flushStandaloneToolOutputs(messages) }()
 		if len(toolImageCalls) == 0 {
 			return
 		}
@@ -424,6 +406,7 @@ func (c *portableCodexResponsesConverter) convertInput(input gjson.Result) []map
 			content = append(content, toolImages[callID]...)
 		}
 		messages = append(messages, map[string]any{"role": "user", "content": content})
+		c.toolImageRoutingCallIDs[len(messages)-1] = toolImageCalls[len(toolImageCalls)-1]
 		toolImageCalls = nil
 		clear(toolImages)
 	}
@@ -461,61 +444,15 @@ func (c *portableCodexResponsesConverter) convertInput(input gjson.Result) []map
 		case "web_search_call":
 			c.report("responses_web_search_call_dropped", "dropped", path)
 		case "function_call_output", "custom_tool_call_output":
-			if message, images, ok := c.convertToolOutput(item, path); ok {
-				messages = append(messages, message)
-				if len(images) > 0 {
-					callID := item.Get("call_id").Str
-					if _, seen := toolImages[callID]; !seen {
-						toolImageCalls = append(toolImageCalls, callID)
-					}
-					toolImages[callID] = append(toolImages[callID], images...)
-				}
-			}
+			toolImageCalls = c.appendToolOutput(&messages, item, path, toolImages, toolImageCalls)
+		case "tool_search_call", "tool_search_output":
+			c.tryDropLossy("responses_unknown_input_native_only", path)
 		default:
 			c.markNativeOnly("responses_unknown_input_native_only", path)
 		}
 	}
 	flushToolImages()
 	return messages
-}
-
-func (c *portableCodexResponsesConverter) convertReasoning(item gjson.Result, path string) {
-	summary := item.Get("summary")
-	if summary.Exists() && !summary.IsArray() {
-		c.result.Requirements.ReasoningReplay = true
-		c.markNativeOnly("responses_reasoning_summary_native_only", path+".summary")
-		return
-	}
-	// A summary is a display digest of the encrypted reasoning beside it, so
-	// it is dropped with that reasoning rather than pinning the session to
-	// OpenAI. Native OpenAI dispatch still forwards the original body.
-	content := item.Get("content")
-	// Codex can serialize an empty optional content field as null.
-	if content.Type != gjson.Null && (!content.IsArray() || len(content.Array()) > 0) {
-		c.result.Requirements.ReasoningReplay = true
-		c.markNativeOnly("responses_reasoning_content_native_only", path+".content")
-		return
-	}
-	unknown := false
-	item.ForEach(func(key, _ gjson.Result) bool {
-		switch key.Str {
-		case "type", "id", "summary", "content", "encrypted_content", "status", "internal_chat_message_metadata_passthrough":
-		default:
-			unknown = true
-		}
-		return true
-	})
-	if unknown {
-		c.result.Requirements.ReasoningReplay = true
-		c.markNativeOnly("responses_reasoning_unknown_native_only", path)
-		return
-	}
-	if encrypted := item.Get("encrypted_content"); encrypted.Type != gjson.String || encrypted.Str == "" {
-		c.result.Requirements.ReasoningReplay = true
-		c.markNativeOnly("responses_reasoning_replay_native_only", path)
-		return
-	}
-	c.report("responses_encrypted_reasoning_dropped", "dropped", path)
 }
 
 func (c *portableCodexResponsesConverter) convertMessage(item gjson.Result, path string) (map[string]any, bool) {
@@ -527,14 +464,10 @@ func (c *portableCodexResponsesConverter) convertMessage(item gjson.Result, path
 		if role != "assistant" || phase.Type != gjson.String || (phase.Str != "commentary" && phase.Str != "final_answer") {
 			c.markNativeOnly("responses_message_phase_native_only", path+".phase")
 		} else {
-			// Chat Completions has no equivalent field. The phase only classifies
-			// already-visible assistant text for Codex's presentation layer.
 			c.report("responses_message_phase_dropped", "dropped", path+".phase")
 		}
 	}
 	if role == "developer" {
-		// Responses Lite sends base instructions as developer-role messages;
-		// project to system for Chat-only provider compatibility.
 		role = "system"
 		c.report("responses_developer_message_projected", "projected", path+".role")
 	}
@@ -557,8 +490,6 @@ func (c *portableCodexResponsesConverter) convertMessageContent(content gjson.Re
 			text = feedbackFooterPattern.ReplaceAllString(text, "")
 		}
 		if text == "" {
-			// Router-owned text can be the only content after ingress markers are
-			// stripped. Omitting the shell prevents empty Anthropic text blocks.
 			return nil, false
 		}
 		return text, true
@@ -591,8 +522,6 @@ func (c *portableCodexResponsesConverter) convertMessageContent(content gjson.Re
 				parts = append(parts, map[string]any{"type": "text", "text": text})
 			}
 		case "input_image":
-			// Only a user's inline image has a portable Chat equivalent; a file_id
-			// reference or an assistant-authored image stays on the native wire.
 			image, ok := portableResponsesImage(part)
 			if role != "user" || !ok {
 				c.markNativeOnly("responses_message_content_native_only", partPath)
@@ -609,47 +538,6 @@ func (c *portableCodexResponsesConverter) convertMessageContent(content gjson.Re
 		return nil, false
 	}
 	return parts, true
-}
-
-func (c *portableCodexResponsesConverter) convertAgentMessage(item gjson.Result, path string) (map[string]any, bool) {
-	content := item.Get("content")
-	if !content.IsArray() {
-		c.markNativeOnly("responses_agent_message_native_only", path)
-		return nil, false
-	}
-	textParts := make([]string, 0, len(content.Array()))
-	hasPlainText, encrypted := false, false
-	for index, part := range content.Array() {
-		partPath := path + ".content." + strconv.Itoa(index)
-		switch part.Get("type").Str {
-		case "input_text", "output_text", "text":
-			text := part.Get("text").Str
-			textParts = append(textParts, text)
-			hasPlainText = hasPlainText || strings.TrimSpace(text) != ""
-		case "encrypted_content":
-			// Unlike a reasoning digest, plaintext here can be only the delivery
-			// header. The encrypted block contains the task itself.
-			c.markNativeOnly("responses_agent_message_native_only", partPath)
-			encrypted = true
-		default:
-			c.markNativeOnly("responses_agent_message_native_only", partPath)
-			return nil, false
-		}
-	}
-	if !hasPlainText {
-		c.markNativeOnly("responses_agent_message_native_only", path)
-		return nil, false
-	}
-	if encrypted {
-		// Native-only dispatch forwards the original bytes, so this header
-		// (message type and task name) only feeds routing features.
-		c.report("responses_agent_message_header_projected", "projected", path)
-		return map[string]any{"role": EscalationRoleUser, "content": strings.TrimSpace(strings.Join(textParts, "\n"))}, true
-	}
-	c.report("responses_agent_message_projected", "projected", path)
-	// This is communication delivered to the receiving agent, not its own
-	// generated answer. Preserve the supplied attribution and task verbatim.
-	return map[string]any{"role": EscalationRoleUser, "content": strings.Join(textParts, "\n")}, true
 }
 
 func (c *portableCodexResponsesConverter) appendToolCall(messages *[]map[string]any, item gjson.Result, path string, custom bool) {
@@ -705,8 +593,7 @@ func (c *portableCodexResponsesConverter) appendToolCall(messages *[]map[string]
 func (c *portableCodexResponsesConverter) convertToolOutput(item gjson.Result, path string) (map[string]any, []map[string]any, bool) {
 	callID := item.Get("call_id").Str
 	if callID == "" {
-		c.markNativeOnly("responses_tool_output_native_only", path)
-		return nil, nil, false
+		return c.orphanToolOutput(item, path)
 	}
 	content, images, structured, ok := c.convertToolOutputContent(item.Get("output"), path+".output")
 	if !ok {
@@ -749,9 +636,6 @@ func (c *portableCodexResponsesConverter) convertToolOutputContent(output gjson.
 	return strings.Join(parts, "\n"), images, true, true
 }
 
-// portableResponsesImage projects a Responses input_image part to a Chat
-// image_url part. A file_id reference has no Chat equivalent; only inline URLs
-// project.
 func portableResponsesImage(part gjson.Result) (map[string]any, bool) {
 	url := part.Get("image_url")
 	if url.Type != gjson.String || url.Str == "" {
@@ -786,8 +670,6 @@ func (c *portableCodexResponsesConverter) copyRequestControls(root gjson.Result,
 		out["metadata"] = json.RawMessage(metadata.Raw)
 	}
 	if serviceTier := root.Get("service_tier"); serviceTier.Exists() {
-		// OriginalBody retains this OpenAI-only hint for native OpenAI dispatch.
-		// The portable body may be sent to any HMM-selected Chat provider.
 		c.report("responses_service_tier_dropped", "dropped", "service_tier")
 	}
 	if promptCacheKey := root.Get("prompt_cache_key"); promptCacheKey.Exists() {
@@ -911,28 +793,6 @@ func (c *portableCodexResponsesConverter) ensureToolMapping(name, namespace stri
 	return alias
 }
 
-func (c *portableCodexResponsesConverter) report(code, action, path string) {
-	c.result.Report = append(c.result.Report, ResponseTransform{Code: code, Action: action, Path: path})
-}
-
-// requireNativeForForcedWebSearch keeps a turn native when its tool choice can
-// only be satisfied by the hosted search the portable projection drops.
-func (c *portableCodexResponsesConverter) requireNativeForForcedWebSearch(toolChoice gjson.Result) {
-	if !c.hostedWebSearch {
-		return
-	}
-	forcesSearch := strings.HasPrefix(toolChoice.Get("type").Str, "web_search")
-	requiresDroppedTool := toolChoice.Str == "required" && len(c.tools) == 0
-	if forcesSearch || requiresDroppedTool {
-		c.markNativeOnly("responses_forced_web_search_native_only", "tool_choice")
-	}
-}
-
-func (c *portableCodexResponsesConverter) markNativeOnly(code, path string) {
-	c.result.Requirements.NativeOnly = true
-	c.report(code, "preserved", path)
-}
-
 func normalizeResponsesToolNamespace(namespace string) string {
 	if namespace == responsesDefaultToolNamespace {
 		return ""
@@ -954,13 +814,9 @@ func sanitizeResponsesToolAlias(name string) string {
 		out.WriteByte('_')
 	}
 	alias := out.String()
-	// Names shaped like generated aliases are rewritten too, so an unchanged
-	// name can never equal another tool's alias.
 	if alias == name && len(alias) <= responsesMaxToolAliasBytes && !responsesGeneratedToolAliasPattern.MatchString(name) {
 		return alias
 	}
-	// Hash the original so names sharing a prefix or differing only in
-	// rewritten characters keep distinct, reversible aliases.
 	sum := sha256.Sum256([]byte(name))
 	suffix := fmt.Sprintf("_%x", sum[:responsesToolAliasHashBytes])
 	if maxBase := responsesMaxToolAliasBytes - len(suffix); len(alias) > maxBase {
@@ -1013,47 +869,4 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-func schemaContainsDefinitionsOrRefs(node any) bool {
-	var visit func(any) bool
-	visit = func(value any) bool {
-		switch typed := value.(type) {
-		case map[string]any:
-			if _, ok := typed["$ref"]; ok {
-				return true
-			}
-			if _, ok := typed["$defs"]; ok {
-				return true
-			}
-			if _, ok := typed["definitions"]; ok {
-				return true
-			}
-			for key, child := range typed {
-				// Keys inside properties are user field names, not schema
-				// keywords. Recurse into each property's schema instead.
-				if key == "properties" {
-					if properties, ok := child.(map[string]any); ok {
-						for _, propertySchema := range properties {
-							if visit(propertySchema) {
-								return true
-							}
-						}
-					}
-					continue
-				}
-				if visit(child) {
-					return true
-				}
-			}
-		case []any:
-			for _, child := range typed {
-				if visit(child) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	return visit(node)
 }

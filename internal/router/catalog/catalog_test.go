@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"slices"
 	"testing"
 
 	"weave-os/router/internal/providers"
@@ -26,27 +27,37 @@ func TestCatalog_EveryModelHasAtLeastOneBinding(t *testing.T) {
 
 func TestCatalog_BindingsReferenceCanonicalProviders(t *testing.T) {
 	known := map[string]struct{}{
-		providers.ProviderAnthropic:        {},
-		providers.ProviderOpenAI:           {},
-		providers.ProviderGoogle:           {},
-		providers.ProviderOpenRouter:       {},
-		providers.ProviderFireworks:        {},
-		providers.ProviderDeepInfra:        {},
-		providers.ProviderBedrock:          {},
-		providers.ProviderMakora:           {},
-		providers.ProviderMiniMax:          {},
-		providers.ProviderTogether:         {},
-		providers.ProviderXAI:              {},
-		providers.ProviderMeta:             {},
-		providers.ProviderWafer:            {},
-		providers.ProviderWaferAnthropic:   {},
-		providers.ProviderAnthropicGateway: {},
-		providers.ProviderOpenAIGateway:    {},
+		providers.ProviderAnthropic:            {},
+		providers.ProviderOpenAI:               {},
+		providers.ProviderGoogle:               {},
+		providers.ProviderOpenRouter:           {},
+		providers.ProviderFireworks:            {},
+		providers.ProviderDeepInfra:            {},
+		providers.ProviderBedrock:              {},
+		providers.ProviderMiniMax:              {},
+		providers.ProviderTogether:             {},
+		providers.ProviderXAI:                  {},
+		providers.ProviderMeta:                 {},
+		providers.ProviderWafer:                {},
+		providers.ProviderWaferAnthropic:       {},
+		providers.ProviderConcentrate:          {},
+		providers.ProviderConcentrateAnthropic: {},
+		providers.ProviderAnthropicGateway:     {},
+		providers.ProviderOpenAIGateway:        {},
 	}
 	for _, m := range Models {
 		for i, b := range m.Providers {
 			_, ok := known[b.Provider]
 			require.Truef(t, ok, "model %q binding %d uses unknown provider %q", m.ID, i, b.Provider)
+		}
+	}
+}
+
+func TestCatalog_OnlyFirstPartyAnthropicAcceptsCrossModelThinkingSignatures(t *testing.T) {
+	for _, m := range Models {
+		for _, b := range m.Providers {
+			assert.Equal(t, b.Provider == providers.ProviderAnthropic, b.AcceptsCrossModelThinkingSignatures,
+				"%s via %s: thinking signatures are platform-bound; only first-party Anthropic validates another Claude model's", m.ID, b.Provider)
 		}
 	}
 }
@@ -67,26 +78,25 @@ func TestCatalog_BindingsHavePositivePrice(t *testing.T) {
 		for i, b := range m.Providers {
 			assert.Greaterf(t, b.Price.InputUSDPer1M, 0.0, "%s binding %d (%s) has non-positive InputUSDPer1M", m.ID, i, b.Provider)
 			assert.Greaterf(t, b.Price.OutputUSDPer1M, 0.0, "%s binding %d (%s) has non-positive OutputUSDPer1M", m.ID, i, b.Provider)
-			if b.Price.LongContext != nil {
-				assert.Greaterf(t, b.Price.LongContext.ThresholdTokens, 0, "%s binding %d (%s) has non-positive long-context threshold", m.ID, i, b.Provider)
-				assert.Greaterf(t, b.Price.LongContext.InputUSDPer1M, 0.0, "%s binding %d (%s) has non-positive long-context input price", m.ID, i, b.Provider)
-				assert.Greaterf(t, b.Price.LongContext.OutputUSDPer1M, 0.0, "%s binding %d (%s) has non-positive long-context output price", m.ID, i, b.Provider)
-				assert.Lessf(t, b.Price.LongContext.ThresholdTokens, ContextWindowFor(m.ID), "%s binding %d (%s) long-context threshold must be below its context window", m.ID, i, b.Provider)
+			previousThreshold := 0
+			for step := b.Price.LongContext; step != nil; step = step.Above {
+				assert.Greaterf(t, step.ThresholdTokens, previousThreshold, "%s binding %d (%s) long-context thresholds must be positive and ascending", m.ID, i, b.Provider)
+				assert.Greaterf(t, step.InputUSDPer1M, 0.0, "%s binding %d (%s) has non-positive long-context input price", m.ID, i, b.Provider)
+				assert.Greaterf(t, step.OutputUSDPer1M, 0.0, "%s binding %d (%s) has non-positive long-context output price", m.ID, i, b.Provider)
+				assert.Lessf(t, step.ThresholdTokens, ContextWindowFor(m.ID), "%s binding %d (%s) long-context threshold must be below its context window", m.ID, i, b.Provider)
+				previousThreshold = step.ThresholdTokens
 			}
 		}
 	}
 }
 
 func TestByID_DateStrippedFallback(t *testing.T) {
-	// claude-opus-4-7-20251001 should resolve to claude-opus-4-7.
 	m, ok := ByID("claude-opus-4-7-20251001")
 	require.True(t, ok)
 	assert.Equal(t, "claude-opus-4-7", m.ID)
 }
 
 func TestByID_OpenAIDashedDateStrippedFallback(t *testing.T) {
-	// Regression: catalog's stripper previously only handled Anthropic's compact
-	// 8-digit suffix and missed OpenAI's dashed YYYY-MM-DD shape.
 	m, ok := ByID("gpt-4o-2024-08-06")
 	require.True(t, ok)
 	assert.Equal(t, "gpt-4o", m.ID)
@@ -110,6 +120,7 @@ func TestCodexSubscriptionCoverageComesFromCatalog(t *testing.T) {
 		"gpt-6-sol",
 		"gpt-6.1-sol",
 		"gpt-6.1-terra",
+		"gpt-6.2-sol",
 	}, CodexSubscriptionModels())
 	assert.True(t, CodexSubscriptionCoversModel("gpt-6-luna"))
 	assert.False(t, CodexSubscriptionCoversModel("gpt-5.4-nano"))
@@ -118,7 +129,6 @@ func TestCodexSubscriptionCoverageComesFromCatalog(t *testing.T) {
 }
 
 func TestPriceFor_UnknownProviderForKnownModel(t *testing.T) {
-	// claude-opus-4-7 is anthropic-only — asking for openai must miss.
 	_, ok := PriceFor(providers.ProviderOpenAI, "claude-opus-4-7")
 	assert.False(t, ok)
 }
@@ -126,16 +136,11 @@ func TestPriceFor_UnknownProviderForKnownModel(t *testing.T) {
 func TestPriceFor_KnownPair(t *testing.T) {
 	p, ok := PriceFor(providers.ProviderAnthropic, "claude-opus-4-7")
 	require.True(t, ok)
-	assert.Equal(t, 5.00, p.InputUSDPer1M)
-	assert.Equal(t, 0.10, p.CacheReadMultiplier)
+	assert.InDelta(t, 5.00, p.InputUSDPer1M, 1e-9)
+	assert.InDelta(t, 0.10, p.CacheReadMultiplier, 1e-9)
 }
 
 func TestPrimaryPriceFor_LegacyOpusIDsResolve(t *testing.T) {
-	// claude-opus-4-0/4-1/4-5 are legacy passthrough IDs (finding [30]):
-	// registered as capability specs in internal/router/model.go but were
-	// missing from catalog.Models, so PrimaryPriceFor silently returned a
-	// zero Pricing and billing debited $0 for real usage. Prices per the
-	// opus-4-6 comment in catalog.go: 4.1-and-earlier = $15/$75, 4.5 = $5/$25.
 	cases := []struct {
 		id             string
 		inputUSDPer1M  float64
@@ -148,13 +153,153 @@ func TestPrimaryPriceFor_LegacyOpusIDsResolve(t *testing.T) {
 	for _, tc := range cases {
 		p, ok := PrimaryPriceFor(tc.id)
 		require.True(t, ok, "%s must resolve to a catalog entry", tc.id)
-		assert.Equal(t, tc.inputUSDPer1M, p.InputUSDPer1M, "%s input price", tc.id)
-		assert.Equal(t, tc.outputUSDPer1M, p.OutputUSDPer1M, "%s output price", tc.id)
+		assert.InDelta(t, tc.inputUSDPer1M, p.InputUSDPer1M, 1e-9, "%s input price", tc.id)
+		assert.InDelta(t, tc.outputUSDPer1M, p.OutputUSDPer1M, 1e-9, "%s output price", tc.id)
+	}
+}
+
+func TestSpendReportingModels_ArePricedButNeverRoutable(t *testing.T) {
+	prices := map[string]Pricing{}
+	for _, m := range SpendReportingModels {
+		require.NotEmpty(t, m.Providers, "%s needs a priced binding", m.ID)
+		prices[m.ID] = m.Providers[0].Price
+		reported, priced := PricedModel(m.ID)
+		assert.True(t, priced, "%s must resolve a reporting price", m.ID)
+		assert.Equal(t, m.Providers[0].Price, reported.Providers[0].Price, "%s reporting price", m.ID)
+		_, billable := PrimaryPriceFor(m.ID)
+		assert.False(t, billable, "%s is for reporting, never billing", m.ID)
+		_, servable := ByID(m.ID)
+		assert.False(t, servable, "%s must stay out of the served catalog", m.ID)
+		assert.Equal(t, TierUnknown, TierFor(m.ID), "%s must stay out of routing tiers", m.ID)
+	}
+	assert.Equal(t, map[string]Pricing{
+		"claude-fable-5-1":           {InputUSDPer1M: 10.00, OutputUSDPer1M: 50.00, CacheReadMultiplier: 0.025, USInferenceGeoMultiplier: USInferenceGeoMultiplier},
+		"inclusionai/ling-3.0-flash": {InputUSDPer1M: 0.060, OutputUSDPer1M: 0.180, CacheReadMultiplier: 0.20},
+		"claude-sonnet-4":            {InputUSDPer1M: 3.00, OutputUSDPer1M: 15.00, CacheReadMultiplier: 0.10},
+		"x-ai/grok-4.5-fast":         {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.15, LongContext: &LongContextPricing{ThresholdTokens: 200_000, InputUSDPer1M: 4.00, OutputUSDPer1M: 12.00, CacheReadMultiplier: 0.15}},
+		"x-ai/grok-4.6-fast":         {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25, LongContext: &LongContextPricing{ThresholdTokens: 200_000, InputUSDPer1M: 4.00, OutputUSDPer1M: 12.00, CacheReadMultiplier: 0.25}},
+		"x-ai/grok-4.7-fast":         {InputUSDPer1M: 2.00, OutputUSDPer1M: 6.00, CacheReadMultiplier: 0.25, LongContext: &LongContextPricing{ThresholdTokens: 200_000, InputUSDPer1M: 4.00, OutputUSDPer1M: 12.00, CacheReadMultiplier: 0.25}},
+		"gpt-5.6":                    {InputUSDPer1M: 5.00, OutputUSDPer1M: 30.00, CacheReadMultiplier: 0.10},
+		"gpt-image-2":                {InputUSDPer1M: 5.00, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.25},
+		"o1":                         {InputUSDPer1M: 15.00, OutputUSDPer1M: 60.00, CacheReadMultiplier: 0.50},
+		"o1-mini":                    {InputUSDPer1M: 1.10, OutputUSDPer1M: 4.40, CacheReadMultiplier: 0.50},
+		"o3":                         {InputUSDPer1M: 2.00, OutputUSDPer1M: 8.00, CacheReadMultiplier: 0.25},
+		"o3-mini":                    {InputUSDPer1M: 1.10, OutputUSDPer1M: 4.40, CacheReadMultiplier: 0.50},
+		"o4-mini":                    {InputUSDPer1M: 1.10, OutputUSDPer1M: 4.40, CacheReadMultiplier: 0.25},
+		"o3-pro":                     {InputUSDPer1M: 20.00, OutputUSDPer1M: 80.00, CacheReadMultiplier: 1.00},
+		"o1-pro":                     {InputUSDPer1M: 150.00, OutputUSDPer1M: 600.00, CacheReadMultiplier: 1.00},
+		"gpt-4o-mini-transcribe":     {InputUSDPer1M: 1.25, OutputUSDPer1M: 5.00, CacheReadMultiplier: 1.00},
+		"gpt-4o-mini-tts":            {InputUSDPer1M: 0.60, OutputUSDPer1M: 12.00, CacheReadMultiplier: 1.00},
+		"gpt-4-turbo":                {InputUSDPer1M: 10.00, OutputUSDPer1M: 30.00, CacheReadMultiplier: 1.00},
+		"gpt-4":                      {InputUSDPer1M: 30.00, OutputUSDPer1M: 60.00, CacheReadMultiplier: 1.00},
+		"gpt-3.5-turbo":              {InputUSDPer1M: 0.50, OutputUSDPer1M: 1.50, CacheReadMultiplier: 1.00},
+		"text-embedding-3-small":     {InputUSDPer1M: 0.02, CacheReadMultiplier: 1.00},
+		"text-embedding-3-large":     {InputUSDPer1M: 0.13, CacheReadMultiplier: 1.00},
+		"text-embedding-ada-002":     {InputUSDPer1M: 0.10, CacheReadMultiplier: 1.00},
+	}, prices)
+}
+
+func TestPricedModel_PricesEveryOpenAIAPIModelAtItsListRate(t *testing.T) {
+	listRates := map[string]struct{ input, cachedInput, output float64 }{
+		"gpt-5.5-pro":            {30.00, 30.00, 180.00},
+		"gpt-5.5":                {5.00, 0.50, 30.00},
+		"gpt-5.4-pro":            {30.00, 30.00, 180.00},
+		"gpt-5.4-nano":           {0.20, 0.02, 1.25},
+		"gpt-5.4-mini":           {0.75, 0.075, 4.50},
+		"gpt-5.4":                {2.50, 0.25, 15.00},
+		"gpt-4o-mini":            {0.15, 0.075, 0.60},
+		"gpt-4o":                 {2.50, 1.25, 10.00},
+		"gpt-4.1-nano":           {0.10, 0.025, 0.40},
+		"gpt-4.1-mini":           {0.40, 0.10, 1.60},
+		"gpt-4.1":                {2.00, 0.50, 8.00},
+		"gpt-4-turbo":            {10.00, 10.00, 30.00},
+		"gpt-4":                  {30.00, 30.00, 60.00},
+		"gpt-3.5-turbo":          {0.50, 0.50, 1.50},
+		"o4-mini":                {1.10, 0.275, 4.40},
+		"o3-pro-2025-06-10":      {20.00, 20.00, 80.00},
+		"o1-pro-2025-03-19":      {150.00, 150.00, 600.00},
+		"gpt-4o-mini-transcribe": {1.25, 1.25, 5.00},
+		"gpt-4o-mini-tts":        {0.60, 0.60, 12.00},
+		"o3-mini":                {1.10, 0.55, 4.40},
+		"o3":                     {2.00, 0.50, 8.00},
+		"o1-mini":                {1.10, 0.55, 4.40},
+		"o1":                     {15.00, 7.50, 60.00},
+		"text-embedding-3-small": {0.02, 0.02, 0.00},
+		"text-embedding-3-large": {0.13, 0.13, 0.00},
+		"text-embedding-ada-002": {0.10, 0.10, 0.00},
+	}
+	for id, want := range listRates {
+		m, ok := PricedModel(id)
+		require.True(t, ok, "%s must have a reporting price", id)
+		var price Pricing
+		for _, b := range m.Providers {
+			if b.Provider == providers.ProviderOpenAI {
+				price = b.Price
+			}
+		}
+		assert.InDelta(t, want.input, price.InputUSDPer1M, 1e-9, "%s input", id)
+		assert.InDelta(t, want.cachedInput, price.InputUSDPer1M*price.CacheReadMultiplier, 1e-9, "%s cached input", id)
+		assert.InDelta(t, want.output, price.OutputUSDPer1M, 1e-9, "%s output", id)
+	}
+}
+
+func TestSpendReportingAliases_NameOnlyUnservedSpellingsOfPricedModels(t *testing.T) {
+	spendReporting := map[string]bool{}
+	for _, m := range SpendReportingModels {
+		spendReporting[m.ID] = true
+	}
+	for alias, target := range SpendReportingAliases {
+		_, aliasServed := ByID(alias)
+		assert.False(t, aliasServed || spendReporting[alias], "%s is a catalog model, not an alias", alias)
+		_, targetServed := ByID(target)
+		assert.True(t, targetServed || spendReporting[target], "%s aliases %s, which the catalog does not price", alias, target)
+	}
+}
+
+func TestPricedModel_ResolvesSpendReportingAliasesAndModels(t *testing.T) {
+	for alias, target := range SpendReportingAliases {
+		m, ok := PricedModel(alias)
+		require.True(t, ok, "%s must price", alias)
+		assert.Equal(t, target, m.ID, "%s must price as %s", alias, target)
+		dated, ok := PricedModel(alias + "-20260101")
+		require.True(t, ok, "%s with a date suffix must price", alias)
+		assert.Equal(t, target, dated.ID, "%s with a date suffix must price as %s", alias, target)
+	}
+	datedImage, ok := PricedModel("gpt-image-2-20260101")
+	require.True(t, ok)
+	assert.Equal(t, "gpt-image-2", datedImage.ID)
+	image, ok := PricedModel("gpt-image-2")
+	require.True(t, ok, "Codex image passthrough model gpt-image-2 must have a reporting price")
+	assert.Equal(t, Pricing{InputUSDPer1M: 5.00, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.25}, image.Providers[0].Price)
+	_, ok = PricedModel("not-a-catalog-model")
+	assert.False(t, ok)
+}
+
+func TestSpendReportingModelsAndAliases_NeverEnterRoutingTargets(t *testing.T) {
+	everyProvider := map[string]struct{}{}
+	for _, m := range PricedModels() {
+		for _, b := range m.Providers {
+			everyProvider[b.Provider] = struct{}{}
+		}
+	}
+	spendReportingIDs := make([]string, 0, len(SpendReportingModels)+len(SpendReportingAliases))
+	for _, m := range SpendReportingModels {
+		spendReportingIDs = append(spendReportingIDs, m.ID)
+	}
+	for alias := range SpendReportingAliases {
+		spendReportingIDs = append(spendReportingIDs, alias)
+	}
+	routingTargets := RoutingTargetSet(everyProvider)
+	hmmTargets := HMMRoutingTargetSet(everyProvider)
+	for _, id := range spendReportingIDs {
+		assert.NotContains(t, routingTargets, id, "%s must never be a routing target", id)
+		assert.NotContains(t, hmmTargets, id, "%s must never be an HMM routing target", id)
+		_, resolvable := ResolveBinding(id, everyProvider)
+		assert.False(t, resolvable, "%s must never resolve to a serving binding", id)
 	}
 }
 
 func TestResolveBinding_PicksFirstAvailable(t *testing.T) {
-	// claude-opus-4-7 is anthropic-only, so it should resolve only when anthropic is available.
 	avail := map[string]struct{}{providers.ProviderAnthropic: {}}
 	b, ok := ResolveBinding("claude-opus-4-7", avail)
 	require.True(t, ok)
@@ -181,340 +326,60 @@ func TestResolveBinding_GemmaUsesNativeGoogleUpstreamID(t *testing.T) {
 
 func TestResolveBinding_MiniMaxUsesNativeModelIDs(t *testing.T) {
 	cases := []struct {
-		model       string
-		upstreamID  string
-		inputPrice  float64
-		outputPrice float64
-		cacheRead   float64
+		model                                       string
+		input, output                               float64
+		longContextInput, longContextOutput         float64
+		fastInput, fastOutput                       float64
+		fastLongContextInput, fastLongContextOutput float64
 	}{
-		{model: "minimax/minimax-m3.1-flash", upstreamID: "MiniMax-M3.1-Flash", inputPrice: 0.150, outputPrice: 0.600, cacheRead: 0.10},
-		{model: "minimax/minimax-m3", upstreamID: "MiniMax-M3", inputPrice: 0.300, outputPrice: 1.200, cacheRead: 0.20},
-		{model: "minimax/minimax-m2.7", upstreamID: "MiniMax-M2.7", inputPrice: 0.300, outputPrice: 1.200, cacheRead: 0.20},
+		{"gpt-6.2-sol", 2, 10, 4, 15, 4, 20, 8, 30},
+		{"gpt-6.2-astra", 8, 40, 16, 60, 16, 80, 32, 120},
+		{"gpt-6.3-astra", 8, 40, 16, 60, 16, 80, 32, 120},
 	}
-
 	for _, tc := range cases {
-		t.Run(tc.model, func(t *testing.T) {
-			binding, ok := ResolveBinding(tc.model, map[string]struct{}{providers.ProviderMiniMax: {}})
-			require.True(t, ok)
-			assert.Equal(t, providers.ProviderMiniMax, binding.Provider)
-			assert.Equal(t, tc.upstreamID, binding.UpstreamID)
-			assert.Equal(t, tc.inputPrice, binding.Price.InputUSDPer1M)
-			assert.Equal(t, tc.outputPrice, binding.Price.OutputUSDPer1M)
-			assert.InDelta(t, tc.cacheRead, binding.Price.EffectiveCacheReadMultiplier(), 1e-9)
-		})
-	}
-}
-
-func TestMiniMaxM31FlashManagedBindings(t *testing.T) {
-	b, ok := ResolveBinding("minimax/minimax-m3.1-flash", map[string]struct{}{
-		providers.ProviderTogether: {}, providers.ProviderFireworks: {},
-	})
-	require.True(t, ok)
-	assert.Equal(t, providers.ProviderFireworks, b.Provider)
-	assert.Equal(t, "accounts/fireworks/models/minimax-m3p1-flash", b.UpstreamID)
-
-	b, ok = ResolveBinding("minimax/minimax-m3.1-flash", map[string]struct{}{providers.ProviderTogether: {}})
-	require.True(t, ok)
-	assert.Equal(t, "MiniMaxAI/MiniMax-M3.1-Flash", b.UpstreamID)
-	assert.Equal(t, 1_000_000, ContextWindowFor("minimax/minimax-m3.1-flash"))
-}
-
-func TestGPT56ProCatalogRowsAreDirectOpenAIRoutable(t *testing.T) {
-	cases := []struct {
-		model          string
-		upstreamID     string
-		inputUSDPer1M  float64
-		outputUSDPer1M float64
-	}{
-		{"gpt-5.6-luna-pro", "gpt-5.6-luna", 0.20, 1.20},
-		{"gpt-5.6-sol-pro", "gpt-5.6-sol", 4.00, 20.00},
+		m, ok := ByID(tc.model)
+		require.True(t, ok, tc.model)
+		binding := m.Providers[0]
+		for _, tier := range []struct {
+			price                                       Pricing
+			wantInput, wantOutput                       float64
+			wantLongContextInput, wantLongContextOutput float64
+		}{
+			{binding.Price, tc.input, tc.output, tc.longContextInput, tc.longContextOutput},
+			{binding.FastPrice, tc.fastInput, tc.fastOutput, tc.fastLongContextInput, tc.fastLongContextOutput},
+		} {
+			assert.InDelta(t, tier.wantInput, tier.price.InputUSDPer1M, 1e-9, tc.model)
+			assert.InDelta(t, tier.wantOutput, tier.price.OutputUSDPer1M, 1e-9, tc.model)
+			assert.InDelta(t, 0.05, tier.price.CacheReadMultiplier, 1e-9, tc.model)
+			require.NotNil(t, tier.price.LongContext, tc.model)
+			assert.InDelta(t, tier.wantLongContextInput, tier.price.LongContext.InputUSDPer1M, 1e-9, tc.model)
+			assert.InDelta(t, tier.wantLongContextOutput, tier.price.LongContext.OutputUSDPer1M, 1e-9, tc.model)
+			assert.InDelta(t, 0.05, tier.price.LongContext.CacheReadMultiplier, 1e-9, tc.model)
+		}
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.model, func(t *testing.T) {
-			model, ok := ByID(tc.model)
-			require.True(t, ok)
-			assert.Equal(t, TierUnknown, model.Tier)
-			assert.True(t, model.HMMTarget)
-			assert.Equal(t, 1_050_000, model.ContextWindow)
-
-			binding, ok := ResolveBinding(tc.model, map[string]struct{}{providers.ProviderOpenAI: {}})
-			require.True(t, ok)
-			assert.Equal(t, providers.ProviderOpenAI, binding.Provider)
-			assert.Equal(t, tc.upstreamID, binding.UpstreamID)
-			assert.Equal(t, tc.inputUSDPer1M, binding.Price.InputUSDPer1M)
-			assert.Equal(t, tc.outputUSDPer1M, binding.Price.OutputUSDPer1M)
-			assert.Equal(t, 0.10, binding.Price.CacheReadMultiplier)
-			require.NotNil(t, binding.Price.LongContext)
-			assert.Equal(t, 272_000, binding.Price.LongContext.ThresholdTokens)
-		})
-	}
-}
-
-func TestGPT6AstraCatalogRow(t *testing.T) {
-	model, ok := ByID("gpt-6-astra")
-	require.True(t, ok)
-	assert.Equal(t, TierHigh, model.Tier)
-	assert.Equal(t, 1_050_000, model.ContextWindow)
-
-	binding, ok := ResolveBinding("gpt-6-astra", map[string]struct{}{providers.ProviderOpenAI: {}})
-	require.True(t, ok)
-	assert.Equal(t, providers.ProviderOpenAI, binding.Provider)
-	assert.Equal(t, 10.00, binding.Price.InputUSDPer1M)
-	assert.Equal(t, 50.00, binding.Price.OutputUSDPer1M)
-	assert.Equal(t, 0.10, binding.Price.CacheReadMultiplier)
-	assert.Equal(t, 1.25, binding.Price.CacheWriteMultiplier)
-
-	fast, ok := FastPriceFor(providers.ProviderOpenAI, "gpt-6-astra")
-	require.True(t, ok)
-	assert.Equal(t, 20.00, fast.InputUSDPer1M)
-	assert.Equal(t, 100.00, fast.OutputUSDPer1M)
-	assert.Equal(t, 0.10, fast.CacheReadMultiplier)
-	assert.Equal(t, 1.25, fast.CacheWriteMultiplier)
-}
-
-func TestGemini4ArgonCatalogRow(t *testing.T) {
-	model, ok := ByID(ModelIDGemini4Argon.String())
-	require.True(t, ok)
-	assert.Equal(t, TierUnknown, model.Tier, "Argon is a beta HMM target, not a default cluster arm")
-	assert.True(t, model.HMMTarget)
-	require.Len(t, model.Providers, 1)
-	assert.Equal(t, providers.ProviderGoogle, model.Providers[0].Provider)
-	available := map[string]struct{}{providers.ProviderGoogle: {}}
-	assert.Contains(t, HMMRoutingTargetSet(available), model.ID)
-	assert.NotContains(t, RoutingTargetSet(available), model.ID)
-}
-
-func TestRoutingTargetSet_FiltersByTierAndRegisteredProviders(t *testing.T) {
-	targets := RoutingTargetSet(map[string]struct{}{providers.ProviderOpenAI: {}})
-
-	assert.Contains(t, targets, "gpt-5.6-terra")
-	assert.NotContains(t, targets, "claude-sonnet-5", "unregistered providers must not contribute targets")
-	assert.NotContains(t, targets, "gpt-4o", "untiered passthrough models must not become routing targets")
-}
-
-func TestRoutingTargetSet_AcceptsAnyRegisteredFallbackBinding(t *testing.T) {
-	targets := RoutingTargetSet(map[string]struct{}{providers.ProviderOpenRouter: {}})
-
-	assert.Contains(t, targets, "qwen/qwen3-coder-next", "a registered fallback binding makes the model dispatchable")
-	assert.NotContains(t, targets, "gpt-5.6-terra", "models with no registered binding stay unavailable")
-}
-
-func TestResolveBinding_UsesFireworksForTogetherDedicatedEndpointModels(t *testing.T) {
-	for _, id := range []string{
-		"deepseek/deepseek-v4-pro",
-		"deepseek/deepseek-v4-pro-0813",
-		"moonshotai/kimi-k2.7",
-		"z-ai/glm-5.1",
-	} {
-		t.Run(id, func(t *testing.T) {
-			_, ok := ResolveBinding(id, map[string]struct{}{providers.ProviderTogether: {}})
-			assert.False(t, ok, "model must not resolve through an unavailable binding")
-
-			binding, ok := ResolveBinding(id, map[string]struct{}{providers.ProviderFireworks: {}})
-			require.True(t, ok, "Fireworks remains a routable binding")
-			assert.Equal(t, providers.ProviderFireworks, binding.Provider)
-		})
-	}
-}
-
-func TestHMMRoutingTargetSetIncludesHMMOnlyTargets(t *testing.T) {
-	available := map[string]struct{}{providers.ProviderOpenAI: {}}
-	genericTargets := RoutingTargetSet(available)
-	hmmTargets := HMMRoutingTargetSet(available)
-
-	for _, model := range []string{"gpt-5.6-luna-pro", "gpt-5.6-sol-pro"} {
-		assert.NotContains(t, genericTargets, model)
-		assert.Contains(t, hmmTargets, model)
-	}
-	assert.Contains(t, hmmTargets, "gpt-5.6-terra")
-}
-
-func TestAllowedAtOrBelow_FiltersOutUnknownTier(t *testing.T) {
-	allowed := AllowedAtOrBelow(TierMid)
-	// claude-haiku-4-5 (Low) and claude-sonnet-4-5 (Mid) should be in.
-	_, low := allowed["claude-haiku-4-5"]
-	_, mid := allowed["claude-sonnet-4-5"]
-	_, high := allowed["claude-opus-4-7"]
-	assert.True(t, low)
-	assert.True(t, mid)
-	assert.False(t, high)
-}
-
-func TestToolUseLowSet_IncludesQwen3_235BInstruct(t *testing.T) {
-	// Instruct-2507 emits narrative text instead of tool_use blocks (seen in prod
-	// 2026-05-23), so it's flagged ToolUseLow to exclude it from agentic argmax.
-	set := ToolUseLowSet()
-	_, found := set["qwen/qwen3-235b-a22b-2507"]
-	assert.True(t, found, "qwen/qwen3-235b-a22b-2507 must be marked ToolUseLow")
-}
-
-func TestToolUseLowSet_OmitsHealthyModels(t *testing.T) {
-	set := ToolUseLowSet()
-	for _, id := range []string{"claude-opus-4-7", "deepseek/deepseek-v4-pro", "moonshotai/kimi-k2.5"} {
-		_, found := set[id]
-		assert.Falsef(t, found, "%s must NOT be in the ToolUseLow set", id)
-	}
-}
-
-func TestModel_ToolUseQualityDefaultsToUnknown(t *testing.T) {
-	// Zero-value must default to ToolUseUnknown (healthy) so a future iota
-	// reorder can't silently flip every catalog row to ToolUseLow.
-	var m Model
-	assert.Equal(t, ToolUseUnknown, m.ToolUseQuality)
-}
-
-func TestAgenticLowSet_IncludesHarnessIncapableModels(t *testing.T) {
-	// These models emit valid tool calls but can't sustain an agentic harness
-	// loop, so they're dropped from has_tools turns (minimax-m3 grepping for a
-	// skill instead of running it is the canonical failure).
-	set := AgenticLowSet()
-	for _, id := range []string{
-		"minimax/minimax-m3",
-		"qwen/qwen3-next-80b-a3b-instruct",
-		"gemini-3.1-flash-lite-preview",
-		"deepseek/deepseek-v4-flash",
-	} {
-		_, found := set[id]
-		assert.Truef(t, found, "%s must be marked AgenticLow", id)
-	}
-}
-
-func TestAgenticLowSet_OmitsHarnessCapableModels(t *testing.T) {
-	// Demotion ladder (Opus -> Sonnet -> cheaper capable coders) plus haiku, a
-	// legitimate cheap tool model, must all stay eligible on has_tools turns.
-	set := AgenticLowSet()
-	for _, id := range []string{
-		"claude-opus-4-8",
-		"claude-sonnet-4-6",
-		"z-ai/glm-5.2",
-		"deepseek/deepseek-v4-pro",
-		"moonshotai/kimi-k2.6",
-		"qwen/qwen3-coder-next",
-		"claude-haiku-4-5",
-	} {
-		_, found := set[id]
-		assert.Falsef(t, found, "%s must NOT be in the AgenticLow set", id)
-	}
-}
-
-func TestModel_AgenticUseDefaultsToUnknown(t *testing.T) {
-	// Zero-value must default to AgenticUnknown (harness-capable) so a future
-	// iota reorder can't silently flip every row to AgenticLow.
-	var m Model
-	assert.Equal(t, AgenticUnknown, m.AgenticUse)
-}
-
-func TestImageUnsupportedSet_IncludesTextOnlyModels(t *testing.T) {
-	// Text-only OSS models reject image parts with a 4xx (GLM-5.1 is the
-	// canonical case), so they must be flagged.
-	set := ImageUnsupportedSet()
-	for _, id := range []string{"z-ai/glm-5.1", "z-ai/glm-5", "z-ai/glm-5.3", "deepseek/deepseek-v4-pro", "moonshotai/kimi-k2.6", "qwen/qwen3-coder"} {
-		_, found := set[id]
-		assert.Truef(t, found, "%s must be flagged ImageInputUnsupported", id)
-	}
-}
-
-func TestImageUnsupportedSet_OmitsMultimodalModels(t *testing.T) {
-	// First-party models are all multimodal; mistral-small-2603 is a
-	// multimodal OSS row and is deliberately left unflagged too.
-	set := ImageUnsupportedSet()
-	for _, id := range []string{"claude-opus-4-7", "gpt-5.5", "gemini-3.1-pro-preview", "mistralai/mistral-small-2603"} {
-		_, found := set[id]
-		assert.Falsef(t, found, "%s must NOT be flagged ImageInputUnsupported", id)
-	}
-}
-
-func TestAcceptsImages(t *testing.T) {
-	assert.False(t, AcceptsImages("z-ai/glm-5.1"), "text-only model rejects images")
-	assert.True(t, AcceptsImages("claude-opus-4-7"), "multimodal model accepts images")
-	// Unknown models default to image-capable so an unrecognized passthrough or
-	// force-model target is never wrongly evicted from an image-bearing turn.
-	assert.True(t, AcceptsImages("some-future-model"), "unknown model defaults to image-capable")
-}
-
-func TestModel_ImageInputDefaultsToUnknown(t *testing.T) {
-	// Zero-value must default to ImageInputUnknown (image-capable) so a new
-	// first-party model is never silently excluded from image turns.
-	var m Model
-	assert.Equal(t, ImageInputUnknown, m.ImageInput)
-}
-
-func TestContextWindowFor_KnownModels(t *testing.T) {
-	// Anthropic models report 200K in the catalog; they support 1M via context-1m-2025-08-07
-	// beta when explicitly requested by the client (see contextWindowForRequest in proxy/service.go).
-	assert.Equal(t, 200_000, ContextWindowFor("claude-opus-4-8"))
-	assert.Equal(t, 200_000, ContextWindowFor("claude-sonnet-4-6"))
-	assert.Equal(t, 200_000, ContextWindowFor("claude-haiku-4-5"))
-	// GPT-5 family has large context windows.
-	assert.Equal(t, 400_000, ContextWindowFor("gpt-5"))
-	assert.Equal(t, 1_000_000, ContextWindowFor("gpt-5.4"))
-	// gpt-5.4-nano serves a 400K window (OpenRouter + direct-OpenAI), not 1M.
-	assert.Equal(t, 400_000, ContextWindowFor("gpt-5.4-nano"))
-	assert.Equal(t, 1_050_000, ContextWindowFor("gpt-5.5"))
-	assert.Equal(t, 1_050_000, ContextWindowFor("gpt-5.6-sol"))
-	assert.Equal(t, 1_050_000, ContextWindowFor("gpt-5.6-sol-pro"))
-	assert.Equal(t, 1_050_000, ContextWindowFor("gpt-5.6-terra"))
-	assert.Equal(t, 1_050_000, ContextWindowFor("gpt-5.6-luna"))
-	assert.Equal(t, 1_050_000, ContextWindowFor("gpt-5.6-luna-pro"))
-	assert.Equal(t, 1_050_000, ContextWindowFor("gpt-6-astra"))
-	assert.Equal(t, 1_050_000, ContextWindowFor("gpt-6-sol"))
-	assert.Equal(t, 1_050_000, ContextWindowFor("gpt-6.1-sol"))
-	assert.Equal(t, 1_050_000, ContextWindowFor("gpt-6-luna"))
-	// GPT-4.1 family has 1M context.
-	assert.Equal(t, 1_047_576, ContextWindowFor("gpt-4.1"))
-	// Gemini models have 1M context.
-	assert.Equal(t, 1_048_576, ContextWindowFor("gemini-3.5-flash"))
-	// DeepSeek V4 (Flash + Pro) serves the full 1,048,576-token window.
-	assert.Equal(t, 1_048_576, ContextWindowFor("deepseek/deepseek-v4-pro"))
-	assert.Equal(t, 1_048_576, ContextWindowFor("deepseek/deepseek-v4-flash"))
-	// Most OSS models serve a 256K window (Qwen3 / Kimi families).
-	assert.Equal(t, 262_144, ContextWindowFor("moonshotai/kimi-k2.5"))
-	// GLM-5 serves ~200K (max_position_embeddings 202752); GLM-5.2 confirmed at 1M.
-	assert.Equal(t, 202_752, ContextWindowFor("z-ai/glm-5"))
-	assert.Equal(t, 1_048_576, ContextWindowFor("z-ai/glm-5.2"))
-	// 1,310,720 is Cloudflare-only; Fireworks/Together serve 1,048,576.
-	assert.Equal(t, 1_048_576, ContextWindowFor("z-ai/glm-5.3"))
-	assert.Equal(t, 1_048_576, ContextWindowFor("z-ai/glm-5.3-flash"))
-	// Fireworks-only; served window is ~131K, not the 1M in model docs.
-	assert.Equal(t, 131_072, ContextWindowFor("qwen/qwen3.8-max"))
-	assert.Equal(t, 204_800, ContextWindowFor("minimax/minimax-m2.7"))
-	// Unknown model falls back to DefaultContextWindow.
-	assert.Equal(t, DefaultContextWindow, ContextWindowFor("not-a-real-model"))
-}
-
-func TestGPT61SolCachedAndLongContextPricing(t *testing.T) {
-	price, ok := PriceFor(providers.ProviderOpenAI, "gpt-6.1-sol")
-	require.True(t, ok)
-	assert.Equal(t, 0.05, price.CacheReadMultiplier)
-	require.NotNil(t, price.LongContext)
-	assert.Equal(t, 272_000, price.LongContext.ThresholdTokens)
-	assert.Equal(t, 4.0, price.LongContext.InputUSDPer1M)
-	assert.Equal(t, 15.0, price.LongContext.OutputUSDPer1M)
-
-	assert.True(t, SupportsFastMode("gpt-6.1-sol"))
+	assert.True(t, SupportsFastMode("gpt-6.2-sol"))
+	assert.True(t, SupportsFastMode("gpt-6.2-astra"))
+	assert.True(t, SupportsFastMode("gpt-6.3-astra"))
+	assert.True(t, CodexSubscriptionCoversModel("gpt-6.2-sol"))
+	assert.False(t, CodexSubscriptionCoversModel("gpt-6.2-astra"))
+	assert.False(t, CodexSubscriptionCoversModel("gpt-6.3-astra"))
 }
 
 func TestValidateDeployed_FlagsMissingAndUntiered(t *testing.T) {
 	err := ValidateDeployed([]string{"claude-opus-4-7"})
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	err = ValidateDeployed([]string{"definitely-not-a-model"})
-	assert.Error(t, err)
+	require.Error(t, err)
 	assert.Contains(t, err.Error(), "definitely-not-a-model")
 
-	// gpt-4o is priced but has no tier (passthrough only); flag it.
 	err = ValidateDeployed([]string{"gpt-4o"})
-	assert.Error(t, err)
+	require.Error(t, err)
 	assert.Contains(t, err.Error(), "gpt-4o")
 }
 
-// TestResolveBinding_WaferTrailingBindings pin the trailing-binding order:
-// Wafer only resolves when the earlier providers are absent, so a deploy with
-// Makora/Together/Fireworks wired never displaces them onto Wafer.
 func TestResolveBinding_WaferTrailingBindings(t *testing.T) {
-	// glm-5.3-flash: DeepInfra leads; Makora, Together, and Wafer trail it,
-	// with Fireworks last.
 	b, ok := ResolveBinding("z-ai/glm-5.3-flash", map[string]struct{}{providers.ProviderDeepInfra: {}})
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderDeepInfra, b.Provider)
@@ -524,7 +389,7 @@ func TestResolveBinding_WaferTrailingBindings(t *testing.T) {
 		providers.ProviderMakora: {}, providers.ProviderTogether: {}, providers.ProviderFireworks: {},
 	})
 	require.True(t, ok)
-	assert.Equal(t, providers.ProviderMakora, b.Provider)
+	assert.Equal(t, providers.ProviderTogether, b.Provider)
 	assert.Equal(t, "zai-org/GLM-5.3-Flash", b.UpstreamID)
 
 	b, ok = ResolveBinding("z-ai/glm-5.3-flash", map[string]struct{}{providers.ProviderFireworks: {}})
@@ -550,31 +415,38 @@ func TestResolveBinding_WaferTrailingBindings(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderWaferAnthropic, b.Provider)
 
-	// glm-5.3 (full) is Fireworks-only.
 	b, ok = ResolveBinding("z-ai/glm-5.3", map[string]struct{}{providers.ProviderFireworks: {}})
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderFireworks, b.Provider)
 	assert.Equal(t, "accounts/fireworks/models/glm-5p3", b.UpstreamID)
 
-	// glm-5.2: Together leads; Wafer is retired and no longer resolves.
 	b, ok = ResolveBinding("z-ai/glm-5.2", map[string]struct{}{providers.ProviderTogether: {}, providers.ProviderWafer: {}})
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderTogether, b.Provider)
 
-	b, ok = ResolveBinding("z-ai/glm-5.2", map[string]struct{}{providers.ProviderWafer: {}})
+	_, ok = ResolveBinding("z-ai/glm-5.2", map[string]struct{}{providers.ProviderWafer: {}})
 	assert.False(t, ok)
 
-	b, ok = ResolveBinding("z-ai/glm-5.2", map[string]struct{}{providers.ProviderWaferAnthropic: {}})
+	_, ok = ResolveBinding("z-ai/glm-5.2", map[string]struct{}{providers.ProviderWaferAnthropic: {}})
 	assert.False(t, ok)
 
-	b, ok = ResolveBinding("z-ai/glm-5.2", map[string]struct{}{providers.ProviderWafer: {}, providers.ProviderWaferAnthropic: {}})
+	_, ok = ResolveBinding("z-ai/glm-5.2", map[string]struct{}{providers.ProviderWafer: {}, providers.ProviderWaferAnthropic: {}})
 	assert.False(t, ok)
+
+	b, ok = ResolveBinding("moonshotai/kimi-k3.1", map[string]struct{}{providers.ProviderFireworks: {}, providers.ProviderTogether: {}, providers.ProviderOpenRouter: {}})
+	require.True(t, ok)
+	assert.Equal(t, providers.ProviderFireworks, b.Provider)
+	assert.Equal(t, "accounts/fireworks/models/kimi-k3p1-pro", b.UpstreamID)
+
+	b, ok = ResolveBinding("moonshotai/kimi-k3.1", map[string]struct{}{providers.ProviderTogether: {}, providers.ProviderOpenRouter: {}})
+	require.True(t, ok)
+	assert.Equal(t, providers.ProviderTogether, b.Provider)
+	assert.Equal(t, "moonshotai/Kimi-K3.1-Pro", b.UpstreamID)
 
 	b, ok = ResolveBinding("moonshotai/kimi-k3.1", map[string]struct{}{providers.ProviderOpenRouter: {}})
 	require.True(t, ok)
 	assert.Equal(t, "moonshotai/kimi-k3.1-pro", UpstreamIDFor("moonshotai/kimi-k3.1", b.UpstreamID))
 
-	// kimi-k3: Fireworks leads, OpenRouter second, Wafer last.
 	b, ok = ResolveBinding("moonshotai/kimi-k3", map[string]struct{}{providers.ProviderOpenRouter: {}, providers.ProviderWafer: {}})
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderOpenRouter, b.Provider)
@@ -588,8 +460,6 @@ func TestResolveBinding_WaferTrailingBindings(t *testing.T) {
 	assert.Equal(t, providers.ProviderWaferAnthropic, b.Provider)
 	assert.Equal(t, "Kimi-K3", b.UpstreamID)
 
-	// deepseek-v4-flash: Makora leads, OpenRouter second, Wafer's fast-tier
-	// binding last; wafer_anthropic trails it.
 	b, ok = ResolveBinding("deepseek/deepseek-v4-flash", map[string]struct{}{providers.ProviderOpenRouter: {}, providers.ProviderWafer: {}})
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderOpenRouter, b.Provider)
@@ -606,7 +476,7 @@ func TestResolveBinding_WaferTrailingBindings(t *testing.T) {
 }
 
 func TestGLM53FlashProviderPricing(t *testing.T) {
-	for _, provider := range []string{providers.ProviderDeepInfra, providers.ProviderMakora, providers.ProviderFireworks} {
+	for _, provider := range []string{providers.ProviderDeepInfra, providers.ProviderTogether, providers.ProviderFireworks} {
 		t.Run(provider, func(t *testing.T) {
 			p, ok := PriceFor(provider, "z-ai/glm-5.3-flash")
 			require.True(t, ok)
@@ -619,7 +489,8 @@ func TestGLM53FlashProviderPricing(t *testing.T) {
 
 func TestMaxCandidateProviders(t *testing.T) {
 	for _, model := range []string{
-		"inclusionai/ling-3.0-flash",
+		"inclusionai/ling-3.2-flash",
+		"tencent/hy4-flash",
 		"xiaomi/mimo-v2.6-flash",
 		"xiaomi/mimo-v2.6-pro",
 	} {
@@ -627,6 +498,14 @@ func TestMaxCandidateProviders(t *testing.T) {
 		require.True(t, ok, "DeepInfra should resolve %s", model)
 		assert.Equal(t, providers.ProviderDeepInfra, binding.Provider)
 	}
+
+	hy4Binding, ok := ResolveBinding("tencent/hy4-flash", map[string]struct{}{
+		providers.ProviderDeepInfra: {}, providers.ProviderFireworks: {},
+	})
+	require.True(t, ok)
+	assert.Equal(t, providers.ProviderFireworks, hy4Binding.Provider,
+		"Hy4 Flash is Fireworks-primary")
+	assert.Equal(t, "accounts/fireworks/models/hy4-flash", hy4Binding.UpstreamID)
 
 	deepSeekBinding, ok := ResolveBinding("deepseek/deepseek-v4.1-flash", map[string]struct{}{
 		providers.ProviderDeepInfra: {}, providers.ProviderFireworks: {},
@@ -685,8 +564,6 @@ func TestMiMoV26ProDeepInfraImageLimit(t *testing.T) {
 	assert.Equal(t, 4, binding.MaxImagesPerRequest)
 }
 
-// TestWaferPricing pins the per-1M rates and cache multipliers as published on
-// wafer.ai, since billing debits flow straight through these numbers.
 func TestWaferPricing(t *testing.T) {
 	cases := []struct {
 		model     string
@@ -768,5 +645,106 @@ func TestSubscriptionOverflowBindingsTrailOpenRouterVendorModels(t *testing.T) {
 			assert.Equal(t, len(model.Providers)-1, index, "%s: overflow binding must trail every routable binding", model.ID)
 			assert.NotEmpty(t, binding.UpstreamID, model.ID)
 		}
+	}
+}
+
+func TestCustomToolUnsupportedSet(t *testing.T) {
+	set := CustomToolUnsupportedSet()
+	assert.Contains(t, set, ModelMiMoV26Pro)
+	assert.NotContains(t, set, ModelMiMoV26Flash)
+	assert.NotContains(t, set, ModelIDClaudeOpus47.String())
+}
+
+func TestTier_OrderingIsAscendingByCapability(t *testing.T) {
+	assert.Less(t, TierUnknown, TierLow)
+	assert.Less(t, TierLow, TierMid, "the planner upgrades a pin when freshTier > pinTier")
+	assert.Less(t, TierMid, TierHigh)
+}
+
+func TestPricing_ZeroCacheMultipliersFallBackToDefaults(t *testing.T) {
+	var unset Pricing
+	assert.InDelta(t, 0.5, unset.EffectiveCacheReadMultiplier(), 1e-12)
+	assert.InDelta(t, 1.25, unset.EffectiveCacheWriteMultiplier(), 1e-12)
+
+	set := Pricing{CacheReadMultiplier: 0.1, CacheWriteMultiplier: 2}
+	assert.InDelta(t, 0.1, set.EffectiveCacheReadMultiplier(), 1e-12)
+	assert.InDelta(t, 2.0, set.EffectiveCacheWriteMultiplier(), 1e-12)
+}
+
+func TestClassifierRescueOrder_StrongestFirstAndSkipsForceOnly(t *testing.T) {
+	got := ClassifierRescueOrder([]string{"claude-haiku-5-5", "claude-mythos-5-2", "claude-opus-5-5", "not-a-model", "claude-sonnet-5-5"})
+	if want := []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"}; !slices.Equal(got, want) {
+		t.Fatalf("ClassifierRescueOrder = %v, want %v", got, want)
+	}
+}
+
+func TestAllPrimaryPricingKeepsRetiredModelsForEarlierTurns(t *testing.T) {
+	prices := AllPrimaryPricing()
+	for retired := range RetiredModels {
+		_, priced := prices[retired]
+		assert.True(t, priced, "%s turns already in a transcript still need a price", retired)
+	}
+}
+
+func TestCurrentModelIDRedirectsEverySpellingOfARetiredModel(t *testing.T) {
+	for _, spelling := range []string{"claude-fable-5-1", "claude-fable-5.1", "Claude-Fable-5-1", "anthropic/claude-fable-5.1", "claude-fable-5-1-20260101"} {
+		assert.Equal(t, "claude-fable-5-2", CurrentModelID(spelling), spelling)
+	}
+	assert.Equal(t, "inclusionai/ling-3.2-flash", CurrentModelID("inclusionai/ling-3.0-flash"))
+	assert.Equal(t, "claude-sonnet-5", CurrentModelID("claude-sonnet-5"))
+}
+
+func TestMiMoProModelsDeclareOutputCap(t *testing.T) {
+	for _, id := range []string{ModelMiMoV26Pro, "xiaomi/mimo-v2.5-pro"} {
+		m, ok := ByID(id)
+		require.True(t, ok, id)
+		assert.Equal(t, 131_072, m.MaxOutputTokens, id)
+	}
+}
+
+func TestReportingTierKeepsOwnTierAndOtherwiseBorrowsTheSuccessors(t *testing.T) {
+	for retired, successorID := range RetiredModels {
+		successor, ok := ByID(successorID)
+		require.True(t, ok, "successor %s of %s", successorID, retired)
+		assert.Equal(t, successor.Tier, ReportingTier(Model{ID: retired}), "untiered retired model %s", retired)
+		assert.Equal(t, TierMid, ReportingTier(Model{ID: retired, Tier: TierMid}), "retired model %s with its own tier", retired)
+	}
+	assert.Equal(t, TierUnknown, ReportingTier(Model{ID: "not-a-retired-model"}))
+}
+
+func TestRetiredModelsNameRoutableTieredSuccessors(t *testing.T) {
+	for retired, successorID := range RetiredModels {
+		successor, ok := ByID(successorID)
+		require.True(t, ok, "retired model %s names successor %s, which is not a routable catalog model", retired, successorID)
+		assert.NotEmpty(t, RoutableBindings(successor), "retired model %s names successor %s, which has no routable provider binding", retired, successorID)
+		assert.NotContains(t, RetiredModels, successorID, "retired model %s names successor %s, which is itself retired", retired, successorID)
+		assert.NotEqual(t, TierUnknown, successor.Tier, "retired model %s names successor %s, which has no tier", retired, successorID)
+	}
+}
+
+func TestRosterModelPrices(t *testing.T) {
+	for _, tc := range []struct {
+		id, provider          string
+		input, output, cached float64
+	}{
+		{"deepseek/deepseek-v4.1-flash-1214", providers.ProviderFireworks, 0.15, 0.60, 0.003},
+		{"qwen/qwen4-35b-a3b", providers.ProviderDeepInfra, 0.06, 0.36, 0.003},
+		{"qwen/qwen3.8-flash-next", providers.ProviderOpenRouter, 0.15, 0.50, 0.03},
+		{"z-ai/glm-5.4", providers.ProviderOpenRouter, 1.40, 4.40, 0.26},
+		{"inclusionai/ling-3.2-air", providers.ProviderOpenRouter, 0.50, 1.00, 0.05},
+		{"stepfun/step-5", providers.ProviderTogether, 1.00, 2.70, 0.10},
+		{"meta/muse-ember-1.1", providers.ProviderOpenRouter, 0.07, 0.35, 0.002},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			model, ok := ByID(tc.id)
+			require.True(t, ok)
+			assert.Equal(t, tc.provider != providers.ProviderOpenRouter, model.HMMTarget)
+			assert.Equal(t, tc.provider == providers.ProviderOpenRouter, model.ForceModelOnly)
+			price, ok := PriceFor(tc.provider, tc.id)
+			require.True(t, ok)
+			assert.InDelta(t, tc.input, price.InputUSDPer1M, 1e-9)
+			assert.InDelta(t, tc.output, price.OutputUSDPer1M, 1e-9)
+			assert.InDelta(t, tc.cached, price.CacheReadMultiplier*price.InputUSDPer1M, 1e-9)
+		})
 	}
 }

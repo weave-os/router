@@ -15,7 +15,10 @@ import (
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/billing"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/subscriptions"
 	"weave-os/router/internal/translate"
@@ -44,7 +47,7 @@ type scriptedFundingClient struct {
 func (*scriptedFundingClient) SupportsSubscriptions() bool { return true }
 
 func (c *scriptedFundingClient) Proxy(ctx context.Context, decision router.Decision, prep providers.PreparedRequest, w http.ResponseWriter, _ *http.Request) error {
-	creds := CredentialsFromContext(ctx)
+	creds := credentials.CredentialsFromContext(ctx)
 	oauth := creds != nil && creds.OAuth
 	model := gjson.GetBytes(prep.Body, "model").String()
 	if model == "" {
@@ -73,18 +76,18 @@ func (c *scriptedFundingClient) Passthrough(context.Context, providers.PreparedR
 }
 
 func outOfRosterFundingService(client providers.Client, reason string, repo billing.Repo) *Service {
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		staticRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: outOfRosterCodexModel, Reason: reason}},
-		map[string]providers.Client{providers.ProviderOpenAI: client},
-		nil, false, nil, nil, false, providers.ProviderOpenAI, outOfRosterCodexModel, nil,
-	).WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderOpenAI: {}}).
-		WithBillingService(billing.NewService(repo))
-	svc.retrySleep = noopSleep
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: client}),
+		nil, nil, false, providers.ProviderOpenAI, outOfRosterCodexModel, nil)).
+		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderOpenAI: {}})
+	svc.billing = billing.NewService(repo)
+	svc.engine.SetRetrySleep(noopSleep)
 	return svc
 }
 
 func outOfRosterBillingCtx(ctx context.Context) context.Context {
-	return context.WithValue(ctx, ExternalIDContextKey{}, "org-synthetic")
+	return context.WithValue(ctx, requestcontext.ExternalIDContextKey{}, "org-synthetic")
 }
 
 // TestCodexOutOfRosterModel_SubscriptionFirstFunding: a selected OpenAI model
@@ -123,28 +126,30 @@ func TestCodexOutOfRosterModel_SubscriptionFirstFunding(t *testing.T) {
 			wantOAuth             []bool
 			wantErr               bool
 			wantSubServed         bool
+			creditsDenied         bool
 		}{
 			{name: "subscription serves", wantOAuth: []bool{true}, wantSubServed: true},
 			{name: "personal subscription survives managed enrollment outage", enrollmentUnavailable: true, wantOAuth: []bool{true}, wantSubServed: true},
 			// 429 keeps the existing bounded same-binding retries before rescue.
 			{name: "quota rejection falls back to API credential", subscriptionEr: quotaSpent, wantOAuth: []bool{true, false}},
 			{name: "credential rejection does not buy API capacity", subscriptionEr: tokenRejected, wantOAuth: []bool{true}, wantErr: true},
-			{name: "unsupported model does not buy API capacity", subscriptionEr: modelRejected, wantOAuth: []bool{true}, wantErr: true},
+			{name: "unsupported model does not buy API capacity when credits are off", subscriptionEr: modelRejected, wantOAuth: []bool{true}, wantErr: true, creditsDenied: true},
 			{name: "request-shape rejection stays terminal", subscriptionEr: shapeRejected, wantOAuth: []bool{true}, wantErr: true},
 		} {
 			t.Run(selection.name+"/"+tc.name, func(t *testing.T) {
 				client := &scriptedFundingClient{subscriptionErr: tc.subscriptionEr}
 				repo := &auxBillingRepo{}
 				svc := outOfRosterFundingService(client, selection.reason, repo)
-				ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: ClientAppCodex})
+				ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppCodex})
 				ctx = outOfRosterBillingCtx(ctx)
+				ctx = withWeaveCreditsDeniedWhen(ctx, tc.creditsDenied)
 				if tc.enrollmentUnavailable {
 					svc = svc.WithManagedSubscriptions(&scriptedSubscriptionLeaser{})
-					ctx = context.WithValue(ctx, ManagedSubscriptionEnrollmentUnavailableContextKey{}, true)
+					ctx = context.WithValue(ctx, credentials.ManagedSubscriptionEnrollmentUnavailableContextKey{}, true)
 				}
 				body := `{"model":"codex-auto-review","stream":true,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"synthetic"}]}]}`
 				rec := httptest.NewRecorder()
-				err := svc.ProxyOpenAIResponses(ctx, []byte(body), rec, codexSubHTTPRequest("/v1/responses", body))
+				err := svc.ProxyOpenAIResponses(ctx, []byte(body), rec, codexSubHTTPRequest(t.Context(), "/v1/responses", body))
 
 				if tc.wantErr {
 					require.Error(t, err)
@@ -160,8 +165,8 @@ func TestCodexOutOfRosterModel_SubscriptionFirstFunding(t *testing.T) {
 				if tc.wantErr {
 					return
 				}
-				assert.Equal(t, outOfRosterCodexModel, rec.Header().Get(HeaderRouterModel))
-				assert.Equal(t, providers.ProviderOpenAI, rec.Header().Get(HeaderRouterProvider))
+				assert.Equal(t, outOfRosterCodexModel, rec.Header().Get(requestcontext.HeaderRouterModel))
+				assert.Equal(t, providers.ProviderOpenAI, rec.Header().Get(requestcontext.HeaderRouterProvider))
 				require.Eventually(t, func() bool { return len(repo.snapshot()) == 1 }, 2*time.Second, 10*time.Millisecond)
 				debit := repo.snapshot()[0]
 				assert.Equal(t, outOfRosterCodexModel, debit.RouterModel)
@@ -190,9 +195,10 @@ func TestCodexOutOfRosterModel_ManagedPoolFundsBeforeAPICredential(t *testing.T)
 		wantOAuth       []bool
 		wantPoolServe   bool
 		wantErr         bool
+		creditsDenied   bool
 	}{
 		{name: "pool serves", wantOAuth: []bool{true}, wantPoolServe: true},
-		{name: "pool model rejection does not buy API capacity", poolErr: modelRejected, wantOAuth: []bool{true}, wantErr: true},
+		{name: "pool model rejection does not buy API capacity when credits are off", poolErr: modelRejected, wantOAuth: []bool{true}, wantErr: true, creditsDenied: true},
 		{name: "unavailable enrollment fails closed", poolUnavailable: true, wantOAuth: []bool{}, wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -206,14 +212,15 @@ func TestCodexOutOfRosterModel_ManagedPoolFundsBeforeAPICredential(t *testing.T)
 
 			body := `{"model":"codex-auto-review","stream":true,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"synthetic"}]}]}`
 			ctx := managedSubscriptionContext(auth.SubscriptionProviderCodex)
-			ctx = context.WithValue(ctx, InstallationIDContextKey{}, "33333333-3333-3333-3333-333333333333")
-			ctx = context.WithValue(ctx, ClientIdentityContextKey{}, ClientIdentity{ClientApp: ClientAppCodex})
+			ctx = context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, "33333333-3333-3333-3333-333333333333")
+			ctx = context.WithValue(ctx, ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppCodex})
 			if tc.poolUnavailable {
-				ctx = context.WithValue(ctx, ManagedSubscriptionEnrollmentUnavailableContextKey{}, true)
+				ctx = context.WithValue(ctx, credentials.ManagedSubscriptionEnrollmentUnavailableContextKey{}, true)
 			}
 			ctx = outOfRosterBillingCtx(ctx)
+			ctx = withWeaveCreditsDeniedWhen(ctx, tc.creditsDenied)
 			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader(body))
 
 			err := svc.ProxyOpenAIResponses(ctx, []byte(body), rec, req)
 			if tc.wantErr {
@@ -234,7 +241,7 @@ func TestCodexOutOfRosterModel_ManagedPoolFundsBeforeAPICredential(t *testing.T)
 				require.NotEmpty(t, leaser.providers)
 				assert.Equal(t, subscriptions.ProviderCodex, leaser.providers[0], "the out-of-roster model must lease from the Codex pool")
 			}
-			assert.Equal(t, tc.wantPoolServe, managedSubscriptionServed(ctx))
+			assert.Equal(t, tc.wantPoolServe, credentials.ManagedSubscriptionServed(ctx))
 		})
 	}
 }
@@ -245,7 +252,7 @@ func TestCodexOutOfRosterModel_ChatOnlyRequestDoesNotBypassIncludedQuota(t *test
 	ctx := outOfRosterBillingCtx(codexSubscriptionTestCtx())
 	body := `{"model":"gpt-6-astra","stream":true,"n":2,"messages":[{"role":"user","content":"synthetic"}]}`
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
 
 	require.Error(t, svc.ProxyOpenAIChatCompletion(ctx, []byte(body), rec, req))
 	assert.Empty(t, client.attempts, "unsupported subscription transport does not establish quota exhaustion")
@@ -254,13 +261,20 @@ func TestCodexOutOfRosterModel_ChatOnlyRequestDoesNotBypassIncludedQuota(t *test
 func TestCodexOutOfRosterModel_ChatOnlyRequestWithoutAPICredentialRefusesBeforeDispatch(t *testing.T) {
 	client := &scriptedFundingClient{}
 	svc := outOfRosterFundingService(client, translate.ReasonUserForceModel, &auxBillingRepo{})
-	svc.deploymentKeyedProviders = nil
+	svc.credentials.KeyedProviders = nil
 	ctx := outOfRosterBillingCtx(codexSubscriptionTestCtx())
 	body := `{"model":"gpt-6-astra","stream":true,"n":2,"messages":[{"role":"user","content":"synthetic"}]}`
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
 
 	err := svc.ProxyOpenAIChatCompletion(ctx, []byte(body), rec, req)
-	assert.ErrorIs(t, err, ErrCreditsExhaustedSubscriptionUnavailable)
+	require.ErrorIs(t, err, credentials.ErrSubscriptionUnavailableForTurn)
 	assert.Empty(t, client.attempts, "the Codex token must not be sent to Chat Completions without an API fallback")
+}
+
+func withWeaveCreditsDeniedWhen(ctx context.Context, denied bool) context.Context {
+	if denied {
+		return billing.WithWeaveCreditsDenied(ctx)
+	}
+	return ctx
 }

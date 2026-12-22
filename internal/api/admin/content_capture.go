@@ -6,35 +6,25 @@ import (
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/observability"
-	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/telemetry/capture"
 
 	"github.com/gin-gonic/gin"
 )
 
-// CaptureModeSource reports the deployment-wide content-capture setting.
-// Implemented by *proxy.Service.
-type CaptureModeSource interface {
-	CaptureMode() proxy.ContentCaptureMode
-}
-
-// contentCaptureResponse shows deployment, installation, and effective capture
-// modes so the ceiling is visible rather than inferred.
 type contentCaptureResponse struct {
 	Deployment   string  `json:"deployment"`
 	Installation *string `json:"installation"`
 	Effective    string  `json:"effective"`
 }
 
-// updateContentCaptureRequest carries the requested ceiling. A nil Mode clears
-// the override so the deployment setting applies unmodified.
 type updateContentCaptureRequest struct {
 	Mode *string `json:"mode"`
 }
 
-func contentCaptureFor(installation *auth.Installation, deployment proxy.ContentCaptureMode) contentCaptureResponse {
+func contentCaptureFor(installation *auth.Installation, deployment capture.Mode) contentCaptureResponse {
 	effective := deployment
 	if installation.ContentCaptureMode != nil {
-		effective = proxy.StricterCaptureMode(deployment, proxy.ParseCaptureMode(*installation.ContentCaptureMode))
+		effective = capture.StricterMode(deployment, capture.ParseMode(*installation.ContentCaptureMode))
 	}
 	return contentCaptureResponse{
 		Deployment:   deployment.String(),
@@ -43,21 +33,17 @@ func contentCaptureFor(installation *auth.Installation, deployment proxy.Content
 	}
 }
 
-// GetContentCaptureHandler returns the deployment capture mode, the
-// installation's override, and the resulting effective mode.
-func GetContentCaptureHandler(authSvc *auth.Service, capture CaptureModeSource) gin.HandlerFunc {
+func GetContentCaptureHandler(authSvc *auth.Service, deployment capture.Mode) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		installation, ok := resolveInstallation(c, authSvc)
 		if !ok {
 			return
 		}
-		c.JSON(http.StatusOK, contentCaptureFor(installation, capture.CaptureMode()))
+		c.JSON(http.StatusOK, contentCaptureFor(installation, deployment))
 	}
 }
 
-// UpdateContentCaptureHandler persists the installation's capture ceiling.
-// 400 on a mode outside off/hashed/full.
-func UpdateContentCaptureHandler(authSvc *auth.Service, capture CaptureModeSource) gin.HandlerFunc {
+func UpdateContentCaptureHandler(authSvc *auth.Service, deployment capture.Mode) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
 		installation, ok := resolveInstallation(c, authSvc)
@@ -82,8 +68,6 @@ func UpdateContentCaptureHandler(authSvc *auth.Service, capture CaptureModeSourc
 		}
 
 		installation.ContentCaptureMode = req.Mode
-		c.JSON(http.StatusOK, contentCaptureFor(installation, capture.CaptureMode()))
+		c.JSON(http.StatusOK, contentCaptureFor(installation, deployment))
 	}
 }
-
-var _ CaptureModeSource = (*proxy.Service)(nil)

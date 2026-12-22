@@ -5,25 +5,19 @@ import (
 	"net/http"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/observability"
-	"weave-os/router/internal/proxy"
 
 	"github.com/gin-gonic/gin"
 )
 
-// internalUpstreamModelsRequest names the saved key to list models for. The
-// control plane owns the installation row, so it passes the installation ID it
-// already holds rather than the router re-deriving one from a session.
 type internalUpstreamModelsRequest struct {
 	InstallationID string `json:"installation_id" binding:"required"`
 	KeyID          string `json:"key_id" binding:"required"`
 }
 
-// InternalListUpstreamModelsHandler lists the models a saved BYOK endpoint
-// publishes, for the Weave control plane. Key-pair and workload-identity
-// credentials are minted per request and never leave the router, so the
-// control plane cannot make this call itself.
-func InternalListUpstreamModelsHandler(authSvc *auth.Service, proxySvc *proxy.Service) gin.HandlerFunc {
+func InternalListUpstreamModelsHandler(authSvc *auth.Service, lister dispatch.UpstreamModelLister) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req internalUpstreamModelsRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
@@ -50,8 +44,8 @@ func InternalListUpstreamModelsHandler(authSvc *auth.Service, proxySvc *proxy.Se
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Failed to load provider key."})
 			return
 		}
-		creds := proxy.BuildCredentialsMap([]*auth.ExternalAPIKey{key})[key.Provider]
-		models, err := proxySvc.ListUpstreamModels(c.Request.Context(), key.Provider, creds)
+		creds := credentials.BuildCredentialsMap([]*auth.ExternalAPIKey{key})[key.Provider]
+		models, err := lister.ListUpstreamModels(c.Request.Context(), key.Provider, creds)
 		if err != nil {
 			abortForListingError(c, key.Provider, key.ID, err)
 			return

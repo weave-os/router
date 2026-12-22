@@ -93,6 +93,7 @@ func (q *Queries) DeleteModelRouterSubscriptionAccount(ctx context.Context, arg 
 }
 
 const disableModelRouterSubscriptionAccountIfRefreshHolder = `-- name: DisableModelRouterSubscriptionAccountIfRefreshHolder :execrows
+WITH updated AS (
 UPDATE router.model_router_subscription_accounts
 SET enabled = FALSE,
     health_state = 'reconnect_required',
@@ -100,25 +101,45 @@ SET enabled = FALSE,
     token_refresh_lease_until = NULL,
     token_refresh_lease_id = NULL,
     updated_at = CURRENT_TIMESTAMP
-WHERE id = $1::uuid
-  AND (subscriber_id = $2::uuid
-       OR (subscriber_id IS NULL AND api_key_id = $3::uuid))
+WHERE id = $2::uuid
+  AND (subscriber_id = $3::uuid
+       OR (subscriber_id IS NULL AND api_key_id = $4::uuid))
   AND enabled = TRUE
-  AND token_refresh_lease_id = $4::uuid
+  AND token_refresh_lease_id = $1::uuid
   AND token_refresh_version = $5::bigint
+RETURNING id, api_key_id, provider, external_account_id, refresh_token_ciphertext, enabled, cooldown_until, created_at, updated_at, access_token_ciphertext, access_token_expires_at, token_refresh_lease_until, token_refresh_lease_id, token_refresh_version, subscriber_id, health_state, display_name, provider_user_id, credential_rejection_count, credential_first_rejected_at, credential_last_rejection_reason, token_refreshed_at, quota_reactivated_at, credential_kind, credential_expires_at
+)
+INSERT INTO router.subscription_credential_events
+ (account_id, subscriber_id, provider, event_kind, reason, token_refresh_version,
+  rejection_count, first_rejected_at, refresh_lease_id, provider_error_type,
+  provider_request_id, upstream_status, request_id)
+SELECT account.id, account.subscriber_id, account.provider, 'reconnect_required',
+ COALESCE(account.credential_last_rejection_reason, 'credential_rejected'), account.token_refresh_version,
+ account.credential_rejection_count, account.credential_first_rejected_at, $1::uuid,
+ COALESCE(rejection.provider_error_type, ''), COALESCE(rejection.provider_request_id, ''),
+ COALESCE(rejection.upstream_status, 0), COALESCE(rejection.request_id, '')
+FROM updated AS account
+LEFT JOIN LATERAL (
+ SELECT event.provider_error_type, event.provider_request_id, event.upstream_status, event.request_id
+ FROM router.subscription_credential_events AS event
+ WHERE event.account_id = account.id AND event.event_kind = 'credential_rejected'
+  AND event.token_refresh_version = account.token_refresh_version
+ ORDER BY event.created_at DESC, event.id DESC LIMIT 1
+) AS rejection ON TRUE
 `
 
 type DisableModelRouterSubscriptionAccountIfRefreshHolderParams struct {
+	LeaseID         uuid.UUID
 	ID              uuid.UUID
 	SubscriberID    pgtype.UUID
 	APIKeyID        pgtype.UUID
-	LeaseID         uuid.UUID
 	ExpectedVersion int64
 }
 
 // A failed refresher may disable only the credentials it still owns. Clearing
 // the lease in this update avoids a takeover between release and disable.
 //
+//	WITH updated AS (
 //	UPDATE router.model_router_subscription_accounts
 //	SET enabled = FALSE,
 //	    health_state = 'reconnect_required',
@@ -126,18 +147,37 @@ type DisableModelRouterSubscriptionAccountIfRefreshHolderParams struct {
 //	    token_refresh_lease_until = NULL,
 //	    token_refresh_lease_id = NULL,
 //	    updated_at = CURRENT_TIMESTAMP
-//	WHERE id = $1::uuid
-//	  AND (subscriber_id = $2::uuid
-//	       OR (subscriber_id IS NULL AND api_key_id = $3::uuid))
+//	WHERE id = $2::uuid
+//	  AND (subscriber_id = $3::uuid
+//	       OR (subscriber_id IS NULL AND api_key_id = $4::uuid))
 //	  AND enabled = TRUE
-//	  AND token_refresh_lease_id = $4::uuid
+//	  AND token_refresh_lease_id = $1::uuid
 //	  AND token_refresh_version = $5::bigint
+//	RETURNING id, api_key_id, provider, external_account_id, refresh_token_ciphertext, enabled, cooldown_until, created_at, updated_at, access_token_ciphertext, access_token_expires_at, token_refresh_lease_until, token_refresh_lease_id, token_refresh_version, subscriber_id, health_state, display_name, provider_user_id, credential_rejection_count, credential_first_rejected_at, credential_last_rejection_reason, token_refreshed_at, quota_reactivated_at, credential_kind, credential_expires_at
+//	)
+//	INSERT INTO router.subscription_credential_events
+//	 (account_id, subscriber_id, provider, event_kind, reason, token_refresh_version,
+//	  rejection_count, first_rejected_at, refresh_lease_id, provider_error_type,
+//	  provider_request_id, upstream_status, request_id)
+//	SELECT account.id, account.subscriber_id, account.provider, 'reconnect_required',
+//	 COALESCE(account.credential_last_rejection_reason, 'credential_rejected'), account.token_refresh_version,
+//	 account.credential_rejection_count, account.credential_first_rejected_at, $1::uuid,
+//	 COALESCE(rejection.provider_error_type, ''), COALESCE(rejection.provider_request_id, ''),
+//	 COALESCE(rejection.upstream_status, 0), COALESCE(rejection.request_id, '')
+//	FROM updated AS account
+//	LEFT JOIN LATERAL (
+//	 SELECT event.provider_error_type, event.provider_request_id, event.upstream_status, event.request_id
+//	 FROM router.subscription_credential_events AS event
+//	 WHERE event.account_id = account.id AND event.event_kind = 'credential_rejected'
+//	  AND event.token_refresh_version = account.token_refresh_version
+//	 ORDER BY event.created_at DESC, event.id DESC LIMIT 1
+//	) AS rejection ON TRUE
 func (q *Queries) DisableModelRouterSubscriptionAccountIfRefreshHolder(ctx context.Context, arg DisableModelRouterSubscriptionAccountIfRefreshHolderParams) (int64, error) {
 	result, err := q.db.Exec(ctx, disableModelRouterSubscriptionAccountIfRefreshHolder,
+		arg.LeaseID,
 		arg.ID,
 		arg.SubscriberID,
 		arg.APIKeyID,
-		arg.LeaseID,
 		arg.ExpectedVersion,
 	)
 	if err != nil {
@@ -199,10 +239,13 @@ SELECT external_account_id,
        access_token_ciphertext,
        access_token_expires_at,
        token_refresh_version,
+       token_refreshed_at,
        token_refresh_lease_id,
        enabled,
        health_state,
-       cooldown_until
+       cooldown_until,
+       credential_kind,
+       credential_expires_at
 FROM router.model_router_subscription_accounts
 WHERE id = $1::uuid
   AND (subscriber_id = $2::uuid
@@ -223,10 +266,13 @@ type GetModelRouterSubscriptionCredentialRecordRow struct {
 	AccessTokenCiphertext  []byte
 	AccessTokenExpiresAt   pgtype.Timestamp
 	TokenRefreshVersion    int64
+	TokenRefreshedAt       pgtype.Timestamptz
 	TokenRefreshLeaseID    pgtype.UUID
 	Enabled                bool
 	HealthState            string
 	CooldownUntil          pgtype.Timestamp
+	CredentialKind         string
+	CredentialExpiresAt    pgtype.Timestamp
 }
 
 // Load encrypted credentials and the refresh version used for optimistic CAS.
@@ -239,10 +285,13 @@ type GetModelRouterSubscriptionCredentialRecordRow struct {
 //	       access_token_ciphertext,
 //	       access_token_expires_at,
 //	       token_refresh_version,
+//	       token_refreshed_at,
 //	       token_refresh_lease_id,
 //	       enabled,
 //	       health_state,
-//	       cooldown_until
+//	       cooldown_until,
+//	       credential_kind,
+//	       credential_expires_at
 //	FROM router.model_router_subscription_accounts
 //	WHERE id = $1::uuid
 //	  AND (subscriber_id = $2::uuid
@@ -258,57 +307,73 @@ func (q *Queries) GetModelRouterSubscriptionCredentialRecord(ctx context.Context
 		&i.AccessTokenCiphertext,
 		&i.AccessTokenExpiresAt,
 		&i.TokenRefreshVersion,
+		&i.TokenRefreshedAt,
 		&i.TokenRefreshLeaseID,
 		&i.Enabled,
 		&i.HealthState,
 		&i.CooldownUntil,
+		&i.CredentialKind,
+		&i.CredentialExpiresAt,
 	)
 	return i, err
 }
 
-const getSubscriberEnrollmentKey = `-- name: GetSubscriberEnrollmentKey :one
-SELECT k.id AS api_key_id, k.installation_id
-FROM router.model_router_api_keys AS k
-JOIN router.credential_subjects AS subject ON subject.id = k.credential_subject_id
-JOIN router.credential_subject_installations AS access
-  ON access.subject_id = subject.id AND access.installation_id = k.installation_id
-JOIN router.model_router_installations AS installation ON installation.id = k.installation_id
-WHERE k.credential_subject_id = $1::uuid
-  AND k.deleted_at IS NULL
+const getSubscriberEnrollmentOwner = `-- name: GetSubscriberEnrollmentOwner :one
+SELECT access.installation_id, COALESCE(enrollment_key.id::text, '')::text AS api_key_id
+FROM router.credential_subjects AS subject
+JOIN router.credential_subject_installations AS access ON access.subject_id = subject.id
+JOIN router.model_router_installations AS installation ON installation.id = access.installation_id
+LEFT JOIN LATERAL (
+  SELECT k.id
+  FROM router.model_router_api_keys AS k
+  WHERE k.credential_subject_id = subject.id
+    AND k.installation_id = access.installation_id
+    AND k.deleted_at IS NULL
+  ORDER BY k.created_at DESC, k.id
+  LIMIT 1
+) AS enrollment_key ON TRUE
+WHERE subject.id = $1::uuid
   AND installation.deleted_at IS NULL
   AND subject.projection_complete
   AND subject.revoked_at IS NULL
   AND access.access_enabled
-ORDER BY k.created_at DESC, k.id
+ORDER BY (enrollment_key.id IS NULL), access.installation_id
 LIMIT 1
 `
 
-type GetSubscriberEnrollmentKeyRow struct {
-	APIKeyID       uuid.UUID
+type GetSubscriberEnrollmentOwnerRow struct {
 	InstallationID uuid.UUID
+	APIKeyID       string
 }
 
-// Browser reconnect has no request key, so it enrolls through the subscriber's
-// newest active personal routing key whose installation access is enabled.
+// Browser enrollment has no request key. Active installation membership alone
+// authorizes it; the subscriber's newest live key there, if any, is kept as
+// attribution.
 //
-//	SELECT k.id AS api_key_id, k.installation_id
-//	FROM router.model_router_api_keys AS k
-//	JOIN router.credential_subjects AS subject ON subject.id = k.credential_subject_id
-//	JOIN router.credential_subject_installations AS access
-//	  ON access.subject_id = subject.id AND access.installation_id = k.installation_id
-//	JOIN router.model_router_installations AS installation ON installation.id = k.installation_id
-//	WHERE k.credential_subject_id = $1::uuid
-//	  AND k.deleted_at IS NULL
+//	SELECT access.installation_id, COALESCE(enrollment_key.id::text, '')::text AS api_key_id
+//	FROM router.credential_subjects AS subject
+//	JOIN router.credential_subject_installations AS access ON access.subject_id = subject.id
+//	JOIN router.model_router_installations AS installation ON installation.id = access.installation_id
+//	LEFT JOIN LATERAL (
+//	  SELECT k.id
+//	  FROM router.model_router_api_keys AS k
+//	  WHERE k.credential_subject_id = subject.id
+//	    AND k.installation_id = access.installation_id
+//	    AND k.deleted_at IS NULL
+//	  ORDER BY k.created_at DESC, k.id
+//	  LIMIT 1
+//	) AS enrollment_key ON TRUE
+//	WHERE subject.id = $1::uuid
 //	  AND installation.deleted_at IS NULL
 //	  AND subject.projection_complete
 //	  AND subject.revoked_at IS NULL
 //	  AND access.access_enabled
-//	ORDER BY k.created_at DESC, k.id
+//	ORDER BY (enrollment_key.id IS NULL), access.installation_id
 //	LIMIT 1
-func (q *Queries) GetSubscriberEnrollmentKey(ctx context.Context, subscriberID uuid.UUID) (GetSubscriberEnrollmentKeyRow, error) {
-	row := q.db.QueryRow(ctx, getSubscriberEnrollmentKey, subscriberID)
-	var i GetSubscriberEnrollmentKeyRow
-	err := row.Scan(&i.APIKeyID, &i.InstallationID)
+func (q *Queries) GetSubscriberEnrollmentOwner(ctx context.Context, subscriberID uuid.UUID) (GetSubscriberEnrollmentOwnerRow, error) {
+	row := q.db.QueryRow(ctx, getSubscriberEnrollmentOwner, subscriberID)
+	var i GetSubscriberEnrollmentOwnerRow
+	err := row.Scan(&i.InstallationID, &i.APIKeyID)
 	return i, err
 }
 
@@ -326,7 +391,9 @@ SELECT id,
        cooldown_until,
        created_at,
        updated_at,
-       credential_rejection_count
+       credential_rejection_count,
+       credential_kind,
+       credential_expires_at
 FROM router.model_router_subscription_accounts
 WHERE subscriber_id = $1::uuid
    OR (subscriber_id IS NULL AND api_key_id = $2::uuid)
@@ -353,6 +420,8 @@ type ListModelRouterSubscriptionAccountsRow struct {
 	CreatedAt                pgtype.Timestamp
 	UpdatedAt                pgtype.Timestamp
 	CredentialRejectionCount int32
+	CredentialKind           string
+	CredentialExpiresAt      pgtype.Timestamp
 }
 
 // Account state is scoped by owner so a router key can never manage another
@@ -373,7 +442,9 @@ type ListModelRouterSubscriptionAccountsRow struct {
 //	       cooldown_until,
 //	       created_at,
 //	       updated_at,
-//	       credential_rejection_count
+//	       credential_rejection_count,
+//	       credential_kind,
+//	       credential_expires_at
 //	FROM router.model_router_subscription_accounts
 //	WHERE subscriber_id = $1::uuid
 //	   OR (subscriber_id IS NULL AND api_key_id = $2::uuid)
@@ -402,6 +473,122 @@ func (q *Queries) ListModelRouterSubscriptionAccounts(ctx context.Context, arg L
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.CredentialRejectionCount,
+			&i.CredentialKind,
+			&i.CredentialExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listModelRouterSubscriptionAccountsDueForKeepWarm = `-- name: ListModelRouterSubscriptionAccountsDueForKeepWarm :many
+SELECT id,
+       subscriber_id,
+       api_key_id,
+       provider,
+       external_account_id,
+       provider_user_id,
+       display_name,
+       refresh_token_ciphertext,
+       enabled,
+       health_state,
+       cooldown_until,
+       created_at,
+       updated_at,
+       credential_rejection_count,
+       credential_kind,
+       credential_expires_at
+FROM router.model_router_subscription_accounts
+WHERE enabled = TRUE
+  AND health_state NOT IN ('reconnect_required', 'disabled')
+  AND (token_refreshed_at IS NULL OR token_refreshed_at < $1::timestamp)
+  AND (cooldown_until IS NULL OR cooldown_until < CURRENT_TIMESTAMP OR health_state = 'exhausted')
+  AND (token_refresh_lease_until IS NULL OR token_refresh_lease_until < CURRENT_TIMESTAMP)
+ORDER BY random()
+LIMIT $2::int
+`
+
+type ListModelRouterSubscriptionAccountsDueForKeepWarmParams struct {
+	RefreshedBefore pgtype.Timestamp
+	RowLimit        int32
+}
+
+type ListModelRouterSubscriptionAccountsDueForKeepWarmRow struct {
+	ID                       uuid.UUID
+	SubscriberID             pgtype.UUID
+	APIKeyID                 pgtype.UUID
+	Provider                 string
+	ExternalAccountID        string
+	ProviderUserID           *string
+	DisplayName              *string
+	RefreshTokenCiphertext   []byte
+	Enabled                  bool
+	HealthState              string
+	CooldownUntil            pgtype.Timestamp
+	CreatedAt                pgtype.Timestamp
+	UpdatedAt                pgtype.Timestamp
+	CredentialRejectionCount int32
+	CredentialKind           string
+	CredentialExpiresAt      pgtype.Timestamp
+}
+
+// Seats idle past the keep-warm age, in random order so seats that keep failing cannot starve the rest. Cooling-down and mid-refresh seats are skipped.
+//
+//	SELECT id,
+//	       subscriber_id,
+//	       api_key_id,
+//	       provider,
+//	       external_account_id,
+//	       provider_user_id,
+//	       display_name,
+//	       refresh_token_ciphertext,
+//	       enabled,
+//	       health_state,
+//	       cooldown_until,
+//	       created_at,
+//	       updated_at,
+//	       credential_rejection_count,
+//	       credential_kind,
+//	       credential_expires_at
+//	FROM router.model_router_subscription_accounts
+//	WHERE enabled = TRUE
+//	  AND health_state NOT IN ('reconnect_required', 'disabled')
+//	  AND (token_refreshed_at IS NULL OR token_refreshed_at < $1::timestamp)
+//	  AND (cooldown_until IS NULL OR cooldown_until < CURRENT_TIMESTAMP OR health_state = 'exhausted')
+//	  AND (token_refresh_lease_until IS NULL OR token_refresh_lease_until < CURRENT_TIMESTAMP)
+//	ORDER BY random()
+//	LIMIT $2::int
+func (q *Queries) ListModelRouterSubscriptionAccountsDueForKeepWarm(ctx context.Context, arg ListModelRouterSubscriptionAccountsDueForKeepWarmParams) ([]ListModelRouterSubscriptionAccountsDueForKeepWarmRow, error) {
+	rows, err := q.db.Query(ctx, listModelRouterSubscriptionAccountsDueForKeepWarm, arg.RefreshedBefore, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListModelRouterSubscriptionAccountsDueForKeepWarmRow
+	for rows.Next() {
+		var i ListModelRouterSubscriptionAccountsDueForKeepWarmRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SubscriberID,
+			&i.APIKeyID,
+			&i.Provider,
+			&i.ExternalAccountID,
+			&i.ProviderUserID,
+			&i.DisplayName,
+			&i.RefreshTokenCiphertext,
+			&i.Enabled,
+			&i.HealthState,
+			&i.CooldownUntil,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.CredentialRejectionCount,
+			&i.CredentialKind,
+			&i.CredentialExpiresAt,
 		); err != nil {
 			return nil, err
 		}
@@ -431,7 +618,12 @@ SELECT account.id, account.subscriber_id, account.api_key_id, account.provider,
        account.external_account_id, account.provider_user_id, account.display_name, account.refresh_token_ciphertext,
        account.enabled, account.health_state, account.cooldown_until, account.created_at,
        CASE WHEN account.subscriber_id = $1::uuid THEN 'personal' ELSE 'shared' END AS tier,
-       (account.access_token_ciphertext IS NULL)::boolean AS access_token_missing
+       (account.access_token_ciphertext IS NULL)::boolean AS access_token_missing,
+       account.token_refresh_version,
+       account.quota_reactivated_at,
+       -- A successful refresh clears the reason but keeps the rolling strikes.
+       (CASE WHEN account.credential_last_rejection_reason IS NULL THEN 0
+             ELSE account.credential_rejection_count END)::integer AS credential_rejection_count
 FROM router.model_router_subscription_accounts AS account
 JOIN members ON members.subject_id = account.subscriber_id
 JOIN installation ON TRUE
@@ -450,7 +642,7 @@ WHERE (account.provider <> 'codex' OR account.provider_user_id IS NOT NULL)
        AND EXISTS (
         SELECT 1 FROM router.model_router_subscription_account_installations AS registration
         WHERE registration.installation_id = installation.id AND registration.subscription_account_id = account.id)))
-ORDER BY (account.subscriber_id = $1::uuid) DESC NULLS LAST, account.created_at, account.id
+ORDER BY account.created_at, account.id
 FOR SHARE OF account
 `
 
@@ -461,20 +653,23 @@ type ListModelRouterSubscriptionCandidatesParams struct {
 }
 
 type ListModelRouterSubscriptionCandidatesRow struct {
-	ID                     uuid.UUID
-	SubscriberID           pgtype.UUID
-	APIKeyID               pgtype.UUID
-	Provider               string
-	ExternalAccountID      string
-	ProviderUserID         *string
-	DisplayName            *string
-	RefreshTokenCiphertext []byte
-	Enabled                bool
-	HealthState            string
-	CooldownUntil          pgtype.Timestamp
-	CreatedAt              pgtype.Timestamp
-	Tier                   string
-	AccessTokenMissing     bool
+	ID                       uuid.UUID
+	SubscriberID             pgtype.UUID
+	APIKeyID                 pgtype.UUID
+	Provider                 string
+	ExternalAccountID        string
+	ProviderUserID           *string
+	DisplayName              *string
+	RefreshTokenCiphertext   []byte
+	Enabled                  bool
+	HealthState              string
+	CooldownUntil            pgtype.Timestamp
+	CreatedAt                pgtype.Timestamp
+	Tier                     string
+	AccessTokenMissing       bool
+	TokenRefreshVersion      int64
+	QuotaReactivatedAt       pgtype.Timestamptz
+	CredentialRejectionCount int32
 }
 
 // Read from the primary so admission observes current membership, key lifecycle and sharing settings.
@@ -497,7 +692,12 @@ type ListModelRouterSubscriptionCandidatesRow struct {
 //	       account.external_account_id, account.provider_user_id, account.display_name, account.refresh_token_ciphertext,
 //	       account.enabled, account.health_state, account.cooldown_until, account.created_at,
 //	       CASE WHEN account.subscriber_id = $1::uuid THEN 'personal' ELSE 'shared' END AS tier,
-//	       (account.access_token_ciphertext IS NULL)::boolean AS access_token_missing
+//	       (account.access_token_ciphertext IS NULL)::boolean AS access_token_missing,
+//	       account.token_refresh_version,
+//	       account.quota_reactivated_at,
+//	       -- A successful refresh clears the reason but keeps the rolling strikes.
+//	       (CASE WHEN account.credential_last_rejection_reason IS NULL THEN 0
+//	             ELSE account.credential_rejection_count END)::integer AS credential_rejection_count
 //	FROM router.model_router_subscription_accounts AS account
 //	JOIN members ON members.subject_id = account.subscriber_id
 //	JOIN installation ON TRUE
@@ -516,7 +716,7 @@ type ListModelRouterSubscriptionCandidatesRow struct {
 //	       AND EXISTS (
 //	        SELECT 1 FROM router.model_router_subscription_account_installations AS registration
 //	        WHERE registration.installation_id = installation.id AND registration.subscription_account_id = account.id)))
-//	ORDER BY (account.subscriber_id = $1::uuid) DESC NULLS LAST, account.created_at, account.id
+//	ORDER BY account.created_at, account.id
 //	FOR SHARE OF account
 func (q *Queries) ListModelRouterSubscriptionCandidates(ctx context.Context, arg ListModelRouterSubscriptionCandidatesParams) ([]ListModelRouterSubscriptionCandidatesRow, error) {
 	rows, err := q.db.Query(ctx, listModelRouterSubscriptionCandidates, arg.SubscriberID, arg.APIKeyID, arg.InstallationID)
@@ -542,6 +742,9 @@ func (q *Queries) ListModelRouterSubscriptionCandidates(ctx context.Context, arg
 			&i.CreatedAt,
 			&i.Tier,
 			&i.AccessTokenMissing,
+			&i.TokenRefreshVersion,
+			&i.QuotaReactivatedAt,
+			&i.CredentialRejectionCount,
 		); err != nil {
 			return nil, err
 		}
@@ -558,6 +761,7 @@ UPDATE router.model_router_subscription_accounts
 SET refresh_token_ciphertext = $1::bytea,
     access_token_ciphertext = $2::bytea,
     access_token_expires_at = $3::timestamp,
+    token_refreshed_at = CURRENT_TIMESTAMP,
     token_refresh_lease_until = NULL,
     token_refresh_lease_id = NULL,
     token_refresh_version = token_refresh_version + 1,
@@ -591,6 +795,7 @@ type PersistModelRouterSubscriptionTokensParams struct {
 //	SET refresh_token_ciphertext = $1::bytea,
 //	    access_token_ciphertext = $2::bytea,
 //	    access_token_expires_at = $3::timestamp,
+//	    token_refreshed_at = CURRENT_TIMESTAMP,
 //	    token_refresh_lease_until = NULL,
 //	    token_refresh_lease_id = NULL,
 //	    token_refresh_version = token_refresh_version + 1,
@@ -623,55 +828,79 @@ const recordModelRouterSubscriptionCredentialRejection = `-- name: RecordModelRo
 WITH previous AS (
   SELECT id, credential_last_rejection_reason
   FROM router.model_router_subscription_accounts
-  WHERE id = $5::uuid
-    AND (subscriber_id = $6::uuid
-         OR (subscriber_id IS NULL AND api_key_id = $7::uuid))
+  WHERE id = $1::uuid
+    AND (subscriber_id = $2::uuid
+         OR (subscriber_id IS NULL AND api_key_id = $3::uuid))
     AND enabled = TRUE
-  AND ($8::uuid IS NULL
-       OR (token_refresh_lease_id = $8::uuid
-           AND token_refresh_version = $9::bigint))
+  AND ($4::uuid IS NULL
+       OR (token_refresh_lease_id = $4::uuid
+           AND token_refresh_version = $5::bigint))
   FOR UPDATE
-)
+), updated AS (
 UPDATE router.model_router_subscription_accounts AS account
 SET credential_rejection_count = CASE
         WHEN account.credential_first_rejected_at IS NULL
-             OR account.credential_first_rejected_at < $1::timestamp
+             OR account.credential_first_rejected_at < $6::timestamp
         THEN 1
         ELSE account.credential_rejection_count + 1
     END,
     credential_first_rejected_at = CASE
         WHEN account.credential_first_rejected_at IS NULL
-             OR account.credential_first_rejected_at < $1::timestamp
-        THEN $2::timestamp
+             OR account.credential_first_rejected_at < $6::timestamp
+        THEN $7::timestamp
         ELSE account.credential_first_rejected_at
     END,
-    credential_last_rejection_reason = $3::varchar,
-    access_token_ciphertext = CASE WHEN $4::boolean THEN NULL ELSE account.access_token_ciphertext END,
-    access_token_expires_at = CASE WHEN $4::boolean THEN NULL ELSE account.access_token_expires_at END,
+    credential_last_rejection_reason = $8::varchar,
+    access_token_ciphertext = CASE WHEN $9::boolean THEN NULL ELSE account.access_token_ciphertext END,
+    access_token_expires_at = CASE WHEN $9::boolean THEN NULL ELSE account.access_token_expires_at END,
     updated_at = CURRENT_TIMESTAMP
 FROM previous
 WHERE account.id = previous.id
-RETURNING account.credential_rejection_count,
-          account.credential_first_rejected_at,
-          previous.credential_last_rejection_reason AS previous_reason
+RETURNING account.id, account.api_key_id, account.provider, account.external_account_id, account.refresh_token_ciphertext, account.enabled, account.cooldown_until, account.created_at, account.updated_at, account.access_token_ciphertext, account.access_token_expires_at, account.token_refresh_lease_until, account.token_refresh_lease_id, account.token_refresh_version, account.subscriber_id, account.health_state, account.display_name, account.provider_user_id, account.credential_rejection_count, account.credential_first_rejected_at, account.credential_last_rejection_reason, account.token_refreshed_at, account.quota_reactivated_at, account.credential_kind, account.credential_expires_at, previous.credential_last_rejection_reason AS previous_reason
+), recorded AS (
+ INSERT INTO router.subscription_credential_events
+  (account_id, subscriber_id, provider, event_kind, reason, provider_error_type,
+   provider_request_id, upstream_status, request_id, refresh_lease_id,
+   token_refresh_version, rejection_count, first_rejected_at)
+ SELECT id, subscriber_id, provider, 'credential_rejected', $8::varchar,
+  $10::varchar, $11::varchar, $12::integer,
+  $13::varchar, $4::uuid, token_refresh_version,
+  credential_rejection_count, credential_first_rejected_at
+ FROM updated
+ RETURNING id
+)
+SELECT updated.credential_rejection_count, updated.credential_first_rejected_at, updated.previous_reason,
+ EXISTS (
+  SELECT 1 FROM router.subscription_credential_events AS prior_disconnect
+  WHERE prior_disconnect.account_id = $1::uuid
+   AND prior_disconnect.event_kind = 'reconnect_required'
+   AND prior_disconnect.created_at >= CURRENT_TIMESTAMP - INTERVAL '24 hours'
+   AND prior_disconnect.token_refresh_version <> updated.token_refresh_version
+ )::boolean AS repeated_disconnect
+FROM updated
 `
 
 type RecordModelRouterSubscriptionCredentialRejectionParams struct {
-	WindowStart           pgtype.Timestamp
-	RejectedAt            pgtype.Timestamp
-	Reason                string
-	InvalidateAccessToken bool
 	ID                    uuid.UUID
 	SubscriberID          pgtype.UUID
 	APIKeyID              pgtype.UUID
 	LeaseID               pgtype.UUID
 	ExpectedVersion       *int64
+	WindowStart           pgtype.Timestamp
+	RejectedAt            pgtype.Timestamp
+	Reason                string
+	InvalidateAccessToken bool
+	ProviderErrorType     string
+	ProviderRequestID     string
+	UpstreamStatus        int32
+	RequestID             string
 }
 
 type RecordModelRouterSubscriptionCredentialRejectionRow struct {
 	CredentialRejectionCount  int32
 	CredentialFirstRejectedAt pgtype.Timestamp
 	PreviousReason            *string
+	RepeatedDisconnect        bool
 }
 
 // Counts one provider credential rejection inside a rolling window. Strikes
@@ -683,51 +912,79 @@ type RecordModelRouterSubscriptionCredentialRejectionRow struct {
 //	WITH previous AS (
 //	  SELECT id, credential_last_rejection_reason
 //	  FROM router.model_router_subscription_accounts
-//	  WHERE id = $5::uuid
-//	    AND (subscriber_id = $6::uuid
-//	         OR (subscriber_id IS NULL AND api_key_id = $7::uuid))
+//	  WHERE id = $1::uuid
+//	    AND (subscriber_id = $2::uuid
+//	         OR (subscriber_id IS NULL AND api_key_id = $3::uuid))
 //	    AND enabled = TRUE
-//	  AND ($8::uuid IS NULL
-//	       OR (token_refresh_lease_id = $8::uuid
-//	           AND token_refresh_version = $9::bigint))
+//	  AND ($4::uuid IS NULL
+//	       OR (token_refresh_lease_id = $4::uuid
+//	           AND token_refresh_version = $5::bigint))
 //	  FOR UPDATE
-//	)
+//	), updated AS (
 //	UPDATE router.model_router_subscription_accounts AS account
 //	SET credential_rejection_count = CASE
 //	        WHEN account.credential_first_rejected_at IS NULL
-//	             OR account.credential_first_rejected_at < $1::timestamp
+//	             OR account.credential_first_rejected_at < $6::timestamp
 //	        THEN 1
 //	        ELSE account.credential_rejection_count + 1
 //	    END,
 //	    credential_first_rejected_at = CASE
 //	        WHEN account.credential_first_rejected_at IS NULL
-//	             OR account.credential_first_rejected_at < $1::timestamp
-//	        THEN $2::timestamp
+//	             OR account.credential_first_rejected_at < $6::timestamp
+//	        THEN $7::timestamp
 //	        ELSE account.credential_first_rejected_at
 //	    END,
-//	    credential_last_rejection_reason = $3::varchar,
-//	    access_token_ciphertext = CASE WHEN $4::boolean THEN NULL ELSE account.access_token_ciphertext END,
-//	    access_token_expires_at = CASE WHEN $4::boolean THEN NULL ELSE account.access_token_expires_at END,
+//	    credential_last_rejection_reason = $8::varchar,
+//	    access_token_ciphertext = CASE WHEN $9::boolean THEN NULL ELSE account.access_token_ciphertext END,
+//	    access_token_expires_at = CASE WHEN $9::boolean THEN NULL ELSE account.access_token_expires_at END,
 //	    updated_at = CURRENT_TIMESTAMP
 //	FROM previous
 //	WHERE account.id = previous.id
-//	RETURNING account.credential_rejection_count,
-//	          account.credential_first_rejected_at,
-//	          previous.credential_last_rejection_reason AS previous_reason
+//	RETURNING account.id, account.api_key_id, account.provider, account.external_account_id, account.refresh_token_ciphertext, account.enabled, account.cooldown_until, account.created_at, account.updated_at, account.access_token_ciphertext, account.access_token_expires_at, account.token_refresh_lease_until, account.token_refresh_lease_id, account.token_refresh_version, account.subscriber_id, account.health_state, account.display_name, account.provider_user_id, account.credential_rejection_count, account.credential_first_rejected_at, account.credential_last_rejection_reason, account.token_refreshed_at, account.quota_reactivated_at, account.credential_kind, account.credential_expires_at, previous.credential_last_rejection_reason AS previous_reason
+//	), recorded AS (
+//	 INSERT INTO router.subscription_credential_events
+//	  (account_id, subscriber_id, provider, event_kind, reason, provider_error_type,
+//	   provider_request_id, upstream_status, request_id, refresh_lease_id,
+//	   token_refresh_version, rejection_count, first_rejected_at)
+//	 SELECT id, subscriber_id, provider, 'credential_rejected', $8::varchar,
+//	  $10::varchar, $11::varchar, $12::integer,
+//	  $13::varchar, $4::uuid, token_refresh_version,
+//	  credential_rejection_count, credential_first_rejected_at
+//	 FROM updated
+//	 RETURNING id
+//	)
+//	SELECT updated.credential_rejection_count, updated.credential_first_rejected_at, updated.previous_reason,
+//	 EXISTS (
+//	  SELECT 1 FROM router.subscription_credential_events AS prior_disconnect
+//	  WHERE prior_disconnect.account_id = $1::uuid
+//	   AND prior_disconnect.event_kind = 'reconnect_required'
+//	   AND prior_disconnect.created_at >= CURRENT_TIMESTAMP - INTERVAL '24 hours'
+//	   AND prior_disconnect.token_refresh_version <> updated.token_refresh_version
+//	 )::boolean AS repeated_disconnect
+//	FROM updated
 func (q *Queries) RecordModelRouterSubscriptionCredentialRejection(ctx context.Context, arg RecordModelRouterSubscriptionCredentialRejectionParams) (RecordModelRouterSubscriptionCredentialRejectionRow, error) {
 	row := q.db.QueryRow(ctx, recordModelRouterSubscriptionCredentialRejection,
-		arg.WindowStart,
-		arg.RejectedAt,
-		arg.Reason,
-		arg.InvalidateAccessToken,
 		arg.ID,
 		arg.SubscriberID,
 		arg.APIKeyID,
 		arg.LeaseID,
 		arg.ExpectedVersion,
+		arg.WindowStart,
+		arg.RejectedAt,
+		arg.Reason,
+		arg.InvalidateAccessToken,
+		arg.ProviderErrorType,
+		arg.ProviderRequestID,
+		arg.UpstreamStatus,
+		arg.RequestID,
 	)
 	var i RecordModelRouterSubscriptionCredentialRejectionRow
-	err := row.Scan(&i.CredentialRejectionCount, &i.CredentialFirstRejectedAt, &i.PreviousReason)
+	err := row.Scan(
+		&i.CredentialRejectionCount,
+		&i.CredentialFirstRejectedAt,
+		&i.PreviousReason,
+		&i.RepeatedDisconnect,
+	)
 	return i, err
 }
 
@@ -772,6 +1029,54 @@ func (q *Queries) ReleaseModelRouterSubscriptionRefreshLease(ctx context.Context
 	return result.RowsAffected(), nil
 }
 
+const resetModelRouterSubscriptionAccountQuota = `-- name: ResetModelRouterSubscriptionAccountQuota :execrows
+UPDATE router.model_router_subscription_accounts
+SET health_state = 'active',
+    cooldown_until = NULL,
+    quota_reactivated_at = CURRENT_TIMESTAMP,
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = $1::uuid
+  AND (subscriber_id = $2::uuid
+       OR (subscriber_id IS NULL AND api_key_id = $3::uuid))
+  AND enabled = TRUE
+  AND health_state = 'exhausted'
+  AND cooldown_until = $4::timestamp
+`
+
+type ResetModelRouterSubscriptionAccountQuotaParams struct {
+	ID                  uuid.UUID
+	SubscriberID        pgtype.UUID
+	APIKeyID            pgtype.UUID
+	ProbedCooldownUntil pgtype.Timestamp
+}
+
+// Clears a quota exhaustion the provider has confirmed is over before the recorded reset time.
+// The probed cooldown fences out an exhaustion another replica recorded while the probe ran.
+//
+//	UPDATE router.model_router_subscription_accounts
+//	SET health_state = 'active',
+//	    cooldown_until = NULL,
+//	    quota_reactivated_at = CURRENT_TIMESTAMP,
+//	    updated_at = CURRENT_TIMESTAMP
+//	WHERE id = $1::uuid
+//	  AND (subscriber_id = $2::uuid
+//	       OR (subscriber_id IS NULL AND api_key_id = $3::uuid))
+//	  AND enabled = TRUE
+//	  AND health_state = 'exhausted'
+//	  AND cooldown_until = $4::timestamp
+func (q *Queries) ResetModelRouterSubscriptionAccountQuota(ctx context.Context, arg ResetModelRouterSubscriptionAccountQuotaParams) (int64, error) {
+	result, err := q.db.Exec(ctx, resetModelRouterSubscriptionAccountQuota,
+		arg.ID,
+		arg.SubscriberID,
+		arg.APIKeyID,
+		arg.ProbedCooldownUntil,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const tryAcquireModelRouterSubscriptionRefreshLease = `-- name: TryAcquireModelRouterSubscriptionRefreshLease :one
 WITH prior AS (
   SELECT token_refresh_lease_id IS NOT NULL AS took_over
@@ -790,7 +1095,8 @@ acquired AS (
          OR (subscriber_id IS NULL AND api_key_id = $3::uuid))
     AND enabled = TRUE
     AND (cooldown_until IS NULL OR cooldown_until <= CURRENT_TIMESTAMP
-         OR ($6::boolean AND provider = 'claude' AND health_state = 'exhausted'))
+         OR ($6::boolean AND provider = 'claude' AND health_state = 'exhausted')
+ OR ($7::boolean AND health_state = 'exhausted'))
     AND (token_refresh_lease_until IS NULL OR token_refresh_lease_until <= CURRENT_TIMESTAMP)
   RETURNING id
 )
@@ -806,6 +1112,7 @@ type TryAcquireModelRouterSubscriptionRefreshLeaseParams struct {
 	LeaseSeconds       int64
 	LeaseID            uuid.UUID
 	AllowClaudeOverage bool
+	AllowQuotaRefresh  bool
 }
 
 // Try to reserve one account for a cross-replica token refresh. The lease ID
@@ -835,7 +1142,8 @@ type TryAcquireModelRouterSubscriptionRefreshLeaseParams struct {
 //	         OR (subscriber_id IS NULL AND api_key_id = $3::uuid))
 //	    AND enabled = TRUE
 //	    AND (cooldown_until IS NULL OR cooldown_until <= CURRENT_TIMESTAMP
-//	         OR ($6::boolean AND provider = 'claude' AND health_state = 'exhausted'))
+//	         OR ($6::boolean AND provider = 'claude' AND health_state = 'exhausted')
+//	 OR ($7::boolean AND health_state = 'exhausted'))
 //	    AND (token_refresh_lease_until IS NULL OR token_refresh_lease_until <= CURRENT_TIMESTAMP)
 //	  RETURNING id
 //	)
@@ -850,6 +1158,7 @@ func (q *Queries) TryAcquireModelRouterSubscriptionRefreshLease(ctx context.Cont
 		arg.LeaseSeconds,
 		arg.LeaseID,
 		arg.AllowClaudeOverage,
+		arg.AllowQuotaRefresh,
 	)
 	var took_over bool
 	err := row.Scan(&took_over)
@@ -857,11 +1166,14 @@ func (q *Queries) TryAcquireModelRouterSubscriptionRefreshLease(ctx context.Cont
 }
 
 const updateModelRouterSubscriptionAccountCooldown = `-- name: UpdateModelRouterSubscriptionAccountCooldown :execrows
-UPDATE router.model_router_subscription_accounts
-SET cooldown_until = $1::timestamp,
+UPDATE router.model_router_subscription_accounts AS account
+SET cooldown_until = GREATEST(
+        account.cooldown_until,
+        $1::timestamp
+    ),
     health_state = 'cooldown',
     updated_at = CURRENT_TIMESTAMP
-WHERE id = $2::uuid
+WHERE account.id = $2::uuid
   AND (subscriber_id = $3::uuid
        OR (subscriber_id IS NULL AND api_key_id = $4::uuid))
   AND enabled = TRUE
@@ -877,11 +1189,14 @@ type UpdateModelRouterSubscriptionAccountCooldownParams struct {
 // A stale replica must not turn an operator-disabled account back on while
 // persisting a quota cooldown.
 //
-//	UPDATE router.model_router_subscription_accounts
-//	SET cooldown_until = $1::timestamp,
+//	UPDATE router.model_router_subscription_accounts AS account
+//	SET cooldown_until = GREATEST(
+//	        account.cooldown_until,
+//	        $1::timestamp
+//	    ),
 //	    health_state = 'cooldown',
 //	    updated_at = CURRENT_TIMESTAMP
-//	WHERE id = $2::uuid
+//	WHERE account.id = $2::uuid
 //	  AND (subscriber_id = $3::uuid
 //	       OR (subscriber_id IS NULL AND api_key_id = $4::uuid))
 //	  AND enabled = TRUE
@@ -898,71 +1213,137 @@ func (q *Queries) UpdateModelRouterSubscriptionAccountCooldown(ctx context.Conte
 	return result.RowsAffected(), nil
 }
 
-const updateModelRouterSubscriptionAccountHealth = `-- name: UpdateModelRouterSubscriptionAccountHealth :execrows
+const updateModelRouterSubscriptionAccountHealth = `-- name: UpdateModelRouterSubscriptionAccountHealth :one
+WITH previous AS (
+ SELECT id, health_state FROM router.model_router_subscription_accounts
+ WHERE id = $1::uuid
+ AND (subscriber_id = $2::uuid
+ OR (subscriber_id IS NULL AND api_key_id = $3::uuid))
+ FOR UPDATE
+), updated AS (
 UPDATE router.model_router_subscription_accounts
 SET health_state = CASE
-        WHEN $1::varchar = 'active'
+        WHEN $4::varchar = 'active'
              AND cooldown_until > CURRENT_TIMESTAMP
         THEN health_state
-        ELSE $1::varchar
+        ELSE $4::varchar
     END,
-    enabled = enabled AND $2::boolean,
+    enabled = enabled AND $5::boolean,
     cooldown_until = CASE
-        WHEN $1::varchar = 'active'
+        WHEN $4::varchar = 'active'
              AND cooldown_until > CURRENT_TIMESTAMP
         THEN cooldown_until
-        ELSE $3::timestamp
+        ELSE $6::timestamp
     END,
     updated_at = CURRENT_TIMESTAMP
-WHERE id = $4::uuid
-  AND (subscriber_id = $5::uuid
-       OR (subscriber_id IS NULL AND api_key_id = $6::uuid))
+WHERE id IN (SELECT previous.id FROM previous)
+RETURNING id, api_key_id, provider, external_account_id, refresh_token_ciphertext, enabled, cooldown_until, created_at, updated_at, access_token_ciphertext, access_token_expires_at, token_refresh_lease_until, token_refresh_lease_id, token_refresh_version, subscriber_id, health_state, display_name, provider_user_id, credential_rejection_count, credential_first_rejected_at, credential_last_rejection_reason, token_refreshed_at, quota_reactivated_at, credential_kind, credential_expires_at
+), recorded AS (
+INSERT INTO router.subscription_credential_events
+ (account_id, subscriber_id, provider, event_kind, reason, token_refresh_version,
+  rejection_count, first_rejected_at, refresh_lease_id, provider_error_type,
+  provider_request_id, upstream_status, request_id)
+SELECT account.id, account.subscriber_id, account.provider, 'reconnect_required',
+ COALESCE(account.credential_last_rejection_reason, 'credential_rejected'), account.token_refresh_version,
+ account.credential_rejection_count, account.credential_first_rejected_at, NULL::uuid,
+ COALESCE(rejection.provider_error_type, ''), COALESCE(rejection.provider_request_id, ''),
+ COALESCE(rejection.upstream_status, 0), COALESCE(rejection.request_id, '')
+FROM updated AS account
+LEFT JOIN LATERAL (
+ SELECT event.provider_error_type, event.provider_request_id, event.upstream_status, event.request_id
+ FROM router.subscription_credential_events AS event
+ WHERE event.account_id = account.id AND event.event_kind = 'credential_rejected'
+  AND event.token_refresh_version = account.token_refresh_version
+ ORDER BY event.created_at DESC, event.id DESC LIMIT 1
+) AS rejection ON TRUE
+WHERE account.health_state = 'reconnect_required'
+ AND EXISTS (SELECT 1 FROM previous WHERE previous.id = account.id AND previous.health_state <> 'reconnect_required')
+ RETURNING id
+)
+SELECT count(*)::bigint AS matched_count,
+       (SELECT count(*) > 0 FROM recorded)::boolean AS disconnected
+FROM updated
 `
 
 type UpdateModelRouterSubscriptionAccountHealthParams struct {
-	HealthState   string
-	Enabled       bool
-	CooldownUntil pgtype.Timestamp
 	ID            uuid.UUID
 	SubscriberID  pgtype.UUID
 	APIKeyID      pgtype.UUID
+	HealthState   string
+	Enabled       bool
+	CooldownUntil pgtype.Timestamp
+}
+
+type UpdateModelRouterSubscriptionAccountHealthRow struct {
+	MatchedCount int64
+	Disconnected bool
 }
 
 // Updates the internal credential-free routing health for one linked account.
 // enabled = enabled AND @enabled never re-enables an operator-disabled row
 // (Activate/Exhaust) while still allowing ReconnectRequired to disable it.
 //
+//	WITH previous AS (
+//	 SELECT id, health_state FROM router.model_router_subscription_accounts
+//	 WHERE id = $1::uuid
+//	 AND (subscriber_id = $2::uuid
+//	 OR (subscriber_id IS NULL AND api_key_id = $3::uuid))
+//	 FOR UPDATE
+//	), updated AS (
 //	UPDATE router.model_router_subscription_accounts
 //	SET health_state = CASE
-//	        WHEN $1::varchar = 'active'
+//	        WHEN $4::varchar = 'active'
 //	             AND cooldown_until > CURRENT_TIMESTAMP
 //	        THEN health_state
-//	        ELSE $1::varchar
+//	        ELSE $4::varchar
 //	    END,
-//	    enabled = enabled AND $2::boolean,
+//	    enabled = enabled AND $5::boolean,
 //	    cooldown_until = CASE
-//	        WHEN $1::varchar = 'active'
+//	        WHEN $4::varchar = 'active'
 //	             AND cooldown_until > CURRENT_TIMESTAMP
 //	        THEN cooldown_until
-//	        ELSE $3::timestamp
+//	        ELSE $6::timestamp
 //	    END,
 //	    updated_at = CURRENT_TIMESTAMP
-//	WHERE id = $4::uuid
-//	  AND (subscriber_id = $5::uuid
-//	       OR (subscriber_id IS NULL AND api_key_id = $6::uuid))
-func (q *Queries) UpdateModelRouterSubscriptionAccountHealth(ctx context.Context, arg UpdateModelRouterSubscriptionAccountHealthParams) (int64, error) {
-	result, err := q.db.Exec(ctx, updateModelRouterSubscriptionAccountHealth,
-		arg.HealthState,
-		arg.Enabled,
-		arg.CooldownUntil,
+//	WHERE id IN (SELECT previous.id FROM previous)
+//	RETURNING id, api_key_id, provider, external_account_id, refresh_token_ciphertext, enabled, cooldown_until, created_at, updated_at, access_token_ciphertext, access_token_expires_at, token_refresh_lease_until, token_refresh_lease_id, token_refresh_version, subscriber_id, health_state, display_name, provider_user_id, credential_rejection_count, credential_first_rejected_at, credential_last_rejection_reason, token_refreshed_at, quota_reactivated_at, credential_kind, credential_expires_at
+//	), recorded AS (
+//	INSERT INTO router.subscription_credential_events
+//	 (account_id, subscriber_id, provider, event_kind, reason, token_refresh_version,
+//	  rejection_count, first_rejected_at, refresh_lease_id, provider_error_type,
+//	  provider_request_id, upstream_status, request_id)
+//	SELECT account.id, account.subscriber_id, account.provider, 'reconnect_required',
+//	 COALESCE(account.credential_last_rejection_reason, 'credential_rejected'), account.token_refresh_version,
+//	 account.credential_rejection_count, account.credential_first_rejected_at, NULL::uuid,
+//	 COALESCE(rejection.provider_error_type, ''), COALESCE(rejection.provider_request_id, ''),
+//	 COALESCE(rejection.upstream_status, 0), COALESCE(rejection.request_id, '')
+//	FROM updated AS account
+//	LEFT JOIN LATERAL (
+//	 SELECT event.provider_error_type, event.provider_request_id, event.upstream_status, event.request_id
+//	 FROM router.subscription_credential_events AS event
+//	 WHERE event.account_id = account.id AND event.event_kind = 'credential_rejected'
+//	  AND event.token_refresh_version = account.token_refresh_version
+//	 ORDER BY event.created_at DESC, event.id DESC LIMIT 1
+//	) AS rejection ON TRUE
+//	WHERE account.health_state = 'reconnect_required'
+//	 AND EXISTS (SELECT 1 FROM previous WHERE previous.id = account.id AND previous.health_state <> 'reconnect_required')
+//	 RETURNING id
+//	)
+//	SELECT count(*)::bigint AS matched_count,
+//	       (SELECT count(*) > 0 FROM recorded)::boolean AS disconnected
+//	FROM updated
+func (q *Queries) UpdateModelRouterSubscriptionAccountHealth(ctx context.Context, arg UpdateModelRouterSubscriptionAccountHealthParams) (UpdateModelRouterSubscriptionAccountHealthRow, error) {
+	row := q.db.QueryRow(ctx, updateModelRouterSubscriptionAccountHealth,
 		arg.ID,
 		arg.SubscriberID,
 		arg.APIKeyID,
+		arg.HealthState,
+		arg.Enabled,
+		arg.CooldownUntil,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var i UpdateModelRouterSubscriptionAccountHealthRow
+	err := row.Scan(&i.MatchedCount, &i.Disconnected)
+	return i, err
 }
 
 const updateModelRouterSubscriptionAccountState = `-- name: UpdateModelRouterSubscriptionAccountState :execrows
@@ -1039,12 +1420,15 @@ func (q *Queries) UpdateModelRouterSubscriptionAccountState(ctx context.Context,
 const updateModelRouterSubscriptionRefreshToken = `-- name: UpdateModelRouterSubscriptionRefreshToken :execrows
 UPDATE router.model_router_subscription_accounts
 SET refresh_token_ciphertext = $1::bytea,
+    credential_kind = 'oauth',
+    credential_expires_at = NULL,
     health_state = 'unknown',
     credential_rejection_count = 0,
     credential_first_rejected_at = NULL,
     credential_last_rejection_reason = NULL,
     access_token_ciphertext = NULL,
     access_token_expires_at = NULL,
+    token_refreshed_at = NULL,
     token_refresh_lease_until = NULL,
     token_refresh_lease_id = NULL,
     token_refresh_version = token_refresh_version + 1,
@@ -1065,12 +1449,15 @@ type UpdateModelRouterSubscriptionRefreshTokenParams struct {
 //
 //	UPDATE router.model_router_subscription_accounts
 //	SET refresh_token_ciphertext = $1::bytea,
+//	    credential_kind = 'oauth',
+//	    credential_expires_at = NULL,
 //	    health_state = 'unknown',
 //	    credential_rejection_count = 0,
 //	    credential_first_rejected_at = NULL,
 //	    credential_last_rejection_reason = NULL,
 //	    access_token_ciphertext = NULL,
 //	    access_token_expires_at = NULL,
+//	    token_refreshed_at = NULL,
 //	    token_refresh_lease_until = NULL,
 //	    token_refresh_lease_id = NULL,
 //	    token_refresh_version = token_refresh_version + 1,
@@ -1102,27 +1489,39 @@ WITH owned AS (
                 JOIN router.model_router_installations AS installation ON installation.id = access.installation_id
                 WHERE subject.id = $3::uuid AND subject.projection_complete AND subject.revoked_at IS NULL
                   AND access.installation_id = $4::uuid AND access.access_enabled AND installation.deleted_at IS NULL)
-    AND subscriber_id = $3::uuid
-    AND ($1::varchar <> 'codex' OR (NULLIF($5::text, '') IS NOT NULL AND (provider_user_id = $5::text OR provider_user_id IS NULL)))
+    AND (subscriber_id = $3::uuid
+         OR ($5::boolean
+             AND subscriber_id IS NOT NULL
+             AND ($1::varchar <> 'codex' OR provider_user_id = $6::text)
+             AND EXISTS (SELECT 1 FROM router.model_router_subscription_account_installations AS seat
+                         WHERE seat.subscription_account_id = model_router_subscription_accounts.id
+                           AND seat.installation_id = $4::uuid)
+             AND NOT EXISTS (SELECT 1 FROM router.model_router_subscription_account_installations AS seat
+                             WHERE seat.subscription_account_id = model_router_subscription_accounts.id
+                               AND seat.installation_id <> $4::uuid)))
+    AND ($1::varchar <> 'codex' OR (NULLIF($6::text, '') IS NOT NULL AND (provider_user_id = $6::text OR provider_user_id IS NULL)))
     AND NOT EXISTS (SELECT 1 FROM router.model_router_subscription_accounts AS other
                     WHERE other.provider = $1::varchar AND other.external_account_id = $2::varchar
                       AND other.id <> model_router_subscription_accounts.id
-                      AND ($1::varchar <> 'codex' OR other.provider_user_id = $5::text))
-  ORDER BY (provider_user_id IS NULL), created_at, id
+                      AND ($1::varchar <> 'codex' OR other.provider_user_id = $6::text))
+  ORDER BY (subscriber_id <> $3::uuid), (provider_user_id IS NULL), created_at, id
   LIMIT 1
   FOR UPDATE
 ),
 adopted AS (
   UPDATE router.model_router_subscription_accounts
   SET subscriber_id = $3::uuid,
-      provider_user_id = NULLIF($5::text, ''),
-      refresh_token_ciphertext = $6::bytea,
-      display_name = COALESCE($7::text, display_name),
+      provider_user_id = NULLIF($6::text, ''),
+      refresh_token_ciphertext = $7::bytea,
+      credential_kind = COALESCE(NULLIF($8::varchar, ''), 'oauth'),
+      credential_expires_at = $9::timestamp,
+      display_name = COALESCE($10::text, display_name),
       enabled = TRUE,
       health_state = 'unknown',
       cooldown_until = NULL,
       access_token_ciphertext = NULL,
       access_token_expires_at = NULL,
+    token_refreshed_at = NULL,
       credential_rejection_count = 0,
       credential_first_rejected_at = NULL,
       credential_last_rejection_reason = NULL,
@@ -1132,27 +1531,28 @@ adopted AS (
       updated_at = CURRENT_TIMESTAMP
   WHERE id = (SELECT id FROM owned)
   RETURNING id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at
+            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at
 ),
 inserted AS (
   INSERT INTO router.model_router_subscription_accounts (
-    subscriber_id, api_key_id, provider, external_account_id, provider_user_id, refresh_token_ciphertext, display_name
+    subscriber_id, api_key_id, provider, external_account_id, provider_user_id, refresh_token_ciphertext, display_name,
+    credential_kind, credential_expires_at
   )
-  SELECT $3::uuid, $8::uuid, $1::varchar,
-         $2::varchar, NULLIF($5::text, ''), $6::bytea,
-         $7::text
-  WHERE ($1::varchar <> 'codex' OR NULLIF($5::text, '') IS NOT NULL)
+  SELECT $3::uuid, $11::uuid, $1::varchar,
+         $2::varchar, NULLIF($6::text, ''), $7::bytea,
+         $10::text, COALESCE(NULLIF($8::varchar, ''), 'oauth'), $9::timestamp
+  WHERE ($1::varchar <> 'codex' OR NULLIF($6::text, '') IS NOT NULL)
     AND NOT EXISTS (SELECT 1 FROM owned)
     AND NOT EXISTS (SELECT 1 FROM router.model_router_subscription_accounts AS physical
                     WHERE physical.provider = $1::varchar AND physical.external_account_id = $2::varchar
-                      AND ($1::varchar <> 'codex' OR physical.provider_user_id = $5::text))
+                      AND ($1::varchar <> 'codex' OR physical.provider_user_id = $6::text))
     AND EXISTS (SELECT 1 FROM router.credential_subjects AS subject
                 JOIN router.credential_subject_installations AS access ON access.subject_id = subject.id
                 JOIN router.model_router_installations AS installation ON installation.id = access.installation_id
                 WHERE subject.id = $3::uuid AND subject.projection_complete AND subject.revoked_at IS NULL
                   AND access.installation_id = $4::uuid AND access.access_enabled AND installation.deleted_at IS NULL)
   RETURNING id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at,
+            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at,
             TRUE::boolean AS inserted
 ),
 registered AS (
@@ -1162,15 +1562,17 @@ registered AS (
   ON CONFLICT DO NOTHING
 )
 SELECT id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at,
+       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at,
        FALSE::boolean AS inserted,
-       (SELECT subscriber_id IS NULL FROM owned)::boolean AS adopted
+       (SELECT subscriber_id IS NULL FROM owned)::boolean AS adopted,
+       (SELECT subscriber_id FROM owned)::uuid AS previous_subscriber_id
 FROM adopted
 UNION ALL
 SELECT id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at,
+       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at,
        inserted::boolean,
-       FALSE::boolean AS adopted
+       FALSE::boolean AS adopted,
+       NULL::uuid AS previous_subscriber_id
 FROM inserted
 `
 
@@ -1179,10 +1581,13 @@ type UpsertModelRouterSubscriptionAccountForSubscriberParams struct {
 	ExternalAccountID      string
 	SubscriberID           uuid.UUID
 	InstallationID         uuid.UUID
+	AllowReassignment      bool
 	ProviderUserID         string
 	RefreshTokenCiphertext []byte
+	CredentialKind         string
+	CredentialExpiresAt    pgtype.Timestamp
 	DisplayName            *string
-	APIKeyID               uuid.UUID
+	APIKeyID               pgtype.UUID
 }
 
 type UpsertModelRouterSubscriptionAccountForSubscriberRow struct {
@@ -1198,13 +1603,19 @@ type UpsertModelRouterSubscriptionAccountForSubscriberRow struct {
 	HealthState            string
 	CooldownUntil          pgtype.Timestamp
 	CreatedAt              pgtype.Timestamp
+	CredentialKind         string
+	CredentialExpiresAt    pgtype.Timestamp
 	Inserted               bool
 	Adopted                bool
+	PreviousSubscriberID   uuid.UUID
 }
 
-// Enrollment updates only the same verified owner. Codex seats are provider
-// users within a workspace; fresh verified enrollment may repair an owned
-// workspace-only legacy row but never adopts another owner or an unassigned row.
+// Enrollment updates the same verified owner. A server-side provider sign-in
+// (@allow_reassignment) also reassigns another owner's seat when the seat serves
+// only this installation, so a seat stored under the wrong member moves to the
+// member who signs in with it. Client-supplied tokens never move a seat.
+// Codex seats are provider users within a workspace; fresh verified enrollment
+// may repair an owned workspace-only legacy row but never adopts an unassigned row.
 //
 //	WITH owned AS (
 //	  SELECT id, subscriber_id
@@ -1216,27 +1627,39 @@ type UpsertModelRouterSubscriptionAccountForSubscriberRow struct {
 //	                JOIN router.model_router_installations AS installation ON installation.id = access.installation_id
 //	                WHERE subject.id = $3::uuid AND subject.projection_complete AND subject.revoked_at IS NULL
 //	                  AND access.installation_id = $4::uuid AND access.access_enabled AND installation.deleted_at IS NULL)
-//	    AND subscriber_id = $3::uuid
-//	    AND ($1::varchar <> 'codex' OR (NULLIF($5::text, '') IS NOT NULL AND (provider_user_id = $5::text OR provider_user_id IS NULL)))
+//	    AND (subscriber_id = $3::uuid
+//	         OR ($5::boolean
+//	             AND subscriber_id IS NOT NULL
+//	             AND ($1::varchar <> 'codex' OR provider_user_id = $6::text)
+//	             AND EXISTS (SELECT 1 FROM router.model_router_subscription_account_installations AS seat
+//	                         WHERE seat.subscription_account_id = model_router_subscription_accounts.id
+//	                           AND seat.installation_id = $4::uuid)
+//	             AND NOT EXISTS (SELECT 1 FROM router.model_router_subscription_account_installations AS seat
+//	                             WHERE seat.subscription_account_id = model_router_subscription_accounts.id
+//	                               AND seat.installation_id <> $4::uuid)))
+//	    AND ($1::varchar <> 'codex' OR (NULLIF($6::text, '') IS NOT NULL AND (provider_user_id = $6::text OR provider_user_id IS NULL)))
 //	    AND NOT EXISTS (SELECT 1 FROM router.model_router_subscription_accounts AS other
 //	                    WHERE other.provider = $1::varchar AND other.external_account_id = $2::varchar
 //	                      AND other.id <> model_router_subscription_accounts.id
-//	                      AND ($1::varchar <> 'codex' OR other.provider_user_id = $5::text))
-//	  ORDER BY (provider_user_id IS NULL), created_at, id
+//	                      AND ($1::varchar <> 'codex' OR other.provider_user_id = $6::text))
+//	  ORDER BY (subscriber_id <> $3::uuid), (provider_user_id IS NULL), created_at, id
 //	  LIMIT 1
 //	  FOR UPDATE
 //	),
 //	adopted AS (
 //	  UPDATE router.model_router_subscription_accounts
 //	  SET subscriber_id = $3::uuid,
-//	      provider_user_id = NULLIF($5::text, ''),
-//	      refresh_token_ciphertext = $6::bytea,
-//	      display_name = COALESCE($7::text, display_name),
+//	      provider_user_id = NULLIF($6::text, ''),
+//	      refresh_token_ciphertext = $7::bytea,
+//	      credential_kind = COALESCE(NULLIF($8::varchar, ''), 'oauth'),
+//	      credential_expires_at = $9::timestamp,
+//	      display_name = COALESCE($10::text, display_name),
 //	      enabled = TRUE,
 //	      health_state = 'unknown',
 //	      cooldown_until = NULL,
 //	      access_token_ciphertext = NULL,
 //	      access_token_expires_at = NULL,
+//	    token_refreshed_at = NULL,
 //	      credential_rejection_count = 0,
 //	      credential_first_rejected_at = NULL,
 //	      credential_last_rejection_reason = NULL,
@@ -1246,27 +1669,28 @@ type UpsertModelRouterSubscriptionAccountForSubscriberRow struct {
 //	      updated_at = CURRENT_TIMESTAMP
 //	  WHERE id = (SELECT id FROM owned)
 //	  RETURNING id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-//	            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at
+//	            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at
 //	),
 //	inserted AS (
 //	  INSERT INTO router.model_router_subscription_accounts (
-//	    subscriber_id, api_key_id, provider, external_account_id, provider_user_id, refresh_token_ciphertext, display_name
+//	    subscriber_id, api_key_id, provider, external_account_id, provider_user_id, refresh_token_ciphertext, display_name,
+//	    credential_kind, credential_expires_at
 //	  )
-//	  SELECT $3::uuid, $8::uuid, $1::varchar,
-//	         $2::varchar, NULLIF($5::text, ''), $6::bytea,
-//	         $7::text
-//	  WHERE ($1::varchar <> 'codex' OR NULLIF($5::text, '') IS NOT NULL)
+//	  SELECT $3::uuid, $11::uuid, $1::varchar,
+//	         $2::varchar, NULLIF($6::text, ''), $7::bytea,
+//	         $10::text, COALESCE(NULLIF($8::varchar, ''), 'oauth'), $9::timestamp
+//	  WHERE ($1::varchar <> 'codex' OR NULLIF($6::text, '') IS NOT NULL)
 //	    AND NOT EXISTS (SELECT 1 FROM owned)
 //	    AND NOT EXISTS (SELECT 1 FROM router.model_router_subscription_accounts AS physical
 //	                    WHERE physical.provider = $1::varchar AND physical.external_account_id = $2::varchar
-//	                      AND ($1::varchar <> 'codex' OR physical.provider_user_id = $5::text))
+//	                      AND ($1::varchar <> 'codex' OR physical.provider_user_id = $6::text))
 //	    AND EXISTS (SELECT 1 FROM router.credential_subjects AS subject
 //	                JOIN router.credential_subject_installations AS access ON access.subject_id = subject.id
 //	                JOIN router.model_router_installations AS installation ON installation.id = access.installation_id
 //	                WHERE subject.id = $3::uuid AND subject.projection_complete AND subject.revoked_at IS NULL
 //	                  AND access.installation_id = $4::uuid AND access.access_enabled AND installation.deleted_at IS NULL)
 //	  RETURNING id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-//	            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at,
+//	            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at,
 //	            TRUE::boolean AS inserted
 //	),
 //	registered AS (
@@ -1276,15 +1700,17 @@ type UpsertModelRouterSubscriptionAccountForSubscriberRow struct {
 //	  ON CONFLICT DO NOTHING
 //	)
 //	SELECT id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-//	       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at,
+//	       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at,
 //	       FALSE::boolean AS inserted,
-//	       (SELECT subscriber_id IS NULL FROM owned)::boolean AS adopted
+//	       (SELECT subscriber_id IS NULL FROM owned)::boolean AS adopted,
+//	       (SELECT subscriber_id FROM owned)::uuid AS previous_subscriber_id
 //	FROM adopted
 //	UNION ALL
 //	SELECT id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-//	       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at,
+//	       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at,
 //	       inserted::boolean,
-//	       FALSE::boolean AS adopted
+//	       FALSE::boolean AS adopted,
+//	       NULL::uuid AS previous_subscriber_id
 //	FROM inserted
 func (q *Queries) UpsertModelRouterSubscriptionAccountForSubscriber(ctx context.Context, arg UpsertModelRouterSubscriptionAccountForSubscriberParams) (UpsertModelRouterSubscriptionAccountForSubscriberRow, error) {
 	row := q.db.QueryRow(ctx, upsertModelRouterSubscriptionAccountForSubscriber,
@@ -1292,8 +1718,11 @@ func (q *Queries) UpsertModelRouterSubscriptionAccountForSubscriber(ctx context.
 		arg.ExternalAccountID,
 		arg.SubscriberID,
 		arg.InstallationID,
+		arg.AllowReassignment,
 		arg.ProviderUserID,
 		arg.RefreshTokenCiphertext,
+		arg.CredentialKind,
+		arg.CredentialExpiresAt,
 		arg.DisplayName,
 		arg.APIKeyID,
 	)
@@ -1311,8 +1740,11 @@ func (q *Queries) UpsertModelRouterSubscriptionAccountForSubscriber(ctx context.
 		&i.HealthState,
 		&i.CooldownUntil,
 		&i.CreatedAt,
+		&i.CredentialKind,
+		&i.CredentialExpiresAt,
 		&i.Inserted,
 		&i.Adopted,
+		&i.PreviousSubscriberID,
 	)
 	return i, err
 }

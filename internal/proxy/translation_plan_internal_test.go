@@ -2,23 +2,44 @@ package proxy
 
 import (
 	"context"
-	"errors"
+	"maps"
+	"slices"
 	"testing"
+
 	"weave-os/router/internal/dispatch"
 
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/catalog"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
+type translationMetricsRecorder struct {
+	compatibility []struct {
+		requirement, sourceFormat, targetFamily, mode string
+		enforced                                      bool
+	}
+}
+
+func (m *translationMetricsRecorder) RecordTranslationCompatibility(_ context.Context, requirement, sourceFormat, targetFamily, mode string, enforced bool) {
+	m.compatibility = append(m.compatibility, struct {
+		requirement, sourceFormat, targetFamily, mode string
+		enforced                                      bool
+	}{requirement, sourceFormat, targetFamily, mode, enforced})
+}
+
+func (*translationMetricsRecorder) RecordTranslationTransform(context.Context, string, string, string, string) {
+}
+
 func compatibilityService(mode TranslationCompatibilityMode) *Service {
-	return &Service{
-		clients: dispatch.NewClients(map[string]providers.Client{
+	return &Service{strategyServing: hmmPorts(),
+		engine: dispatch.NewEngine(dispatch.NewClients(map[string]providers.Client{
 			providers.ProviderAnthropic: nil,
 			providers.ProviderOpenAI:    nil,
 			providers.ProviderGoogle:    nil,
-		}),
+		})),
 		translationCompatibilityMode: mode,
 	}
 }
@@ -70,6 +91,44 @@ func TestTranslationPlan_ImageConstraintShadowsBeforeEnforcement(t *testing.T) {
 	assert.False(t, shadowReported)
 	_, enforced := enforce.ExcludedModels["z-ai/glm-5"]
 	assert.True(t, enforced, "known text-only models are hard excluded in enforce mode")
+}
+
+func TestTranslationPlan_CustomToolsExcludeUnsupportedModelsInEveryMode(t *testing.T) {
+	// Codex code mode projects a freeform custom tool to {"input": string}.
+	// MiMo v2.6 Pro returns {} for it and the committed stream fails, so the
+	// exclusion holds even while the broader compatibility rollout is off.
+	for _, mode := range []TranslationCompatibilityMode{
+		TranslationCompatibilityOff,
+		TranslationCompatibilityShadow,
+		TranslationCompatibilityEnforce,
+	} {
+		t.Run(string(mode), func(t *testing.T) {
+			plan := compatibilityService(mode).planTranslation(router.Request{
+				TranslationRequirements: router.TranslationRequirements{
+					SourceFormat:  router.WireFormatOpenAI,
+					Endpoint:      router.EndpointOpenAIResponses,
+					FunctionTools: true,
+					CustomTools:   true,
+				},
+			})
+
+			assert.Contains(t, plan.ExcludedModels, catalog.ModelMiMoV26Pro)
+			assert.NotContains(t, plan.ExcludedModels, catalog.ModelMiMoV26Flash)
+			requireModelExclusion(t, plan, "custom_tool_unsupported", catalog.ModelMiMoV26Pro, true)
+		})
+	}
+}
+
+func TestTranslationPlan_FunctionToolsKeepCustomToolUnsupportedModels(t *testing.T) {
+	plan := compatibilityService(TranslationCompatibilityEnforce).planTranslation(router.Request{
+		TranslationRequirements: router.TranslationRequirements{
+			SourceFormat:  router.WireFormatOpenAI,
+			Endpoint:      router.EndpointOpenAIResponses,
+			FunctionTools: true,
+		},
+	})
+
+	assert.NotContains(t, plan.ExcludedModels, catalog.ModelMiMoV26Pro)
 }
 
 func TestTranslationPlan_OffRestoresNativeFamilyEligibility(t *testing.T) {
@@ -157,9 +216,29 @@ func TestTranslationPlan_NativeSearchAlwaysFiltersToSourceProvider(t *testing.T)
 	}
 }
 
+func TestTranslationPlan_DecisionOnlyKeepsEveryEnabledProvider(t *testing.T) {
+	enabled := map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenAI: {}}
+	req := router.Request{
+		EnabledProviders: enabled,
+		TranslationRequirements: router.TranslationRequirements{
+			SourceFormat:      router.WireFormatAnthropic,
+			Endpoint:          router.EndpointAnthropicMessages,
+			CitationsOrSearch: true,
+			CustomTools:       true,
+		},
+	}
+	req.DecisionOnly = true
+
+	plan := compatibilityService(TranslationCompatibilityEnforce).planTranslation(req)
+
+	assert.Equal(t, enabled, plan.EnabledProviders)
+	assert.False(t, plan.Unavailable)
+	assert.Subset(t, slices.Collect(maps.Keys(plan.ExcludedModels)), slices.Collect(maps.Keys(catalog.CustomToolUnsupportedSet())))
+}
+
 func TestApplyTranslationPlan_CompatibleButUnavailable(t *testing.T) {
-	svc := &Service{
-		clients:                      dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil}),
+	svc := &Service{strategyServing: hmmPorts(),
+		engine:                       dispatch.NewEngine(dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil})),
 		translationCompatibilityMode: TranslationCompatibilityShadow,
 	}
 	_, err := svc.applyTranslationPlan(context.Background(), router.Request{
@@ -174,13 +253,55 @@ func TestApplyTranslationPlan_CompatibleButUnavailable(t *testing.T) {
 	assert.ErrorIs(t, err, ErrTranslationCompatibleProviderUnavailable)
 }
 
+func TestApplyTranslationPlanRecordsCompatibilityMetrics(t *testing.T) {
+	metrics := &translationMetricsRecorder{}
+	svc := compatibilityService(TranslationCompatibilityShadow).WithTranslationMetrics(metrics)
+	_, err := svc.applyTranslationPlan(context.Background(), router.Request{
+		EnabledProviders: map[string]struct{}{
+			providers.ProviderAnthropic: {},
+			providers.ProviderOpenAI:    {},
+		},
+		TranslationRequirements: router.TranslationRequirements{
+			SourceFormat:       router.WireFormatAnthropic,
+			Endpoint:           router.EndpointAnthropicMessages,
+			PromptCacheControl: true,
+		},
+	})
+	require.NoError(t, err)
+	require.Len(t, metrics.compatibility, 1)
+	assert.Equal(t, struct {
+		requirement, sourceFormat, targetFamily, mode string
+		enforced                                      bool
+	}{"prompt_cache_control_native_required", "anthropic_messages", "anthropic", "shadow", false}, metrics.compatibility[0])
+}
+
+func TestApplyTranslationPlanUsesInjectedTranslationMetrics(t *testing.T) {
+	injectedMetrics := &translationMetricsRecorder{}
+	svc := compatibilityService(TranslationCompatibilityShadow)
+	svc.WithTranslationMetrics(injectedMetrics)
+
+	_, err := svc.applyTranslationPlan(context.Background(), router.Request{
+		EnabledProviders: map[string]struct{}{
+			providers.ProviderAnthropic: {},
+			providers.ProviderOpenAI:    {},
+		},
+		TranslationRequirements: router.TranslationRequirements{
+			SourceFormat:       router.WireFormatAnthropic,
+			Endpoint:           router.EndpointAnthropicMessages,
+			PromptCacheControl: true,
+		},
+	})
+	require.NoError(t, err)
+	require.Len(t, injectedMetrics.compatibility, 1)
+}
+
 func TestApplyTranslationPlan_IntrinsicallyIncompatible(t *testing.T) {
 	svc := compatibilityService(TranslationCompatibilityEnforce)
 	_, err := svc.applyTranslationPlan(context.Background(), router.Request{
 		TranslationRequirements: router.TranslationRequirements{NativeOnly: true},
 	})
 
-	assert.True(t, errors.Is(err, ErrTranslationIntrinsicallyIncompatible))
+	assert.ErrorIs(t, err, ErrTranslationIntrinsicallyIncompatible)
 }
 
 func requireExclusion(t *testing.T, plan TranslationPlan, code, provider string, enforced bool) {
@@ -192,4 +313,15 @@ func requireExclusion(t *testing.T, plan TranslationPlan, code, provider string,
 		}
 	}
 	t.Fatalf("missing exclusion code=%q provider=%q in %#v", code, provider, plan.Exclusions)
+}
+
+func requireModelExclusion(t *testing.T, plan TranslationPlan, code, model string, enforced bool) {
+	t.Helper()
+	for _, exclusion := range plan.Exclusions {
+		if exclusion.Code == code && exclusion.Model == model {
+			assert.Equal(t, enforced, exclusion.Enforced)
+			return
+		}
+	}
+	t.Fatalf("missing exclusion code=%q model=%q in %#v", code, model, plan.Exclusions)
 }

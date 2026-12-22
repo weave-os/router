@@ -1,6 +1,9 @@
--- Enrollment updates only the same verified owner. Codex seats are provider
--- users within a workspace; fresh verified enrollment may repair an owned
--- workspace-only legacy row but never adopts another owner or an unassigned row.
+-- Enrollment updates the same verified owner. A server-side provider sign-in
+-- (@allow_reassignment) also reassigns another owner's seat when the seat serves
+-- only this installation, so a seat stored under the wrong member moves to the
+-- member who signs in with it. Client-supplied tokens never move a seat.
+-- Codex seats are provider users within a workspace; fresh verified enrollment
+-- may repair an owned workspace-only legacy row but never adopts an unassigned row.
 -- name: UpsertModelRouterSubscriptionAccountForSubscriber :one
 WITH owned AS (
   SELECT id, subscriber_id
@@ -12,13 +15,22 @@ WITH owned AS (
                 JOIN router.model_router_installations AS installation ON installation.id = access.installation_id
                 WHERE subject.id = @subscriber_id::uuid AND subject.projection_complete AND subject.revoked_at IS NULL
                   AND access.installation_id = @installation_id::uuid AND access.access_enabled AND installation.deleted_at IS NULL)
-    AND subscriber_id = @subscriber_id::uuid
+    AND (subscriber_id = @subscriber_id::uuid
+         OR (@allow_reassignment::boolean
+             AND subscriber_id IS NOT NULL
+             AND (@provider::varchar <> 'codex' OR provider_user_id = @provider_user_id::text)
+             AND EXISTS (SELECT 1 FROM router.model_router_subscription_account_installations AS seat
+                         WHERE seat.subscription_account_id = model_router_subscription_accounts.id
+                           AND seat.installation_id = @installation_id::uuid)
+             AND NOT EXISTS (SELECT 1 FROM router.model_router_subscription_account_installations AS seat
+                             WHERE seat.subscription_account_id = model_router_subscription_accounts.id
+                               AND seat.installation_id <> @installation_id::uuid)))
     AND (@provider::varchar <> 'codex' OR (NULLIF(@provider_user_id::text, '') IS NOT NULL AND (provider_user_id = @provider_user_id::text OR provider_user_id IS NULL)))
     AND NOT EXISTS (SELECT 1 FROM router.model_router_subscription_accounts AS other
                     WHERE other.provider = @provider::varchar AND other.external_account_id = @external_account_id::varchar
                       AND other.id <> model_router_subscription_accounts.id
                       AND (@provider::varchar <> 'codex' OR other.provider_user_id = @provider_user_id::text))
-  ORDER BY (provider_user_id IS NULL), created_at, id
+  ORDER BY (subscriber_id <> @subscriber_id::uuid), (provider_user_id IS NULL), created_at, id
   LIMIT 1
   FOR UPDATE
 ),
@@ -27,12 +39,15 @@ adopted AS (
   SET subscriber_id = @subscriber_id::uuid,
       provider_user_id = NULLIF(@provider_user_id::text, ''),
       refresh_token_ciphertext = @refresh_token_ciphertext::bytea,
+      credential_kind = COALESCE(NULLIF(@credential_kind::varchar, ''), 'oauth'),
+      credential_expires_at = sqlc.narg('credential_expires_at')::timestamp,
       display_name = COALESCE(sqlc.narg('display_name')::text, display_name),
       enabled = TRUE,
       health_state = 'unknown',
       cooldown_until = NULL,
       access_token_ciphertext = NULL,
       access_token_expires_at = NULL,
+    token_refreshed_at = NULL,
       credential_rejection_count = 0,
       credential_first_rejected_at = NULL,
       credential_last_rejection_reason = NULL,
@@ -42,15 +57,16 @@ adopted AS (
       updated_at = CURRENT_TIMESTAMP
   WHERE id = (SELECT id FROM owned)
   RETURNING id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at
+            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at
 ),
 inserted AS (
   INSERT INTO router.model_router_subscription_accounts (
-    subscriber_id, api_key_id, provider, external_account_id, provider_user_id, refresh_token_ciphertext, display_name
+    subscriber_id, api_key_id, provider, external_account_id, provider_user_id, refresh_token_ciphertext, display_name,
+    credential_kind, credential_expires_at
   )
-  SELECT @subscriber_id::uuid, @api_key_id::uuid, @provider::varchar,
+  SELECT @subscriber_id::uuid, sqlc.narg('api_key_id')::uuid, @provider::varchar,
          @external_account_id::varchar, NULLIF(@provider_user_id::text, ''), @refresh_token_ciphertext::bytea,
-         sqlc.narg('display_name')::text
+         sqlc.narg('display_name')::text, COALESCE(NULLIF(@credential_kind::varchar, ''), 'oauth'), sqlc.narg('credential_expires_at')::timestamp
   WHERE (@provider::varchar <> 'codex' OR NULLIF(@provider_user_id::text, '') IS NOT NULL)
     AND NOT EXISTS (SELECT 1 FROM owned)
     AND NOT EXISTS (SELECT 1 FROM router.model_router_subscription_accounts AS physical
@@ -62,7 +78,7 @@ inserted AS (
                 WHERE subject.id = @subscriber_id::uuid AND subject.projection_complete AND subject.revoked_at IS NULL
                   AND access.installation_id = @installation_id::uuid AND access.access_enabled AND installation.deleted_at IS NULL)
   RETURNING id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at,
+            refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at,
             TRUE::boolean AS inserted
 ),
 registered AS (
@@ -72,15 +88,17 @@ registered AS (
   ON CONFLICT DO NOTHING
 )
 SELECT id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at,
+       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at,
        FALSE::boolean AS inserted,
-       (SELECT subscriber_id IS NULL FROM owned)::boolean AS adopted
+       (SELECT subscriber_id IS NULL FROM owned)::boolean AS adopted,
+       (SELECT subscriber_id FROM owned)::uuid AS previous_subscriber_id
 FROM adopted
 UNION ALL
 SELECT id, subscriber_id, api_key_id, provider, external_account_id, provider_user_id, display_name,
-       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at,
+       refresh_token_ciphertext, enabled, health_state, cooldown_until, created_at, credential_kind, credential_expires_at,
        inserted::boolean,
-       FALSE::boolean AS adopted
+       FALSE::boolean AS adopted,
+       NULL::uuid AS previous_subscriber_id
 FROM inserted;
 
 -- Account state is scoped by owner so a router key can never manage another
@@ -101,7 +119,9 @@ SELECT id,
        cooldown_until,
        created_at,
        updated_at,
-       credential_rejection_count
+       credential_rejection_count,
+       credential_kind,
+       credential_expires_at
 FROM router.model_router_subscription_accounts
 WHERE subscriber_id = sqlc.narg(subscriber_id)::uuid
    OR (subscriber_id IS NULL AND api_key_id = sqlc.narg(api_key_id)::uuid)
@@ -135,19 +155,44 @@ WHERE account.id = @id::uuid
 -- A stale replica must not turn an operator-disabled account back on while
 -- persisting a quota cooldown.
 -- name: UpdateModelRouterSubscriptionAccountCooldown :execrows
-UPDATE router.model_router_subscription_accounts
-SET cooldown_until = @cooldown_until::timestamp,
+UPDATE router.model_router_subscription_accounts AS account
+SET cooldown_until = GREATEST(
+        account.cooldown_until,
+        @cooldown_until::timestamp
+    ),
     health_state = 'cooldown',
     updated_at = CURRENT_TIMESTAMP
-WHERE id = @id::uuid
+WHERE account.id = @id::uuid
   AND (subscriber_id = sqlc.narg(subscriber_id)::uuid
        OR (subscriber_id IS NULL AND api_key_id = sqlc.narg(api_key_id)::uuid))
   AND enabled = TRUE;
 
+-- Clears a quota exhaustion the provider has confirmed is over before the recorded reset time.
+-- The probed cooldown fences out an exhaustion another replica recorded while the probe ran.
+-- name: ResetModelRouterSubscriptionAccountQuota :execrows
+UPDATE router.model_router_subscription_accounts
+SET health_state = 'active',
+    cooldown_until = NULL,
+    quota_reactivated_at = CURRENT_TIMESTAMP,
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = @id::uuid
+  AND (subscriber_id = sqlc.narg(subscriber_id)::uuid
+       OR (subscriber_id IS NULL AND api_key_id = sqlc.narg(api_key_id)::uuid))
+  AND enabled = TRUE
+  AND health_state = 'exhausted'
+  AND cooldown_until = @probed_cooldown_until::timestamp;
+
 -- Updates the internal credential-free routing health for one linked account.
 -- enabled = enabled AND @enabled never re-enables an operator-disabled row
 -- (Activate/Exhaust) while still allowing ReconnectRequired to disable it.
--- name: UpdateModelRouterSubscriptionAccountHealth :execrows
+-- name: UpdateModelRouterSubscriptionAccountHealth :one
+WITH previous AS (
+ SELECT id, health_state FROM router.model_router_subscription_accounts
+ WHERE id = @id::uuid
+ AND (subscriber_id = sqlc.narg(subscriber_id)::uuid
+ OR (subscriber_id IS NULL AND api_key_id = sqlc.narg(api_key_id)::uuid))
+ FOR UPDATE
+), updated AS (
 UPDATE router.model_router_subscription_accounts
 SET health_state = CASE
         WHEN @health_state::varchar = 'active'
@@ -163,19 +208,46 @@ SET health_state = CASE
         ELSE @cooldown_until::timestamp
     END,
     updated_at = CURRENT_TIMESTAMP
-WHERE id = @id::uuid
-  AND (subscriber_id = sqlc.narg(subscriber_id)::uuid
-       OR (subscriber_id IS NULL AND api_key_id = sqlc.narg(api_key_id)::uuid));
+WHERE id IN (SELECT previous.id FROM previous)
+RETURNING *
+), recorded AS (
+INSERT INTO router.subscription_credential_events
+ (account_id, subscriber_id, provider, event_kind, reason, token_refresh_version,
+  rejection_count, first_rejected_at, refresh_lease_id, provider_error_type,
+  provider_request_id, upstream_status, request_id)
+SELECT account.id, account.subscriber_id, account.provider, 'reconnect_required',
+ COALESCE(account.credential_last_rejection_reason, 'credential_rejected'), account.token_refresh_version,
+ account.credential_rejection_count, account.credential_first_rejected_at, NULL::uuid,
+ COALESCE(rejection.provider_error_type, ''), COALESCE(rejection.provider_request_id, ''),
+ COALESCE(rejection.upstream_status, 0), COALESCE(rejection.request_id, '')
+FROM updated AS account
+LEFT JOIN LATERAL (
+ SELECT event.provider_error_type, event.provider_request_id, event.upstream_status, event.request_id
+ FROM router.subscription_credential_events AS event
+ WHERE event.account_id = account.id AND event.event_kind = 'credential_rejected'
+  AND event.token_refresh_version = account.token_refresh_version
+ ORDER BY event.created_at DESC, event.id DESC LIMIT 1
+) AS rejection ON TRUE
+WHERE account.health_state = 'reconnect_required'
+ AND EXISTS (SELECT 1 FROM previous WHERE previous.id = account.id AND previous.health_state <> 'reconnect_required')
+ RETURNING id
+)
+SELECT count(*)::bigint AS matched_count,
+       (SELECT count(*) > 0 FROM recorded)::boolean AS disconnected
+FROM updated;
 
 -- name: UpdateModelRouterSubscriptionRefreshToken :execrows
 UPDATE router.model_router_subscription_accounts
 SET refresh_token_ciphertext = @refresh_token_ciphertext::bytea,
+    credential_kind = 'oauth',
+    credential_expires_at = NULL,
     health_state = 'unknown',
     credential_rejection_count = 0,
     credential_first_rejected_at = NULL,
     credential_last_rejection_reason = NULL,
     access_token_ciphertext = NULL,
     access_token_expires_at = NULL,
+    token_refreshed_at = NULL,
     token_refresh_lease_until = NULL,
     token_refresh_lease_id = NULL,
     token_refresh_version = token_refresh_version + 1,
@@ -217,7 +289,8 @@ acquired AS (
          OR (subscriber_id IS NULL AND api_key_id = sqlc.narg(api_key_id)::uuid))
     AND enabled = TRUE
     AND (cooldown_until IS NULL OR cooldown_until <= CURRENT_TIMESTAMP
-         OR (@allow_claude_overage::boolean AND provider = 'claude' AND health_state = 'exhausted'))
+         OR (@allow_claude_overage::boolean AND provider = 'claude' AND health_state = 'exhausted')
+ OR (@allow_quota_refresh::boolean AND health_state = 'exhausted'))
     AND (token_refresh_lease_until IS NULL OR token_refresh_lease_until <= CURRENT_TIMESTAMP)
   RETURNING id
 )
@@ -259,10 +332,13 @@ SELECT external_account_id,
        access_token_ciphertext,
        access_token_expires_at,
        token_refresh_version,
+       token_refreshed_at,
        token_refresh_lease_id,
        enabled,
        health_state,
-       cooldown_until
+       cooldown_until,
+       credential_kind,
+       credential_expires_at
 FROM router.model_router_subscription_accounts
 WHERE id = @id::uuid
   AND (subscriber_id = sqlc.narg(subscriber_id)::uuid
@@ -277,6 +353,7 @@ UPDATE router.model_router_subscription_accounts
 SET refresh_token_ciphertext = @refresh_token_ciphertext::bytea,
     access_token_ciphertext = @access_token_ciphertext::bytea,
     access_token_expires_at = @access_token_expires_at::timestamp,
+    token_refreshed_at = CURRENT_TIMESTAMP,
     token_refresh_lease_until = NULL,
     token_refresh_lease_id = NULL,
     token_refresh_version = token_refresh_version + 1,
@@ -292,6 +369,7 @@ WHERE id = @id::uuid
 -- A failed refresher may disable only the credentials it still owns. Clearing
 -- the lease in this update avoids a takeover between release and disable.
 -- name: DisableModelRouterSubscriptionAccountIfRefreshHolder :execrows
+WITH updated AS (
 UPDATE router.model_router_subscription_accounts
 SET enabled = FALSE,
     health_state = 'reconnect_required',
@@ -304,7 +382,27 @@ WHERE id = @id::uuid
        OR (subscriber_id IS NULL AND api_key_id = sqlc.narg(api_key_id)::uuid))
   AND enabled = TRUE
   AND token_refresh_lease_id = @lease_id::uuid
-  AND token_refresh_version = @expected_version::bigint;
+  AND token_refresh_version = @expected_version::bigint
+RETURNING *
+)
+INSERT INTO router.subscription_credential_events
+ (account_id, subscriber_id, provider, event_kind, reason, token_refresh_version,
+  rejection_count, first_rejected_at, refresh_lease_id, provider_error_type,
+  provider_request_id, upstream_status, request_id)
+SELECT account.id, account.subscriber_id, account.provider, 'reconnect_required',
+ COALESCE(account.credential_last_rejection_reason, 'credential_rejected'), account.token_refresh_version,
+ account.credential_rejection_count, account.credential_first_rejected_at, @lease_id::uuid,
+ COALESCE(rejection.provider_error_type, ''), COALESCE(rejection.provider_request_id, ''),
+ COALESCE(rejection.upstream_status, 0), COALESCE(rejection.request_id, '')
+FROM updated AS account
+LEFT JOIN LATERAL (
+ SELECT event.provider_error_type, event.provider_request_id, event.upstream_status, event.request_id
+ FROM router.subscription_credential_events AS event
+ WHERE event.account_id = account.id AND event.event_kind = 'credential_rejected'
+  AND event.token_refresh_version = account.token_refresh_version
+ ORDER BY event.created_at DESC, event.id DESC LIMIT 1
+) AS rejection ON TRUE
+;
 
 -- A stale refresh failure must not put the winner's credentials on cooldown.
 -- name: CooldownModelRouterSubscriptionAccountIfRefreshHolder :execrows
@@ -341,7 +439,12 @@ SELECT account.id, account.subscriber_id, account.api_key_id, account.provider,
        account.external_account_id, account.provider_user_id, account.display_name, account.refresh_token_ciphertext,
        account.enabled, account.health_state, account.cooldown_until, account.created_at,
        CASE WHEN account.subscriber_id = sqlc.narg(subscriber_id)::uuid THEN 'personal' ELSE 'shared' END AS tier,
-       (account.access_token_ciphertext IS NULL)::boolean AS access_token_missing
+       (account.access_token_ciphertext IS NULL)::boolean AS access_token_missing,
+       account.token_refresh_version,
+       account.quota_reactivated_at,
+       -- A successful refresh clears the reason but keeps the rolling strikes.
+       (CASE WHEN account.credential_last_rejection_reason IS NULL THEN 0
+             ELSE account.credential_rejection_count END)::integer AS credential_rejection_count
 FROM router.model_router_subscription_accounts AS account
 JOIN members ON members.subject_id = account.subscriber_id
 JOIN installation ON TRUE
@@ -360,7 +463,7 @@ WHERE (account.provider <> 'codex' OR account.provider_user_id IS NOT NULL)
        AND EXISTS (
         SELECT 1 FROM router.model_router_subscription_account_installations AS registration
         WHERE registration.installation_id = installation.id AND registration.subscription_account_id = account.id)))
-ORDER BY (account.subscriber_id = sqlc.narg(subscriber_id)::uuid) DESC NULLS LAST, account.created_at, account.id
+ORDER BY account.created_at, account.id
 FOR SHARE OF account;
 
 -- Counts one provider credential rejection inside a rolling window. Strikes
@@ -380,7 +483,7 @@ WITH previous AS (
        OR (token_refresh_lease_id = sqlc.narg(lease_id)::uuid
            AND token_refresh_version = sqlc.narg(expected_version)::bigint))
   FOR UPDATE
-)
+), updated AS (
 UPDATE router.model_router_subscription_accounts AS account
 SET credential_rejection_count = CASE
         WHEN account.credential_first_rejected_at IS NULL
@@ -400,24 +503,77 @@ SET credential_rejection_count = CASE
     updated_at = CURRENT_TIMESTAMP
 FROM previous
 WHERE account.id = previous.id
-RETURNING account.credential_rejection_count,
-          account.credential_first_rejected_at,
-          previous.credential_last_rejection_reason AS previous_reason;
+RETURNING account.*, previous.credential_last_rejection_reason AS previous_reason
+), recorded AS (
+ INSERT INTO router.subscription_credential_events
+  (account_id, subscriber_id, provider, event_kind, reason, provider_error_type,
+   provider_request_id, upstream_status, request_id, refresh_lease_id,
+   token_refresh_version, rejection_count, first_rejected_at)
+ SELECT id, subscriber_id, provider, 'credential_rejected', @reason::varchar,
+  @provider_error_type::varchar, @provider_request_id::varchar, @upstream_status::integer,
+  @request_id::varchar, sqlc.narg(lease_id)::uuid, token_refresh_version,
+  credential_rejection_count, credential_first_rejected_at
+ FROM updated
+ RETURNING id
+)
+SELECT updated.credential_rejection_count, updated.credential_first_rejected_at, updated.previous_reason,
+ EXISTS (
+  SELECT 1 FROM router.subscription_credential_events AS prior_disconnect
+  WHERE prior_disconnect.account_id = @id::uuid
+   AND prior_disconnect.event_kind = 'reconnect_required'
+   AND prior_disconnect.created_at >= CURRENT_TIMESTAMP - INTERVAL '24 hours'
+   AND prior_disconnect.token_refresh_version <> updated.token_refresh_version
+ )::boolean AS repeated_disconnect
+FROM updated;
 
--- Browser reconnect has no request key, so it enrolls through the subscriber's
--- newest active personal routing key whose installation access is enabled.
--- name: GetSubscriberEnrollmentKey :one
-SELECT k.id AS api_key_id, k.installation_id
-FROM router.model_router_api_keys AS k
-JOIN router.credential_subjects AS subject ON subject.id = k.credential_subject_id
-JOIN router.credential_subject_installations AS access
-  ON access.subject_id = subject.id AND access.installation_id = k.installation_id
-JOIN router.model_router_installations AS installation ON installation.id = k.installation_id
-WHERE k.credential_subject_id = @subscriber_id::uuid
-  AND k.deleted_at IS NULL
+-- Browser enrollment has no request key. Active installation membership alone
+-- authorizes it; the subscriber's newest live key there, if any, is kept as
+-- attribution.
+-- name: GetSubscriberEnrollmentOwner :one
+SELECT access.installation_id, COALESCE(enrollment_key.id::text, '')::text AS api_key_id
+FROM router.credential_subjects AS subject
+JOIN router.credential_subject_installations AS access ON access.subject_id = subject.id
+JOIN router.model_router_installations AS installation ON installation.id = access.installation_id
+LEFT JOIN LATERAL (
+  SELECT k.id
+  FROM router.model_router_api_keys AS k
+  WHERE k.credential_subject_id = subject.id
+    AND k.installation_id = access.installation_id
+    AND k.deleted_at IS NULL
+  ORDER BY k.created_at DESC, k.id
+  LIMIT 1
+) AS enrollment_key ON TRUE
+WHERE subject.id = @subscriber_id::uuid
   AND installation.deleted_at IS NULL
   AND subject.projection_complete
   AND subject.revoked_at IS NULL
   AND access.access_enabled
-ORDER BY k.created_at DESC, k.id
+ORDER BY (enrollment_key.id IS NULL), access.installation_id
 LIMIT 1;
+
+-- Seats idle past the keep-warm age, in random order so seats that keep failing cannot starve the rest. Cooling-down and mid-refresh seats are skipped.
+-- name: ListModelRouterSubscriptionAccountsDueForKeepWarm :many
+SELECT id,
+       subscriber_id,
+       api_key_id,
+       provider,
+       external_account_id,
+       provider_user_id,
+       display_name,
+       refresh_token_ciphertext,
+       enabled,
+       health_state,
+       cooldown_until,
+       created_at,
+       updated_at,
+       credential_rejection_count,
+       credential_kind,
+       credential_expires_at
+FROM router.model_router_subscription_accounts
+WHERE enabled = TRUE
+  AND health_state NOT IN ('reconnect_required', 'disabled')
+  AND (token_refreshed_at IS NULL OR token_refreshed_at < @refreshed_before::timestamp)
+  AND (cooldown_until IS NULL OR cooldown_until < CURRENT_TIMESTAMP OR health_state = 'exhausted')
+  AND (token_refresh_lease_until IS NULL OR token_refresh_lease_until < CURRENT_TIMESTAMP)
+ORDER BY random()
+LIMIT @row_limit::int;

@@ -1,5 +1,3 @@
-// Command classifier_session_check verifies locking and persistence on a migrated
-// disposable database. Set ROUTER_TEST_DATABASE_URL; it never reads production config.
 package main
 
 import (
@@ -19,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/errgroup"
 
+	"weave-os/router/cmd/logconfig"
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/postgres"
 	"weave-os/router/internal/proxy"
@@ -26,6 +25,7 @@ import (
 )
 
 func main() {
+	logconfig.Configure()
 	dsn := os.Getenv("ROUTER_TEST_DATABASE_URL")
 	if dsn == "" {
 		slog.Error("ROUTER_TEST_DATABASE_URL must name a disposable migrated database")
@@ -61,7 +61,7 @@ func check(ctx context.Context, dsn string) (checkErr error) {
 	cleaned := false
 	defer func() {
 		if !cleaned {
-			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			checkErr = errors.Join(checkErr, cleanup.Cleanup(cleanupCtx))
 		}

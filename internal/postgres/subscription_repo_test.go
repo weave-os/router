@@ -154,7 +154,7 @@ func TestSubscriptionAccountsFollowSubscriberAcrossKeys(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, otherAccounts, 1)
 	assert.Equal(t, otherAccount.ID, otherAccounts[0].ID)
-	assert.ErrorIs(t, repo.DeleteSubscriptionAccount(ctx, otherAccount.ID, rotatedOwner), auth.ErrSubscriptionAccountNotFound)
+	require.ErrorIs(t, repo.DeleteSubscriptionAccount(ctx, otherAccount.ID, rotatedOwner), auth.ErrSubscriptionAccountNotFound)
 
 	// Re-enrolling an existing account through the rotated key updates the same
 	// row rather than creating a duplicate.
@@ -173,9 +173,13 @@ func TestSubscriptionAccountsFollowSubscriberAcrossKeys(t *testing.T) {
 func TestSubscriptionAccountHealthIsOwnerScoped(t *testing.T) {
 	fixture := newSubscriptionFixture(t)
 	repo := postgres.NewSubscriptionAccountRepo(fixture.pool)
-	healthRepo := repo.(interface {
-		UpdateSubscriptionAccountHealth(context.Context, string, auth.SubscriptionOwner, auth.SubscriptionAccountState, bool, *time.Time) error
-	})
+	healthRepo := mustAs[interface {
+		UpdateSubscriptionAccountHealth(context.Context, string, auth.SubscriptionOwner, auth.SubscriptionAccountState, bool, *time.Time) (bool, error)
+	}](t, repo)
+	updateHealth := func(ctx context.Context, accountID string, owner auth.SubscriptionOwner, state auth.SubscriptionAccountState, enabled bool, until *time.Time) error {
+		_, err := healthRepo.UpdateSubscriptionAccountHealth(ctx, accountID, owner, state, enabled, until)
+		return err
+	}
 	ctx := context.Background()
 	owner := auth.SubscriptionOwner{InstallationID: fixture.installationID.String(), SubscriberID: fixture.subscriberA.String(), APIKeyID: fixture.keyA1.String()}
 	account, _, err := repo.UpsertSubscriptionAccount(ctx, auth.CreateSubscriptionAccountParams{
@@ -186,7 +190,7 @@ func TestSubscriptionAccountHealthIsOwnerScoped(t *testing.T) {
 	assert.Equal(t, auth.SubscriptionAccountStateUnknown, account.State)
 
 	resetAt := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
-	require.NoError(t, healthRepo.UpdateSubscriptionAccountHealth(
+	require.NoError(t, updateHealth(
 		ctx, account.ID, owner, auth.SubscriptionAccountStateExhausted, true, &resetAt,
 	))
 	accounts, err := repo.ListSubscriptionAccounts(ctx, owner)
@@ -196,7 +200,7 @@ func TestSubscriptionAccountHealthIsOwnerScoped(t *testing.T) {
 	require.NotNil(t, accounts[0].CooldownUntil)
 	assert.WithinDuration(t, resetAt, *accounts[0].CooldownUntil, time.Microsecond)
 
-	require.NoError(t, healthRepo.UpdateSubscriptionAccountHealth(
+	require.NoError(t, updateHealth(
 		ctx, account.ID, owner, auth.SubscriptionAccountStateActive, true, nil,
 	))
 	accounts, err = repo.ListSubscriptionAccounts(ctx, owner)
@@ -207,12 +211,12 @@ func TestSubscriptionAccountHealthIsOwnerScoped(t *testing.T) {
 	assert.WithinDuration(t, resetAt, *accounts[0].CooldownUntil, time.Microsecond)
 
 	otherOwner := auth.SubscriptionOwner{InstallationID: fixture.installationID.String(), SubscriberID: fixture.subscriberB.String(), APIKeyID: fixture.keyB1.String()}
-	assert.ErrorIs(t, healthRepo.UpdateSubscriptionAccountHealth(
+	require.ErrorIs(t, updateHealth(
 		ctx, account.ID, otherOwner, auth.SubscriptionAccountStateDisabled, false, nil,
 	), auth.ErrSubscriptionAccountNotFound)
 
 	require.NoError(t, repo.UpdateSubscriptionAccountState(ctx, account.ID, owner, false, nil))
-	require.NoError(t, healthRepo.UpdateSubscriptionAccountHealth(
+	require.NoError(t, updateHealth(
 		ctx, account.ID, owner, auth.SubscriptionAccountStateActive, true, nil,
 	))
 	accounts, err = repo.ListSubscriptionAccounts(ctx, owner)
@@ -240,7 +244,7 @@ func TestSubscriptionAccountsKeepLegacyAPIKeyOwnership(t *testing.T) {
 	subscriberAccounts, err := repo.ListSubscriptionAccounts(ctx, subscriberOwner)
 	require.NoError(t, err)
 	assert.Empty(t, subscriberAccounts)
-	assert.ErrorIs(t, repo.UpdateSubscriptionAccountState(ctx, legacyID.String(), subscriberOwner, false, nil),
+	require.ErrorIs(t, repo.UpdateSubscriptionAccountState(ctx, legacyID.String(), subscriberOwner, false, nil),
 		auth.ErrSubscriptionAccountNotFound)
 
 	// The legacy owner still manages its own row until it is reconnected.
@@ -361,7 +365,7 @@ func TestSubscriptionRefreshLeaseSurvivesKeyRotation(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, foreign.Acquired)
 	_, err = repo.GetSubscriptionCredentialRecord(ctx, account.ID, foreignOwner)
-	assert.ErrorIs(t, err, auth.ErrSubscriptionAccountNotFound)
+	require.ErrorIs(t, err, auth.ErrSubscriptionAccountNotFound)
 
 	record, err := repo.GetSubscriptionCredentialRecord(ctx, account.ID, rotatedOwner)
 	require.NoError(t, err)
@@ -370,7 +374,7 @@ func TestSubscriptionRefreshLeaseSurvivesKeyRotation(t *testing.T) {
 	// A stale version is rejected, and the fenced write from the lease holder wins.
 	staleErr := repo.PersistSubscriptionTokens(ctx, account.ID, rotatedOwner, leaseID, record.TokenRefreshVersion+1,
 		[]byte("refresh-new"), []byte("access-new"), time.Now().Add(time.Hour))
-	assert.ErrorIs(t, staleErr, auth.ErrSubscriptionRefreshConflict)
+	require.ErrorIs(t, staleErr, auth.ErrSubscriptionRefreshConflict)
 	require.NoError(t, repo.PersistSubscriptionTokens(ctx, account.ID, rotatedOwner, leaseID, record.TokenRefreshVersion,
 		[]byte("refresh-new"), []byte("access-new"), time.Now().Add(time.Hour)))
 
@@ -384,9 +388,9 @@ func TestSubscriptionRefreshLeaseSurvivesKeyRotation(t *testing.T) {
 func TestSubscriptionCandidatesAdmitLiveSharedKeys(t *testing.T) {
 	fixture := newSubscriptionFixture(t)
 	repo := postgres.NewSubscriptionAccountRepo(fixture.pool)
-	admission := repo.(interface {
+	admission := mustAs[interface {
 		ListSubscriptionCandidates(context.Context, auth.SubscriptionOwner) ([]*auth.SubscriptionAccount, error)
-	})
+	}](t, repo)
 	ctx := context.Background()
 	_, err := fixture.pool.Exec(ctx,
 		"UPDATE router.model_router_installations SET subscription_sharing_enabled = TRUE WHERE id = $1", fixture.installationID)
@@ -470,6 +474,47 @@ func TestSubscriptionCredentialRejectionStrikesRollAndResetOnReEnable(t *testing
 	assert.Equal(t, auth.SubscriptionCredentialRejection{Count: 1, FirstRejectedAt: start.Add(31 * time.Hour)}, afterReEnable)
 }
 
+func TestSubscriptionCandidatesCarryOnlyUnresolvedCredentialRejections(t *testing.T) {
+	fixture := newSubscriptionFixture(t)
+	repo := postgres.NewSubscriptionAccountRepo(fixture.pool)
+	ctx := context.Background()
+	owner := auth.SubscriptionOwner{InstallationID: fixture.installationID.String(), SubscriberID: fixture.subscriberA.String(), APIKeyID: fixture.keyA1.String()}
+	account, _, err := repo.UpsertSubscriptionAccount(ctx, auth.CreateSubscriptionAccountParams{
+		Owner: owner, Provider: auth.SubscriptionProviderCodex, ExternalAccountID: "codex-strikes",
+		ProviderUserID: "synthetic-provider-user", RefreshToken: []byte("ciphertext"),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := fixture.pool.Exec(context.Background(), "DELETE FROM router.subscription_credential_events WHERE account_id=$1", account.ID)
+		require.NoError(t, err)
+	})
+	candidateRejections := func() int {
+		candidates, err := mustAs[interface {
+			ListSubscriptionCandidates(context.Context, auth.SubscriptionOwner) ([]*auth.SubscriptionAccount, error)
+		}](t, repo).ListSubscriptionCandidates(ctx, owner)
+		require.NoError(t, err)
+		require.Len(t, candidates, 1)
+		return candidates[0].CredentialRejections
+	}
+	leaseID := uuid.NewString()
+	acquisition, err := repo.TryAcquireSubscriptionRefreshLease(ctx, account.ID, owner, leaseID, time.Minute)
+	require.NoError(t, err)
+	require.True(t, acquisition.Acquired)
+	record, err := repo.GetSubscriptionCredentialRecord(ctx, account.ID, owner)
+	require.NoError(t, err)
+	_, err = repo.RecordSubscriptionCredentialRejection(ctx, account.ID, owner, auth.SubscriptionCredentialRejectionInput{
+		Reason: "refresh_token_invalidated", RejectedAt: time.Now().UTC(), Window: 24 * time.Hour, LeaseID: leaseID, ExpectedVersion: record.TokenRefreshVersion,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, candidateRejections(),
+		"admission must tell a credential-strike cooldown apart from a rate-limit cooldown")
+
+	require.NoError(t, repo.PersistSubscriptionTokens(ctx, account.ID, owner, leaseID, record.TokenRefreshVersion,
+		[]byte("refresh-new"), []byte("access-new"), time.Now().Add(time.Hour)))
+	assert.Equal(t, 0, candidateRejections(),
+		"a refreshed seat's retained strikes must not hide a later rate-limit cooldown")
+}
+
 func TestSubscriptionRefreshRejectionStrikeIsLeaseFencedAndClearedByRefresh(t *testing.T) {
 	fixture := newSubscriptionFixture(t)
 	repo := postgres.NewSubscriptionAccountRepo(fixture.pool)
@@ -523,9 +568,9 @@ func TestSubscriptionCandidatesReportMissingAccessToken(t *testing.T) {
 	})
 	require.NoError(t, err)
 	accessTokenMissing := func() bool {
-		candidates, err := repo.(interface {
+		candidates, err := mustAs[interface {
 			ListSubscriptionCandidates(context.Context, auth.SubscriptionOwner) ([]*auth.SubscriptionAccount, error)
-		}).ListSubscriptionCandidates(ctx, owner)
+		}](t, repo).ListSubscriptionCandidates(ctx, owner)
 		require.NoError(t, err)
 		for _, candidate := range candidates {
 			if candidate.ID == account.ID {
@@ -540,4 +585,229 @@ func TestSubscriptionCandidatesReportMissingAccessToken(t *testing.T) {
 		account.ID, time.Now().Add(time.Hour).UTC())
 	require.NoError(t, err)
 	assert.False(t, accessTokenMissing())
+}
+
+func TestSubscriptionCredentialEventsSurviveReconnectAndFenceStaleRefresh(t *testing.T) {
+	fixture := newSubscriptionFixture(t)
+	repo := postgres.NewSubscriptionAccountRepo(fixture.pool)
+	ctx := context.Background()
+	owner := auth.SubscriptionOwner{InstallationID: fixture.installationID.String(), SubscriberID: fixture.subscriberA.String(), APIKeyID: fixture.keyA1.String()}
+	account, _, err := repo.UpsertSubscriptionAccount(ctx, auth.CreateSubscriptionAccountParams{
+		Owner: owner, Provider: auth.SubscriptionProviderCodex, ExternalAccountID: "audit-workspace", ProviderUserID: "audit-user", RefreshToken: []byte("synthetic-ciphertext"),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := fixture.pool.Exec(context.Background(), "DELETE FROM router.subscription_credential_events WHERE account_id=$1", account.ID)
+		require.NoError(t, err)
+	})
+	record, err := repo.GetSubscriptionCredentialRecord(ctx, account.ID, owner)
+	require.NoError(t, err)
+	leaseID := uuid.NewString()
+	acquired, err := repo.TryAcquireSubscriptionRefreshLease(ctx, account.ID, owner, leaseID, time.Minute)
+	require.NoError(t, err)
+	require.True(t, acquired.Acquired)
+	input := auth.SubscriptionCredentialRejectionInput{
+		Reason: "refresh_token_reused", ProviderErrorType: "invalid_request_error", ProviderRequestID: "synthetic-provider-request",
+		UpstreamStatus: 401, RequestID: "synthetic-router-request", RejectedAt: time.Now().UTC(), Window: 24 * time.Hour,
+		LeaseID: uuid.NewString(), ExpectedVersion: record.TokenRefreshVersion,
+	}
+	_, err = repo.RecordSubscriptionCredentialRejection(ctx, account.ID, owner, input)
+	require.ErrorIs(t, err, auth.ErrSubscriptionRefreshConflict)
+	var count int
+	require.NoError(t, fixture.pool.QueryRow(ctx, "SELECT count(*) FROM router.subscription_credential_events WHERE account_id=$1", account.ID).Scan(&count))
+	require.Zero(t, count, "a stale holder must not write diagnostic history for replacement credentials")
+	input.LeaseID = leaseID
+	first, err := repo.RecordSubscriptionCredentialRejection(ctx, account.ID, owner, input)
+	require.NoError(t, err)
+	require.False(t, first.RepeatedDisconnect)
+	require.NoError(t, repo.DisableSubscriptionAccountIfRefreshHolder(ctx, account.ID, owner, leaseID, record.TokenRefreshVersion))
+	require.ErrorIs(t, repo.DisableSubscriptionAccountIfRefreshHolder(ctx, account.ID, owner, leaseID, record.TokenRefreshVersion), auth.ErrSubscriptionRefreshConflict)
+	var providerCode, providerErrorType, providerRequestID, requestID string
+	var status int
+	require.NoError(t, fixture.pool.QueryRow(ctx, `SELECT reason,provider_error_type,provider_request_id,upstream_status,request_id FROM router.subscription_credential_events WHERE account_id=$1 AND event_kind=$2`, account.ID, string(auth.SubscriptionCredentialEventReconnectRequired)).Scan(&providerCode, &providerErrorType, &providerRequestID, &status, &requestID))
+	require.Equal(t, input.Reason, providerCode)
+	require.Equal(t, input.ProviderErrorType, providerErrorType)
+	require.Equal(t, input.ProviderRequestID, providerRequestID)
+	require.Equal(t, input.UpstreamStatus, status)
+	require.Equal(t, input.RequestID, requestID)
+	require.NoError(t, repo.UpdateSubscriptionRefreshToken(ctx, account.ID, owner, []byte("replacement-ciphertext")))
+	require.NoError(t, repo.UpdateSubscriptionAccountState(ctx, account.ID, owner, true, nil))
+	second, err := repo.RecordSubscriptionCredentialRejection(ctx, account.ID, owner, auth.SubscriptionCredentialRejectionInput{Reason: input.Reason, RejectedAt: time.Now().UTC(), Window: 24 * time.Hour})
+	require.NoError(t, err)
+	require.True(t, second.RepeatedDisconnect, "history survives a reconnect and identifies a new credential generation failing again")
+	require.NoError(t, fixture.pool.QueryRow(ctx, "SELECT count(*) FROM router.subscription_credential_events WHERE account_id=$1", account.ID).Scan(&count))
+	require.Equal(t, 3, count, "reconnect does not erase either the rejection or the committed disconnect")
+}
+
+func TestConcurrentSubscriptionHealthTransitionsCommitOneDisconnect(t *testing.T) {
+	fixture := newSubscriptionFixture(t)
+	repo := postgres.NewSubscriptionAccountRepo(fixture.pool)
+	healthRepo := mustAs[interface {
+		UpdateSubscriptionAccountHealth(context.Context, string, auth.SubscriptionOwner, auth.SubscriptionAccountState, bool, *time.Time) (bool, error)
+	}](t, repo)
+	ctx := context.Background()
+	owner := auth.SubscriptionOwner{InstallationID: fixture.installationID.String(), SubscriberID: fixture.subscriberA.String(), APIKeyID: fixture.keyA1.String()}
+	account, _, err := repo.UpsertSubscriptionAccount(ctx, auth.CreateSubscriptionAccountParams{
+		Owner: owner, Provider: auth.SubscriptionProviderClaude, ExternalAccountID: "concurrent-health", RefreshToken: []byte("synthetic-ciphertext"),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := fixture.pool.Exec(context.Background(), "DELETE FROM router.subscription_credential_events WHERE account_id=$1", account.ID)
+		require.NoError(t, err)
+	})
+	type transitionOutcome struct {
+		disconnected bool
+		err          error
+	}
+	outcomes := make(chan transitionOutcome, 8)
+	start := make(chan struct{})
+	for range 8 {
+		go func() {
+			<-start
+			disconnected, err := healthRepo.UpdateSubscriptionAccountHealth(ctx, account.ID, owner, auth.SubscriptionAccountStateReconnectRequired, false, nil)
+			outcomes <- transitionOutcome{disconnected, err}
+		}()
+	}
+	close(start)
+	var disconnectedCount int
+	for range 8 {
+		outcome := <-outcomes
+		require.NoError(t, outcome.err)
+		if outcome.disconnected {
+			disconnectedCount++
+		}
+	}
+	require.Equal(t, 1, disconnectedCount)
+	var eventCount int
+	require.NoError(t, fixture.pool.QueryRow(ctx, "SELECT count(*) FROM router.subscription_credential_events WHERE account_id=$1 AND event_kind=$2", account.ID, string(auth.SubscriptionCredentialEventReconnectRequired)).Scan(&eventCount))
+	require.Equal(t, 1, eventCount)
+}
+
+func TestSubscriberEnrollmentOwnerAdmitsMembersWithoutARoutingKey(t *testing.T) {
+	fixture := newSubscriptionFixture(t)
+	repo := postgres.NewSubscriptionAccountRepo(fixture.pool)
+	resolver, ok := repo.(auth.SubscriptionEnrollmentOwnerResolver)
+	require.True(t, ok)
+	ctx := context.Background()
+	keyless := uuid.New()
+	_, err := fixture.pool.Exec(ctx, "INSERT INTO router.credential_subjects (id, projection_complete) VALUES ($1, TRUE)", keyless)
+	require.NoError(t, err)
+	_, err = fixture.pool.Exec(ctx,
+		"INSERT INTO router.credential_subject_installations (subject_id, installation_id, access_enabled) VALUES ($1, $2, TRUE)",
+		keyless, fixture.installationID)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, cleanupErr := fixture.pool.Exec(context.Background(), "DELETE FROM router.model_router_subscription_accounts WHERE subscriber_id = $1", keyless)
+		require.NoError(t, cleanupErr)
+		_, cleanupErr = fixture.pool.Exec(context.Background(), "DELETE FROM router.credential_subject_installations WHERE subject_id = $1", keyless)
+		require.NoError(t, cleanupErr)
+		_, cleanupErr = fixture.pool.Exec(context.Background(), "DELETE FROM router.credential_subjects WHERE id = $1", keyless)
+		require.NoError(t, cleanupErr)
+	})
+
+	keyed, err := resolver.SubscriberEnrollmentOwner(ctx, fixture.subscriberA.String())
+	require.NoError(t, err)
+	assert.Equal(t, fixture.installationID.String(), keyed.InstallationID)
+	assert.Contains(t, []string{fixture.keyA1.String(), fixture.keyA2.String()}, keyed.APIKeyID, "a held key stays the enrollment attribution")
+
+	owner, err := resolver.SubscriberEnrollmentOwner(ctx, keyless.String())
+	require.NoError(t, err)
+	assert.Equal(t, auth.SubscriptionOwner{SubscriberID: keyless.String(), InstallationID: fixture.installationID.String()}, owner)
+	account, kind, err := repo.UpsertSubscriptionAccount(ctx, auth.CreateSubscriptionAccountParams{
+		Owner: owner, Provider: auth.SubscriptionProviderClaude, ExternalAccountID: "claude-keyless", RefreshToken: []byte("ciphertext"),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, auth.SubscriptionUpsertInserted, kind)
+	assert.Equal(t, keyless.String(), account.SubscriberID)
+	assert.Empty(t, account.EnrolledByAPIKeyID)
+
+	_, err = fixture.pool.Exec(ctx, "UPDATE router.credential_subject_installations SET access_enabled = FALSE WHERE subject_id = $1", keyless)
+	require.NoError(t, err)
+	_, err = resolver.SubscriberEnrollmentOwner(ctx, keyless.String())
+	require.ErrorIs(t, err, auth.ErrSubscriptionEnrollmentMembershipNotFound)
+}
+
+func TestSubscriptionQuotaResetIsFencedAndStampsCandidates(t *testing.T) {
+	fixture := newSubscriptionFixture(t)
+	repo := postgres.NewSubscriptionAccountRepo(fixture.pool)
+	ctx := context.Background()
+	owner := auth.SubscriptionOwner{InstallationID: fixture.installationID.String(), SubscriberID: fixture.subscriberA.String(), APIKeyID: fixture.keyA1.String()}
+	account, _, err := repo.UpsertSubscriptionAccount(ctx, auth.CreateSubscriptionAccountParams{
+		Owner: owner, Provider: auth.SubscriptionProviderCodex, ExternalAccountID: "synthetic-quota-reset", ProviderUserID: "synthetic-user", RefreshToken: []byte("ciphertext"),
+	})
+	require.NoError(t, err)
+	quotaReactivatedAt := func() time.Time {
+		candidates, err := mustAs[interface {
+			ListSubscriptionCandidates(context.Context, auth.SubscriptionOwner) ([]*auth.SubscriptionAccount, error)
+		}](t, repo).ListSubscriptionCandidates(ctx, owner)
+		require.NoError(t, err)
+		for _, candidate := range candidates {
+			if candidate.ID == account.ID {
+				return candidate.QuotaReactivatedAt
+			}
+		}
+		t.Fatalf("account %s not listed", account.ID)
+		return time.Time{}
+	}
+	quota := mustAs[interface {
+		UpdateSubscriptionAccountHealth(context.Context, string, auth.SubscriptionOwner, auth.SubscriptionAccountState, bool, *time.Time) (bool, error)
+		ReactivateSubscriptionAccountQuota(context.Context, string, auth.SubscriptionOwner, time.Time) (bool, error)
+	}](t, repo)
+	probed := time.Now().Add(48 * time.Hour).Truncate(time.Microsecond)
+	_, err = quota.UpdateSubscriptionAccountHealth(ctx, account.ID, owner, auth.SubscriptionAccountStateExhausted, true, &probed)
+	require.NoError(t, err)
+	_, err = fixture.pool.Exec(ctx, "UPDATE router.model_router_subscription_accounts SET updated_at = CURRENT_TIMESTAMP WHERE id = $1", account.ID)
+	require.NoError(t, err)
+	assert.True(t, quotaReactivatedAt().IsZero(), "unrelated row writes are not quota reactivations")
+
+	reset, err := quota.ReactivateSubscriptionAccountQuota(ctx, account.ID, owner, probed.Add(time.Hour))
+	require.NoError(t, err)
+	assert.False(t, reset, "a newer exhaustion than the probed one stands")
+	assert.True(t, quotaReactivatedAt().IsZero())
+
+	before := time.Now()
+	reset, err = quota.ReactivateSubscriptionAccountQuota(ctx, account.ID, owner, probed)
+	require.NoError(t, err)
+	assert.True(t, reset)
+	assert.WithinDuration(t, before, quotaReactivatedAt(), time.Minute)
+}
+
+func TestSubscriptionAccessTokenSeatRoundTripsItsKindAndExpiry(t *testing.T) {
+	fixture := newSubscriptionFixture(t)
+	repo := postgres.NewSubscriptionAccountRepo(fixture.pool)
+	ctx := context.Background()
+	owner := auth.SubscriptionOwner{InstallationID: fixture.installationID.String(), SubscriberID: fixture.subscriberA.String(), APIKeyID: fixture.keyA1.String()}
+	expiresAt := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
+
+	account, _, err := repo.UpsertSubscriptionAccount(ctx, auth.CreateSubscriptionAccountParams{
+		Owner: owner, Provider: auth.SubscriptionProviderClaude, ExternalAccountID: "account-one:org-one",
+		RefreshToken: []byte("access-token-ciphertext"), CredentialKind: auth.SubscriptionCredentialAccessToken, CredentialExpiresAt: &expiresAt,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, auth.SubscriptionCredentialAccessToken, account.CredentialKind)
+	require.NotNil(t, account.CredentialExpiresAt)
+	assert.True(t, expiresAt.Equal(*account.CredentialExpiresAt))
+
+	record, err := repo.GetSubscriptionCredentialRecord(ctx, account.ID, owner)
+	require.NoError(t, err)
+	assert.Equal(t, auth.SubscriptionCredentialAccessToken, record.CredentialKind)
+	assert.Equal(t, []byte("access-token-ciphertext"), record.RefreshTokenCiphertext)
+	require.NotNil(t, record.CredentialExpiresAt)
+	assert.True(t, expiresAt.Equal(*record.CredentialExpiresAt))
+
+	accounts, err := repo.ListSubscriptionAccounts(ctx, owner)
+	require.NoError(t, err)
+	require.Len(t, accounts, 1)
+	assert.Equal(t, auth.SubscriptionCredentialAccessToken, accounts[0].CredentialKind)
+	require.NotNil(t, accounts[0].CredentialExpiresAt)
+	assert.True(t, expiresAt.Equal(*accounts[0].CredentialExpiresAt))
+
+	reconnected, _, err := repo.UpsertSubscriptionAccount(ctx, auth.CreateSubscriptionAccountParams{
+		Owner: owner, Provider: auth.SubscriptionProviderClaude, ExternalAccountID: "account-one:org-one",
+		RefreshToken: []byte("refresh-token-ciphertext"),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, account.ID, reconnected.ID)
+	assert.Equal(t, auth.SubscriptionCredentialOAuth, reconnected.CredentialKind, "an OAuth reconnect replaces the access token")
+	assert.Nil(t, reconnected.CredentialExpiresAt)
 }

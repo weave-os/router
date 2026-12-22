@@ -7,8 +7,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"weave-os/router/internal/router"
-	"weave-os/router/internal/router/hmm/rosterdata"
 	"weave-os/router/internal/router/policy"
+	"weave-os/router/internal/router/rosterdata"
 )
 
 const classifierContractRegistryRoot = "gs://classifier-contract-test/weave_registry"
@@ -89,7 +89,7 @@ func TestClassifierReleaseV1SupportsWeaveDataAndQwenBundleSources(t *testing.T) 
 	qwenVariant := fakeQwenRef.Variants[policy.ClassifierVariantQwen]
 	qwenVariant.PackageWeaveDataRef = wrongVariant.PackageWeaveDataRef
 	fakeQwenRef.Variants[policy.ClassifierVariantQwen] = qwenVariant
-	require.ErrorContains(t, fakeQwenRef.Validate(classifierContractRegistryRoot), "Qwen variant")
+	require.ErrorContains(t, fakeQwenRef.Validate(classifierContractRegistryRoot), "qwen variant")
 
 	unsupportedAuxiliaryRelease := classifierContractRelease()
 	primary := unsupportedAuxiliaryRelease.Variants[policy.ClassifierVariantPrimary]
@@ -165,6 +165,11 @@ func TestCandidateV3AndSelectionSetV4KeepPhysicalClassifierOutOfTargetSet(t *tes
 		policy.ClassifierVariantPrimary, policy.ClassifierVariantQwen,
 	}
 	require.ErrorContains(t, selectionSet.Validate(classifierContractRegistryRoot), "internal-only variant")
+	selectionSet.Target = TargetBeta
+	require.ErrorContains(t, selectionSet.Validate(classifierContractRegistryRoot), "internal-only variant", "beta customers test primary classifier releases only")
+	selectionSet.Target = TargetInternal
+	require.NoError(t, selectionSet.Validate(classifierContractRegistryRoot), "experimental variants stay available to staff")
+	selectionSet.Target = TargetStable
 	selectionSet.Classifier.EnabledVariants = []policy.ClassifierVariantID{policy.ClassifierVariantPrimary}
 
 	selectionSetRef := objectReferenceForTest(t, ServingSelectionSet, selectionSet)

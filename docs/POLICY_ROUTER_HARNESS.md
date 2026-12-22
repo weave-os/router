@@ -32,7 +32,7 @@ sidecar, and isolated pass-through turns do not invoke it at all.
 
 Turn facts are router-owned as well. `harness`, `latest_user_text`,
 `turn_index`, `is_subagent`, `available_tools`, and `invoked_tools` on the
-`policy_router_v4` request are authoritative: a sidecar consumes them verbatim
+classifier request are authoritative: a sidecar consumes them verbatim
 and must not recompute them from `conversation_messages`, `client_app`, or
 `prompt_text`. `available_tools` is the advertised set unioned with every tool
 already invoked in the full conversation (before any wire truncation);
@@ -94,10 +94,8 @@ When `authoritative_per_turn_selection=true`, each eligible main-loop or
 tool-result `/route` selection is model-authoritative for that turn. Go still
 owns hard eligibility, explicit force-model/operator pins, credentials, and
 same-model provider retries. It disables automatic session reuse, EV planner
-overrides, model-changing baseline failover, semantic-cache hits, and
-router-generated summarizer calls for those turns. Post-selection synthetic
-loop breakers are also bypassed so one accepted policy action maps to one
-selected model dispatch attempt.
+overrides, model-changing baseline failover, and
+router-generated summarizer calls for those turns.
 
 An optional `interaction_state_package_sha256s` list names the loaded
 classifier packages that were trained on interaction-state inputs. A v4
@@ -197,20 +195,22 @@ The router rejects empty selections, unknown roster IDs, provider mismatches,
 and unsupported schema versions. Rich `debug` data is internal to the sidecar;
 only an opaque `debug_ref` is projected when authorized debug mode is enabled.
 
-### `policy_router_v3`: classifier-only
+### `policy_router_v5`: classifier-only
 
 A strategy whose router owns arm selection (today: the HMM strategies, see
-[HMM_GO_SELECTION.md](HMM_GO_SELECTION.md)) speaks `policy_router_v3` instead.
-A v3 `/route` response classifies and ranks; it does not decide:
+[HMM_GO_SELECTION.md](HMM_GO_SELECTION.md)) calls a classifier instead of a
+decision sidecar. In managed serving that is the `policy_router_v5` classifier
+API (`/v5/classify`, `/v5/preview`; see
+[SERVING_CONTROL.md](SERVING_CONTROL.md#classifier-service-selection-v4-candidate-v3-classifier-api-v5)).
+Its response classifies; it does not decide:
 
-- `selected_roster_id`, `selected_provider` and `model` are `null` — naming an
-  arm is a contract violation, not an extra;
-- `ranked_fallback` is required, and is the only selection input the router
-  reads;
-- `predicted_label` and `class_probabilities` carry the classification.
+- `predicted_label`, `class_order` and `class_probabilities` carry the
+  classification, with the classifier's release and artifact identity;
+- it never names a model, provider, roster ID or ranked fallback; Go ranks the
+  groups and picks the arm from the admitted roster.
 
-There is no dual-support window: such a router rejects a `policy_router_v1` or
-`v2` response, and a missing or arm-less `ranked_fallback` fails the turn with
+There is no dual-support window: such a router rejects a `policy_router_v1`
+decision, and a ranked fallback with no eligible arm fails the turn with
 HTTP 503 rather than serving a sidecar pick.
 
 `POST /outcome` reports `selected_model`, `selected_provider`, `served_model`,
@@ -254,8 +254,8 @@ resolve `latest`, local files, or an unverified mutable URL.
 6. Exercise serving and shadow traffic for every supported harness. Verify
    model/provider/artifact/roster/route-key/rollout telemetry and lifecycle
    callbacks join on `route_id`.
-7. Start with installation allowlisting. Keep the deployment default at
-   `cluster` until error, latency, provider, privacy, and quality gates pass.
+7. Start with installation allowlisting. Keep the deployment default on
+   the current promoted strategy until error, latency, provider, privacy, and quality gates pass.
 8. Promote globally by changing `ROUTER_DEFAULT_STRATEGY`. Keep an explicit
    installation override available for operational rollback; do not add an
    automatic per-request fallback.
@@ -268,12 +268,19 @@ export ROUTER_POLICY_SIDECAR_AUTH='{"quality-v2":"google-id-token"}'
 export ROUTER_POLICY_SIDECAR_TIMEOUT_MS=3000
 ```
 
-The strategy ID must match `[a-z][a-z0-9_-]{0,63}` and cannot be `cluster`,
-`rl`, `hmm`, or `bandit`. New policies use catalog IDs as roster IDs at the
+The strategy ID must match `[a-z][a-z0-9_-]{0,63}` and cannot be a built-in
+strategy ID such as `rl`, `hmm`, `hmm_embedding`, or `llm_classifier`. New policies use catalog IDs as roster IDs at the
 wire boundary; an artifact with different internal labels translates them
 inside the sidecar. `google-id-token` authentication uses the exact configured
 origin as the token audience and fails router startup when credentials cannot
 build an authenticated client.
+
+Benchmark sidecars use an entry such as
+`{"benchmark-step-down":{"origin":"http://policy:8095","policy_sha256":"<64 lowercase hex characters>"}}`
+on a private benchmark network. Set that strategy's auth mode to `bearer` and
+supply its token through the secret `ROUTER_POLICY_SIDECAR_BEARER_TOKENS` map.
+The router discovers `authoritative_per_turn_selection` at startup and checks
+the response route ID and artifact digest on each selection.
 
 ## Release gates
 

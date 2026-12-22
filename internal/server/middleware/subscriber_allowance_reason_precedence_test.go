@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"weave-os/router/internal/billing"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/server/middleware"
 	"weave-os/router/internal/subscriptions/entitlement"
 
@@ -38,8 +39,8 @@ func billingGatedAllowanceChain(
 		c.Set("router_api_key", subscriberAPIKey())
 		withInstallation(c, "org_precedence")
 	})
-	engine.Use(middleware.WithSubscriberAllowance(allowanceSvc))
-	engine.Use(middleware.WithBalanceCheck(billing.NewService(repo), billing.MinBalanceMicros))
+	engine.Use(middleware.WithSubscriberAllowance(allowanceSvc, credentials.RequestPresentsCoveringSubscription))
+	engine.Use(middleware.WithBalanceCheck(billing.NewService(repo), billing.MinBalanceMicros, credentials.RequestHasCustomerFunding))
 	engine.POST("/v1/messages", serve)
 	return engine
 }
@@ -68,7 +69,7 @@ func TestSubscriptionOnlyReasonPrecedenceAcrossGates(t *testing.T) {
 			})
 
 			w := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
 			req.Header.Set("Authorization", "Bearer sk-ant-oat-abc123")
 			engine.ServeHTTP(w, req)
 

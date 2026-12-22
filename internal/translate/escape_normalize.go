@@ -1,56 +1,80 @@
 package translate
 
-import "strings"
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"strings"
+)
 
-// escapeNormalizeToolNames is the set of tools whose args carry file content
-// needing exact whitespace round-tripping. Matched case-insensitively.
 var escapeNormalizeToolNames = map[string]struct{}{
 	"edit":      {},
 	"write":     {},
 	"multiedit": {},
 }
 
-// editEscapableFields is the allowlist of fields to unescape. `file_path` is
-// excluded — paths can contain a literal backslash that rewriting would corrupt.
 var editEscapableFields = map[string]struct{}{
 	"old_string": {},
 	"new_string": {},
 	"content":    {},
 }
 
-// normalizeEditEscapes repairs literal `\n`/`\t`/`\r` sequences that upstream
-// models occasionally double-escape (`\\n` on the wire) in file-edit tool
-// args. Mutates `input` in place; no-op unless enabled, toolName is a
-// file-edit tool, and input is a JSON object. MultiEdit's nested `edits`
-// array entries are walked too. The transform can corrupt legitimate source
-// containing literal `\n`/`\t` (e.g. a Python string `"\\n"`), so callers
-// must gate `enabled` behind an explicit opt-in.
-func normalizeEditEscapes(enabled bool, toolName string, input any) {
-	if !enabled {
-		return
+func isEditToolName(name string) bool {
+	_, ok := escapeNormalizeToolNames[strings.ToLower(name)]
+	return ok
+}
+
+func normalizeEditArgumentsJSON(enabled bool, toolName, arguments string) string {
+	if !enabled || !isEditToolName(toolName) || !strings.ContainsRune(arguments, '\\') {
+		return arguments
 	}
-	if _, ok := escapeNormalizeToolNames[strings.ToLower(toolName)]; !ok {
-		return
+	dec := json.NewDecoder(strings.NewReader(arguments))
+	dec.UseNumber()
+	var input map[string]any
+	if err := dec.Decode(&input); err != nil || input == nil {
+		return arguments
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return arguments
+	}
+	if !normalizeEditEscapes(enabled, toolName, input) {
+		return arguments
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(input); err != nil {
+		return arguments
+	}
+	return strings.TrimSuffix(buf.String(), "\n")
+}
+
+func normalizeEditEscapes(enabled bool, toolName string, input any) bool {
+	if !enabled || !isEditToolName(toolName) {
+		return false
 	}
 	m, ok := input.(map[string]any)
 	if !ok {
-		return
+		return false
 	}
-	rewriteAllowlistedFields(m)
+	changed := rewriteAllowlistedFields(m)
 	if edits, ok := m["edits"].([]any); ok {
 		for _, e := range edits {
 			entry, ok := e.(map[string]any)
 			if !ok {
 				continue
 			}
-			rewriteAllowlistedFields(entry)
+			if rewriteAllowlistedFields(entry) {
+				changed = true
+			}
 		}
 	}
+	return changed
 }
 
-// rewriteAllowlistedFields applies escape repair to every allowlisted string
-// field in the given map. Caller gates by tool name.
-func rewriteAllowlistedFields(m map[string]any) {
+func rewriteAllowlistedFields(m map[string]any) bool {
+	changed := false
 	for key, raw := range m {
 		if _, allowed := editEscapableFields[key]; !allowed {
 			continue
@@ -59,12 +83,15 @@ func rewriteAllowlistedFields(m map[string]any) {
 		if !ok {
 			continue
 		}
-		m[key] = unescapeBackslashLiterals(s)
+		updated := unescapeBackslashLiterals(s)
+		if updated != s {
+			m[key] = updated
+			changed = true
+		}
 	}
+	return changed
 }
 
-// unescapeBackslashLiterals rewrites literal `\n`/`\t`/`\r` two-character
-// sequences to their single-character values; other escapes are untouched.
 func unescapeBackslashLiterals(s string) string {
 	if !strings.ContainsRune(s, '\\') {
 		return s

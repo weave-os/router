@@ -1,10 +1,7 @@
-// Package feedback holds the HTTP handlers for the no-login feedback link
-// surface (`/v1/feedback/link`). The signed HMAC token in the URL / body is the
-// sole credential — these routes carry no auth middleware — and is verified via
-// the proxy service, which also reads routing context and persists submissions.
 package feedback
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -13,24 +10,28 @@ import (
 	"strings"
 	"time"
 
-	token "weave-os/router/internal/feedback"
+	"weave-os/router/internal/feedback"
 	"weave-os/router/internal/observability"
-	"weave-os/router/internal/proxy"
 
 	"github.com/gin-gonic/gin"
 )
 
-// maxBodyBytes caps the feedback submission payload. A rating + short comment is
-// tiny; this only guards against a hostile client streaming an unbounded body.
-const maxBodyBytes = 64 * 1024
+const (
+	maxBodyBytes    = 64 * 1024
+	maxCommentBytes = 2048
+)
+
+type LinkService interface {
+	VerifyFeedbackToken(token string) (feedback.Claims, error)
+	GetFeedbackContext(ctx context.Context, installationID, requestID string) (feedback.FeedbackContext, error)
+	SubmitFeedback(ctx context.Context, p feedback.SubmitFeedbackParams) error
+}
 
 type submittedFeedback struct {
 	Rating  string  `json:"rating"`
 	Comment *string `json:"comment,omitempty"`
 }
 
-// contextResponse is the JSON shape the public feedback page consumes
-// (RouterFeedbackContext on the frontend). Field names are the contract.
 type contextResponse struct {
 	RequestID      string             `json:"request_id"`
 	ChosenModel    string             `json:"chosen_model,omitempty"`
@@ -46,9 +47,7 @@ type submitRequest struct {
 	Comment *string `json:"comment"`
 }
 
-// GetContextHandler serves GET /v1/feedback/link/:token: verify the token and
-// return the request's routing context plus any prior feedback.
-func GetContextHandler(svc *proxy.Service) gin.HandlerFunc {
+func GetContextHandler(svc LinkService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
 
@@ -60,9 +59,6 @@ func GetContextHandler(svc *proxy.Service) gin.HandlerFunc {
 
 		fctx, err := svc.GetFeedbackContext(c.Request.Context(), claims.InstallationID, claims.RequestID)
 		if errors.Is(err, sql.ErrNoRows) {
-			// Token is valid but no telemetry row exists (telemetry disabled or
-			// pruned past retention). Render the page with just the request id
-			// so the user can still leave feedback.
 			c.JSON(http.StatusOK, contextResponse{RequestID: claims.RequestID})
 			return
 		}
@@ -75,9 +71,7 @@ func GetContextHandler(svc *proxy.Service) gin.HandlerFunc {
 	}
 }
 
-// SubmitHandler serves POST /v1/feedback/link: verify the token in the body and
-// persist the rating + optional comment.
-func SubmitHandler(svc *proxy.Service) gin.HandlerFunc {
+func SubmitHandler(svc LinkService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
 
@@ -95,6 +89,11 @@ func SubmitHandler(svc *proxy.Service) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_rating"})
 			return
 		}
+		comment := normalizeComment(req.Comment)
+		if comment != nil && len(*comment) > maxCommentBytes {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "comment_too_long"})
+			return
+		}
 
 		claims, err := svc.VerifyFeedbackToken(req.Token)
 		if err != nil {
@@ -102,13 +101,13 @@ func SubmitHandler(svc *proxy.Service) gin.HandlerFunc {
 			return
 		}
 
-		err = svc.SubmitFeedback(c.Request.Context(), proxy.SubmitFeedbackParams{
+		err = svc.SubmitFeedback(c.Request.Context(), feedback.SubmitFeedbackParams{
 			InstallationID: claims.InstallationID,
 			ExternalID:     claims.ExternalID,
 			RequestID:      claims.RequestID,
 			RouterUserID:   claims.RouterUserID,
 			Rating:         req.Rating,
-			Comment:        normalizeComment(req.Comment),
+			Comment:        comment,
 		})
 		if err != nil {
 			log.Error("Failed to submit feedback", "err", err, "rated_request_id", claims.RequestID)
@@ -119,13 +118,7 @@ func SubmitHandler(svc *proxy.Service) gin.HandlerFunc {
 	}
 }
 
-// RateHandler serves GET /v1/feedback/rate?t=<token>&r=up|down: the one-click
-// thumb link embedded in a response footer. It records the rating straight from
-// the GET (no form page) and returns a tiny HTML confirmation. The signed token
-// is the sole credential, so these links carry no auth middleware. Note: a GET
-// that mutates can be triggered by link prefetchers, but the token is
-// unguessable and per-request, so the blast radius is one request's own rating.
-func RateHandler(svc *proxy.Service) gin.HandlerFunc {
+func RateHandler(svc LinkService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
 
@@ -138,18 +131,18 @@ func RateHandler(svc *proxy.Service) gin.HandlerFunc {
 		claims, err := svc.VerifyFeedbackToken(c.Query("t"))
 		if err != nil {
 			msg := "This feedback link is invalid."
-			if errors.Is(err, token.ErrExpiredToken) {
+			if errors.Is(err, feedback.ErrExpiredToken) {
 				msg = "This feedback link has expired."
 			}
 			status := http.StatusNotFound
-			if errors.Is(err, token.ErrExpiredToken) {
+			if errors.Is(err, feedback.ErrExpiredToken) {
 				status = http.StatusGone
 			}
 			c.Data(status, "text/html; charset=utf-8", ratePageError(msg))
 			return
 		}
 
-		err = svc.SubmitFeedback(c.Request.Context(), proxy.SubmitFeedbackParams{
+		err = svc.SubmitFeedback(c.Request.Context(), feedback.SubmitFeedbackParams{
 			InstallationID: claims.InstallationID,
 			ExternalID:     claims.ExternalID,
 			RequestID:      claims.RequestID,
@@ -166,7 +159,7 @@ func RateHandler(svc *proxy.Service) gin.HandlerFunc {
 	}
 }
 
-func toContextResponse(f proxy.FeedbackContext) contextResponse {
+func toContextResponse(f feedback.FeedbackContext) contextResponse {
 	resp := contextResponse{
 		RequestID:      f.RequestID,
 		ChosenModel:    f.ChosenModel,
@@ -182,8 +175,6 @@ func toContextResponse(f proxy.FeedbackContext) contextResponse {
 	return resp
 }
 
-// normalizeComment trims whitespace and collapses an empty comment to nil so
-// "" and "no comment" are indistinguishable downstream.
 func normalizeComment(comment *string) *string {
 	if comment == nil {
 		return nil
@@ -195,10 +186,8 @@ func normalizeComment(comment *string) *string {
 	return &trimmed
 }
 
-// writeTokenError maps token verification failures to the HTTP status codes the
-// frontend distinguishes: 410 for an expired link, 404 for anything else.
 func writeTokenError(c *gin.Context, err error) {
-	if errors.Is(err, token.ErrExpiredToken) {
+	if errors.Is(err, feedback.ErrExpiredToken) {
 		c.AbortWithStatusJSON(http.StatusGone, gin.H{"error": "expired"})
 		return
 	}

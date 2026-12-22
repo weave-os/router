@@ -46,7 +46,13 @@ func TestIsRetryable_ResponseHeaderTimeout(t *testing.T) {
 	defer close(release)
 
 	client := &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 10 * time.Millisecond}}
-	_, err := client.Post(upstream.URL, "application/json", strings.NewReader(`{}`))
+	request, buildErr := http.NewRequestWithContext(t.Context(), http.MethodPost, upstream.URL, strings.NewReader(`{}`))
+	require.NoError(t, buildErr)
+	request.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(request)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -70,7 +76,10 @@ func TestIsRetryable_RequestDeadlineExceeded(t *testing.T) {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, upstream.URL, strings.NewReader(`{}`))
 	require.NoError(t, err)
-	_, err = http.DefaultClient.Do(req)
+	resp, err := http.DefaultClient.Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 
 	require.Error(t, err)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -265,6 +274,52 @@ func TestIsUpstreamThoughtSignatureRejection(t *testing.T) {
 		"a flushed 400 has already reached the client and cannot be rescued")
 }
 
+// TestIsUpstreamThinkingBlockSignatureRejection pins the 400 Anthropic returns
+// when a replayed thinking block's signature does not validate.
+func TestIsUpstreamThinkingBlockSignatureRejection(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{
+			name:   "anthropic rejects a replayed thinking signature",
+			status: http.StatusBadRequest,
+			body:   "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"messages.1.content.0: Invalid `signature` in `thinking` block\"}}",
+			want:   true,
+		},
+		{
+			name:   "unquoted phrasing",
+			status: http.StatusBadRequest,
+			body:   `{"type":"error","error":{"type":"invalid_request_error","message":"Invalid signature in thinking block"}}`,
+			want:   true,
+		},
+		{
+			name:   "gemini thought signature is a different contract",
+			status: http.StatusBadRequest,
+			body:   `{"error":{"code":400,"message":"Corrupted thought signature.","status":"INVALID_ARGUMENT"}}`,
+			want:   false,
+		},
+		{
+			name:   "same phrase on a non-400",
+			status: http.StatusInternalServerError,
+			body:   `{"error":{"message":"Invalid signature in thinking block"}}`,
+			want:   false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := &providers.UpstreamErrorResponse{Status: tc.status, Body: []byte(tc.body)}
+			assert.Equal(t, tc.want, providers.IsUpstreamThinkingBlockSignatureRejection(err))
+			if tc.want {
+				assert.False(t, providers.IsRetryable(err), "an identical re-POST 400s; only the thinking-stripped re-emit may retry")
+			}
+		})
+	}
+	assert.False(t, providers.IsUpstreamThinkingBlockSignatureRejection(nil))
+}
+
 // TestIsUpstreamOutputConfigFormatRejection pins the gateway 400 that names
 // the structured-output knob as an unknown field; a schema-contents complaint
 // naming the same field must not match — it would silently unstructure a turn
@@ -442,9 +497,9 @@ func TestUpstreamErrorBodyMessage(t *testing.T) {
 	raw := &providers.UpstreamErrorResponse{Status: 502, Body: []byte("Bad Gateway from LB")}
 	assert.Equal(t, "Bad Gateway from LB", providers.UpstreamErrorBodyMessage(raw))
 
-	assert.Equal(t, "", providers.UpstreamErrorBodyMessage(nil))
-	assert.Equal(t, "", providers.UpstreamErrorBodyMessage(&providers.UpstreamStatusError{Status: 400}))
-	assert.Equal(t, "", providers.UpstreamErrorBodyMessage(&providers.UpstreamErrorResponse{Status: 400}))
+	assert.Empty(t, providers.UpstreamErrorBodyMessage(nil))
+	assert.Empty(t, providers.UpstreamErrorBodyMessage(&providers.UpstreamStatusError{Status: 400}))
+	assert.Empty(t, providers.UpstreamErrorBodyMessage(&providers.UpstreamErrorResponse{Status: 400}))
 
 	big := &providers.UpstreamErrorResponse{Status: 400, Body: []byte(strings.Repeat("x", 5000))}
 	assert.LessOrEqual(t, len(providers.UpstreamErrorBodyMessage(big)), 1024, "body is capped")

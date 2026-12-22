@@ -1,11 +1,13 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
 	"strings"
 
+	"weave-os/router/internal/auth"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
@@ -15,15 +17,10 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-// CodexAutomaticModel is the native /model choice that keeps Weave routing automatic.
 const CodexAutomaticModel = string(router.ModelAutomatic)
 
-// codexRoutingContextWindow is the 1M window Codex budgets Weave Auto against.
 const codexRoutingContextWindow = 1_000_000
 
-// CodexModelCatalog forwards Codex's account-specific catalog and adds the
-// Weave routing choices. A visible one-entry response would make Codex hide
-// its native models, because visible remote catalogs replace its bundled list.
 func (s *Service) CodexModelCatalog(ctx context.Context, headers http.Header, clientVersion string) ([]byte, error) {
 	client, err := s.provider(providers.ProviderOpenAI)
 	if err != nil {
@@ -35,13 +32,18 @@ func (s *Service) CodexModelCatalog(ctx context.Context, headers http.Header, cl
 	if !ok {
 		return nil, fmt.Errorf("OpenAI provider does not support Codex model discovery")
 	}
-	// Model-specific credential resolution deliberately rejects an empty model.
-	// Discovery instead uses only the caller's paired ChatGPT credential.
-	creds := ExtractClientCredentials(providers.ProviderOpenAI, headers)
+	creds := requestcontext.ExtractClientCredentials(providers.ProviderOpenAI, headers)
 	ctx = requestcontext.WithCredentials(ctx, creds)
 	catalog, err := fetcher.FetchCodexModelCatalog(ctx, clientVersion)
 	if err != nil {
 		return nil, err
+	}
+	return codexCatalogForCaller(ctx, catalog)
+}
+
+func codexCatalogForCaller(ctx context.Context, catalog []byte) ([]byte, error) {
+	if _, subject := auth.BlindExperimentFrom(ctx); subject {
+		return catalog, nil
 	}
 	return addCodexRoutingModels(catalog, internalBetaSession(ctx))
 }
@@ -49,7 +51,7 @@ func (s *Service) CodexModelCatalog(ctx context.Context, headers http.Header, cl
 func addCodexRoutingModels(catalog []byte, includeVariants bool) ([]byte, error) {
 	models := gjson.GetBytes(catalog, "models")
 	if !models.IsArray() {
-		return nil, fmt.Errorf("Codex model catalog has no models array")
+		return nil, fmt.Errorf("codex model catalog has no models array")
 	}
 	var template, solTemplate gjson.Result
 	seen := make(map[string]bool)
@@ -67,34 +69,60 @@ func addCodexRoutingModels(catalog []byte, includeVariants bool) ([]byte, error)
 		template = solTemplate
 	}
 	if !template.Exists() {
-		return nil, fmt.Errorf("Codex model catalog has no model to base automatic mode on")
+		return nil, fmt.Errorf("codex model catalog has no model to base automatic mode on")
 	}
+	var injected [][]byte
 	for _, choice := range modelcatalog.ModelChoices() {
 		if choice.Kind != modelcatalog.ModelChoiceRouter || seen[choice.Model] || (!includeVariants && choice.Model != CodexAutomaticModel) {
 			continue
 		}
-		displayName, description := choice.Model, choice.Description
-		if choice.Model == CodexAutomaticModel {
-			displayName, description = "Weave Router", "Automatically chooses the best model"
-		}
-		routingChoice := []byte(template.Raw)
-		for path, value := range map[string]any{
-			"slug": choice.Model, "display_name": displayName, "description": description,
-			"visibility": "list", "priority": 0,
-			// Routing serves the widest-window models when the history needs them.
-			"context_window": codexRoutingContextWindow, "max_context_window": codexRoutingContextWindow,
-		} {
-			var err error
-			routingChoice, err = sjson.SetBytes(routingChoice, path, value)
-			if err != nil {
-				return nil, fmt.Errorf("set routing model %s: %w", path, err)
-			}
-		}
-		var err error
-		catalog, err = sjson.SetRawBytes(catalog, "models.-1", routingChoice)
+		routingChoice, err := buildCodexRoutingChoice(template.Raw, choice)
 		if err != nil {
-			return nil, fmt.Errorf("append routing model: %w", err)
+			return nil, err
 		}
+		injected = append(injected, routingChoice)
+	}
+	if len(injected) == 0 {
+		return catalog, nil
+	}
+	var merged bytes.Buffer
+	merged.WriteByte('[')
+	for i, item := range injected {
+		if i > 0 {
+			merged.WriteByte(',')
+		}
+		merged.Write(item)
+	}
+	for _, model := range models.Array() {
+		merged.WriteByte(',')
+		merged.WriteString(model.Raw)
+	}
+	merged.WriteByte(']')
+	catalog, err := sjson.SetRawBytes(catalog, "models", merged.Bytes())
+	if err != nil {
+		return nil, fmt.Errorf("prepend routing models: %w", err)
 	}
 	return catalog, nil
+}
+
+func buildCodexRoutingChoice(templateRaw string, choice modelcatalog.ModelChoice) ([]byte, error) {
+	displayName, description := choice.Model, choice.Description
+	if choice.Model == CodexAutomaticModel {
+		displayName, description = "Weave Router", "Automatically chooses the best model"
+	}
+	routingChoice, err := sjson.DeleteBytes([]byte(templateRaw), "upgrade")
+	if err != nil {
+		return nil, fmt.Errorf("delete routing model upgrade: %w", err)
+	}
+	for path, value := range map[string]any{
+		"slug": choice.Model, "display_name": displayName, "description": description,
+		"visibility": "list", "priority": 0,
+		"context_window": codexRoutingContextWindow, "max_context_window": codexRoutingContextWindow,
+	} {
+		routingChoice, err = sjson.SetBytes(routingChoice, path, value)
+		if err != nil {
+			return nil, fmt.Errorf("set routing model %s: %w", path, err)
+		}
+	}
+	return routingChoice, nil
 }

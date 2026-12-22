@@ -10,7 +10,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 )
 
@@ -24,7 +26,7 @@ type planThenPaidClient struct {
 func (*planThenPaidClient) SupportsSubscriptions() bool { return true }
 
 func (c *planThenPaidClient) Proxy(ctx context.Context, decision router.Decision, _ providers.PreparedRequest, w http.ResponseWriter, _ *http.Request) error {
-	creds := CredentialsFromContext(ctx)
+	creds := credentials.CredentialsFromContext(ctx)
 	oauth := creds != nil && creds.OAuth
 	c.oauthPerCall = append(c.oauthPerCall, oauth)
 	c.models = append(c.models, decision.Model)
@@ -55,9 +57,9 @@ func TestCodexPlanOverload_RetriesSameModelOnWeaveKey(t *testing.T) {
 
 	body := `{"model":"auto","stream":true,"messages":[{"role":"user","content":"read main.go"}]}`
 	rec := httptest.NewRecorder()
-	ctx := context.WithValue(codexSubscriptionTestCtx(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: ClientAppCodex})
-	ctx = WithManagedSubscriptionUsage(ctx)
-	err := svc.ProxyOpenAIChatCompletion(ctx, []byte(body), rec, codexSubHTTPRequest("/v1/chat/completions", body))
+	ctx := context.WithValue(codexSubscriptionTestCtx(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppCodex})
+	ctx = credentials.WithManagedSubscriptionUsage(ctx)
+	err := svc.ProxyOpenAIChatCompletion(ctx, []byte(body), rec, codexSubHTTPRequest(t.Context(), "/v1/chat/completions", body))
 
 	require.NoError(t, err)
 	assert.Equal(t, []bool{true, false}, client.oauthPerCall, "plan attempt first, then the deployment key")
@@ -67,13 +69,14 @@ func TestCodexPlanOverload_RetriesSameModelOnWeaveKey(t *testing.T) {
 }
 
 // planMetadataThenOverloadClient answers the plan attempt like the ChatGPT
-// backend: lifecycle and response.metadata frames, then an in-stream overload.
+// backend: lifecycle, response.metadata and keepalive frames, then an
+// in-stream overload.
 type planMetadataThenOverloadClient struct{ oauthPerCall []bool }
 
 func (*planMetadataThenOverloadClient) SupportsSubscriptions() bool { return true }
 
 func (c *planMetadataThenOverloadClient) Proxy(ctx context.Context, _ router.Decision, _ providers.PreparedRequest, w http.ResponseWriter, _ *http.Request) error {
-	creds := CredentialsFromContext(ctx)
+	creds := credentials.CredentialsFromContext(ctx)
 	oauth := creds != nil && creds.OAuth
 	c.oauthPerCall = append(c.oauthPerCall, oauth)
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -81,6 +84,7 @@ func (c *planMetadataThenOverloadClient) Proxy(ctx context.Context, _ router.Dec
 	if oauth {
 		_, _ = io.WriteString(w, "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_overloaded\",\"object\":\"response\",\"status\":\"in_progress\",\"output\":[]}}\n\n")
 		_, _ = io.WriteString(w, "event: response.metadata\ndata: {\"type\":\"response.metadata\",\"sequence_number\":1,\"metadata\":{}}\n\n")
+		_, _ = io.WriteString(w, "event: keepalive\ndata: {\"type\":\"keepalive\",\"sequence_number\":2}\n\n")
 		_, _ = io.WriteString(w, "event: response.failed\ndata: "+codexInStreamOverloadFailure+"\n\n")
 		return &providers.UpstreamErrorResponse{Status: http.StatusBadGateway, Body: []byte(codexInStreamOverloadFailure)}
 	}
@@ -93,16 +97,16 @@ func (*planMetadataThenOverloadClient) Passthrough(context.Context, providers.Pr
 	return providers.ErrNotImplemented
 }
 
-// response.metadata carries no output. An overload after it must still be
-// retried on the Weave key instead of reaching Codex.
+// response.metadata and keepalive frames carry no output. An overload after
+// them must still be retried on the Weave key instead of reaching Codex.
 func TestCodexPlanOverloadAfterMetadata_RetriesSameModelOnWeaveKey(t *testing.T) {
 	client := &planMetadataThenOverloadClient{}
 	svc := codexOverloadService(client, &anthropicServingClient{}, false)
 	body := `{"model":"auto","stream":true,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"read main.go"}]}]}`
 	rec := httptest.NewRecorder()
-	ctx := context.WithValue(codexSubscriptionTestCtx(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: ClientAppCodex})
-	ctx = WithManagedSubscriptionUsage(ctx)
-	err := svc.ProxyOpenAIResponses(ctx, []byte(body), rec, codexSubHTTPRequest("/v1/responses", body))
+	ctx := context.WithValue(codexSubscriptionTestCtx(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppCodex})
+	ctx = credentials.WithManagedSubscriptionUsage(ctx)
+	err := svc.ProxyOpenAIResponses(ctx, []byte(body), rec, codexSubHTTPRequest(t.Context(), "/v1/responses", body))
 
 	require.NoError(t, err)
 	assert.Equal(t, []bool{true, false}, client.oauthPerCall, "plan attempt first, then the deployment key")

@@ -5,40 +5,34 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
+	"sync"
 	"time"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 
-	"github.com/google/uuid"
+	"github.com/cenkalti/backoff/v5"
 	"github.com/hashicorp/golang-lru/v2/expirable"
 )
 
 const (
-	// refreshLeaseTTL bounds how long a crashed holder blocks other replicas.
-	// A live holder extends the lease every refreshLeaseHeartbeat while its
-	// provider call runs, so a healthy refresh never loses the lease before
-	// persisting. RefreshHTTPTimeout (oauth.go) must stay below this TTL.
-	refreshLeaseTTL       = 30 * time.Second
-	refreshLeaseHeartbeat = refreshLeaseTTL / 3
-	refreshReleaseTimeout = 2 * time.Second
-	refreshWaitInitial    = 50 * time.Millisecond
-	refreshWaitMaximum    = 200 * time.Millisecond
-	refreshRetryLimit     = 3
+	refreshLeaseTTL           = 30 * time.Second
+	refreshLeaseHeartbeat     = refreshLeaseTTL / 3
+	refreshReleaseTimeout     = 2 * time.Second
+	refreshWaitInitial        = 50 * time.Millisecond
+	refreshWaitMaximum        = 200 * time.Millisecond
+	refreshRetryLimit         = 3
+	candidateExplorationEvery = 10
+	candidateExplorationIdle  = 5 * time.Minute
 )
 
-// Compile-time check that one provider refresh (RefreshHTTPTimeout) fits
-// inside a single lease window: the index is 0 only while the timeout is
-// shorter than the TTL. With a 15s bound and 10s heartbeat, a crashed holder
-// blocks peers for at most refreshLeaseTTL + refreshLeaseHeartbeat.
 var _ = [1]struct{}{}[RefreshHTTPTimeout/refreshLeaseTTL]
 
 var errRefreshLeaseLost = errors.New("subscription refresh lease lost")
 
-// AccountStore is the encrypted persistence boundary used by Runtime.
 type AccountStore interface {
+	TryAcquireSubscriptionMaintenanceRefreshLease(context.Context, auth.SubscriptionOwner, string, string, time.Duration) (auth.RefreshLeaseAcquisition, error)
 	ListSubscriptionAccounts(context.Context, auth.SubscriptionOwner) ([]*auth.SubscriptionAccount, error)
 	UpdateSubscriptionAccountState(context.Context, auth.SubscriptionOwner, string, bool, *time.Time) error
 	UpdateSubscriptionAccountCooldown(context.Context, auth.SubscriptionOwner, string, time.Time) error
@@ -51,7 +45,6 @@ type AccountStore interface {
 	PersistSubscriptionTokens(context.Context, auth.SubscriptionOwner, string, string, int64, []byte, []byte, time.Time) error
 }
 
-// Lease is a short-lived provider credential. Release must be called exactly once.
 type Lease struct {
 	AccountID       string
 	OwnerID         string
@@ -63,41 +56,53 @@ type Lease struct {
 	release         func()
 }
 
-// AllowsPlanAttempt admits an exhausted lease only for verified Enterprise
-// overage when the caller's funding policy permits it.
 func (l Lease) AllowsPlanAttempt(plan providers.SubscriptionPlan, allowEnterpriseOverage bool, now time.Time) bool {
 	return l.State != auth.SubscriptionAccountStateExhausted ||
 		!l.CooldownUntil.IsZero() && !l.CooldownUntil.After(now) ||
 		plan == providers.SubscriptionPlanEnterprise && allowEnterpriseOverage
 }
 
-// Release returns this account to the concurrent selector.
 func (l Lease) Release() {
 	if l.release != nil {
 		l.release()
 	}
 }
 
-// Leaser supplies owner-scoped subscription credentials to proxy dispatch.
 type Leaser interface {
 	Lease(context.Context, auth.SubscriptionOwner, Provider, string) (Lease, bool, error)
 	Cooldown(context.Context, auth.SubscriptionOwner, Provider, string, time.Time) error
 	Disable(context.Context, auth.SubscriptionOwner, Provider, string) error
 }
 
-// Runtime admits primary candidates, refreshes physical accounts, and retains
-// session affinity only within the winning ownership tier.
 type Runtime struct {
-	affinity  *expirable.LRU[string, string]
-	store     AccountStore
-	refresher TokenRefresher
-	manager   *Manager
-	clock     func() time.Time
-	leaseTTL  time.Duration
-	heartbeat time.Duration
+	affinity            *expirable.LRU[string, string]
+	store               AccountStore
+	refresher           TokenRefresher
+	manager             *Manager
+	clock               func() time.Time
+	leaseTTL            time.Duration
+	heartbeat           time.Duration
+	candidateSignal     func(string, Provider, time.Time) CandidateSignal
+	selectionMu         sync.Mutex
+	candidateLoads      map[string]*candidateLoad
+	explorationBudgets  *expirable.LRU[string, *explorationBudget]
+	selectionSequence   uint64
+	earlyRefresh        EarlyRefreshPolicy
+	quotaProber         QuotaProber
+	accessTokenVerifier auth.SubscriptionAccessTokenVerifier
 }
 
-// NewRuntime constructs the server-side subscription credential runtime.
+type CandidateSignal struct {
+	Observed     bool
+	Exhausted    bool
+	Billable     bool
+	UsedFraction float64
+	ResetAt      time.Time
+	ObservedAt   time.Time
+}
+
+type CandidateSignalFunc func(accountID string, provider Provider, now time.Time) CandidateSignal
+
 func NewRuntime(store AccountStore, refresher TokenRefresher, clock func() time.Time) *Runtime {
 	if clock == nil {
 		clock = time.Now
@@ -105,10 +110,16 @@ func NewRuntime(store AccountStore, refresher TokenRefresher, clock func() time.
 	return &Runtime{affinity: expirable.NewLRU[string, string](4096, nil, 30*time.Minute),
 		store: store, refresher: refresher, manager: NewManager(clock), clock: clock,
 		leaseTTL: refreshLeaseTTL, heartbeat: refreshLeaseHeartbeat,
+		candidateLoads:     make(map[string]*candidateLoad),
+		explorationBudgets: expirable.NewLRU[string, *explorationBudget](4096, nil, 30*time.Minute),
 	}
 }
 
-// refreshHolder is one replica's live claim on an account's refresh lease.
+func (r *Runtime) WithCandidateSignal(signal CandidateSignalFunc) *Runtime {
+	r.candidateSignal = signal
+	return r
+}
+
 type refreshHolder struct {
 	leaseID  string
 	tookOver bool
@@ -130,64 +141,49 @@ func (r *Runtime) Lease(ctx context.Context, requester auth.SubscriptionOwner, p
 	if err != nil {
 		return Lease{}, false, err
 	}
-	affinityKey := requester.InstallationID + "|" + requester.SubscriberID + "|" + string(provider) + "|" + sessionID
-	if sessionID != "" {
-		if preferred, ok := r.affinity.Get(affinityKey); ok {
-			// Preserve personal-before-shared ordering; affinity only reorders a tier.
-			slices.SortStableFunc(accounts, func(left, right *auth.SubscriptionAccount) int {
-				if left.ID == right.ID {
-					return 0
-				}
-				leftPersonal := left.SubscriberID == requester.SubscriberID && requester.SubscriberID != ""
-				rightPersonal := right.SubscriberID == requester.SubscriberID && requester.SubscriberID != ""
-				if leftPersonal != rightPersonal {
-					if leftPersonal {
-						return -1
-					}
-					return 1
-				}
-				if left.ID == preferred {
-					return -1
-				}
-				if right.ID == preferred {
-					return 1
-				}
-				return 0
-			})
-		}
+	var candidateSignals map[string]CandidateSignal
+	if r.candidateSignal != nil {
+		candidateSignals = snapshotCandidateSignals(accounts, provider, r.candidateSignal, r.clock())
 	}
-	present := false
-	for _, candidate := range accounts {
-		if candidate.SubscriberID == "" || Provider(candidate.Provider) != provider || slices.Contains(requester.ExcludedAccountIDs, candidate.ID) {
-			continue
+	affinityKey := requester.InstallationID + "|" + requester.SubscriberID + "|" + string(provider) + "|" + sessionID
+	preferred := ""
+	if sessionID != "" {
+		preferred, _ = r.affinity.Get(affinityKey)
+	}
+	eligible, present := eligibleSubscriptionAccounts(ctx, requester, provider, accounts, r.clock())
+
+	for len(eligible) > 0 {
+		if err := ctx.Err(); err != nil {
+			return Lease{}, present, err
 		}
-		present = true
+		candidate, releaseReservation := r.reserveCandidate(ctx, eligible, requester, provider, preferred, candidateSignals)
+		eligible = eligible[1:]
 		owner := auth.SubscriptionOwner{SubscriberID: candidate.SubscriberID, APIKeyID: candidate.EnrolledByAPIKeyID, InstallationID: requester.InstallationID}
 		poolID := "account:" + candidate.ID
-		account := Account{ID: candidate.ID, OwnerID: poolID, Provider: provider, Enabled: candidate.Enabled, State: candidate.State}
-		if provider == ProviderCodex {
-			account.AccountID = candidate.ExternalAccountID
-		}
-		if candidate.CooldownUntil != nil {
-			account.CooldownTil = *candidate.CooldownUntil
-		}
-		if !candidate.Enabled || !subscriptionAccountEligible(ctx, provider, candidate.State, account.CooldownTil, r.clock()) {
-			continue
-		}
+		account := accountFromSubscription(candidate)
 		if err := r.manager.Upsert(account); err != nil {
+			releaseReservation()
 			return Lease{}, present, err
 		}
 		if candidate.AccessTokenMissing {
 			r.manager.InvalidateAccessToken(poolID, provider, candidate.ID)
 		}
-		// Each pool holds one account; r.affinity owns session preference.
+		leaseStarted := time.Now()
 		leased, release, leaseErr := r.manager.Lease(ctx, poolID, provider, "", r.refresh(owner))
+		observability.FromContext(ctx).Info("Subscription account lease completed", "subscription_event", auth.SubscriptionCredentialEventLeaseAttempted,
+			"account_id", candidate.ID, "provider", provider, "tier", candidate.Tier,
+			"lease_ms", time.Since(leaseStarted).Milliseconds(), "lease_succeeded", leaseErr == nil)
 		if errors.Is(leaseErr, ErrNoAvailableAccount) {
+			releaseReservation()
 			continue
 		}
 		if leaseErr != nil {
+			releaseReservation()
 			return Lease{}, present, leaseErr
 		}
+		poolRelease := release
+		var once sync.Once
+		release = func() { once.Do(func() { poolRelease(); releaseReservation() }) }
 		if sessionID != "" {
 			r.affinity.Add(affinityKey, leased.ID)
 		}
@@ -198,6 +194,25 @@ func (r *Runtime) Lease(ctx context.Context, requester auth.SubscriptionOwner, p
 		return Lease{}, true, ErrNoAvailableAccount
 	}
 	return Lease{}, false, nil
+}
+
+func snapshotCandidateSignals(accounts []*auth.SubscriptionAccount, provider Provider, signal CandidateSignalFunc, now time.Time) map[string]CandidateSignal {
+	signals := make(map[string]CandidateSignal, len(accounts))
+	for _, account := range accounts {
+		signals[account.ID] = signal(account.ID, provider, now)
+	}
+	return signals
+}
+
+func candidateSignalRank(signal CandidateSignal) int {
+	switch {
+	case !signal.Observed:
+		return 1
+	case signal.Exhausted || signal.Billable:
+		return 2
+	default:
+		return 0
+	}
 }
 
 func (r *Runtime) Cooldown(ctx context.Context, owner auth.SubscriptionOwner, provider Provider, accountID string, resetAt time.Time) error {
@@ -214,7 +229,8 @@ func (r *Runtime) Exhaust(ctx context.Context, owner auth.SubscriptionOwner, pro
 		return err
 	}
 	r.manager.Exhaust("account:"+accountID, provider, accountID, resetAt)
-	return r.updateAccountHealth(ctx, physicalOwner, accountID, auth.SubscriptionAccountStateExhausted, true, &resetAt)
+	_, err = r.updateAccountHealth(ctx, physicalOwner, accountID, auth.SubscriptionAccountStateExhausted, true, &resetAt)
+	return err
 }
 func (r *Runtime) ReconnectRequired(ctx context.Context, owner auth.SubscriptionOwner, provider Provider, accountID string) error {
 	physicalOwner, err := r.admit(ctx, accountID, owner)
@@ -222,7 +238,8 @@ func (r *Runtime) ReconnectRequired(ctx context.Context, owner auth.Subscription
 		return err
 	}
 	r.manager.ReconnectRequired("account:"+accountID, provider, accountID)
-	return r.updateAccountHealth(ctx, physicalOwner, accountID, auth.SubscriptionAccountStateReconnectRequired, false, nil)
+	_, err = r.updateAccountHealth(ctx, physicalOwner, accountID, auth.SubscriptionAccountStateReconnectRequired, false, nil)
+	return err
 }
 func (r *Runtime) Activate(ctx context.Context, owner auth.SubscriptionOwner, provider Provider, accountID string) error {
 	physicalOwner, err := r.admit(ctx, accountID, owner)
@@ -230,7 +247,8 @@ func (r *Runtime) Activate(ctx context.Context, owner auth.SubscriptionOwner, pr
 		return err
 	}
 	r.manager.Activate("account:"+accountID, provider, accountID)
-	return r.updateAccountHealth(ctx, physicalOwner, accountID, auth.SubscriptionAccountStateActive, true, nil)
+	_, err = r.updateAccountHealth(ctx, physicalOwner, accountID, auth.SubscriptionAccountStateActive, true, nil)
+	return err
 }
 func (r *Runtime) Disable(ctx context.Context, owner auth.SubscriptionOwner, provider Provider, accountID string) error {
 	physicalOwner, err := r.admit(ctx, accountID, owner)
@@ -240,117 +258,44 @@ func (r *Runtime) Disable(ctx context.Context, owner auth.SubscriptionOwner, pro
 	r.manager.Disable("account:"+accountID, provider, accountID)
 	return r.store.UpdateSubscriptionAccountState(ctx, physicalOwner, accountID, false, nil)
 }
-func (r *Runtime) updateAccountHealth(ctx context.Context, owner auth.SubscriptionOwner, accountID string, state auth.SubscriptionAccountState, enabled bool, cooldownUntil *time.Time) error {
+func (r *Runtime) updateAccountHealth(ctx context.Context, owner auth.SubscriptionOwner, accountID string, state auth.SubscriptionAccountState, enabled bool, cooldownUntil *time.Time) (bool, error) {
 	if store, ok := r.store.(interface {
-		UpdateSubscriptionAccountHealth(context.Context, auth.SubscriptionOwner, string, auth.SubscriptionAccountState, bool, *time.Time) error
+		UpdateSubscriptionAccountHealth(context.Context, auth.SubscriptionOwner, string, auth.SubscriptionAccountState, bool, *time.Time) (bool, error)
 	}); ok {
 		return store.UpdateSubscriptionAccountHealth(ctx, owner, accountID, state, enabled, cooldownUntil)
 	}
-	return r.store.UpdateSubscriptionAccountState(ctx, owner, accountID, enabled, cooldownUntil)
+	return false, r.store.UpdateSubscriptionAccountState(ctx, owner, accountID, enabled, cooldownUntil)
 }
 
-func (r *Runtime) refresh(owner auth.SubscriptionOwner) Refresher {
-	return func(ctx context.Context, account Account) (Account, error) {
-		wait := refreshWaitInitial
-		for attempt := 0; attempt < refreshRetryLimit; attempt++ {
-			leaseID := uuid.NewString()
-			acquisition, err := r.store.TryAcquireSubscriptionRefreshLease(ctx, owner, account.ID, leaseID, r.leaseTTL)
-			if err != nil {
-				observability.FromContext(ctx).Error("Failed to acquire subscription refresh lease", "owner_id", owner.LogKey(), "account_id", account.ID, "provider", account.Provider, "err", err)
-				return Account{}, err
-			}
-			if !acquisition.Acquired {
-				credentials, loadErr := r.store.LoadSubscriptionCredentials(ctx, owner, account.ID)
-				if loadErr != nil {
-					observability.FromContext(ctx).Error("Failed to load subscription credentials while waiting for refresh", "owner_id", owner.LogKey(), "account_id", account.ID, "provider", account.Provider, "err", loadErr)
-					return Account{}, loadErr
-				}
-				if !subscriptionCredentialAvailable(ctx, account.Provider, credentials, r.clock()) {
-					return Account{}, ErrNoAvailableAccount
-				}
-				if subscriptionAccessTokenUsable(credentials, r.clock()) {
-					return applySubscriptionCredentials(account, credentials), nil
-				}
-				if err := waitForRefresh(ctx, wait); err != nil {
-					return Account{}, err
-				}
-				if wait < refreshWaitMaximum {
-					wait *= 2
-					if wait > refreshWaitMaximum {
-						wait = refreshWaitMaximum
-					}
-				}
-				attempt--
-				continue
-			}
-			holder := refreshHolder{leaseID: leaseID, tookOver: acquisition.TookOver}
-
-			credentials, err := r.store.LoadSubscriptionCredentials(ctx, owner, account.ID)
-			if err != nil {
-				observability.FromContext(ctx).Error("Failed to load subscription credentials for refresh", "owner_id", owner.LogKey(), "account_id", account.ID, "provider", account.Provider, "err", err)
-				return Account{}, r.releaseRefreshLease(ctx, owner, account.ID, leaseID, err)
-			}
-			if !subscriptionCredentialAvailable(ctx, account.Provider, credentials, r.clock()) {
-				return Account{}, r.releaseRefreshLease(ctx, owner, account.ID, leaseID, ErrNoAvailableAccount)
-			}
-			if subscriptionAccessTokenUsable(credentials, r.clock()) {
-				return applySubscriptionCredentials(account, credentials), r.releaseRefreshLease(ctx, owner, account.ID, leaseID, nil)
-			}
-
-			refreshed, refreshErr := r.refreshWithHeartbeat(ctx, owner, account, leaseID, string(credentials.RefreshToken))
-			if refreshErr != nil {
-				recovered, handleErr := r.handleRefreshError(ctx, owner, account, credentials, holder, refreshErr)
-				if errors.Is(handleErr, errRefreshLeaseLost) {
-					continue
-				}
-				return recovered, handleErr
-			}
-			if account.Provider == ProviderCodex && ((refreshed.AccountID != "" && refreshed.AccountID != account.AccountID) || (credentials.ProviderUserID != "" && ((refreshed.UserID != "" && refreshed.UserID != credentials.ProviderUserID) || refreshed.AccountID != account.AccountID))) {
-				recovered, handleErr := r.handleRefreshError(ctx, owner, account, credentials, holder, &providerAccountMismatchError{})
-				if errors.Is(handleErr, errRefreshLeaseLost) {
-					continue
-				}
-				return recovered, handleErr
-			}
-			persistErr := r.store.PersistSubscriptionTokens(ctx, owner, account.ID, leaseID, credentials.TokenRefreshVersion,
-				[]byte(refreshed.RefreshToken), []byte(refreshed.AccessToken), refreshed.ExpiresAt)
-			if errors.Is(persistErr, auth.ErrSubscriptionRefreshConflict) {
-				if err := r.releaseRefreshLease(ctx, owner, account.ID, leaseID, nil); err != nil {
-					return Account{}, err
-				}
-				latest, loadErr := r.store.LoadSubscriptionCredentials(ctx, owner, account.ID)
-				if loadErr == nil && subscriptionCredentialAvailable(ctx, account.Provider, latest, r.clock()) && subscriptionAccessTokenUsable(latest, r.clock()) {
-					return applySubscriptionCredentials(account, latest), nil
-				}
-				if loadErr != nil {
-					observability.FromContext(ctx).Error("Failed to reload subscription credentials after refresh conflict", "owner_id", owner.LogKey(), "account_id", account.ID, "provider", account.Provider, "err", loadErr)
-					return Account{}, errors.Join(persistErr, loadErr)
-				}
-				if err := waitForRefresh(ctx, wait); err != nil {
-					return Account{}, err
-				}
-				continue
-			}
-			if persistErr != nil {
-				observability.FromContext(ctx).Error("Failed to persist refreshed subscription credentials", "owner_id", owner.LogKey(), "account_id", account.ID, "provider", account.Provider, "err", persistErr)
-				return Account{}, r.releaseRefreshLease(ctx, owner, account.ID, leaseID, persistErr)
-			}
-			account.AccessToken = refreshed.AccessToken
-			account.AccessTokenExpiresAt = refreshed.ExpiresAt
-			if refreshed.AccountID != "" {
-				account.AccountID = refreshed.AccountID
-			}
-			return account, nil
+func (r *Runtime) persistRefreshedTokens(ctx context.Context, owner auth.SubscriptionOwner, account Account, holder refreshHolder, version int64, refreshed RefreshedToken) error {
+	saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), refreshReleaseTimeout*refreshRetryLimit+time.Second)
+	defer cancelSave()
+	policy := backoff.NewExponentialBackOff()
+	policy.InitialInterval = refreshWaitInitial
+	policy.MaxInterval = refreshWaitMaximum
+	attempt := 0
+	_, persistErr := backoff.Retry(saveCtx, func() (struct{}, error) {
+		attempt++
+		attemptCtx, cancel := context.WithTimeout(saveCtx, refreshReleaseTimeout)
+		err := r.store.PersistSubscriptionTokens(attemptCtx, owner, account.ID, holder.leaseID, version,
+			[]byte(refreshed.RefreshToken), []byte(refreshed.AccessToken), refreshed.ExpiresAt)
+		cancel()
+		if err == nil {
+			return struct{}{}, nil
 		}
-		return Account{}, ErrNoAvailableAccount
-	}
+		if errors.Is(err, auth.ErrSubscriptionRefreshConflict) || errors.Is(err, auth.ErrSubscriptionAccountNotFound) {
+			return struct{}{}, backoff.Permanent(err)
+		}
+		observability.FromContext(ctx).Error("Failed to save rotated subscription tokens",
+			"subscription_event", auth.SubscriptionCredentialEventPersistenceFailed,
+			"owner_id", owner.LogKey(), "account_id", account.ID, "provider", account.Provider,
+			"refresh_lease_id", holder.leaseID, "token_refresh_version", version,
+			"lease_taken_over", holder.tookOver, "attempt", attempt, "retries_exhausted", attempt == refreshRetryLimit, "err", err)
+		return struct{}{}, err
+	}, backoff.WithBackOff(policy), backoff.WithMaxTries(refreshRetryLimit))
+	return persistErr
 }
 
-// refreshWithHeartbeat runs the provider refresh while renewing the lease so a
-// slow provider cannot let another replica take over and double-spend the
-// refresh token. Extends run on a detached context because a canceled caller
-// still owns the lease until release. A lost lease cancels the refresh; a
-// failed extend only logs, since a database blip is not proof of loss.
 func (r *Runtime) refreshWithHeartbeat(ctx context.Context, owner auth.SubscriptionOwner, account Account, leaseID, refreshToken string) (RefreshedToken, error) {
 	refreshCtx, cancelRefresh := context.WithCancelCause(ctx)
 	defer cancelRefresh(nil)
@@ -396,10 +341,15 @@ func (r *Runtime) handleRefreshError(ctx context.Context, owner auth.Subscriptio
 	if errors.Is(refreshErr, context.Canceled) || errors.Is(refreshErr, context.DeadlineExceeded) {
 		return Account{}, r.releaseRefreshLease(ctx, owner, account.ID, leaseID, refreshErr)
 	}
-	log := observability.FromContext(ctx).With("owner_id", owner.LogKey(), "account_id", account.ID, "provider", account.Provider)
+	log := observability.FromContext(ctx).With("owner_id", owner.LogKey(), "account_id", account.ID, "provider", account.Provider,
+		"refresh_lease_id", leaseID, "token_refresh_version", credentials.TokenRefreshVersion, "lease_taken_over", holder.tookOver)
+	var oauthErr *OAuthRefreshError
+	if errors.As(refreshErr, &oauthErr) {
+		log = log.With("upstream_status", oauthErr.Status, "provider_error_code", oauthErr.Code, "provider_error_type", oauthErr.ErrorType, "provider_request_id", oauthErr.RequestID)
+	}
 	var terminal terminalRefreshError
 	if errors.As(refreshErr, &terminal) && terminal.Terminal() {
-		log.Warn("Subscription credential refresh rejected", "reason", refreshRejectionReason(refreshErr), "err", refreshErr)
+		log.Warn("Subscription credential refresh rejected", "subscription_event", auth.SubscriptionCredentialEventRejected, "reason", refreshRejectionReason(refreshErr), "err", refreshErr)
 		latest, loadErr := r.store.LoadSubscriptionCredentials(ctx, owner, account.ID)
 		if loadErr == nil && (latest.TokenRefreshLeaseID != leaseID || latest.TokenRefreshVersion != credentials.TokenRefreshVersion || !bytes.Equal(latest.RefreshToken, credentials.RefreshToken)) {
 			if subscriptionCredentialAvailable(ctx, account.Provider, latest, r.clock()) && subscriptionAccessTokenUsable(latest, r.clock()) {
@@ -412,10 +362,6 @@ func (r *Runtime) handleRefreshError(ctx context.Context, owner auth.Subscriptio
 			refreshErr = errors.Join(refreshErr, loadErr)
 		}
 		if holder.tookOver {
-			// The previous holder may have spent this refresh token before its
-			// lease expired, so the rejection is not proof the account is dead.
-			// Fail closed: release so the next attempt acquires cleanly and, if
-			// the token is truly revoked, disables with certainty.
 			log.Warn("Subscription credential refresh rejected on a taken-over lease; not disabling", "err", refreshErr)
 			return Account{}, r.releaseRefreshLease(ctx, owner, account.ID, leaseID, errRefreshLeaseLost)
 		}
@@ -440,7 +386,7 @@ func subscriptionAccessTokenUsable(credentials auth.SubscriptionCredentials, now
 	if len(credentials.AccessToken) == 0 {
 		return false
 	}
-	return credentials.AccessTokenExpiresAt == nil || credentials.AccessTokenExpiresAt.IsZero() || credentials.AccessTokenExpiresAt.After(now.Add(time.Minute))
+	return credentials.AccessTokenExpiresAt == nil || credentials.AccessTokenExpiresAt.IsZero() || credentials.AccessTokenExpiresAt.After(now.Add(poolLeaseAccessTokenMargin))
 }
 
 func subscriptionCredentialAvailable(ctx context.Context, provider Provider, credentials auth.SubscriptionCredentials, now time.Time) bool {
@@ -453,6 +399,7 @@ func subscriptionCredentialAvailable(ctx context.Context, provider Provider, cre
 
 func applySubscriptionCredentials(account Account, credentials auth.SubscriptionCredentials) Account {
 	account.AccessToken = string(credentials.AccessToken)
+	account.TokenRefreshVersion = credentials.TokenRefreshVersion
 	if credentials.AccessTokenExpiresAt == nil {
 		account.AccessTokenExpiresAt = time.Time{}
 	} else {
@@ -484,13 +431,23 @@ func (r *Runtime) recordRefreshFailure(ctx context.Context, owner auth.Subscript
 	}
 	var terminal interface{ Terminal() bool }
 	if errors.As(refreshErr, &terminal) && terminal.Terminal() {
+		disconnectLog := observability.FromContext(ctx).With("provider", provider, "account_id", accountID, "owner_id", owner.LogKey(),
+			"refresh_lease_id", leaseID, "token_refresh_version", expectedVersion)
 		var mismatch *providerAccountMismatchError
 		if store, ok := r.store.(credentialRejectionStore); ok && !errors.As(refreshErr, &mismatch) {
 			now := r.clock()
 			reason := refreshRejectionReason(refreshErr)
-			rejection, err := store.RecordSubscriptionCredentialRejection(ctx, owner, accountID, auth.SubscriptionCredentialRejectionInput{
+			input := auth.SubscriptionCredentialRejectionInput{
 				Reason: reason, RejectedAt: now, Window: credentialRejectionWindow, LeaseID: leaseID, ExpectedVersion: expectedVersion,
-			})
+				RequestID: observability.RequestIDFromContext(ctx),
+			}
+			var oauthErr *OAuthRefreshError
+			if errors.As(refreshErr, &oauthErr) {
+				input.UpstreamStatus = oauthErr.Status
+				input.ProviderErrorType = oauthErr.ErrorType
+				input.ProviderRequestID = oauthErr.RequestID
+			}
+			rejection, err := store.RecordSubscriptionCredentialRejection(ctx, owner, accountID, input)
 			if errors.Is(err, auth.ErrSubscriptionRefreshConflict) {
 				return errRefreshLeaseLost
 			}
@@ -514,8 +471,9 @@ func (r *Runtime) recordRefreshFailure(ctx context.Context, owner auth.Subscript
 				}
 				return &credentialRejectionCooldownError{err: refreshErr, until: cooldownUntil}
 			}
-			observability.FromContext(ctx).Warn("Subscription account needs reconnect after repeated refresh rejections",
-				"provider", provider, "account_id", accountID, "reason", reason, "strikes", rejection.Count, "first_rejected_at", rejection.FirstRejectedAt)
+			disconnectLog = disconnectLog.With("reason", reason, "provider_error_code", reason, "strikes", rejection.Count,
+				"first_rejected_at", rejection.FirstRejectedAt, "repeated_disconnect", rejection.RepeatedDisconnect,
+				"provider_error_type", input.ProviderErrorType, "provider_request_id", input.ProviderRequestID, "upstream_status", input.UpstreamStatus)
 		}
 		if err := r.store.DisableSubscriptionAccountIfRefreshHolder(ctx, owner, accountID, leaseID, expectedVersion); err != nil {
 			if errors.Is(err, auth.ErrSubscriptionRefreshConflict) {
@@ -525,6 +483,7 @@ func (r *Runtime) recordRefreshFailure(ctx context.Context, owner auth.Subscript
 				"provider", provider, "account_id", accountID, "err", err)
 			return errors.Join(refreshErr, fmt.Errorf("persist disabled subscription account state: %w", err))
 		}
+		disconnectLog.Warn("Subscription account needs reconnect after repeated refresh rejections", "subscription_event", auth.SubscriptionCredentialEventReconnectRequired, "err", refreshErr)
 		return refreshErr
 	}
 	cooldownUntil := r.clock().Add(time.Minute)
@@ -546,8 +505,6 @@ func (*providerAccountMismatchError) Error() string {
 }
 func (*providerAccountMismatchError) Terminal() bool { return true }
 
-// admit returns the account's physical owner, ErrNoAvailableAccount when
-// accountID is no longer a candidate, or the admission read error.
 func (r *Runtime) admit(ctx context.Context, accountID string, owner auth.SubscriptionOwner) (auth.SubscriptionOwner, error) {
 	store, ok := r.store.(interface {
 		ListSubscriptionCandidates(context.Context, auth.SubscriptionOwner) ([]*auth.SubscriptionAccount, error)

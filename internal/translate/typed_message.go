@@ -1,0 +1,54 @@
+package translate
+
+import (
+	"regexp"
+	"strings"
+)
+
+const (
+	codexPastedFilesHeader  = "# Files pasted by the user:"
+	codexPastedFilesRequest = "\n## My request:"
+)
+
+var codexSkillMention = regexp.MustCompile(`^\[\$([a-z][a-z0-9-]*)\]\([^)]*/skills/([a-z][a-z0-9-]*)/SKILL\.md\)`)
+
+func typedMessageInWrapper(text string) (before, query, after string, ok bool) {
+	before, query, after, ok = clientWrappedMessage(text)
+	if !ok {
+		before, query, after = "", text, ""
+	}
+	if directive, decoded := codexTypedDirective(query); decoded {
+		return before, directive, after, true
+	}
+	return before, query, after, ok
+}
+
+func clientWrappedMessage(text string) (before, query, after string, ok bool) {
+	if before, query, after, ok := cursorUserQuery(text); ok {
+		return before, query, after, true
+	}
+	if !strings.HasPrefix(strings.TrimSpace(text), codexPastedFilesHeader) {
+		return "", "", "", false
+	}
+	idx := strings.Index(text, codexPastedFilesRequest)
+	if idx < 0 {
+		return "", "", "", false
+	}
+	start := idx + len(codexPastedFilesRequest)
+	return text[:start], text[start:], "", true
+}
+
+func codexTypedDirective(text string) (string, bool) {
+	trimmed := strings.TrimSpace(text)
+	if inner, ok := strings.CutPrefix(trimmed, "`"); ok {
+		inner, ok = strings.CutSuffix(inner, "`")
+		if ok && strings.HasPrefix(inner, "$") && !strings.Contains(inner, "`") {
+			return inner, true
+		}
+	}
+	m := codexSkillMention.FindStringSubmatchIndex(trimmed)
+	if m == nil || trimmed[m[2]:m[3]] != trimmed[m[4]:m[5]] {
+		return text, false
+	}
+	return "$" + trimmed[m[2]:m[3]] + trimmed[m[1]:], true
+}

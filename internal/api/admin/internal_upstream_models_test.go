@@ -20,7 +20,7 @@ import (
 func internalUpstreamModelsEngine(authSvc *auth.Service, proxySvc *proxy.Service) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	engine.POST("/internal/v1/provider-keys/models", admin.InternalListUpstreamModelsHandler(authSvc, proxySvc))
+	engine.POST("/internal/v1/provider-keys/models", admin.InternalListUpstreamModelsHandler(authSvc, proxy.DispatchEngine(proxySvc)))
 	return engine
 }
 
@@ -28,7 +28,7 @@ func internalUpstreamModelsRequest(t *testing.T, installationID, keyID string) *
 	t.Helper()
 	body, err := json.Marshal(map[string]string{"installation_id": installationID, "key_id": keyID})
 	require.NoError(t, err)
-	return httptest.NewRequest(http.MethodPost, "/internal/v1/provider-keys/models", bytes.NewReader(body))
+	return httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/internal/v1/provider-keys/models", bytes.NewReader(body))
 }
 
 func TestInternalListUpstreamModelsHandler_ListsWithMintedCredential(t *testing.T) {

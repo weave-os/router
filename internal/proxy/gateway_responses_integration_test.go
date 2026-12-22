@@ -8,11 +8,13 @@ import (
 	"sync"
 	"testing"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/openai"
 	"weave-os/router/internal/providers/openaicompat"
 	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/hmm"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -56,13 +58,13 @@ const gatewayToolTurn = `{"model":"gpt-5.4-mini","stream":true,"max_tokens":1024
 
 func gatewayService(t *testing.T, baseURL string) *proxy.Service {
 	t.Helper()
-	return proxy.NewService(
+	return proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAIGateway, Model: "gpt-5.4-mini"}},
-		map[string]providers.Client{
+		dispatch.NewClients(map[string]providers.Client{
 			providers.ProviderOpenAIGateway: openaicompat.NewGatewayClient("test-key", baseURL),
-		},
-		nil, false, nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil,
-	).WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderOpenAIGateway: {}})
+		}),
+		nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts()).
+		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderOpenAIGateway: {}})
 }
 
 // A reasoning tool turn on a gateway goes to Responses, because gateways like
@@ -93,7 +95,7 @@ func TestProxyMessages_GatewayToolTurnUsesResponses(t *testing.T) {
 	defer gateway.Close()
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, gatewayService(t, gateway.URL+"/v1").
 		ProxyMessages(context.Background(), []byte(gatewayToolTurn), rec, req))
 
@@ -126,7 +128,7 @@ func TestProxyMessages_GatewayWithoutResponsesFallsBackToChat(t *testing.T) {
 
 	svc := gatewayService(t, gateway.URL+"/v1")
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(context.Background(), []byte(gatewayToolTurn), rec, req))
 	assert.Contains(t, rec.Body.String(), "event: message_start")
 
@@ -163,7 +165,7 @@ func TestProxyMessages_GatewayResponsesRejectionIsNotRetried(t *testing.T) {
 	defer gateway.Close()
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	_ = gatewayService(t, gateway.URL+"/v1").
 		ProxyMessages(context.Background(), []byte(gatewayToolTurn), rec, req)
 
@@ -178,14 +180,14 @@ const anthropicToollessTurn = `{"model":"gpt-5.4-mini","stream":true,"max_tokens
 
 func directOpenAIService(t *testing.T, baseURL string, broad bool) *proxy.Service {
 	t.Helper()
-	return proxy.NewService(
+	return proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-5.4-mini"}},
-		map[string]providers.Client{
+		dispatch.NewClients(map[string]providers.Client{
 			providers.ProviderOpenAI: openai.NewClient("test-key", baseURL),
-		},
-		nil, false, nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil,
-	).WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderOpenAI: {}}).
-		WithOpenAIResponsesBroad(broad)
+		}),
+		nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts()).
+		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderOpenAI: {}}).
+		WithIngress(responsesBroadFormats(broad))
 }
 
 // Under the broad rollout, direct-OpenAI serves every expressible turn on
@@ -217,7 +219,7 @@ func TestProxyMessages_DirectOpenAIToollessTurnFollowsRollout(t *testing.T) {
 			defer upstream.Close()
 
 			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 			require.NoError(t, directOpenAIService(t, upstream.URL, tc.broad).
 				ProxyMessages(context.Background(), []byte(anthropicToollessTurn), rec, req))
 
@@ -246,16 +248,16 @@ func TestProxyMessages_DirectOpenAIStopSequencesStayOnChat(t *testing.T) {
 
 	body := `{"model":"gpt-4.1","stream":true,"max_tokens":1024,"stop_sequences":["\n\nHuman:"],` +
 		`"messages":[{"role":"user","content":"finish the sentence"}]}`
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-4.1"}},
-		map[string]providers.Client{
+		dispatch.NewClients(map[string]providers.Client{
 			providers.ProviderOpenAI: openai.NewClient("test-key", upstream.URL),
-		},
-		nil, false, nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil,
-	).WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderOpenAI: {}})
+		}),
+		nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts()).
+		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderOpenAI: {}})
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(context.Background(), []byte(body), rec, req))
 
 	mu.Lock()

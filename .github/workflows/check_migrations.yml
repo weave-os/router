@@ -5,6 +5,11 @@ on:
   # No paths filter: this is a required check, so it must report on every PR. A
   # PR that adds no migration still checks the complete migration sequence.
   pull_request:
+  merge_group:
+
+concurrency:
+  group: check-migrations-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check-migrations:
@@ -14,7 +19,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
@@ -22,14 +27,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          FALLBACK_BASE_REF: ${{ github.event.merge_group.base_ref || github.base_ref || 'main' }}
         run: |
           # Ask the API rather than trusting the event payload: a stacked PR is
           # retargeted at its parent branch after creation, and the payload can
           # still carry main, which would count the parent's migration as new.
-          BASE_REF=$(gh api "repos/${{ github.repository }}/pulls/${PR_NUMBER}" --jq .base.ref 2>/dev/null || true)
-          if [ -z "$BASE_REF" ]; then
-            BASE_REF="${{ github.base_ref || 'main' }}"
+          if [ -n "$PR_NUMBER" ]; then
+            BASE_REF=$(gh api "repos/${{ github.repository }}/pulls/${PR_NUMBER}" --jq .base.ref 2>/dev/null || true)
+          else
+            BASE_REF=""
           fi
+          if [ -z "$BASE_REF" ]; then
+            BASE_REF="$FALLBACK_BASE_REF"
+          fi
+          BASE_REF="${BASE_REF#refs/heads/}"
           if ! git fetch origin "${BASE_REF}:refs/remotes/origin/${BASE_REF}"; then
             if [[ "$BASE_REF" != graphite-base/* ]]; then
               exit 1
@@ -38,6 +49,23 @@ jobs:
             git fetch origin main:refs/remotes/origin/main
           fi
           echo "BASE_REF=${BASE_REF}" >> $GITHUB_ENV
+
+      - name: Check migration immutability
+        run: |
+          VIOLATIONS=$(git diff --diff-filter=MRDT --find-renames --name-status "origin/${BASE_REF}...HEAD" -- 'db/migrations/*.sql')
+          if [ -n "$VIOLATIONS" ]; then
+            echo "::error::Migration files that already exist on ${BASE_REF} were modified, renamed, or deleted:"
+            echo "$VIOLATIONS" | sed 's/^/   /'
+            echo ""
+            echo "Merged migrations are immutable. golang-migrate stores only the latest applied version, so"
+            echo "deleting or renaming an applied migration fails deploys with 'no migration found for version N',"
+            echo "and editing one diverges the code from what already ran."
+            echo ""
+            echo "Fix forward instead: keep the original files and add a NEW migration that undoes the change."
+            echo "Renumbering is allowed only while the migration is unmerged."
+            exit 1
+          fi
+          echo "No merged migration files were modified, renamed, or deleted"
 
       - name: Check down migrations are precise
         run: |
@@ -57,6 +85,8 @@ jobs:
           fi
 
       - name: Check migration format and ordering
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -o pipefail
 
@@ -104,12 +134,12 @@ jobs:
           done
           echo "  All migrations have both .up.sql and .down.sql"
 
-          # Check 3: Single migration per PR
+          # Check 3: Single migration per PR (merge_group may batch multiple valid PRs)
           echo ""
           echo "Checking for single migration..."
           UNIQUE_NUMBERS=$(echo "$CHANGED_MIGRATIONS" | xargs -n1 basename | grep -oE '^[0-9]{4}' | sort -u)
           NUM_COUNT=$(echo "$UNIQUE_NUMBERS" | wc -l | tr -d ' ')
-          if [ "$NUM_COUNT" -gt 1 ]; then
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$NUM_COUNT" -gt 1 ]; then
             echo "::error::Multiple migrations found ($NUM_COUNT different sequence numbers)"
             echo "  Only one new migration per PR. Numbers found:"
             echo "$UNIQUE_NUMBERS"
@@ -117,28 +147,56 @@ jobs:
           fi
           echo "  Single migration check passed"
 
-          # Check 4: New migration has the highest sequence number
+          # Check 4: New migration(s) have strictly increasing sequence numbers
+          # higher than all existing migrations on the base branch (and, for
+          # merge_group batches, higher than earlier commits in the queue).
           echo ""
           echo "Checking sequence ordering..."
-          NEW_NUM=$(echo "$UNIQUE_NUMBERS" | head -1)
+          HIGHEST_NUM=0
           ALL_MIGRATIONS=$(ls db/migrations/*.sql 2>/dev/null | sort || true)
-          FAILED=false
           for file in $ALL_MIGRATIONS; do
-            if echo "$CHANGED_MIGRATIONS" | grep -q "$file"; then
+            if echo "$CHANGED_MIGRATIONS" | grep -qFx "$file"; then
               continue
             fi
             EXISTING_NUM=$(basename "$file" | grep -oE '^[0-9]{4}' || true)
-            if [ -n "$EXISTING_NUM" ] && [ "$EXISTING_NUM" -ge "$NEW_NUM" ]; then
-              echo "::error::Existing migration has same or higher number:"
-              echo "  Existing: $file ($EXISTING_NUM)"
-              echo "  New:      $NEW_NUM"
-              FAILED=true
+            if [ -n "$EXISTING_NUM" ] && [ "$EXISTING_NUM" -gt "$HIGHEST_NUM" ]; then
+              HIGHEST_NUM="$EXISTING_NUM"
             fi
           done
+          FAILED=false
+          if [ "$EVENT_NAME" = "merge_group" ]; then
+            for commit in $(git rev-list --first-parent --reverse "origin/${BASE_REF}..HEAD"); do
+              COMMIT_MIGRATIONS=$(git diff --name-only --diff-filter=A "${commit}^1" "$commit" -- 'db/migrations/*.sql')
+              if [ -z "$COMMIT_MIGRATIONS" ]; then
+                continue
+              fi
+              COMMIT_NUMS=$(echo "$COMMIT_MIGRATIONS" | xargs -n1 basename | grep -oE '^[0-9]{4}' | sort -u)
+              COMMIT_MAX="$HIGHEST_NUM"
+              for NEW_NUM in $COMMIT_NUMS; do
+                if [ "$NEW_NUM" -le "$HIGHEST_NUM" ]; then
+                  echo "::error::Migration $NEW_NUM in commit $commit is not higher than previous highest migration ($HIGHEST_NUM)"
+                  FAILED=true
+                fi
+                if [ "$NEW_NUM" -gt "$COMMIT_MAX" ]; then
+                  COMMIT_MAX="$NEW_NUM"
+                fi
+              done
+              HIGHEST_NUM="$COMMIT_MAX"
+            done
+          else
+            for NEW_NUM in $UNIQUE_NUMBERS; do
+              if [ "$NEW_NUM" -le "$HIGHEST_NUM" ]; then
+                echo "::error::Existing migration has same or higher number:"
+                echo "  Highest existing: $HIGHEST_NUM"
+                echo "  New:              $NEW_NUM"
+                FAILED=true
+              fi
+            done
+          fi
           if [ "$FAILED" = true ]; then
             exit 1
           fi
-          echo "  New migration ($NEW_NUM) has the highest sequence number"
+          echo "  New migration(s) have strictly increasing sequence numbers above existing migrations"
 
           # Check 5: Transaction wrapping (BEGIN/COMMIT)
           echo ""

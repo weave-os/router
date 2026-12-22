@@ -1,4 +1,3 @@
-// Command geninferencepolicy writes the static inference-policy projections.
 package main
 
 import (
@@ -7,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"weave-os/router/cmd/logconfig"
 	"weave-os/router/internal/router/policy"
 )
 
@@ -16,6 +16,7 @@ const (
 )
 
 func main() {
+	logconfig.Configure()
 	check := flag.Bool("check", false, "fail when generated projections are stale")
 	flag.Parse()
 
@@ -33,7 +34,7 @@ func main() {
 			checkFile(path, expected)
 			continue
 		}
-		if err := os.WriteFile(path, expected, 0o644); err != nil {
+		if err := os.WriteFile(path, expected, 0o600); err != nil {
 			fail(fmt.Errorf("write %s: %w", path, err))
 		}
 	}

@@ -343,7 +343,7 @@ func TestExtractRouterFeedbackCommand_OpenAIFormat(t *testing.T) {
 	res, found := env.ExtractRouterFeedbackCommand()
 	require.True(t, found)
 	assert.Equal(t, "wrong model for this task", res.Feedback)
-	assert.Equal(t, "", lastOpenAIUserMessageText(t, env))
+	assert.Empty(t, lastOpenAIUserMessageText(t, env))
 }
 
 func TestExtractRouterFeedbackCommand_ToolResultContinuesAgentTurn(t *testing.T) {
@@ -363,7 +363,7 @@ func TestExtractRouterFeedbackCommand_ToolResultContinuesAgentTurn(t *testing.T)
 	require.True(t, found)
 	assert.True(t, res.FromToolResult)
 	assert.Equal(t, "too slow", res.Feedback)
-	assert.Equal(t, "", lastOpenAIUserMessageText(t, env))
+	assert.Empty(t, lastOpenAIUserMessageText(t, env))
 }
 
 func TestExtractRouterFeedbackCommand_CodexExecPreamble(t *testing.T) {
@@ -400,7 +400,7 @@ func TestExtractRouterFeedbackCommand_CodexSkillResponsesToolResult(t *testing.T
 	})
 	converted, err := translate.ConvertResponsesToChatCompletionsWithOptions(body, translate.ResponsesConversionOptions{PortableCodex: true})
 	require.NoError(t, err)
-	assert.True(t, converted.CodexFeedbackSkill)
+	assert.Equal(t, translate.CodexSkillTurnFeedback, converted.CodexSkill)
 
 	env, err := translate.ParseOpenAI(converted.Body)
 	require.NoError(t, err)
@@ -424,7 +424,24 @@ func TestCodexFeedbackSkillDoesNotLatchAcrossTurns(t *testing.T) {
 	})
 	converted, err := translate.ConvertResponsesToChatCompletionsWithOptions(body, translate.ResponsesConversionOptions{PortableCodex: true})
 	require.NoError(t, err)
-	assert.False(t, converted.CodexFeedbackSkill)
+	assert.NotEqual(t, translate.CodexSkillTurnFeedback, converted.CodexSkill)
+}
+
+func TestCodexSkillTurnLatestForceModelOutputWinsOverEarlierFeedback(t *testing.T) {
+	body := mustMarshalJSON(t, map[string]any{
+		"model": "gpt-5.6-terra",
+		"input": []any{
+			map[string]any{"type": "message", "role": "user", "content": "$rf +"},
+			map[string]any{"type": "message", "role": "user", "content": "<skill>\n<name>rf</name>\nrun the feedback skill\n</skill>"},
+			map[string]any{"type": "custom_tool_call", "call_id": "call_rf", "name": "exec", "input": "..."},
+			map[string]any{"type": "custom_tool_call_output", "call_id": "call_rf", "output": " /router-feedback +\n"},
+			map[string]any{"type": "custom_tool_call", "call_id": "call_fm", "name": "exec", "input": "/x/skills/fm/scripts/emit.sh astra"},
+			map[string]any{"type": "custom_tool_call_output", "call_id": "call_fm", "output": " /force-model astra\n"},
+		},
+	})
+	converted, err := translate.ConvertResponsesToChatCompletionsWithOptions(body, translate.ResponsesConversionOptions{PortableCodex: true})
+	require.NoError(t, err)
+	assert.Equal(t, translate.CodexSkillTurnForceModel, converted.CodexSkill)
 }
 
 func TestExtractRouterFeedbackCommand_CodexExecDocumentationIsNotCommand(t *testing.T) {
@@ -474,7 +491,7 @@ func TestExtractRouterFeedbackCommand_ArrayContentMultipleTextBlocks(t *testing.
 	blocks, _ := last["content"].([]any)
 	require.Len(t, blocks, 2)
 	second, _ := blocks[1].(map[string]any)
-	assert.Equal(t, "", second["text"], "the directive-bearing text block must be stripped")
+	assert.Empty(t, mustAs[string](t, second["text"]), "the directive-bearing text block must be stripped")
 }
 
 func TestExtractRouterFeedbackCommand_GeminiFormatIgnored(t *testing.T) {

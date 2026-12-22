@@ -64,6 +64,39 @@ This means the CI job needs **no provider API keys at all** for its normal
 path-gated run — it replays what's already checked in. Keys are only needed to
 *record*, which happens locally or in a scheduled nightly refresh.
 
+## Proxy internals
+
+`smoke/mitmproxy` is a CONNECT-only forward proxy: Go's HTTP transport uses CONNECT
+for HTTPS through `HTTPS_PROXY`, and a CONNECT target without a port means 443. Each
+tunnel serves exactly one request, because the router does not pipeline and the smoke
+calls are sequential. The HTTP server sets no read or write deadline since CONNECT
+tunnels are long-lived.
+
+- **CA.** The root CA and its key exist only in memory for the life of the process.
+  Only the public certificate is written, as `smoke-mitm-ca.pem` in the directory the
+  server container's `SSL_CERT_DIR` points at, so `crypto/x509` trusts it without
+  `update-ca-certificates`. A leaf certificate is minted and cached per SNI host.
+- **Replay.** A miss in `replay-only` mode answers with a 502 whose body names the
+  missing key, so it surfaces as a smoke assertion failure instead of a transport
+  error. Cassette responses are written close-delimited (no `Content-Length`), which
+  serves both JSON and SSE bodies.
+- **Record.** The live client runs on the host or runner, not in the distroless
+  container, so it verifies the real upstream against the host root store. The cloned
+  request keeps the caller's `Accept-Encoding`, so Go's transparent decompression
+  never fires; gzip bodies are decompressed (and `Content-Encoding` dropped) before
+  saving, because a compressed cassette is an opaque blob that neither review nor
+  secret scanning can read.
+- **Cassette files.** Bodies are stored as plain JSON strings rather than base64,
+  which is only valid for UTF-8 text. Credentials, cookies, organization and project
+  identifiers, request IDs and rate-limit counters are dropped from recorded headers.
+  Writes are serialized by one mutex and land atomically through a temp file and
+  rename, so a crash never leaves a cassette replay cannot parse. Files are `0644`
+  because the nightly recorder bind-mounts the cassettes directory and the host must
+  read them after the container exits.
+- **Healthcheck.** The image is distroless (no shell or curl), so the compose
+  healthcheck runs the binary with `-healthcheck`, which dials the listen address and
+  exits 0 or 1.
+
 ## When it runs
 
 - **Selected per PR.** The workflow (`.github/workflows/smoke.yml`) uses the same
@@ -176,7 +209,7 @@ recording OpenAI by omitting
 | File | Scenario |
 |---|---|
 | `smoke/boot_test.go` | `/health`, `/v1/version`, `/v1/router/models` respond and are well-formed |
-| `smoke/basic_test.go` | `/force-model` command turn; non-stream turn (usage + decision headers); streamed turn well-ordered; `x-weave-force-cluster` / unknown `x-weave-force-model` refused with 400 pre-dispatch |
+| `smoke/basic_test.go` | `/force-model` command turn; non-stream turn (usage + decision headers); streamed turn well-ordered; unknown `x-weave-force-cluster` (against the stub classifier in `smoke/hmmstub`) / unknown `x-weave-force-model` refused with 400 pre-dispatch |
 | `smoke/cache_test.go` | router-injected caching warms then reads; client-at-capacity doesn't over-inject; `ttl=1h` breakpoint not poisoned; overflow rejected cleanly by the router |
 | `smoke/streaming_test.go` | tool-use stream lifecycle: balanced `content_block_start/stop`, exactly one `message_stop`, `stop_reason` present |
 | `smoke/tool_delta_test.go` | non-system `tool_addition` and `tool_removal` blocks are normalized and accepted by Anthropic |
@@ -238,13 +271,12 @@ git status smoke/mitmproxy/cassettes/   # review the diff, then commit
 | `SMOKE_BASE_URL` | Docker-allocated loopback port | set by the runner for tests; rejected as an orchestrator input |
 | `SMOKE_KEEP_STACK` | `0` | leave the stack up after the run |
 | `SMOKE_CI_CACHE` | `0` | layer-cache the server/mitmproxy builds via the GitHub Actions cache backend. **CI-only** — set only by `.github/workflows/smoke.yml`; hard-errors outside a real GitHub Actions runner, never set locally |
-| `SMOKE_PREBUILT` | `0` | use CI's `router-server`, `router-seed`, `router-mitmproxy` images; otherwise build per-run image tags |
+| `SMOKE_PREBUILT` | `0` | use CI's `router-server`, `router-seed`, `router-mitmproxy`, `router-hmm-stub` images; otherwise build per-run image tags |
 
 ## CI build caching
 
-The router's own `Dockerfile` is expensive to build cold: ONNX runtime +
-tokenizer downloads, a Next.js build for the mini UI, then a CGO-linked Go
-compile. `.github/workflows/smoke.yml` sets `SMOKE_CI_CACHE=1`, which makes
+The router's own `Dockerfile` is expensive to build cold: a Next.js build for
+the mini UI, then the Go compile. `.github/workflows/smoke.yml` sets `SMOKE_CI_CACHE=1`, which makes
 `run.sh` add a fourth compose overlay,
 `smoke/mitmproxy/docker-compose.ci-cache.yml`, layering `cache_from`/`cache_to:
 type=gha,mode=max` onto both the `server` and `mitmproxy` builds.

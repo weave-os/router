@@ -9,17 +9,21 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/policyclient"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/armid"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/escalation"
-	"weave-os/router/internal/router/hmm/armid"
-	"weave-os/router/internal/router/hmm/rosterdata"
 	"weave-os/router/internal/router/hmm/selection"
 	"weave-os/router/internal/router/policy"
+	"weave-os/router/internal/router/rosterdata"
+	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/translate"
 )
 
@@ -36,7 +40,7 @@ func TestClassifierPerCallHistoryWithinSingleHumanTurn(t *testing.T) {
 	observation := classifierTestObservation(classifierTestText(translate.EscalationRoleUser, "Synthetic task"))
 	failed := true
 	for call := range 14 {
-		input, err := classifierContextForCall(observation)
+		input, err := routingpolicy.ClassifierContextForCall(observation)
 		require.NoError(t, err)
 		prediction, err := svc.classifyThread(ctx, input)
 		require.NoError(t, err)
@@ -48,7 +52,7 @@ func TestClassifierPerCallHistoryWithinSingleHumanTurn(t *testing.T) {
 			require.Equal(t, router.ClassifierComplexity((response.ResponseIndex/2)%4), response.Complexity)
 		}
 		// A replacement replica must deduplicate this call, not the human turn.
-		replica := &Service{now: svc.now}
+		replica := wireCredentialPorts(&Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), clock: svc.clock})
 		require.NoError(t, replica.WithClassifierSessions(svc.classifierSessions.config, store, svc.classifierSessions.classifier))
 		retried, err := replica.classifyThread(ctx, input)
 		require.NoError(t, err)
@@ -78,9 +82,9 @@ func TestClassifierResponsesToolLoopSwitchesDispatchedModel(t *testing.T) {
 	fixture, principal, store := classifierSessionFixture(t, classifierMedium)
 	config := fixture.classifierSessions.config
 	classifierServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "/classify", r.URL.Path)
+		assert.Equal(t, "/classify", r.URL.Path)
 		var input router.AtomicClassificationRequest
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&input))
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&input))
 		inputs = append(inputs, input)
 		complexity := router.ClassifierLow
 		if input.User.Features.ToolErrorCount > 0 {
@@ -88,7 +92,7 @@ func TestClassifierResponsesToolLoopSwitchesDispatchedModel(t *testing.T) {
 		}
 		probabilities := make([]float64, 4)
 		probabilities[complexity] = 1
-		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+		assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{
 			"release": config.Release, "release_sha256": config.ReleaseSHA256,
 			"prediction": complexity, "probabilities": probabilities, "input_tokens": 600,
 			"history_source": router.ClassifierHistoricalPrediction,
@@ -100,8 +104,8 @@ func TestClassifierResponsesToolLoopSwitchesDispatchedModel(t *testing.T) {
 	const smallModel catalog.ModelID = "gpt-5.6-luna"
 	const largeModel catalog.ModelID = "gpt-5.6-sol"
 	upstream := &classifierResponseProvider{}
-	baseline := &betaTestRouter{}
-	svc := NewService(baseline, map[string]providers.Client{providers.ProviderOpenAI: upstream}, nil, false, nil, nil, false, providers.ProviderOpenAI, smallModel.String(), nil)
+	baseline := &captureTestRouter{}
+	svc := withHMMPorts(NewService(baseline, dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: upstream}), nil, nil, false, providers.ProviderOpenAI, smallModel.String(), nil))
 	require.NoError(t, svc.WithClassifierSessions(config, store, classifier))
 	roster := &rosterdata.Roster{SchemaVersion: rosterdata.SchemaVersionPolicyV1, SHA256: config.SelectionPolicySHA256,
 		ClassOrder: []string{string(escalation.Low), string(escalation.Medium), string(escalation.High), string(escalation.Maximum)}, Clusters: map[string]rosterdata.Cluster{}}
@@ -122,12 +126,12 @@ func TestClassifierResponsesToolLoopSwitchesDispatchedModel(t *testing.T) {
 		policy.AtomicClassifierFacts{Release: config.Release, ReleaseSHA256: config.ReleaseSHA256}, resolver).WithCapabilities(capabilities).WithArmSelector(selection.Selector(roster))
 	svc.WithPolicyStrategy(policy.StrategySpec{Strategy: router.StrategyLLMClassifier, Router: routing, Capabilities: capabilities, Unavailable: router.ErrClassifierUnavailable})
 	ctx := classifierAdmit(t, svc, principal)
-	ctx = context.WithValue(ctx, ClientIdentityContextKey{}, ClientIdentity{ClientApp: ClientAppCodex})
+	ctx = context.WithValue(ctx, ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppCodex})
 	const first = `{"model":"auto","stream":true,"input":[{"role":"user","content":"Synthetic task"}]}`
 	const continuation = `{"model":"auto","stream":true,"input":[{"role":"user","content":"Synthetic task"},{"role":"assistant","content":[{"type":"output_text","text":"Checking"}]},{"type":"function_call","call_id":"c1","name":"exec_command","arguments":"{\"cmd\":\"exit 7\"}"},{"type":"function_call_output","call_id":"c1","output":"Chunk ID: abc123\nWall time: 0.0001 seconds\nProcess exited with code 7\nOriginal token count: 1\nOutput:\nSynthetic output\n"}]}`
 	for index, body := range []string{first, continuation, continuation} {
 		recorder := httptest.NewRecorder()
-		err := svc.ProxyOpenAIResponses(ctx, []byte(body), recorder, httptest.NewRequest(http.MethodPost, "/v1/responses", nil))
+		err := svc.ProxyOpenAIResponses(ctx, []byte(body), recorder, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil))
 		require.NoError(t, err)
 		expectedModel := largeModel
 		if index == 0 {
@@ -144,9 +148,9 @@ func TestClassifierResponsesToolLoopSwitchesDispatchedModel(t *testing.T) {
 
 func TestClassifierCodexExitErrorsAdvanceWithoutChangingReplay(t *testing.T) {
 	var inputs []router.AtomicClassificationRequest
-	svc, principal, _ := classifierSessionFixture(t, func(_ context.Context, input router.AtomicClassificationRequest) (router.ClassifierPrediction, error) {
+	svc, principal, _ := classifierSessionFixture(t, func(ctx context.Context, input router.AtomicClassificationRequest) (router.ClassifierPrediction, error) {
 		inputs = append(inputs, input)
-		return classifierMedium(context.Background(), input)
+		return classifierMedium(ctx, input)
 	})
 	ctx := classifierAdmit(t, svc, principal)
 	items := []json.RawMessage{json.RawMessage(`{"role":"user","content":"Synthetic task"}`)}
@@ -159,7 +163,7 @@ func TestClassifierCodexExitErrorsAdvanceWithoutChangingReplay(t *testing.T) {
 		original, err := json.Marshal(observation)
 		require.NoError(t, err)
 		observation.CodexToolResults = true
-		input, err := classifierContextForCall(observation)
+		input, err := routingpolicy.ClassifierContextForCall(observation)
 		require.NoError(t, err)
 		replayed, err := json.Marshal(observation)
 		require.NoError(t, err)
@@ -188,11 +192,11 @@ func TestClassifierCodexExitErrorsAdvanceWithoutChangingReplay(t *testing.T) {
 func TestClassifierLegacyPredictionsCannotBecomeCallHistory(t *testing.T) {
 	svc, principal, store := classifierSessionFixture(t, classifierMedium)
 	ctx := classifierAdmit(t, svc, principal)
-	input, err := classifierContextForCall(classifierTestObservation(classifierTestText(translate.EscalationRoleUser, "Synthetic task")))
+	input, err := routingpolicy.ClassifierContextForCall(classifierTestObservation(classifierTestText(translate.EscalationRoleUser, "Synthetic task")))
 	require.NoError(t, err)
 	prediction, err := svc.classifyThread(ctx, input)
 	require.NoError(t, err)
-	thread := ctx.Value(classifierThreadContextKey{}).(router.ClassifierThread)
+	thread := mustAs[router.ClassifierThread](t, ctx.Value(classifierThreadContextKey{}))
 	prediction.InputMessageCount = 0
 	store.turns[thread.ThreadID][prediction.TurnDigest] = prediction
 	_, err = svc.classifyThread(ctx, input)
@@ -203,7 +207,7 @@ func TestClassifierMissingUserPredictionCannotInheritOlderCall(t *testing.T) {
 	svc, principal, _ := classifierSessionFixture(t, classifierMedium)
 	ctx := classifierAdmit(t, svc, principal)
 	observation := classifierTestObservation(classifierTestText(translate.EscalationRoleUser, "Synthetic first task"))
-	input, err := classifierContextForCall(observation)
+	input, err := routingpolicy.ClassifierContextForCall(observation)
 	require.NoError(t, err)
 	_, err = svc.classifyThread(ctx, input)
 	require.NoError(t, err)
@@ -213,7 +217,7 @@ func TestClassifierMissingUserPredictionCannotInheritOlderCall(t *testing.T) {
 		classifierTestText(translate.EscalationRoleAssistant, "Unrouted second answer"),
 		classifierTestText(translate.EscalationRoleUser, "Third task"),
 	)
-	input, err = classifierContextForCall(observation)
+	input, err = routingpolicy.ClassifierContextForCall(observation)
 	require.NoError(t, err)
 	_, err = svc.classifyThread(ctx, input)
 	require.ErrorIs(t, err, router.ErrClassifierHistoryUnavailable)

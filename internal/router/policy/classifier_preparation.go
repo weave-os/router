@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"weave-os/router/internal/router"
 )
 
 type PreparationState string
@@ -15,7 +16,6 @@ const (
 
 var ErrClassifierPreparationUnavailable = errors.New("classifier preparation unavailable")
 
-// ClassifierPreparation identifies the immutable classifier being prepared.
 type ClassifierPreparation struct {
 	ModelID         string           `json:"model_id"`
 	BundleSHA256    string           `json:"bundle_sha256"`
@@ -35,11 +35,21 @@ func ValidPreparationOperationID(operationID string) bool {
 	return preparationOperationPattern.MatchString(operationID)
 }
 
-// PrepareClassifier delegates only to the sidecar already bound to this runtime.
 func (r *SidecarRouter) PrepareClassifier(ctx context.Context, operationID string) (ClassifierPreparation, error) {
 	preparer, ok := r.decider.(ClassifierPreparer)
 	if !ok {
 		return ClassifierPreparation{}, ErrClassifierPreparationUnavailable
 	}
 	return preparer.PrepareClassifier(ctx, operationID)
+}
+
+var (
+	ErrModelPreparationForbidden = errors.New("model preparation not permitted")
+	ErrModelPreparationOperation = errors.New("model preparation operation does not match admitted release")
+)
+
+type ModelPreparation struct {
+	ClassifierPreparation
+	Model     router.RoutingModel `json:"model"`
+	ReleaseID string              `json:"release_id"`
 }

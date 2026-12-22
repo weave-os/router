@@ -9,11 +9,13 @@ import (
 	"sync"
 	"testing"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/openai"
 	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
+	"weave-os/router/internal/router/hmm"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -58,16 +60,16 @@ func TestProxyMessages_OpenAIResponses404UsesValidChatToolFallback(t *testing.T)
 			}))
 			defer upstream.Close()
 
-			svc := proxy.NewService(
+			svc := proxy.WithStrategyPorts(proxy.NewService(
 				&fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: fallbackToolModel}},
-				map[string]providers.Client{providers.ProviderOpenAI: openai.NewClient("test-key", upstream.URL)},
-				nil, false, nil, nil, false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil,
-			).WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderOpenAI: {}}).
-				WithOpenAIResponsesBroad(broad)
+				dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: openai.NewClient("test-key", upstream.URL)}),
+				nil, nil, false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil), hmm.ServingPorts()).
+				WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderOpenAI: {}}).
+				WithIngress(responsesBroadFormats(broad))
 			body := []byte(`{"model":"auto","stream":true,"max_tokens":1024,"thinking":{"type":"enabled","budget_tokens":2048},"messages":[{"role":"user","content":"list files"}],"tools":[{"name":"read_file","input_schema":{"type":"object","properties":{"path":{"type":"string"}}}}]}`)
 			for i := 0; i < 2; i++ {
 				rec := httptest.NewRecorder()
-				req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 				require.NoError(t, svc.ProxyMessages(context.Background(), body, rec, req))
 				assert.Equal(t, http.StatusOK, rec.Code)
 				assert.Contains(t, rec.Body.String(), `"text":"hi"`)

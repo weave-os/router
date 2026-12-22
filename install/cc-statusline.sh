@@ -26,13 +26,154 @@ export PATH="$PATH:$HOME/.weave/bin"
 # stopped before it reaches a model, so checking the router never spends a
 # turn. The settings env (router URL and key header) is inherited by hooks, and
 # the session's last statusline render is cached by the statusline below.
+# The router keeps the last usage it observed on this user's own Claude/Codex
+# login; the client never sends its provider token to ask for it.
+weave_router_status_seats() {
+  command -v curl >/dev/null 2>&1 || return 0
+  local url="${ANTHROPIC_BASE_URL%/}" root header_file body header
+  local forwarded='^X-Weave-(Router-Key|User-Email|User-Name):[[:space:]]*[^"\[:cntrl:]]+$'
+  case "$url" in file://*) ;; *) url="$url/v1/display-settings" ;; esac
+  root="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router"
+  mkdir -p "$root" && chmod 700 "$root" || return 0
+  header_file="$(mktemp "$root/.status-headers.XXXXXX")" || return 0
+  chmod 600 "$header_file"
+  while IFS= read -r header; do
+    [[ "$header" =~ $forwarded ]] \
+      && printf 'header = "%s"\n' "$header" >>"$header_file"
+  done <<<"${ANTHROPIC_CUSTOM_HEADERS:-}"
+  body="$(curl -fsS --max-time 3 -K "$header_file" "$url" 2>/dev/null)"
+  rm -f "$header_file"
+  [ -n "$body" ] || return 0
+  jq -r '
+    def span: if . == 10080 then "week" elif . % 1440 == 0 then "\(. / 1440)d" elif . % 60 == 0 then "\(. / 60)h" else "\(.)m" end;
+    def window($minutes; $used): if ($minutes // 0) > 0 then "\($minutes | span) \($used // 0 | floor)%" else empty end;
+    .own_seats[]? | select(.provider == "claude" or .provider == "codex")
+    | [window(.primary_window_minutes; .primary_used_percent), window(.secondary_window_minutes; .secondary_used_percent)] as $windows
+    | select($windows | length > 0)
+    | "Your \(if .provider == "claude" then "Claude" else "Codex" end) seat: \($windows | join(" · ")) (as of \(.observed_at[11:16]) UTC)"' <<<"$body" 2>/dev/null
+}
+
+weave_router_run_bounded() {
+  local seconds="$1" out_file="$2"; shift 2
+  WEAVE_TOGGLE_TIMED_OUT=0
+
+  local had_monitor=0
+  case "$-" in *m*) had_monitor=1 ;; esac
+  set -m
+  "$@" >"$out_file" 2>&1 &
+  local pid=$!
+  [ "$had_monitor" -eq 1 ] || set +m
+
+  local waited=0
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$waited" -ge "$seconds" ]; then
+      WEAVE_TOGGLE_TIMED_OUT=1
+      kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
+      sleep 1
+      kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null || true
+      return 0
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  wait "$pid"
+}
+
+weave_router_toggle_claude() {
+  local toggle="$1"; shift
+  command -v npx >/dev/null 2>&1 || return 0
+  [ -n "${HOME:-}" ] || return 0
+
+  local timeout_default=45 weave_timeout weave_timeout_invalid=""
+  weave_timeout="${WEAVE_TOGGLE_TIMEOUT:-$timeout_default}"
+  case "$weave_timeout" in
+    ''|*[!0-9]*|0) weave_timeout_invalid=1 ;;
+    *) [ "${#weave_timeout}" -gt 4 ] && weave_timeout_invalid=1 ;;
+  esac
+  if [ -n "$weave_timeout_invalid" ]; then
+    weave_timeout="$timeout_default"
+  fi
+
+  local session_dir="$PWD" out_file status=0 output=""
+  cd "$HOME" 2>/dev/null || return 0
+  out_file="$(mktemp -t weave-claude-toggle.XXXXXX)" || return 0
+  # shellcheck disable=SC2064
+  trap "rm -f '$out_file'" RETURN
+
+  WEAVE_TOGGLE_TIMED_OUT=0
+  # shellcheck disable=SC2016
+  weave_router_run_bounded "$weave_timeout" "$out_file" \
+    env NPM_CONFIG_UPDATE_NOTIFIER=false WEAVE_SESSION_DIR="$session_dir" \
+    npx --prefix "$HOME" --ignore-scripts --package @weave-os/router@latest -y -- \
+    sh -c 'cd "$WEAVE_SESSION_DIR" && exec weave-router "$@"' weave-router "$toggle" --claude "$@" \
+    || status=$?
+
+  if [ "$WEAVE_TOGGLE_TIMED_OUT" -eq 1 ]; then
+    jq -n --arg reason "weave-router $toggle --claude timed out; check your connection and try again." '{continue: false, stopReason: $reason, suppressOutput: true}'
+    return 0
+  fi
+
+  output="$(cat "$out_file" 2>/dev/null || true)"
+  output="$(printf '%s' "$output" | sed -e $'s/\x1b\\[[0-9;]*m//g')"
+  [ -n "$output" ] || output="weave-router $toggle --claude exited with status $status."
+
+  if [ "$status" -eq 0 ]; then
+    output="$output"$'\n\n'"Takes effect on your next Claude Code launch: Claude Code reads its router setting at startup, so fully quit and reopen Claude Code."
+  fi
+  jq -n --arg reason "$output" '{continue: false, stopReason: $reason, suppressOutput: true}'
+}
+
+weave_router_help_text() {
+  cat <<'HELP_EOF'
+✦ **Weave Router** → Automatically picks the best model for each turn across your connected subscriptions and providers.
+
+Commands:
+  /router-status              Check if routing is on/off and view session status
+  /router-on / /router-off    Turn Weave Router on or off (takes effect next launch)
+  /list-models                List models you can pin
+  /force-model <model> (/fm)  Pin this session to a model (optional :low/:medium/:high/:max)
+  /force-parent <model>       Pin only this parent thread while subagents route automatically
+  /unforce-model (/ufm)       Clear an active pin and resume automatic routing
+  /router-feedback (/rf)      Rate or report a routing decision (e.g. /rf+ or /rf- too slow)
+  /router-session             Show this session's ID and dashboard link
+  /router-help                Show this help summary
+
+Manage subscriptions and org model settings: https://app.weaveos.com/home/router/settings/subscriptions
+HELP_EOF
+}
+
 weave_router_status_hook() {
   command -v jq >/dev/null 2>&1 || return 0
-  local payload prompt session line="" root report scope_suffix=""
+  local payload prompt trimmed session line="" root report scope_suffix="" seats=""
   [ "$#" -eq 0 ] || scope_suffix="$(printf ' %q' "$@")"
   payload="$(cat)"
   prompt="$(jq -r '.prompt // empty' <<<"$payload" 2>/dev/null)" || return 0
-  [[ "$prompt" =~ ^[[:space:]]*/router-status[[:space:]]*$ ]] || return 0
+  trimmed="$(printf '%s' "$prompt" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+  case "$trimmed" in
+    /router-help)
+      jq -n --arg reason "$(weave_router_help_text)" '{continue: false, stopReason: $reason, suppressOutput: true}'
+      return 0
+      ;;
+    /router-on)
+      weave_router_toggle_claude on "$@"
+      return 0
+      ;;
+    /router-off)
+      weave_router_toggle_claude off "$@"
+      return 0
+      ;;
+    /router-session)
+      session="$(jq -r '.session_id // empty' <<<"$payload" 2>/dev/null)" || session=""
+      if [[ "$session" =~ ^[A-Za-z0-9._-]{1,128}$ ]]; then
+        report="✦ **Weave Router** → session id: \`${session}\` · open it at https://app.weaveos.com/home/router/sessions/${session} · quote it in support requests; \`/router-feedback\` attaches feedback to this session"
+        jq -n --arg reason "$report" '{continue: false, stopReason: $reason, suppressOutput: true}'
+      fi
+      return 0
+      ;;
+    /router-status) ;;
+    *) return 0 ;;
+  esac
   if [[ "${ANTHROPIC_BASE_URL:-}" == https://api.anthropic.com* ]]; then
     report="Weave Router is off: Claude Code talks to Anthropic directly. Turn it back on with /router-on."
   elif [[ -n "${ANTHROPIC_BASE_URL:-}" && "${ANTHROPIC_CUSTOM_HEADERS:-}" == *"X-Weave-Router-Key:"* ]]; then
@@ -47,6 +188,10 @@ weave_router_status_hook() {
   if [[ "$session" =~ ^[A-Za-z0-9._-]{1,128}$ && -f "$root/$session.line" ]]; then
     line="$(head -c 512 "$root/$session.line" | head -n 1)"
   fi
+  if [[ -n "${ANTHROPIC_BASE_URL:-}" && "${ANTHROPIC_CUSTOM_HEADERS:-}" == *"X-Weave-Router-Key:"* ]]; then
+    seats="$(weave_router_status_seats)"
+  fi
+  [ -z "$seats" ] || report="$report"$'\n'"$seats"
   if [[ -n "$line" ]]; then
     report="$report"$'\n'"This session: $line"
   else
@@ -75,8 +220,9 @@ fi
 # A pricing-table miss also triggers a refresh off-schedule — see
 # weave_refresh_on_price_miss below.
 #
-# Opt out entirely with `export WEAVE_STATUSLINE_UPDATE=0`. Override the
-# source with `WEAVE_STATUSLINE_URL=...`, e.g. for self-hosters who fork.
+# Disabled by default; update explicitly with `npx @weave-os/router update`, or
+# opt into background self-refresh with `export WEAVE_STATUSLINE_UPDATE=1`.
+# Override the source with `WEAVE_STATUSLINE_URL=...`, e.g. for self-hosters who fork.
 #
 # $1 is an optional stamp suffix, so a caller refreshing for a reason other than
 # "the interval elapsed" rate-limits on its own clock rather than sharing the
@@ -87,7 +233,7 @@ weave_self_refresh() {
   local stamp_suffix="${1:-}"
   local retry_on_fail="${2:-0}"
 
-  [ "${WEAVE_STATUSLINE_UPDATE:-1}" = "0" ] && return 0
+  [ "${WEAVE_STATUSLINE_UPDATE:-0}" != "1" ] && return 0
   command -v curl >/dev/null 2>&1 || return 0
 
   local self="${BASH_SOURCE[0]:-$0}"
@@ -141,7 +287,8 @@ weave_self_refresh() {
     if curl -fsSL --max-time 15 "$url" -o "$tmp" 2>/dev/null \
        && [ -s "$tmp" ] \
        && head -n 1 "$tmp" | grep -q '^#!.*bash' \
-       && [ "$(wc -c < "$tmp")" -ge 1024 ]; then
+       && [ "$(wc -c < "$tmp")" -ge 1024 ] \
+       && bash -n "$tmp" 2>/dev/null; then
       # No-op when the download matches what's already on disk — keeps git
       # status clean for project-scope teammates during a routine refresh.
       if cmp -s "$tmp" "$self"; then
@@ -187,9 +334,9 @@ weave_self_refresh 2>/dev/null || true
 # surface as unexplained dirty files (and could ride along in someone's commit).
 # Only the installer changes tracked files, and only when a human runs it.
 #
-# Opt out with WEAVE_COMMANDS_UPDATE=0 (WEAVE_STATUSLINE_UPDATE=0 disables this
-# too, along with every other network path here). Override the source with
-# WEAVE_COMMANDS_URL_BASE=..., e.g. for self-hosters who fork.
+# Disabled by default; opt in with WEAVE_STATUSLINE_UPDATE=1 and
+# WEAVE_COMMANDS_UPDATE=1. Override the source with WEAVE_COMMANDS_URL_BASE=...,
+# e.g. for self-hosters who fork.
 
 # weave_command_tracked_by_git returns 0 when $1 is a file git tracks. Used to
 # leave repo-committed wrappers alone; no git (or no repo) means untracked.
@@ -225,20 +372,28 @@ weave_render_command() {
 }
 
 weave_sync_commands() {
-  [ "${WEAVE_STATUSLINE_UPDATE:-1}" = "0" ] && return 0
-  [ "${WEAVE_COMMANDS_UPDATE:-1}" = "0" ] && return 0
+  [ "${WEAVE_STATUSLINE_UPDATE:-0}" = "1" ] || return 0
+  [ "${WEAVE_COMMANDS_UPDATE:-0}" = "1" ] || return 0
   command -v curl >/dev/null 2>&1 || return 0
 
-  local self="${BASH_SOURCE[0]:-$0}" self_dir cmd_dir
+  local self="${BASH_SOURCE[0]:-$0}" self_dir cmd_dir install_base
+  local -a scope_candidates
   self_dir="$(cd "$(dirname "$self")" 2>/dev/null && pwd -P)" || return 0
-  # User scope installs this script at <base>/.weave/, project and --dir at
-  # <base>/.claude/. Claude Code reads commands from <base>/.claude/commands in
-  # both layouts.
+  # The installer places project statuslines next to settings. --dir can
+  # override the base in either layout.
   case "${self_dir##*/}" in
-    .weave)  cmd_dir="${self_dir%/*}/.claude/commands" ;;
-    .claude) cmd_dir="$self_dir/commands" ;;
-    *)       return 0 ;;
+    .weave)
+      cmd_dir="${self_dir%/*}/.claude/commands"
+      scope_candidates=("")
+      ;;
+    .claude)
+      cmd_dir="$self_dir/commands"
+      scope_candidates=(" --scope project")
+      ;;
+    *) return 0 ;;
   esac
+  install_base="$(cd "$(dirname "$self")/.." 2>/dev/null && pwd -L)" || return 0
+  scope_candidates+=(" --dir $(printf '%q' "$install_base")")
   [ -d "$cmd_dir" ] && [ -w "$cmd_dir" ] || return 0
 
   local cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router"
@@ -267,23 +422,8 @@ weave_sync_commands() {
   # every turn and concurrent invocations must not all start downloading.
   : > "$stamp" 2>/dev/null || return 0
 
-  # router-off/on/status bake this install's scope selector into their npx
-  # line (upstream carries {{SCOPE}} there). Recover it from the installed copy
-  # so a project or --dir install keeps toggling its own config; when it can't
-  # be recovered those three are skipped rather than rewritten to point at the
-  # user-scope install.
-  local scope_args="" scope_known="false" off="$cmd_dir/router-off.md"
-  # Backticks are literal Markdown delimiters.
-  # shellcheck disable=SC2016
-  if [ -f "$off" ] && grep -Eq '^`npx @(workweave/router|weave-os/router) off --claude.*`$' "$off" 2>/dev/null; then
-    scope_known="true"
-    # Backticks are literal Markdown delimiters.
-    # shellcheck disable=SC2016
-    scope_args="$(sed -En 's#^`npx @(workweave/router|weave-os/router) off --claude(.*)`$#\2#p' "$off" | head -n 1)"
-  fi
-
   local url_base="${WEAVE_COMMANDS_URL_BASE:-https://raw.githubusercontent.com/weave-os/router/main/install/commands}"
-  local name installed raw prev tmp new_body prev_body installed_body
+  local name installed raw prev tmp new_body installed_body scope_args
   (
     # Detach stdin (CC pipes JSON to us) so curl can't consume it, and silence
     # everything so no output leaks into the statusline.
@@ -309,16 +449,14 @@ weave_sync_commands() {
       fi
 
       prev="$baseline_dir/$name.md"
-      if grep -q '{{SCOPE}}' "$raw" && [ "$scope_known" != "true" ]; then
-        mv "$raw" "$prev" 2>/dev/null || rm -f "$raw"
-        continue
-      fi
-
       if [ -f "$prev" ]; then
-        new_body="$(weave_render_command "$raw" "$scope_args")"
-        prev_body="$(weave_render_command "$prev" "$scope_args")"
         installed_body="$(sed '/^<!-- weave-router managed command: .* -->$/d' "$installed" 2>/dev/null)" || installed_body=""
-        if [ "$prev_body" = "$installed_body" ] && [ "$new_body" != "$installed_body" ]; then
+        # Match this wrapper against its own baseline using only installer
+        # scope selectors. One edited or tracked wrapper cannot affect another.
+        for scope_args in "${scope_candidates[@]}"; do
+          [ "$(weave_render_command "$prev" "$scope_args")" = "$installed_body" ] || continue
+          new_body="$(weave_render_command "$raw" "$scope_args")"
+          [ "$new_body" != "$installed_body" ] || break
           tmp="$installed.tmp.$$"
           if printf '%s\n' "$new_body" >"$tmp" 2>/dev/null; then
             mv "$tmp" "$installed" 2>/dev/null || rm -f "$tmp"
@@ -330,7 +468,8 @@ weave_sync_commands() {
           else
             rm -f "$tmp"
           fi
-        fi
+          break
+        done
       fi
       mv "$raw" "$prev" 2>/dev/null || rm -f "$raw"
     done <<EOF
@@ -341,6 +480,60 @@ EOF
   return 0
 }
 weave_sync_commands 2>/dev/null || true
+
+# ---------- Weave Auto picker sync for blind experiments ----------
+#
+# Blind experiment subjects pick models freely and their arm decides what
+# serves, so the Weave Auto row would only hint at the treatment. When
+# display-settings reports hide_weave_auto, the refresh below removes the row
+# from each settings file that has it and clears a Weave Auto pick so Claude
+# Code falls back to its default. A marker beside the file keeps the row and
+# pick; once the experiment ends the row comes back, and so does the pick
+# unless the user chose another model in between. A response without the
+# field changes nothing.
+weave_sync_weave_auto_picker() { # weave_sync_weave_auto_picker <true|false> <settings files...>
+  local hide="$1" f marker merged mode tmp user_model is_auto='(. == "weave-auto" or . == "weave-auto[1m]")'
+  shift
+  for f in "$@"; do
+    [ -f "$f" ] || continue
+    marker="$(dirname "$f")/.weave-auto-hidden-$(basename "$f")"
+    user_model=""
+    [ "$f" = "$HOME/.claude/settings.json" ] || user_model="$(jq -c '.model // null' "$HOME/.claude/settings.json" 2>/dev/null || printf 'null')"
+    if [ "$hide" = "true" ]; then
+      jq -e "any(.modelPicker.options[]?; .model | $is_auto)" "$f" >/dev/null 2>&1 || continue
+      merged="$(jq -c --arg user_model "$user_model" "{option: first(.modelPicker.options[] | select(.model | $is_auto)), model: (if (.model | $is_auto) then .model else null end)}
+        + (if \$user_model == \"\" then {} else {user_model: (\$user_model | fromjson)} end)" "$f" 2>/dev/null)" || continue
+      if [ -f "$marker" ]; then
+        merged="$(jq -c --argjson new "$merged" '{option: (.option // $new.option), model: (.model // $new.model)}
+          + (if has("user_model") then {user_model} elif ($new | has("user_model")) then {user_model: $new.user_model} else {} end)' "$marker" 2>/dev/null)" || continue
+      fi
+      tmp="$(mktemp "$marker.XXXXXX" 2>/dev/null)" || continue
+      if ! { printf '%s\n' "$merged" >"$tmp" && mv "$tmp" "$marker"; }; then
+        rm -f "$tmp"
+        continue
+      fi
+      merged="$(jq "(if (.model | $is_auto) then del(.model) else . end)
+        | .modelPicker.options |= map(select(.model | $is_auto | not))
+        | (if (.modelPicker.options | length) == 0 then del(.modelPicker.options) else . end)
+        | (if (.modelPicker | length) == 0 then del(.modelPicker) else . end)" "$f" 2>/dev/null)" || continue
+    elif [ "$hide" = "false" ] && [ -f "$marker" ]; then
+      merged="$(jq --slurpfile hidden "$marker" --arg user_model "$user_model" "\$hidden[0] as \$h
+        | (if \$h.option != null then .modelPicker = ((.modelPicker // {}) | .options = ([\$h.option] + ((.options // []) | map(select(.model | $is_auto | not))))) else . end)
+        | (if \$h.model != null and (has(\"model\") | not)
+             and ((\$h | has(\"user_model\") | not) or (\$user_model != \"\" and ((\$user_model | fromjson) as \$settings_model
+               | \$settings_model == \$h.user_model or (\$settings_model == null and (\$h.user_model | $is_auto)))))
+           then .model = \$h.model else . end)" "$f" 2>/dev/null)" || continue
+    else
+      continue
+    fi
+    mode="$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f" 2>/dev/null)" || mode=""
+    tmp="$(mktemp "$f.weave-tmp.XXXXXX" 2>/dev/null)" || continue
+    printf '%s\n' "$merged" >"$tmp" 2>/dev/null || { rm -f "$tmp"; continue; }
+    chmod "$mode" "$tmp" 2>/dev/null
+    mv "$tmp" "$f" 2>/dev/null || { rm -f "$tmp"; continue; }
+    [ "$hide" = "true" ] || rm -f "$marker"
+  done
+}
 
 # ---------- org "hide terminal surfaces" gate ----------
 #
@@ -365,6 +558,64 @@ weave_sync_commands 2>/dev/null || true
 # than queueing — the in-flight one is at least as fresh as anything it would
 # fetch, so waiting only to overwrite it is the bug. The one path that is not
 # strictly exclusive is reclaiming a lock whose holder died; see below.
+# ---------- release channel ----------
+#
+# A session whose base URL is the beta endpoint shows a BETA badge. Beta is a
+# per-session choice (claude-beta, or `npx @weave-os/router beta on`), so the
+# badge reflects this process's environment. WEAVE_ROUTER_BETA_URL overrides
+# the hosted beta endpoint; the beta settings file sets it when it is not the
+# default.
+WEAVE_BETA_URL_DEFAULT="https://beta.router.workweave.ai"
+# A router response may name the release and policy it served. The status line
+# shows the short form so a user can quote what they ran.
+WEAVE_RELEASE_HEADERS='x-weave-release-sha|x-weave-policy-sha'
+
+# weave_url_key normalizes a base URL for comparison: scheme, host, port and
+# path all count, so two routers on one host stay distinct.
+weave_url_key() {
+  local url="$1"
+  while [ "${url%/}" != "$url" ]; do url="${url%/}"; done
+  printf '%s' "$url" | tr '[:upper:]' '[:lower:]'
+}
+
+weave_release_cache() {
+  local key
+  key="$(weave_url_key "$1")"
+  [ -n "$key" ] || return 1
+  printf '%s' "${XDG_CACHE_HOME:-$HOME/.cache}/weave-router/release-$(printf '%s' "$key" | cksum | cut -d ' ' -f 1)"
+}
+
+# weave_store_release keeps the release named in a response's headers, per
+# router endpoint, so a stable session never shows a beta release or the
+# reverse. A response without the header clears the cached value.
+weave_store_release() {
+  local headers_file="$1" base="$2" cache release
+  cache="$(weave_release_cache "$base")" || return 0
+  release="$(tr -d '\r' <"$headers_file" 2>/dev/null \
+    | awk -F ':' -v names="$WEAVE_RELEASE_HEADERS" '
+        BEGIN { n = split(names, want, "|") }
+        { name = tolower($1); sub(/^[^:]*:[[:space:]]*/, ""); value = $0
+          for (i = 1; i <= n; i++) if (name == want[i] && !(i in seen)) seen[i] = value }
+        END { for (i = 1; i <= n; i++) if (i in seen) { print seen[i]; exit } }')"
+  if [[ "$release" =~ ^[0-9a-fA-F]{7,64}$ ]]; then
+    printf '%s' "$release" | cut -c1-7 | tr '[:upper:]' '[:lower:]' >"$cache.$$" 2>/dev/null && mv -f "$cache.$$" "$cache"
+  else
+    rm -f "$cache" 2>/dev/null
+  fi
+}
+
+# weave_channel_clause prints " · BETA" (plus " <release>" when the router
+# named one) for a beta session, and nothing otherwise.
+weave_channel_clause() {
+  local base cache release=""
+  base="$(weave_url_key "${ANTHROPIC_BASE_URL:-}")"
+  [ -n "$base" ] || return 0
+  [ "$base" = "$(weave_url_key "${WEAVE_ROUTER_BETA_URL:-$WEAVE_BETA_URL_DEFAULT}")" ] || return 0
+  cache="$(weave_release_cache "$base")" && release="$(cat "$cache" 2>/dev/null)"
+  [[ "$release" =~ ^[0-9a-f]{7}$ ]] || release=""
+  printf ' · \033[1mBETA\033[0m%s' "${release:+ $release}"
+}
+
 weave_hidden_gate() {
   command -v curl >/dev/null 2>&1 || return 1
   command -v jq >/dev/null 2>&1 || return 1
@@ -407,6 +658,17 @@ weave_hidden_gate() {
   if [ "$fresh" = "true" ]; then
     [ "$(cat "$cache" 2>/dev/null)" = "1" ]
     return
+  fi
+
+  # A refresh that failed recently is not retried on every render: each
+  # attempt starts a subshell, several jq processes and a curl.
+  local retry="${WEAVE_DISPLAY_SETTINGS_RETRY_SECONDS:-300}"
+  if [ -f "$cache.failed" ]; then
+    mtime="$(stat -c %Y "$cache.failed" 2>/dev/null || stat -f %m "$cache.failed" 2>/dev/null)" || mtime=0
+    if [ "${mtime:-0}" -gt 0 ] && [ $(( now - mtime )) -lt "$retry" ]; then
+      [ "$stale_hidden" = "true" ]
+      return
+    fi
   fi
 
   # Background refresh for the next invocation. Resolve the router base URL
@@ -475,7 +737,10 @@ weave_hidden_gate() {
     if [ -z "$base_url" ] && [ -f "$settings" ]; then
       base_url="$(jq -r '.env.ANTHROPIC_BASE_URL // empty' "$settings" 2>/dev/null)"
     fi
-    [ -n "$base_url" ] && [ -n "$key" ] || exit 0
+    if [ -z "$base_url" ] || [ -z "$key" ]; then
+      : >"$cache.failed" 2>/dev/null
+      exit 0
+    fi
     url="${base_url%/}"
     case "$url" in
       file://*) ;;
@@ -490,11 +755,15 @@ weave_hidden_gate() {
     done
     printf '%s\n' "$custom_headers" | grep -E '^X-Weave-User-(Email|Name):[[:space:]]*[A-Za-z0-9@._+ -]+$' \
       | sed 's/^\(.*\)$/header = "\1"/' >>"$header_file" 2>/dev/null || true
-    if ! body="$(curl -fsS --max-time 5 -K "$header_file" "$url" 2>/dev/null)"; then
-      rm -f "$header_file"
+    response_headers="$(mktemp "$cache_dir/.response-headers.XXXXXX")" || { rm -f "$header_file"; exit 0; }
+    if ! body="$(curl -fsS --max-time 5 -D "$response_headers" -K "$header_file" "$url" 2>/dev/null)"; then
+      rm -f "$header_file" "$response_headers"
+      : >"$cache.failed" 2>/dev/null
       exit 0
     fi
-    rm -f "$header_file"
+    rm -f "$header_file" "$cache.failed"
+    weave_store_release "$response_headers" "$base_url"
+    rm -f "$response_headers"
     hidden="$(printf '%s' "$body" | jq -r '.hide_terminal_surfaces // false' 2>/dev/null)"
     tmp="$cache.tmp.$$"
     if [ "$hidden" = "true" ]; then
@@ -505,6 +774,8 @@ weave_hidden_gate() {
     plans="$(printf '%s' "$body" | jq -r '[.disconnected_plans[]? | select(type == "string" and test("^[a-z]+$"))] | join(" ")' 2>/dev/null)"
     printf '%s' "$plans" >"$tmp" 2>/dev/null && mv "$tmp" "$cache.plans" 2>/dev/null
     rm -f "$tmp" 2>/dev/null
+    weave_sync_weave_auto_picker "$(printf '%s' "$body" | jq -r 'if has("hide_weave_auto") then .hide_weave_auto | tostring else "" end' 2>/dev/null)" \
+      "$settings" "$local_settings"
   ) >/dev/null 2>&1 &
   disown 2>/dev/null || true
   # A cold cache waits briefly for its first refresh so a subject whose
@@ -562,292 +833,394 @@ normalize_model() {
 # BEGIN_GENERATED_PRICES
 prices='{
   "input": {
-    "claude-fable-5":                   0.01,
-    "claude-fable-5-1":                 0.01,
-    "claude-haiku-4-5":                 0.001,
-    "claude-haiku-5-5":                 0.0001,
-    "claude-opus-4-0":                  0.015,
-    "claude-opus-4-1":                  0.015,
-    "claude-opus-4-5":                  0.005,
-    "claude-opus-4-6":                  0.005,
-    "claude-opus-4-7":                  0.005,
-    "claude-opus-4-8":                  0.005,
-    "claude-opus-5":                    0.005,
-    "claude-opus-5-5":                  0.004,
-    "claude-sonnet-4-5":                0.003,
-    "claude-sonnet-4-6":                0.003,
-    "claude-sonnet-5":                  0.002,
-    "claude-sonnet-5-5":                0.002,
-    "deepseek/deepseek-v4-flash":       0.00014,
-    "deepseek/deepseek-v4-pro":         0.00174,
-    "deepseek/deepseek-v4-pro-0813":    0.00174,
-    "deepseek/deepseek-v4.1-flash":     0.0002,
-    "gemini-2.0-flash":                 0.0001,
-    "gemini-2.0-flash-lite":            0.000075,
-    "gemini-2.5-flash":                 0.0003,
-    "gemini-2.5-flash-lite":            0.0001,
-    "gemini-2.5-pro":                   0.00125,
-    "gemini-3-flash-preview":           0.0005,
-    "gemini-3-pro-preview":             0.002,
-    "gemini-3.1-flash-lite-preview":    0.0001,
-    "gemini-3.1-pro-preview":           0.002,
-    "gemini-3.5-flash":                 0.0015,
-    "gemini-3.5-flash-lite":            0.0003,
-    "gemini-3.6-flash":                 0.0015,
-    "gemini-3.7-flash":                 0.0015,
-    "gemini-3.8-flash":                 0.0015,
-    "gemini-4-argon":                   0.002,
-    "google/gemma-4-26b-a4b-it":        0.00015,
-    "gpt-4.1":                          0.002,
-    "gpt-4.1-mini":                     0.0004,
-    "gpt-4.1-nano":                     0.0001,
-    "gpt-4o":                           0.0025,
-    "gpt-4o-mini":                      0.00015,
-    "gpt-5":                            0.0025,
-    "gpt-5-chat":                       0.0025,
-    "gpt-5-mini":                       0.0005,
-    "gpt-5-nano":                       0.0001,
-    "gpt-5.4":                          0.0025,
-    "gpt-5.4-mini":                     0.00075,
-    "gpt-5.4-nano":                     0.0002,
-    "gpt-5.4-pro":                      0.03,
-    "gpt-5.5":                          0.005,
-    "gpt-5.5-mini":                     0.0005,
-    "gpt-5.5-nano":                     0.00015,
-    "gpt-5.5-pro":                      0.03,
-    "gpt-5.6-luna":                     0.0002,
-    "gpt-5.6-luna-pro":                 0.0002,
-    "gpt-5.6-sol":                      0.004,
-    "gpt-5.6-sol-pro":                  0.004,
-    "gpt-5.6-terra":                    0.002,
-    "gpt-6-astra":                      0.01,
-    "gpt-6-luna":                       0.0001,
-    "gpt-6-sol":                        0.002,
-    "gpt-6.1-sol":                      0.002,
-    "gpt-6.1-terra":                    0.001,
-    "grok-4.5":                         0.002,
-    "grok-4.6":                         0.002,
-    "grok-4.7":                         0.002,
-    "inclusionai/ling-3.0-flash":       0.00006,
-    "minimax/minimax-m2.7":             0.0003,
-    "minimax/minimax-m3":               0.0003,
-    "minimax/minimax-m3.1-flash":       0.00015,
-    "mistralai/mistral-small-2603":     0.0002,
-    "moonshotai/kimi-k2.5":             0.0006,
-    "moonshotai/kimi-k2.6":             0.00095,
-    "moonshotai/kimi-k2.7":             0.00095,
-    "moonshotai/kimi-k3":               0.003,
-    "moonshotai/kimi-k3.1":             0.002,
-    "muse-spark-1.3":                   0.00125,
-    "qwen/qwen3-235b-a22b-2507":        0.0002266,
-    "qwen/qwen3-30b-a3b-instruct-2507": 0.00015,
-    "qwen/qwen3-coder":                 0.0009,
-    "qwen/qwen3-coder-next":            0.0005,
-    "qwen/qwen3-next-80b-a3b-instruct": 0.00015,
-    "qwen/qwen3.5-flash-02-23":         0.00005,
-    "qwen/qwen3.6-35b-a3b":             0.00015,
-    "qwen/qwen3.7-plus":                0.0004,
-    "qwen/qwen3.8-max":                 0.002,
-    "xiaomi/mimo-v2.5-pro":             0.001,
-    "xiaomi/mimo-v2.6-flash":           0.00013,
-    "xiaomi/mimo-v2.6-pro":             0.000435,
-    "z-ai/glm-5":                       0.001,
-    "z-ai/glm-5.1":                     0.0014,
-    "z-ai/glm-5.2":                     0.0014,
-    "z-ai/glm-5.3":                     0.0014,
-    "z-ai/glm-5.3-flash":               0.00015
+    "claude-fable-5":                        0.01,
+    "claude-fable-5-1":                      0.01,
+    "claude-fable-5-2":                      0.008,
+    "claude-haiku-4-5":                      0.001,
+    "claude-haiku-5-5":                      0.0001,
+    "claude-mythos-5-2":                     0.008,
+    "claude-opus-4-0":                       0.015,
+    "claude-opus-4-1":                       0.015,
+    "claude-opus-4-5":                       0.005,
+    "claude-opus-4-6":                       0.005,
+    "claude-opus-4-7":                       0.005,
+    "claude-opus-4-8":                       0.005,
+    "claude-opus-5":                         0.005,
+    "claude-opus-5-5":                       0.004,
+    "claude-opus-5-6":                       0.004,
+    "claude-sonnet-4-5":                     0.003,
+    "claude-sonnet-4-6":                     0.003,
+    "claude-sonnet-5":                       0.002,
+    "claude-sonnet-5-5":                     0.002,
+    "claude-sonnet-5-6":                     0.002,
+    "deepseek/deepseek-v4-flash":            0.00014,
+    "deepseek/deepseek-v4-flash-0731":       0.00006,
+    "deepseek/deepseek-v4-flash-vision-exp": 0.00044,
+    "deepseek/deepseek-v4-pro":              0.00174,
+    "deepseek/deepseek-v4-pro-0813":         0.00174,
+    "deepseek/deepseek-v4.1-flash":          0.00022,
+    "deepseek/deepseek-v4.1-flash-1017":     0.0003,
+    "deepseek/deepseek-v4.1-flash-1214":     0.00015,
+    "gemini-2.0-flash":                      0.0001,
+    "gemini-2.0-flash-lite":                 0.000075,
+    "gemini-2.5-flash":                      0.0003,
+    "gemini-2.5-flash-lite":                 0.0001,
+    "gemini-2.5-pro":                        0.00125,
+    "gemini-3-flash-preview":                0.0005,
+    "gemini-3-pro-preview":                  0.002,
+    "gemini-3.1-flash-lite":                 0.00025,
+    "gemini-3.1-flash-lite-preview":         0.0001,
+    "gemini-3.1-pro-preview":                0.002,
+    "gemini-3.5-flash":                      0.0015,
+    "gemini-3.5-flash-lite":                 0.0003,
+    "gemini-3.6-flash":                      0.0015,
+    "gemini-3.7-flash":                      0.0015,
+    "gemini-3.8-flash":                      0.0015,
+    "gemini-4-argon":                        0.004,
+    "gemini-4-carbon":                       0.004,
+    "gemini-4-hydrogen":                     0.0015,
+    "gemini-4-neon":                         0.003,
+    "google/gemma-4-26b-a4b-it":             0.00015,
+    "google/gemma-4-31b-it":                 0.0002,
+    "gpt-4.1":                               0.002,
+    "gpt-4.1-mini":                          0.0004,
+    "gpt-4.1-nano":                          0.0001,
+    "gpt-4o":                                0.0025,
+    "gpt-4o-mini":                           0.00015,
+    "gpt-5":                                 0.0025,
+    "gpt-5-chat":                            0.0025,
+    "gpt-5-mini":                            0.0005,
+    "gpt-5-nano":                            0.0001,
+    "gpt-5.4":                               0.0025,
+    "gpt-5.4-mini":                          0.00075,
+    "gpt-5.4-nano":                          0.0002,
+    "gpt-5.4-pro":                           0.03,
+    "gpt-5.5":                               0.005,
+    "gpt-5.5-mini":                          0.0005,
+    "gpt-5.5-nano":                          0.00015,
+    "gpt-5.5-pro":                           0.03,
+    "gpt-5.6-luna":                          0.0002,
+    "gpt-5.6-luna-pro":                      0.0002,
+    "gpt-5.6-sol":                           0.004,
+    "gpt-5.6-sol-pro":                       0.004,
+    "gpt-5.6-terra":                         0.002,
+    "gpt-6-astra":                           0.01,
+    "gpt-6-luna":                            0.0001,
+    "gpt-6-sol":                             0.002,
+    "gpt-6.1-sol":                           0.002,
+    "gpt-6.1-terra":                         0.001,
+    "gpt-6.2-astra":                         0.008,
+    "gpt-6.2-sol":                           0.002,
+    "gpt-6.3-astra":                         0.008,
+    "grok-4.20":                             0.00125,
+    "grok-4.5":                              0.002,
+    "grok-4.6":                              0.002,
+    "grok-4.7":                              0.002,
+    "inclusionai/ling-3.0-flash":            0.00006,
+    "inclusionai/ling-3.2-air":              0.0005,
+    "inclusionai/ling-3.2-flash":            0.0003,
+    "meta/muse-ember-1.1":                   0.00007,
+    "meta/muse-glimmer-30b":                 0.0003,
+    "meta/muse-spark-open":                  0.00125,
+    "minimax/minimax-m2.7":                  0.0003,
+    "minimax/minimax-m3":                    0.0003,
+    "minimax/minimax-m3.1-flash":            0.00015,
+    "minimax/minimax-m4":                    0.0008,
+    "mistralai/mistral-small-2603":          0.0002,
+    "moonshotai/kimi-k2.5":                  0.0006,
+    "moonshotai/kimi-k2.6":                  0.00095,
+    "moonshotai/kimi-k2.7":                  0.00095,
+    "moonshotai/kimi-k3":                    0.003,
+    "moonshotai/kimi-k3.1":                  0.002,
+    "muse-ember-1.0":                        0.0001,
+    "muse-spark-1.3":                        0.00125,
+    "muse-wonder-1.0":                       0.004,
+    "qwen/qwen3-235b-a22b-2507":             0.0002266,
+    "qwen/qwen3-30b-a3b-instruct-2507":      0.00015,
+    "qwen/qwen3-coder":                      0.0009,
+    "qwen/qwen3-coder-next":                 0.0005,
+    "qwen/qwen3-next-80b-a3b-instruct":      0.00015,
+    "qwen/qwen3.5-flash-02-23":              0.00005,
+    "qwen/qwen3.6-35b-a3b":                  0.00015,
+    "qwen/qwen3.7-max":                      0.0025,
+    "qwen/qwen3.7-plus":                     0.0004,
+    "qwen/qwen3.8-27b":                      0.0002,
+    "qwen/qwen3.8-flash":                    0.000113,
+    "qwen/qwen3.8-flash-next":               0.00015,
+    "qwen/qwen3.8-max":                      0.002,
+    "qwen/qwen4-35b-a3b":                    0.00006,
+    "qwen/qwen4-max":                        0.001413,
+    "stepfun/step-5":                        0.001,
+    "tencent/hy4-flash":                     0.00007,
+    "xiaomi/mimo-v2.5-pro":                  0.001,
+    "xiaomi/mimo-v2.6-flash":                0.00014,
+    "xiaomi/mimo-v2.6-pro":                  0.000435,
+    "z-ai/glm-5":                            0.001,
+    "z-ai/glm-5.1":                          0.0014,
+    "z-ai/glm-5.2":                          0.0014,
+    "z-ai/glm-5.3":                          0.0014,
+    "z-ai/glm-5.3-flash":                    0.00015,
+    "z-ai/glm-5.4":                          0.0014
   },
   "output": {
-    "claude-fable-5":                   0.05,
-    "claude-fable-5-1":                 0.05,
-    "claude-haiku-4-5":                 0.005,
-    "claude-haiku-5-5":                 0.0005,
-    "claude-opus-4-0":                  0.075,
-    "claude-opus-4-1":                  0.075,
-    "claude-opus-4-5":                  0.025,
-    "claude-opus-4-6":                  0.025,
-    "claude-opus-4-7":                  0.025,
-    "claude-opus-4-8":                  0.025,
-    "claude-opus-5":                    0.025,
-    "claude-opus-5-5":                  0.02,
-    "claude-sonnet-4-5":                0.015,
-    "claude-sonnet-4-6":                0.015,
-    "claude-sonnet-5":                  0.01,
-    "claude-sonnet-5-5":                0.01,
-    "deepseek/deepseek-v4-flash":       0.00028,
-    "deepseek/deepseek-v4-pro":         0.00348,
-    "deepseek/deepseek-v4-pro-0813":    0.00348,
-    "deepseek/deepseek-v4.1-flash":     0.00099,
-    "gemini-2.0-flash":                 0.0004,
-    "gemini-2.0-flash-lite":            0.0003,
-    "gemini-2.5-flash":                 0.0012,
-    "gemini-2.5-flash-lite":            0.0004,
-    "gemini-2.5-pro":                   0.005,
-    "gemini-3-flash-preview":           0.002,
-    "gemini-3-pro-preview":             0.008,
-    "gemini-3.1-flash-lite-preview":    0.0004,
-    "gemini-3.1-pro-preview":           0.008,
-    "gemini-3.5-flash":                 0.009,
-    "gemini-3.5-flash-lite":            0.0025,
-    "gemini-3.6-flash":                 0.0075,
-    "gemini-3.7-flash":                 0.0075,
-    "gemini-3.8-flash":                 0.0075,
-    "gemini-4-argon":                   0.01,
-    "google/gemma-4-26b-a4b-it":        0.0006,
-    "gpt-4.1":                          0.008,
-    "gpt-4.1-mini":                     0.0016,
-    "gpt-4.1-nano":                     0.0004,
-    "gpt-4o":                           0.01,
-    "gpt-4o-mini":                      0.0006,
-    "gpt-5":                            0.01,
-    "gpt-5-chat":                       0.01,
-    "gpt-5-mini":                       0.002,
-    "gpt-5-nano":                       0.0004,
-    "gpt-5.4":                          0.015,
-    "gpt-5.4-mini":                     0.0045,
-    "gpt-5.4-nano":                     0.00125,
-    "gpt-5.4-pro":                      0.18,
-    "gpt-5.5":                          0.03,
-    "gpt-5.5-mini":                     0.0025,
-    "gpt-5.5-nano":                     0.0006,
-    "gpt-5.5-pro":                      0.18,
-    "gpt-5.6-luna":                     0.0012,
-    "gpt-5.6-luna-pro":                 0.0012,
-    "gpt-5.6-sol":                      0.02,
-    "gpt-5.6-sol-pro":                  0.02,
-    "gpt-5.6-terra":                    0.012,
-    "gpt-6-astra":                      0.05,
-    "gpt-6-luna":                       0.0005,
-    "gpt-6-sol":                        0.01,
-    "gpt-6.1-sol":                      0.01,
-    "gpt-6.1-terra":                    0.005,
-    "grok-4.5":                         0.006,
-    "grok-4.6":                         0.006,
-    "grok-4.7":                         0.006,
-    "inclusionai/ling-3.0-flash":       0.00018,
-    "minimax/minimax-m2.7":             0.0012,
-    "minimax/minimax-m3":               0.0012,
-    "minimax/minimax-m3.1-flash":       0.0006,
-    "mistralai/mistral-small-2603":     0.0006,
-    "moonshotai/kimi-k2.5":             0.003,
-    "moonshotai/kimi-k2.6":             0.004,
-    "moonshotai/kimi-k2.7":             0.004,
-    "moonshotai/kimi-k3":               0.015,
-    "moonshotai/kimi-k3.1":             0.01,
-    "muse-spark-1.3":                   0.00425,
-    "qwen/qwen3-235b-a22b-2507":        0.0009064,
-    "qwen/qwen3-30b-a3b-instruct-2507": 0.0006,
-    "qwen/qwen3-coder":                 0.0027,
-    "qwen/qwen3-coder-next":            0.0012,
-    "qwen/qwen3-next-80b-a3b-instruct": 0.0012,
-    "qwen/qwen3.5-flash-02-23":         0.00015,
-    "qwen/qwen3.6-35b-a3b":             0.001,
-    "qwen/qwen3.7-plus":                0.0016,
-    "qwen/qwen3.8-max":                 0.006,
-    "xiaomi/mimo-v2.5-pro":             0.003,
-    "xiaomi/mimo-v2.6-flash":           0.00028,
-    "xiaomi/mimo-v2.6-pro":             0.00087,
-    "z-ai/glm-5":                       0.0032,
-    "z-ai/glm-5.1":                     0.0044,
-    "z-ai/glm-5.2":                     0.0044,
-    "z-ai/glm-5.3":                     0.0044,
-    "z-ai/glm-5.3-flash":               0.0005
+    "claude-fable-5":                        0.05,
+    "claude-fable-5-1":                      0.05,
+    "claude-fable-5-2":                      0.04,
+    "claude-haiku-4-5":                      0.005,
+    "claude-haiku-5-5":                      0.0005,
+    "claude-mythos-5-2":                     0.04,
+    "claude-opus-4-0":                       0.075,
+    "claude-opus-4-1":                       0.075,
+    "claude-opus-4-5":                       0.025,
+    "claude-opus-4-6":                       0.025,
+    "claude-opus-4-7":                       0.025,
+    "claude-opus-4-8":                       0.025,
+    "claude-opus-5":                         0.025,
+    "claude-opus-5-5":                       0.02,
+    "claude-opus-5-6":                       0.02,
+    "claude-sonnet-4-5":                     0.015,
+    "claude-sonnet-4-6":                     0.015,
+    "claude-sonnet-5":                       0.01,
+    "claude-sonnet-5-5":                     0.01,
+    "claude-sonnet-5-6":                     0.01,
+    "deepseek/deepseek-v4-flash":            0.00028,
+    "deepseek/deepseek-v4-flash-0731":       0.00018,
+    "deepseek/deepseek-v4-flash-vision-exp": 0.00132,
+    "deepseek/deepseek-v4-pro":              0.00348,
+    "deepseek/deepseek-v4-pro-0813":         0.00348,
+    "deepseek/deepseek-v4.1-flash":          0.00066,
+    "deepseek/deepseek-v4.1-flash-1017":     0.0012,
+    "deepseek/deepseek-v4.1-flash-1214":     0.0006,
+    "gemini-2.0-flash":                      0.0004,
+    "gemini-2.0-flash-lite":                 0.0003,
+    "gemini-2.5-flash":                      0.0012,
+    "gemini-2.5-flash-lite":                 0.0004,
+    "gemini-2.5-pro":                        0.005,
+    "gemini-3-flash-preview":                0.002,
+    "gemini-3-pro-preview":                  0.008,
+    "gemini-3.1-flash-lite":                 0.0015,
+    "gemini-3.1-flash-lite-preview":         0.0004,
+    "gemini-3.1-pro-preview":                0.012,
+    "gemini-3.5-flash":                      0.009,
+    "gemini-3.5-flash-lite":                 0.0025,
+    "gemini-3.6-flash":                      0.0075,
+    "gemini-3.7-flash":                      0.0075,
+    "gemini-3.8-flash":                      0.0075,
+    "gemini-4-argon":                        0.02,
+    "gemini-4-carbon":                       0.02,
+    "gemini-4-hydrogen":                     0.0075,
+    "gemini-4-neon":                         0.015,
+    "google/gemma-4-26b-a4b-it":             0.0006,
+    "google/gemma-4-31b-it":                 0.0004,
+    "gpt-4.1":                               0.008,
+    "gpt-4.1-mini":                          0.0016,
+    "gpt-4.1-nano":                          0.0004,
+    "gpt-4o":                                0.01,
+    "gpt-4o-mini":                           0.0006,
+    "gpt-5":                                 0.01,
+    "gpt-5-chat":                            0.01,
+    "gpt-5-mini":                            0.002,
+    "gpt-5-nano":                            0.0004,
+    "gpt-5.4":                               0.015,
+    "gpt-5.4-mini":                          0.0045,
+    "gpt-5.4-nano":                          0.00125,
+    "gpt-5.4-pro":                           0.18,
+    "gpt-5.5":                               0.03,
+    "gpt-5.5-mini":                          0.0025,
+    "gpt-5.5-nano":                          0.0006,
+    "gpt-5.5-pro":                           0.18,
+    "gpt-5.6-luna":                          0.0012,
+    "gpt-5.6-luna-pro":                      0.0012,
+    "gpt-5.6-sol":                           0.02,
+    "gpt-5.6-sol-pro":                       0.02,
+    "gpt-5.6-terra":                         0.012,
+    "gpt-6-astra":                           0.05,
+    "gpt-6-luna":                            0.0005,
+    "gpt-6-sol":                             0.01,
+    "gpt-6.1-sol":                           0.01,
+    "gpt-6.1-terra":                         0.005,
+    "gpt-6.2-astra":                         0.04,
+    "gpt-6.2-sol":                           0.01,
+    "gpt-6.3-astra":                         0.04,
+    "grok-4.20":                             0.0025,
+    "grok-4.5":                              0.006,
+    "grok-4.6":                              0.006,
+    "grok-4.7":                              0.006,
+    "inclusionai/ling-3.0-flash":            0.00018,
+    "inclusionai/ling-3.2-air":              0.001,
+    "inclusionai/ling-3.2-flash":            0.0009,
+    "meta/muse-ember-1.1":                   0.00035,
+    "meta/muse-glimmer-30b":                 0.0012,
+    "meta/muse-spark-open":                  0.00425,
+    "minimax/minimax-m2.7":                  0.0012,
+    "minimax/minimax-m3":                    0.0012,
+    "minimax/minimax-m3.1-flash":            0.0006,
+    "minimax/minimax-m4":                    0.0031,
+    "mistralai/mistral-small-2603":          0.0006,
+    "moonshotai/kimi-k2.5":                  0.003,
+    "moonshotai/kimi-k2.6":                  0.004,
+    "moonshotai/kimi-k2.7":                  0.004,
+    "moonshotai/kimi-k3":                    0.015,
+    "moonshotai/kimi-k3.1":                  0.01,
+    "muse-ember-1.0":                        0.0005,
+    "muse-spark-1.3":                        0.00425,
+    "muse-wonder-1.0":                       0.02,
+    "qwen/qwen3-235b-a22b-2507":             0.0009064,
+    "qwen/qwen3-30b-a3b-instruct-2507":      0.0006,
+    "qwen/qwen3-coder":                      0.0027,
+    "qwen/qwen3-coder-next":                 0.0012,
+    "qwen/qwen3-next-80b-a3b-instruct":      0.0012,
+    "qwen/qwen3.5-flash-02-23":              0.00015,
+    "qwen/qwen3.6-35b-a3b":                  0.001,
+    "qwen/qwen3.7-max":                      0.0075,
+    "qwen/qwen3.7-plus":                     0.0016,
+    "qwen/qwen3.8-27b":                      0.0025,
+    "qwen/qwen3.8-flash":                    0.000382,
+    "qwen/qwen3.8-flash-next":               0.0005,
+    "qwen/qwen3.8-max":                      0.006,
+    "qwen/qwen4-35b-a3b":                    0.00036,
+    "qwen/qwen4-max":                        0.00424,
+    "stepfun/step-5":                        0.0027,
+    "tencent/hy4-flash":                     0.00028,
+    "xiaomi/mimo-v2.5-pro":                  0.003,
+    "xiaomi/mimo-v2.6-flash":                0.00028,
+    "xiaomi/mimo-v2.6-pro":                  0.00087,
+    "z-ai/glm-5":                            0.0032,
+    "z-ai/glm-5.1":                          0.0044,
+    "z-ai/glm-5.2":                          0.0044,
+    "z-ai/glm-5.3":                          0.0044,
+    "z-ai/glm-5.3-flash":                    0.0005,
+    "z-ai/glm-5.4":                          0.0044
   },
   "cache_read": {
-    "claude-fable-5":                   0.1,
-    "claude-fable-5-1":                 0.025,
-    "claude-haiku-4-5":                 0.1,
-    "claude-haiku-5-5":                 0.1,
-    "claude-opus-4-0":                  0.1,
-    "claude-opus-4-1":                  0.1,
-    "claude-opus-4-5":                  0.1,
-    "claude-opus-4-6":                  0.1,
-    "claude-opus-4-7":                  0.1,
-    "claude-opus-4-8":                  0.1,
-    "claude-opus-5":                    0.1,
-    "claude-opus-5-5":                  0.05,
-    "claude-sonnet-4-5":                0.1,
-    "claude-sonnet-4-6":                0.1,
-    "claude-sonnet-5":                  0.1,
-    "claude-sonnet-5-5":                0.05,
-    "deepseek/deepseek-v4-flash":       0.1,
-    "deepseek/deepseek-v4-pro":         0.0862,
-    "deepseek/deepseek-v4-pro-0813":    0.0862,
-    "deepseek/deepseek-v4.1-flash":     0.03,
-    "gemini-2.0-flash":                 0.25,
-    "gemini-2.0-flash-lite":            0.25,
-    "gemini-2.5-flash":                 0.1,
-    "gemini-2.5-flash-lite":            0.1,
-    "gemini-2.5-pro":                   0.1,
-    "gemini-3-flash-preview":           0.1,
-    "gemini-3-pro-preview":             0.1,
-    "gemini-3.1-flash-lite-preview":    0.1,
-    "gemini-3.1-pro-preview":           0.1,
-    "gemini-3.5-flash":                 0.1,
-    "gemini-3.5-flash-lite":            0.1,
-    "gemini-3.6-flash":                 0.1,
-    "gemini-3.7-flash":                 0.1,
-    "gemini-3.8-flash":                 0.1,
-    "gemini-4-argon":                   0.1,
-    "google/gemma-4-26b-a4b-it":        0.1,
-    "gpt-4.1":                          0.25,
-    "gpt-4.1-mini":                     0.25,
-    "gpt-4.1-nano":                     0.25,
-    "gpt-4o":                           0.5,
-    "gpt-4o-mini":                      0.5,
-    "gpt-5":                            0.1,
-    "gpt-5-chat":                       0.1,
-    "gpt-5-mini":                       0.1,
-    "gpt-5-nano":                       0.1,
-    "gpt-5.4":                          0.1,
-    "gpt-5.4-mini":                     0.1,
-    "gpt-5.4-nano":                     0.1,
-    "gpt-5.4-pro":                      1,
-    "gpt-5.5":                          0.1,
-    "gpt-5.5-mini":                     0.1,
-    "gpt-5.5-nano":                     0.1,
-    "gpt-5.5-pro":                      1,
-    "gpt-5.6-luna":                     0.1,
-    "gpt-5.6-luna-pro":                 0.1,
-    "gpt-5.6-sol":                      0.1,
-    "gpt-5.6-sol-pro":                  0.1,
-    "gpt-5.6-terra":                    0.1,
-    "gpt-6-astra":                      0.1,
-    "gpt-6-luna":                       0.1,
-    "gpt-6-sol":                        0.1,
-    "gpt-6.1-sol":                      0.05,
-    "gpt-6.1-terra":                    0.05,
-    "grok-4.5":                         0.25,
-    "grok-4.6":                         0.25,
-    "grok-4.7":                         0.25,
-    "inclusionai/ling-3.0-flash":       0.2,
-    "minimax/minimax-m2.7":             0.2,
-    "minimax/minimax-m3":               0.2,
-    "minimax/minimax-m3.1-flash":       0.1,
-    "mistralai/mistral-small-2603":     0.1,
-    "moonshotai/kimi-k2.5":             0.5,
-    "moonshotai/kimi-k2.6":             0.1684,
-    "moonshotai/kimi-k2.7":             0.2,
-    "moonshotai/kimi-k3":               0.1,
-    "moonshotai/kimi-k3.1":             0.1,
-    "muse-spark-1.3":                   0.12,
-    "qwen/qwen3-235b-a22b-2507":        0.5,
-    "qwen/qwen3-30b-a3b-instruct-2507": 0.1684,
-    "qwen/qwen3-coder":                 0.1684,
-    "qwen/qwen3-coder-next":            0.5,
-    "qwen/qwen3-next-80b-a3b-instruct": 0.5,
-    "qwen/qwen3.5-flash-02-23":         0.1,
-    "qwen/qwen3.6-35b-a3b":             0.1,
-    "qwen/qwen3.7-plus":                0.2,
-    "qwen/qwen3.8-max":                 0.125,
-    "xiaomi/mimo-v2.5-pro":             0.1,
-    "xiaomi/mimo-v2.6-flash":           0.015384615384615385,
-    "xiaomi/mimo-v2.6-pro":             0.00827586,
-    "z-ai/glm-5":                       0.2,
-    "z-ai/glm-5.1":                     0.18571428571428572,
-    "z-ai/glm-5.2":                     0.18571428571428572,
-    "z-ai/glm-5.3":                     0.18571428571428572,
-    "z-ai/glm-5.3-flash":               0.2
+    "claude-fable-5":                        0.1,
+    "claude-fable-5-1":                      0.025,
+    "claude-fable-5-2":                      0.025,
+    "claude-haiku-4-5":                      0.1,
+    "claude-haiku-5-5":                      0.1,
+    "claude-mythos-5-2":                     0.025,
+    "claude-opus-4-0":                       0.1,
+    "claude-opus-4-1":                       0.1,
+    "claude-opus-4-5":                       0.1,
+    "claude-opus-4-6":                       0.1,
+    "claude-opus-4-7":                       0.1,
+    "claude-opus-4-8":                       0.1,
+    "claude-opus-5":                         0.1,
+    "claude-opus-5-5":                       0.05,
+    "claude-opus-5-6":                       0.05,
+    "claude-sonnet-4-5":                     0.1,
+    "claude-sonnet-4-6":                     0.1,
+    "claude-sonnet-5":                       0.1,
+    "claude-sonnet-5-5":                     0.05,
+    "claude-sonnet-5-6":                     0.05,
+    "deepseek/deepseek-v4-flash":            0.1,
+    "deepseek/deepseek-v4-flash-0731":       0.25,
+    "deepseek/deepseek-v4-flash-vision-exp": 0.031818181818181815,
+    "deepseek/deepseek-v4-pro":              0.0862,
+    "deepseek/deepseek-v4-pro-0813":         0.0862,
+    "deepseek/deepseek-v4.1-flash":          0.031818181818181815,
+    "deepseek/deepseek-v4.1-flash-1017":     0.02,
+    "deepseek/deepseek-v4.1-flash-1214":     0.02,
+    "gemini-2.0-flash":                      0.25,
+    "gemini-2.0-flash-lite":                 0.25,
+    "gemini-2.5-flash":                      0.1,
+    "gemini-2.5-flash-lite":                 0.1,
+    "gemini-2.5-pro":                        0.1,
+    "gemini-3-flash-preview":                0.1,
+    "gemini-3-pro-preview":                  0.1,
+    "gemini-3.1-flash-lite":                 0.1,
+    "gemini-3.1-flash-lite-preview":         0.1,
+    "gemini-3.1-pro-preview":                0.1,
+    "gemini-3.5-flash":                      0.1,
+    "gemini-3.5-flash-lite":                 0.1,
+    "gemini-3.6-flash":                      0.1,
+    "gemini-3.7-flash":                      0.1,
+    "gemini-3.8-flash":                      0.1,
+    "gemini-4-argon":                        0.1,
+    "gemini-4-carbon":                       0.05,
+    "gemini-4-hydrogen":                     0.05,
+    "gemini-4-neon":                         0.05,
+    "google/gemma-4-26b-a4b-it":             0.1,
+    "google/gemma-4-31b-it":                 0.5,
+    "gpt-4.1":                               0.25,
+    "gpt-4.1-mini":                          0.25,
+    "gpt-4.1-nano":                          0.25,
+    "gpt-4o":                                0.5,
+    "gpt-4o-mini":                           0.5,
+    "gpt-5":                                 0.1,
+    "gpt-5-chat":                            0.1,
+    "gpt-5-mini":                            0.1,
+    "gpt-5-nano":                            0.1,
+    "gpt-5.4":                               0.1,
+    "gpt-5.4-mini":                          0.1,
+    "gpt-5.4-nano":                          0.1,
+    "gpt-5.4-pro":                           1,
+    "gpt-5.5":                               0.1,
+    "gpt-5.5-mini":                          0.1,
+    "gpt-5.5-nano":                          0.1,
+    "gpt-5.5-pro":                           1,
+    "gpt-5.6-luna":                          0.1,
+    "gpt-5.6-luna-pro":                      0.1,
+    "gpt-5.6-sol":                           0.1,
+    "gpt-5.6-sol-pro":                       0.1,
+    "gpt-5.6-terra":                         0.1,
+    "gpt-6-astra":                           0.1,
+    "gpt-6-luna":                            0.1,
+    "gpt-6-sol":                             0.1,
+    "gpt-6.1-sol":                           0.05,
+    "gpt-6.1-terra":                         0.05,
+    "gpt-6.2-astra":                         0.05,
+    "gpt-6.2-sol":                           0.05,
+    "gpt-6.3-astra":                         0.05,
+    "grok-4.20":                             0.16,
+    "grok-4.5":                              0.15,
+    "grok-4.6":                              0.25,
+    "grok-4.7":                              0.25,
+    "inclusionai/ling-3.0-flash":            0.2,
+    "inclusionai/ling-3.2-air":              0.1,
+    "inclusionai/ling-3.2-flash":            0.2,
+    "meta/muse-ember-1.1":                   0.02857142857142857,
+    "meta/muse-glimmer-30b":                 0.13333333333333333,
+    "meta/muse-spark-open":                  0.12,
+    "minimax/minimax-m2.7":                  0.2,
+    "minimax/minimax-m3":                    0.2,
+    "minimax/minimax-m3.1-flash":            0.1,
+    "minimax/minimax-m4":                    0.0625,
+    "mistralai/mistral-small-2603":          0.1,
+    "moonshotai/kimi-k2.5":                  0.5,
+    "moonshotai/kimi-k2.6":                  0.1684,
+    "moonshotai/kimi-k2.7":                  0.2,
+    "moonshotai/kimi-k3":                    0.1,
+    "moonshotai/kimi-k3.1":                  0.1,
+    "muse-ember-1.0":                        0.04,
+    "muse-spark-1.3":                        0.12,
+    "muse-wonder-1.0":                       0.05,
+    "qwen/qwen3-235b-a22b-2507":             0.5,
+    "qwen/qwen3-30b-a3b-instruct-2507":      0.1684,
+    "qwen/qwen3-coder":                      0.1684,
+    "qwen/qwen3-coder-next":                 0.5,
+    "qwen/qwen3-next-80b-a3b-instruct":      0.5,
+    "qwen/qwen3.5-flash-02-23":              0.1,
+    "qwen/qwen3.6-35b-a3b":                  0.1,
+    "qwen/qwen3.7-max":                      0.2,
+    "qwen/qwen3.7-plus":                     0.2,
+    "qwen/qwen3.8-27b":                      0.25,
+    "qwen/qwen3.8-flash":                    0.12477876106194691,
+    "qwen/qwen3.8-flash-next":               0.2,
+    "qwen/qwen3.8-max":                      0.125,
+    "qwen/qwen4-35b-a3b":                    0.05,
+    "qwen/qwen4-max":                        0.05024769992922859,
+    "stepfun/step-5":                        0.1,
+    "tencent/hy4-flash":                     0.04285714285714286,
+    "xiaomi/mimo-v2.5-pro":                  0.1,
+    "xiaomi/mimo-v2.6-flash":                0.02,
+    "xiaomi/mimo-v2.6-pro":                  0.008275862068965517,
+    "z-ai/glm-5":                            0.2,
+    "z-ai/glm-5.1":                          0.18571428571428572,
+    "z-ai/glm-5.2":                          0.18571428571428572,
+    "z-ai/glm-5.3":                          0.18571428571428572,
+    "z-ai/glm-5.3-flash":                    0.2,
+    "z-ai/glm-5.4":                          0.18571428571428572
   }
 }'
 # END_GENERATED_PRICES
@@ -864,111 +1237,241 @@ session_cost_difference=""
 # Normalize the CC-side selection once for use in the jq math below.
 requested_norm="$(normalize_model "$selected_display")"
 
-if [[ -n "$transcript_path" && -f "$transcript_path" ]]; then
-  # macOS ships `tail -r`, GNU coreutils ships `tac`. Either works to walk the
-  # JSONL in reverse so we can grab the latest assistant turn.
-  if command -v tac >/dev/null 2>&1; then reverse=(tac); else reverse=(tail -r); fi
+# One jq pass folds transcript records into the latest response model, the
+# acknowledged pin and per-model token totals. The fold state is saved per
+# transcript, so a render reads only bytes appended since the previous one:
+# rescanning a long session on every render costs seconds per render on
+# Windows. The saved state keeps checksums of the first bytes of the file and
+# of the last record it consumed; a mismatch (a truncated or replaced
+# transcript) rescans from the start. Claude Code only appends, so an in-place
+# edit that keeps every length and both ends of the last record is not caught.
+#
+# Pin folding: acknowledged transitions apply in transcript order.
+# Content-block copies and replayed outcome IDs are the same event, not a
+# newer state change.
+#
+# Cost dedup: CC writes one JSONL entry per *content block* in an assistant
+# turn (text, text, tool_use → 3 entries), and every entry carries the same
+# `message.usage`. Summing per-entry triple-counts the turn. We dedupe on
+# (message.id, message.usage) before summing:
+#   * For native Anthropic upstreams message.id is unique per turn, so
+#     this collapses the content-block fan-out cleanly.
+#   * For non-Anthropic upstreams that round-trip through the router's
+#     translator, message.id can be a constant placeholder
+#     ("msg_translated"); usage still differs per turn (input_tokens
+#     grows), so the composite key keeps turns distinct. Two turns with
+#     byte-identical id AND usage would still collapse, but that's a
+#     genuine retry/duplicate we want to drop.
+# Missing prices, or a record the comparison cannot read, leave the
+# comparison unknown without hiding the model.
+# shellcheck disable=SC2016 # jq program; $vars are jq's, not bash's.
+weave_transcript_fold='
+  def model: type == "string" and test("^[A-Za-z0-9._:/-]{1,128}$");
+  def valid_command_outcome:
+    try (.version == 1 and (.id | type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
+      and (.command | IN("force_model", "router_session", "router_help", "list_models", "router_models", "router_feedback", "loop_stop"))
+      and (.disposition | IN("accepted", "rejected"))
+      and (.pin.transition | IN("unchanged", "applied", "cleared"))
+      and (if .pin.transition == "unchanged" then true else
+        .command == "force_model" and .disposition == "accepted" end)
+      and (if .pin.transition == "applied" then (.pin.model | model)
+        and (.pin.provider | model)
+        and ((.pin.effort // "") | type == "string" and test("^[A-Za-z0-9_-]{0,32}$")) else true end)) catch false;
+  def canonical: if type == "object" then to_entries | sort_by(.key) | map([.key, (.value | canonical)])
+    elif type == "array" then map(canonical) else . end;
+  # Saved state keeps only a length and checksum of the transcript text it anchors on.
+  # Only the ends are summed so a multi-megabyte record stays cheap to check.
+  def digest: [utf8bytelength, ((.[:256] + .[-256:]) | explode | reduce .[] as $c (0; (. * 31 + $c) % 4294967291))];
+  def fresh: {version: 2, head: null, last: null, last_len: 0, model: "", pin_seen: {}, pin: null,
+    usage_seen: {}, turns: 0, unreadable: false, tokens: {}};
+  def fold_model($entry):
+    (try (if $entry.type == "assistant" then ($entry.message.model // "") else "" end) catch "") as $m |
+    if $m == "" or $m == null then . else .model = ($m | tostring | gsub("[\r\n]"; "")) end;
+  def fold_pin($entry): . as $state | try (
+    if ($entry | type) != "object" or $entry.type != "assistant" or (try $entry.message.model catch null) != "weave-router" then .
+    elif ($entry.message | has("router_command")) then
+      $entry.message.router_command as $o |
+      if ($o | valid_command_outcome) and (.pin_seen[$o.id] != true) then
+        .pin_seen[$o.id] = true |
+        if $o.pin.transition == "applied" then
+          .pin = ($o.pin.model + (if ($o.pin.effort // "") == "" then "" else ":" + $o.pin.effort end))
+        elif $o.pin.transition == "cleared" then .pin = null else . end
+      else . end
+    else
+      (try ([$entry.message.content[]? | select(.type? == "text") | .text] | join(" ")
+        | sub("^(?:✦ \\*\\*Weave Router\\*\\* →|Weave Router:)[[:space:]]*"; "")) catch "") as $t |
+      if ($t | test("^force-(model|parent) applied: [A-Za-z0-9._:/-]+")) then
+        .pin = ($t | capture("force-(?:model|parent) applied: (?<m>[A-Za-z0-9._:/-]+)").m)
+      elif ($t | test("^force-model cleared\\b")) then .pin = null else . end
+    end) catch $state;
+  def fold_usage($entry): . as $state | try (
+      if $entry == null or ($entry.type != "assistant" or $entry.message.model == "<synthetic>" or $entry.message.model == "weave-router") then .
+      else
+        ([$entry.message.id, ($entry.message.usage | canonical)] | tojson) as $key |
+        if .usage_seen[$key] then . else
+          .usage_seen[$key] = true | .turns += 1 |
+          $entry.message as $m |
+          ($m.model // "" | sub("\\[[^]]*\\]$"; "") | sub("-[0-9]{8}$"; "")) as $rm |
+          [($m.usage.input_tokens // 0), ($m.usage.output_tokens // 0),
+           ($m.usage.cache_creation_input_tokens // 0), ($m.usage.cache_read_input_tokens // 0)] as $t |
+          if ($t | add) == 0 then .
+          else .tokens[$rm] = ([.tokens[$rm] // [0, 0, 0, 0], $t] | transpose | map(add)) end
+        end
+      end) catch ($state | .unreadable = true);
+  def fold_line($line):
+    if ($line | test("^[[:space:]]*$")) then .
+    else (try ($line | fromjson) catch {"\u0000": true}) as $entry |
+      if ($entry | type) == "object" and ($entry | has("\u0000")) then .unreadable = true
+      else fold_model($entry) | fold_pin($entry) | fold_usage($entry) end
+    end;
+  def comparison:
+    (try ($prices | fromjson) catch null) as $p |
+    if $p == null then "unknown"
+    elif .unreadable or .turns == 0 then "unknown"
+    else
+      ($p.input[$requested] // null) as $sin | ($p.output[$requested] // null) as $sout |
+      ($p.cache_read[$requested] // null) as $scr |
+      [.tokens | to_entries[] | .key as $rm | .value as [$in, $out, $cwrt, $crd] |
+        ($p.input[$rm] // null) as $rin | ($p.output[$rm] // null) as $rout | ($p.cache_read[$rm] // null) as $rcr |
+        if ($rin == null or $rout == null or $rcr == null or $sin == null or $sout == null or $scr == null) then null
+        else
+          (($in + 1.25 * $cwrt + $scr * $crd) / 1000 * $sin + $out / 1000 * $sout)
+          - (($in + 1.25 * $cwrt + $rcr * $crd) / 1000 * $rin + $out / 1000 * $rout)
+        end] |
+      if any(. == null) then "unknown" else (add // 0 | tostring) end
+    end;
+  ($saved | split("\n")) as $saved_lines |
+  (try ($saved_lines[5] | fromjson) catch null) as $state |
+  split("\n") as $lines |
+  if $offset > 0 and (($state | type) != "object" or $state.version != 2 or $state.head != ($head | digest)
+      or ($lines | length) < 2 or ($lines[0] | digest) != $state.last) then "RESCAN"
+  else
+    (if $offset > 0 then $lines[1:-1] else $lines[:-1] end) as $complete |
+    (reduce $complete[] as $line (if $offset > 0 then $state else fresh end; fold_line($line))) as $folded |
+    ($offset + ($complete | map(utf8bytelength + 1) | add // 0)) as $consumed |
+    ($folded | if ($complete | length) > 0
+        then .last = ($complete[-1] | digest) | .last_len = ($complete[-1] | utf8bytelength) else . end
+      | .head = (if $consumed >= 512 then ($head | digest) else null end)) as $folded |
+    ($folded | fold_line($lines[-1] | if (try fromjson catch null) == null then "" else . end)) as $current |
+    ($current.model,
+     (if $current.pin then "APPLIED " + $current.pin else "CLEARED" end),
+     ($current | comparison),
+     $consumed,
+     ($folded.last_len // 0),
+     ($folded | tojson))
+  end
+'
 
-  # CC stamps message.model = "<synthetic>" on assistant turns it generated
-  # locally (errored requests, cancellations, tool-only stubs) instead of a
-  # real model id. Show that as "failure" rather than leaking the internal
-  # sentinel into the statusline.
-  transcript_model="$("${reverse[@]}" "$transcript_path" 2>/dev/null \
-    | jq -r 'select(.type=="assistant") | .message.model // empty' \
-    | head -n 1 || true)"
+weave_transcript_state_file() { # weave_transcript_state_file <transcript>
+  local dir="${XDG_CACHE_HOME:-$HOME/.cache}/weave-router/transcripts" slug="${1//[!A-Za-z0-9._-]/_}" checksum=0 i code
+  [ -d "$dir" ] || { mkdir -p "$dir" && chmod 700 "$dir"; } || return 1
+  # The slug is lossy, so a checksum of the full path keeps distinct transcripts apart.
+  for (( i = 0; i < ${#1}; i++ )); do
+    printf -v code '%d' "'${1:i:1}"
+    checksum=$(( (checksum * 31 + code) % 4294967291 ))
+  done
+  printf '%s/%s-%s' "$dir" "${slug:$(( ${#slug} > 150 ? ${#slug} - 150 : 0 ))}" "$checksum"
+}
+
+weave_scan_transcript() { # weave_scan_transcript <transcript> <state_base>
+  local transcript="$1" state="$2.scan" offset=0 last_len=0 saved="" head_file="$2.head.$$" result
+  if [ -f "$state" ]; then
+    { read -r _; read -r _; read -r _; read -r offset; read -r last_len; } <"$state" 2>/dev/null || offset=0
+    saved="$state"
+  fi
+  case "$offset:$last_len" in *[!0-9:]*|:*|*:) offset=0 last_len=0 ;; esac
+  [ "$offset" -gt "$last_len" ] || offset=0
+  # The prefix goes through a file: as an argument it would be visible to other local users.
+  head -c 512 "$transcript" >"$head_file" 2>/dev/null || : >"$head_file"
+  result="$state.next.$$"
+  tail -c +"$(( offset > 0 ? offset - last_len : 1 ))" "$transcript" 2>/dev/null \
+    | jq -Rrs --rawfile saved "${saved:-/dev/null}" --rawfile head "$head_file" --argjson offset "$offset" \
+        --arg prices "$prices" --arg requested "$requested_norm" "$weave_transcript_fold" 2>/dev/null \
+    | tr -d '\r' >"$result"
+  if [ "$offset" -gt 0 ] && [ "$(head -c 6 "$result" 2>/dev/null)" = "RESCAN" ]; then
+    tail -c +1 "$transcript" 2>/dev/null \
+      | jq -Rrs --rawfile saved /dev/null --rawfile head "$head_file" --argjson offset 0 \
+          --arg prices "$prices" --arg requested "$requested_norm" "$weave_transcript_fold" 2>/dev/null \
+      | tr -d '\r' >"$result"
+  fi
+  { read -r transcript_model; read -r force_state; read -r session_cost_difference; } <"$result" 2>/dev/null
+  if [ -n "${session_cost_difference:-}" ] && [ "$session_cost_difference" != "unknown" ]; then
+    session_cost_difference="$(LC_ALL=C printf '%.4f' "$session_cost_difference" 2>/dev/null)" || session_cost_difference="unknown"
+  fi
+  mv -f "$result" "$state" 2>/dev/null || rm -f "$result"
+  rm -f "$head_file"
+}
+
+# One render per transcript at a time. Claude Code cancels a render that is
+# still running when the next update arrives, and on Windows the kill can
+# orphan the render's child processes, so an overlapping render repeats the
+# last line instead of starting a second scan. A lock whose holder is gone, or
+# that has been held for 30s, is reclaimed.
+# Returns 1 while another render holds the lock and 2 when it cannot be taken.
+weave_render_lock() { # weave_render_lock <state_base>
+  local lock="$1.lock" holder mtime now age
+  if ! mkdir "$lock" 2>/dev/null; then
+    [ -d "$lock" ] || return 2
+    { read -r holder <"$lock/owner"; } 2>/dev/null || holder=""
+    mtime="$(stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null)" || mtime=0
+    now="$(date +%s 2>/dev/null)" || now=0
+    age=$(( now - ${mtime:-0} ))
+    # A young lock without an owner is still being taken.
+    if [ -z "$holder" ] && [ "$age" -le 5 ]; then return 1; fi
+    if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null && [ "$age" -le 30 ]; then return 1; fi
+    mv "$lock" "$lock.dead.$$" 2>/dev/null && rm -rf "$lock.dead.$$" 2>/dev/null
+    mkdir "$lock" 2>/dev/null || return 1
+  fi
+  # Shell noclobber supplies the exclusive claim independently of mkdir.
+  if ! (set -C; printf '%s\n' "$$" >"$lock/owner") 2>/dev/null; then
+    [ -e "$lock/owner" ] && return 1
+    rmdir "$lock" 2>/dev/null
+    return 2
+  fi
+  weave_render_lock_dir="$lock"
+  trap '{ read -r weave_lock_owner <"$weave_render_lock_dir/owner"; } 2>/dev/null
+    [ "${weave_lock_owner:-}" = "$$" ] && rm -rf "$weave_render_lock_dir" 2>/dev/null' EXIT
+}
+
+weave_render_state=""
+weave_render_lock_dir=""
+weave_lock_owner=""
+if [[ -n "$transcript_path" && -f "$transcript_path" ]]; then
+  weave_render_state="$(weave_transcript_state_file "$transcript_path" 2>/dev/null)" || weave_render_state=""
+fi
+weave_render_lock_status=0
+[ -z "$weave_render_state" ] || weave_render_lock "$weave_render_state" || weave_render_lock_status=$?
+if [ "$weave_render_lock_status" -eq 1 ]; then
+  cat "$weave_render_state.line" 2>/dev/null
+  exit 0
+fi
+# Clear files left by cancelled renders; only the lock holder writes them.
+[ "$weave_render_lock_status" -ne 0 ] || [ -z "$weave_render_state" ] \
+  || rm -f "$weave_render_state".head.* "$weave_render_state".scan.next.* "$weave_render_state".line.[0-9]* 2>/dev/null
+# Without a writable cache, scan the whole transcript in a scratch directory.
+weave_scratch=""
+if [[ -n "$transcript_path" && -f "$transcript_path" ]] && { [ -z "$weave_render_state" ] || [ "$weave_render_lock_status" -ne 0 ]; }; then
+  weave_scratch="$(mktemp -d 2>/dev/null)" || weave_scratch=""
+  [ -z "$weave_scratch" ] || trap 'rm -rf "$weave_scratch" 2>/dev/null' EXIT
+  weave_render_state="${weave_scratch:+$weave_scratch/transcript}"
+fi
+
+if [ -n "$weave_render_state" ]; then
+  weave_scan_transcript "$transcript_path" "$weave_render_state"
+  [ -z "$weave_scratch" ] || { rm -rf "$weave_scratch"; weave_render_state=""; }
   if [[ "$transcript_model" == "<synthetic>" ]]; then
+    # CC stamps message.model = "<synthetic>" on assistant turns it generated
+    # locally (errored requests, cancellations, tool-only stubs) instead of a
+    # real model id. Show that as "failure" rather than leaking the internal
+    # sentinel into the statusline.
     transcript_model="failure"
   else
     transcript_model="$(normalize_model "$transcript_model")"
   fi
-
-  # Fold acknowledged transitions in transcript order. Content-block copies and
-  # replayed outcome IDs are the same event, not a newer state change.
-  force_state="$(jq -nRr '
-    def model: type == "string" and test("^[A-Za-z0-9._:/-]{1,128}$");
-    def valid_command_outcome:
-      try (.version == 1 and (.id | type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
-        and (.command | IN("force_model", "router_session", "router_models", "router_feedback", "loop_stop"))
-        and (.disposition | IN("accepted", "rejected"))
-        and (.pin.transition | IN("unchanged", "applied", "cleared"))
-        and (if .pin.transition == "unchanged" then true else
-          .command == "force_model" and .disposition == "accepted" end)
-        and (if .pin.transition == "applied" then (.pin.model | model)
-          and (.pin.provider | model)
-          and ((.pin.effort // "") | type == "string" and test("^[A-Za-z0-9_-]{0,32}$")) else true end)) catch false;
-    reduce (inputs | fromjson? | objects) as $entry ({seen:{}, pin:null};
-      if $entry.type != "assistant" or $entry.message.model != "weave-router" then .
-      elif ($entry.message | has("router_command")) then
-        $entry.message.router_command as $o |
-        if ($o | valid_command_outcome) and (.seen[$o.id] != true) then
-          .seen[$o.id] = true |
-          if $o.pin.transition == "applied" then
-            .pin = ($o.pin.model + (if ($o.pin.effort // "") == "" then "" else ":" + $o.pin.effort end))
-          elif $o.pin.transition == "cleared" then .pin = null else . end
-        else . end
-      else
-        ([$entry.message.content[]? | select(.type? == "text") | .text] | join(" ") | sub("^(?:✦ \\*\\*Weave Router\\*\\* →|Weave Router:)[[:space:]]*"; "")) as $t |
-        if ($t | test("^force-(model|parent) applied: [A-Za-z0-9._:/-]+")) then
-          .pin = ($t | capture("force-(?:model|parent) applied: (?<m>[A-Za-z0-9._:/-]+)").m)
-        elif ($t | test("^force-model cleared\\b")) then .pin = null else . end
-      end) | if .pin then "APPLIED " + .pin else "CLEARED" end
-    ' "$transcript_path" 2>/dev/null || true)"
   if [[ "$force_state" == APPLIED\ * ]]; then
     has_pin_record="true"
     last_pin_model="${force_state#APPLIED }"
   fi
-
-  # Missing prices leave the comparison unknown without hiding the model.
-  #
-  # Dedup note: CC writes one JSONL entry per *content block* in an
-  # assistant turn (text, text, tool_use → 3 entries), and every entry
-  # carries the same `message.usage`. Summing per-entry triple-counts the
-  # turn. We dedupe on (message.id, message.usage) before summing:
-  #   * For native Anthropic upstreams message.id is unique per turn, so
-  #     this collapses the content-block fan-out cleanly.
-  #   * For non-Anthropic upstreams that round-trip through the router's
-  #     translator, message.id can be a constant placeholder
-  #     ("msg_translated"); usage still differs per turn (input_tokens
-  #     grows), so the composite key keeps turns distinct. Two turns with
-  #     byte-identical id AND usage would still collapse, but that's a
-  #     genuine retry/duplicate we want to drop.
-  session_cost_difference="$(
-    jq -rs --argjson p "$prices" --arg requested "$requested_norm" '
-      [.[] | select(.type=="assistant" and .message.model!="<synthetic>" and .message.model!="weave-router")] |
-      unique_by([.message.id, .message.usage]) |
-      .[] |
-      .message as $m |
-      ($m.model // "" | sub("\\[[^]]*\\]$"; "") | sub("-[0-9]{8}$"; "")) as $rm |
-      {
-        in:    ($m.usage.input_tokens // 0),
-        out:   ($m.usage.output_tokens // 0),
-        cwrt:  ($m.usage.cache_creation_input_tokens // 0),
-        crd:   ($m.usage.cache_read_input_tokens // 0)
-      } as $t |
-      (if ($t.in + $t.out + $t.cwrt + $t.crd) == 0 then 0
-       else
-         ($p.input[$rm] // null)             as $rin  | ($p.output[$rm] // null)             as $rout |
-         ($p.cache_read[$rm] // null)        as $rcr  |
-         ($p.input[$requested] // null)      as $sin  | ($p.output[$requested] // null)      as $sout |
-         ($p.cache_read[$requested] // null) as $scr  |
-         if ($rin == null or $rout == null or $rcr == null or $sin == null or $sout == null or $scr == null) then null
-         else
-           (($t.in + 1.25 * $t.cwrt + $rcr * $t.crd) / 1000) as $routed_input_units |
-           (($t.in + 1.25 * $t.cwrt + $scr * $t.crd) / 1000) as $requested_input_units |
-           ($t.out / 1000)                                    as $output_units |
-           ($routed_input_units * $rin + $output_units * $rout)       as $routed_cost |
-           ($requested_input_units * $sin + $output_units * $sout)    as $requested_cost |
-           ($requested_cost - $routed_cost)
-         end
-       end) as $savings |
-      if $savings == null then "unknown" else $savings end
-    ' "$transcript_path" 2>/dev/null \
-    | awk 'BEGIN{s=0}
-           {if ($1 == "unknown") comparison_unknown=1; else s+=$1}
-           END{
-             if (NR == 0 || comparison_unknown) printf "unknown"; else printf "%.4f", s;
-           }'
-  )" || true
 fi
 
 # ---------- refresh when a model isn't in the pricing table ----------
@@ -983,7 +1486,7 @@ weave_refresh_on_price_miss() {
   local candidates="" m
   for m in "$@"; do
     case "$m" in
-      "" | "?" | failure | weave-router | "<synthetic>") continue ;;
+      "" | "?" | failure | weave-router | weave-auto | "weave-auto[1m]" | "<synthetic>") continue ;;
     esac
     candidates="${candidates}${m}"$'\n'
   done
@@ -1192,5 +1695,9 @@ weave_cache_status_line() {
 }
 weave_cache_status_line 2>/dev/null || true
 
-printf '%s%s' "$brand" "$status_text"
-printf '%s' "$context_clause"
+rendered_line="$brand$(weave_channel_clause 2>/dev/null)$status_text$context_clause"
+printf '%s' "$rendered_line"
+if [ -n "$weave_render_state" ]; then
+  printf '%s' "$rendered_line" >"$weave_render_state.line.$$" 2>/dev/null \
+    && mv -f "$weave_render_state.line.$$" "$weave_render_state.line" 2>/dev/null
+fi

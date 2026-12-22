@@ -220,3 +220,44 @@ func TestExportPropagatesRepositoryError(t *testing.T) {
 
 	require.ErrorIs(t, err, boom)
 }
+
+func TestExportCursorPageKeepsIngestTimeRangeBoundAndDrainedCursor(t *testing.T) {
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	repo := &fakeRepo{rows: decisionsAt(base, 2)}
+	svc := analytics.NewService(repo, fixedNow(base.Add(time.Hour)))
+
+	first, err := svc.ExportRoutingDecisions(context.Background(), analytics.ExportParams{InstallationID: "inst", Since: base, Limit: 1})
+	require.NoError(t, err)
+	final, err := svc.ExportRoutingDecisions(context.Background(), analytics.ExportParams{InstallationID: "inst", Cursor: first.NextCursor, Limit: 1})
+	require.NoError(t, err)
+
+	require.Equal(t, base, repo.lastQ.From, "a cursor page still bounds From by the cursor's ingest time so the (installation_id, created_at, id) index is used")
+	require.False(t, final.HasMore)
+	require.NotEmpty(t, final.NextCursor, "a drained consumer needs a cursor to resume from once new rows land")
+}
+
+// A consumer that has caught up polls again before any new row lands and gets
+// an empty page. docs/ANALYTICS_EXPORT.md tells it to persist the returned
+// cursor, so the page must hand its position back; an empty cursor sends the
+// next run back to its original `since` and re-exports everything.
+func TestExportCaughtUpPollKeepsCursor(t *testing.T) {
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	repo := &fakeRepo{rows: decisionsAt(base, 2)}
+	svc := analytics.NewService(repo, fixedNow(base.Add(time.Hour)))
+
+	drained, err := svc.ExportRoutingDecisions(context.Background(), analytics.ExportParams{InstallationID: "inst", Since: base})
+	require.NoError(t, err)
+	require.Len(t, drained.Decisions, 2)
+	require.NotEmpty(t, drained.NextCursor)
+
+	poll, err := svc.ExportRoutingDecisions(context.Background(), analytics.ExportParams{InstallationID: "inst", Cursor: drained.NextCursor})
+	require.NoError(t, err)
+	require.Empty(t, poll.Decisions)
+	require.False(t, poll.HasMore)
+	require.Equal(t, drained.NextCursor, poll.NextCursor, "an empty poll must hand the consumer's position back")
+
+	empty, err := svc.ExportRoutingDecisions(context.Background(), analytics.ExportParams{InstallationID: "inst", Cursor: drained.NextCursor, Until: base})
+	require.NoError(t, err)
+	require.Empty(t, empty.Decisions)
+	require.Equal(t, drained.NextCursor, empty.NextCursor, "a window that is already empty must keep the cursor too")
+}

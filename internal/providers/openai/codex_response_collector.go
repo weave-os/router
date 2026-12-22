@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/translate"
 
@@ -13,11 +14,9 @@ import (
 
 var errCodexStreamWithoutTerminal = fmt.Errorf("%w: Codex stream ended without a terminal response", translate.ErrStreamIncomplete)
 
-// codexResponseCollector serves a non-streaming Responses caller from the Codex
-// backend, which only streams: it consumes the SSE events and writes the
-// terminal response object as one JSON body.
 type codexResponseCollector struct {
 	w        http.ResponseWriter
+	header   http.Header
 	status   int
 	pending  []byte
 	items    translate.ResponsesItemSnapshot
@@ -29,15 +28,13 @@ type codexResponseCollector struct {
 }
 
 func newCodexResponseCollector(w http.ResponseWriter) *codexResponseCollector {
-	return &codexResponseCollector{w: w, status: http.StatusOK}
+	return &codexResponseCollector{w: w, header: make(http.Header), status: http.StatusOK}
 }
 
-func (c *codexResponseCollector) Header() http.Header { return c.w.Header() }
+func (c *codexResponseCollector) Header() http.Header { return c.header }
 
 func (c *codexResponseCollector) WriteHeader(code int) { c.status = code }
 
-// ArmOutputProgress arms the output-stall watchdog on the upstream stream even
-// though the caller receives one buffered body.
 func (c *codexResponseCollector) ArmOutputProgress(mark func()) bool {
 	c.onOutputProgress = mark
 	return true
@@ -79,7 +76,7 @@ func (c *codexResponseCollector) Write(p []byte) (int, error) {
 }
 
 func (c *codexResponseCollector) observe(event []byte) {
-	_, payload := sse.ParseEvent(event)
+	_, payload := sse.ParseJSONEvent(event)
 	if !gjson.ValidBytes(payload) {
 		return
 	}
@@ -93,12 +90,9 @@ func (c *codexResponseCollector) observe(event []byte) {
 	}
 }
 
-// finish writes the collected terminal response, filling an empty output from
-// the streamed items.
 func (c *codexResponseCollector) finish() error {
 	if tail := bytes.TrimSpace(c.pending); len(tail) > 0 {
 		if !c.sawEvent && tail[0] == '{' && gjson.ValidBytes(tail) {
-			// An upstream that already answered with one JSON body.
 			c.response = bytes.Clone(tail)
 		} else {
 			c.observe(tail)
@@ -109,6 +103,7 @@ func (c *codexResponseCollector) finish() error {
 		return errCodexStreamWithoutTerminal
 	}
 	body, _ := c.items.Backfill(c.response, "output")
+	providers.CopyUpstreamHeaders(c.w, &http.Response{Header: c.header})
 	h := c.w.Header()
 	h.Set("Content-Type", "application/json")
 	h.Del("Content-Length")

@@ -17,32 +17,31 @@ import (
 )
 
 const (
-	// DefaultClaudeAuthorizeURL starts Claude's paste-the-code OAuth flow, the
-	// same one `router login claude` opens.
 	DefaultClaudeAuthorizeURL = "https://claude.ai/oauth/authorize"
 	claudeLoginRedirectURI    = "https://console.anthropic.com/oauth/code/callback"
 	claudeLoginScope          = "org:create_api_key user:profile user:inference"
+	claudeLongLivedScope      = "user:inference user:profile"
+	claudeLongLivedLifetime   = 365 * 24 * time.Hour
 
-	// LoginTTL bounds how long a started browser login can be completed.
 	LoginTTL = 15 * time.Minute
 )
 
-// ErrLoginPending reports that the user has not approved the device code yet.
 var ErrLoginPending = errors.New("subscription login is waiting for approval")
 
-// PendingLogin is the provider state a started browser login needs to finish.
-// It carries PKCE and device secrets, so callers seal it before handing it out.
 type PendingLogin struct {
 	Provider     Provider  `json:"provider"`
 	DeviceAuthID string    `json:"device_auth_id,omitempty"`
 	UserCode     string    `json:"user_code,omitempty"`
 	Verifier     string    `json:"verifier,omitempty"`
 	State        string    `json:"state,omitempty"`
+	LongLived    bool      `json:"long_lived,omitempty"`
 	ExpiresAt    time.Time `json:"expires_at"`
 }
 
-// StartedLogin is what the user sees: where to sign in and, for Codex, the
-// code to confirm there.
+type LoginOptions struct {
+	LongLived bool
+}
+
 type StartedLogin struct {
 	Pending         PendingLogin
 	VerificationURL string
@@ -50,20 +49,24 @@ type StartedLogin struct {
 	PollInterval    time.Duration
 }
 
-// CompletedLogin is an enrollable subscription credential.
 type CompletedLogin struct {
-	Provider          Provider
-	ExternalAccountID string
-	DisplayName       string
-	RefreshToken      string
+	Provider             Provider
+	ExternalAccountID    string
+	DisplayName          string
+	RefreshToken         string
+	AccessToken          string
+	AccessTokenExpiresAt time.Time
 }
 
 func (c *OAuthClient) codexIssuer() string {
 	return strings.TrimSuffix(c.codexTokenURL, "/oauth/token")
 }
 
-func (c *OAuthClient) StartLogin(ctx context.Context, provider Provider) (StartedLogin, error) {
+func (c *OAuthClient) StartLogin(ctx context.Context, provider Provider, options LoginOptions) (StartedLogin, error) {
 	expiresAt := c.now().Add(LoginTTL)
+	if options.LongLived && provider != ProviderClaude {
+		return StartedLogin{}, fmt.Errorf("%s does not offer long-lived sign-in", provider)
+	}
 	switch provider {
 	case ProviderCodex:
 		var response struct {
@@ -71,11 +74,11 @@ func (c *OAuthClient) StartLogin(ctx context.Context, provider Provider) (Starte
 			UserCode     string      `json:"user_code"`
 			Interval     json.Number `json:"interval"`
 		}
-		if err := c.postJSON(ctx, provider, c.codexIssuer()+"/api/accounts/deviceauth/usercode", map[string]string{"client_id": CodexClientID}, &response); err != nil {
+		if err := c.postJSON(ctx, provider, c.codexIssuer()+"/api/accounts/deviceauth/usercode", map[string]any{"client_id": CodexClientID}, &response); err != nil {
 			return StartedLogin{}, err
 		}
 		if response.DeviceAuthID == "" || response.UserCode == "" {
-			return StartedLogin{}, errors.New("Codex device authorization returned an invalid response")
+			return StartedLogin{}, errors.New("codex device authorization returned an invalid response")
 		}
 		interval := 5 * time.Second
 		if seconds, err := response.Interval.Int64(); err == nil && seconds >= 1 && seconds <= 30 {
@@ -97,18 +100,22 @@ func (c *OAuthClient) StartLogin(ctx context.Context, provider Provider) (Starte
 			return StartedLogin{}, err
 		}
 		challenge := sha256.Sum256([]byte(verifier))
+		scope := claudeLoginScope
+		if options.LongLived {
+			scope = claudeLongLivedScope
+		}
 		query := url.Values{
 			"code":                  {"true"},
 			"client_id":             {ClaudeClientID},
 			"response_type":         {"code"},
 			"redirect_uri":          {claudeLoginRedirectURI},
-			"scope":                 {claudeLoginScope},
+			"scope":                 {scope},
 			"code_challenge":        {base64.RawURLEncoding.EncodeToString(challenge[:])},
 			"code_challenge_method": {"S256"},
 			"state":                 {state},
 		}
 		return StartedLogin{
-			Pending:         PendingLogin{Provider: provider, Verifier: verifier, State: state, ExpiresAt: expiresAt},
+			Pending:         PendingLogin{Provider: provider, Verifier: verifier, State: state, LongLived: options.LongLived, ExpiresAt: expiresAt},
 			VerificationURL: c.claudeAuthorizeURL + "?" + query.Encode(),
 		}, nil
 	default:
@@ -116,8 +123,6 @@ func (c *OAuthClient) StartLogin(ctx context.Context, provider Provider) (Starte
 	}
 }
 
-// CompleteLogin finishes a started login. Codex returns ErrLoginPending until
-// the user approves the device code; Claude needs the pasted `code#state`.
 func (c *OAuthClient) CompleteLogin(ctx context.Context, pending PendingLogin, pastedCode string) (CompletedLogin, error) {
 	if !c.now().Before(pending.ExpiresAt) {
 		return CompletedLogin{}, errors.New("subscription login expired")
@@ -137,7 +142,7 @@ func (c *OAuthClient) completeCodexLogin(ctx context.Context, pending PendingLog
 		AuthorizationCode string `json:"authorization_code"`
 		CodeVerifier      string `json:"code_verifier"`
 	}
-	err := c.postJSON(ctx, ProviderCodex, c.codexIssuer()+"/api/accounts/deviceauth/token", map[string]string{"device_auth_id": pending.DeviceAuthID, "user_code": pending.UserCode}, &authorization)
+	err := c.postJSON(ctx, ProviderCodex, c.codexIssuer()+"/api/accounts/deviceauth/token", map[string]any{"device_auth_id": pending.DeviceAuthID, "user_code": pending.UserCode}, &authorization, pending.DeviceAuthID, pending.UserCode)
 	var oauthErr *OAuthRefreshError
 	if errors.As(err, &oauthErr) && oauthErr.Status < http.StatusInternalServerError {
 		return CompletedLogin{}, ErrLoginPending
@@ -146,7 +151,7 @@ func (c *OAuthClient) completeCodexLogin(ctx context.Context, pending PendingLog
 		return CompletedLogin{}, err
 	}
 	if authorization.AuthorizationCode == "" || authorization.CodeVerifier == "" {
-		return CompletedLogin{}, errors.New("Codex authorization returned an invalid response")
+		return CompletedLogin{}, errors.New("codex authorization returned an invalid response")
 	}
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
@@ -166,7 +171,7 @@ func (c *OAuthClient) completeCodexLogin(ctx context.Context, pending PendingLog
 		RefreshToken string `json:"refresh_token"`
 		IDToken      string `json:"id_token"`
 	}
-	if err := c.doTokenRequest(req, ProviderCodex, &token); err != nil {
+	if err := c.doTokenRequest(req, ProviderCodex, &token, authorization.AuthorizationCode, authorization.CodeVerifier); err != nil {
 		return CompletedLogin{}, err
 	}
 	identity := token.IDToken
@@ -175,7 +180,7 @@ func (c *OAuthClient) completeCodexLogin(ctx context.Context, pending PendingLog
 	}
 	accountID := accountIDFromJWT(identity)
 	if token.RefreshToken == "" || accountID == "" {
-		return CompletedLogin{}, errors.New("Codex token exchange omitted account identity or refresh credentials")
+		return CompletedLogin{}, errors.New("codex token exchange omitted account identity or refresh credentials")
 	}
 	return CompletedLogin{Provider: ProviderCodex, ExternalAccountID: accountID, DisplayName: emailFromJWT(identity), RefreshToken: token.RefreshToken}, nil
 }
@@ -186,10 +191,12 @@ func (c *OAuthClient) completeClaudeLogin(ctx context.Context, pending PendingLo
 		return CompletedLogin{}, errors.New("expected Claude's code#state value")
 	}
 	if state != pending.State {
-		return CompletedLogin{}, errors.New("Claude authorization state did not match this login")
+		return CompletedLogin{}, errors.New("claude authorization state did not match this login")
 	}
 	var token struct {
+		AccessToken  string `json:"access_token"`
 		RefreshToken string `json:"refresh_token"`
+		ExpiresIn    int64  `json:"expires_in"`
 		Account      struct {
 			UUID  string `json:"uuid"`
 			Email string `json:"email_address"`
@@ -199,7 +206,7 @@ func (c *OAuthClient) completeClaudeLogin(ctx context.Context, pending PendingLo
 			Name string `json:"name"`
 		} `json:"organization"`
 	}
-	body := map[string]string{
+	body := map[string]any{
 		"grant_type":    "authorization_code",
 		"code":          code,
 		"state":         state,
@@ -207,21 +214,33 @@ func (c *OAuthClient) completeClaudeLogin(ctx context.Context, pending PendingLo
 		"redirect_uri":  claudeLoginRedirectURI,
 		"code_verifier": pending.Verifier,
 	}
-	if err := c.postJSON(ctx, ProviderClaude, c.claudeTokenURL, body, &token); err != nil {
+	if pending.LongLived {
+		body["expires_in"] = int64(claudeLongLivedLifetime / time.Second)
+	}
+	if err := c.postJSON(ctx, ProviderClaude, c.claudeTokenURL, body, &token, code, pending.Verifier, state); err != nil {
 		return CompletedLogin{}, err
 	}
 	externalID := ClaudeExternalAccountID(token.Account.UUID, token.Organization.UUID)
-	if token.RefreshToken == "" || externalID == "" {
-		return CompletedLogin{}, errors.New("Claude token exchange omitted account identity or refresh credentials")
-	}
 	displayName := token.Account.Email
 	if token.Organization.Name != "" && displayName != "" {
 		displayName = token.Organization.Name + ": " + displayName
 	}
-	return CompletedLogin{Provider: ProviderClaude, ExternalAccountID: externalID, DisplayName: displayName, RefreshToken: token.RefreshToken}, nil
+	completed := CompletedLogin{Provider: ProviderClaude, ExternalAccountID: externalID, DisplayName: displayName}
+	if pending.LongLived {
+		if token.AccessToken == "" || externalID == "" || token.ExpiresIn <= 0 || token.ExpiresIn > int64(claudeLongLivedLifetime/time.Second) {
+			return CompletedLogin{}, errors.New("claude token exchange omitted account identity or long-lived credentials")
+		}
+		completed.AccessToken, completed.AccessTokenExpiresAt = token.AccessToken, c.now().Add(time.Duration(token.ExpiresIn)*time.Second)
+		return completed, nil
+	}
+	if token.RefreshToken == "" || externalID == "" {
+		return CompletedLogin{}, errors.New("claude token exchange omitted account identity or refresh credentials")
+	}
+	completed.RefreshToken = token.RefreshToken
+	return completed, nil
 }
 
-func (c *OAuthClient) postJSON(ctx context.Context, provider Provider, endpoint string, body map[string]string, response any) error {
+func (c *OAuthClient) postJSON(ctx context.Context, provider Provider, endpoint string, body map[string]any, response any, secrets ...string) error {
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -232,7 +251,7 @@ func (c *OAuthClient) postJSON(ctx context.Context, provider Provider, endpoint 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", tokenUserAgent)
-	return c.doTokenRequest(req, provider, response)
+	return c.doTokenRequest(req, provider, response, secrets...)
 }
 
 func randomURLToken() (string, error) {

@@ -11,11 +11,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/anthropic"
 	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/sessionpin"
 )
 
@@ -49,11 +52,11 @@ func sessionlessMessagesService(t *testing.T, pins *fakePinStore) (*proxy.Servic
 		writeSSE(w, anthropicSSE(earlyStopLowModel, []string{textBlock("There are two files.")}, "end_turn"))
 	}))
 	t.Cleanup(upstream.Close)
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: earlyStopLowModel, Reason: "test"}},
-		map[string]providers.Client{providers.ProviderAnthropic: anthropic.NewClient("test-anthropic-key", upstream.URL)},
-		nil, false, nil, pins, false, providers.ProviderAnthropic, earlyStopLowModel, newCaptureTelemetry(),
-	).WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderAnthropic: {}}).WithRetrySleep(noRetrySleep)
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: anthropic.NewClient("test-anthropic-key", upstream.URL)}),
+		nil, pins, false, providers.ProviderAnthropic, earlyStopLowModel, newCaptureTelemetry()), hmm.ServingPorts()).
+		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderAnthropic: {}}).WithRetrySleep(noRetrySleep)
 	return svc, &upstreamBodies
 }
 
@@ -82,10 +85,10 @@ func TestSessionlessRoutingAnnouncementMessages(t *testing.T) {
 				pins.pin = sessionpin.Pin{Provider: providers.ProviderAnthropic, Model: earlyStopLowModel, LastServedModel: test.priorServed, PinnedUntil: time.Now().Add(time.Hour)}
 			}
 			svc, upstreamBodies := sessionlessMessagesService(t, pins)
-			ctx := requestcontext.WithClientIdentity(authedCtx("11111111-1111-1111-1111-111111111111"), proxy.ClientIdentity{ClientApp: sessionlessClientApp})
+			ctx := requestcontext.WithClientIdentity(authedCtx("11111111-1111-1111-1111-111111111111"), requestcontext.ClientIdentity{ClientApp: sessionlessClientApp})
 			rec := httptest.NewRecorder()
 			require.NoError(t, svc.ProxyMessages(ctx, sessionlessMessagesBody(t, test.announcement), rec,
-				httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))))
+				httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))))
 			assert.Equal(t, test.wantBadge, strings.Contains(rec.Body.String(), "Weave Router** → "+earlyStopLowModel), rec.Body.String())
 			assert.Contains(t, rec.Body.String(), "There are two files.")
 			require.Len(t, *upstreamBodies, 1)
@@ -114,13 +117,14 @@ func TestSessionlessRoutingAnnouncementResponses(t *testing.T) {
 				_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"two files\"},\"finish_reason\":null}]}\n\n"+
 					"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 			}}
-			svc := proxy.NewService(&fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenRouter, Model: model, Reason: "test"}},
-				map[string]providers.Client{providers.ProviderOpenRouter: provider},
-				nil, false, nil, newFakePinStore(), false, providers.ProviderOpenRouter, model, nil)
-			ctx := requestcontext.WithClientIdentity(authedCtx("11111111-1111-1111-1111-111111111111"), proxy.ClientIdentity{ClientApp: sessionlessClientApp})
+			svc := proxy.WithStrategyPorts(proxy.NewService(&fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenRouter, Model: model, Reason: "test"}},
+				dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenRouter: provider}),
+				nil, newFakePinStore(), false, providers.ProviderOpenRouter, model, nil), hmm.ServingPorts())
+
+			ctx := requestcontext.WithClientIdentity(authedCtx("11111111-1111-1111-1111-111111111111"), requestcontext.ClientIdentity{ClientApp: sessionlessClientApp})
 			rec := httptest.NewRecorder()
 			require.NoError(t, svc.ProxyOpenAIResponses(ctx, announcementReplayBody(t, test.history...), rec,
-				httptest.NewRequest(http.MethodPost, "/v1/responses", nil)))
+				httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil)))
 			text := strings.Join(responsesTextDeltas(t, rec.Body.Bytes()), "")
 			assert.Equal(t, test.wantBadge, strings.Contains(text, "✦ **Weave Router** → "+model), text)
 			assert.Contains(t, text, "two files")

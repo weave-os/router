@@ -4,15 +4,28 @@
 | ------------------------------ | ---------------------------------------- |
 | `POST /v1/messages`            | Anthropic Messages, routed               |
 | `POST /v1/chat/completions`    | OpenAI Chat Completions, routed          |
+| `POST /v1/responses`           | OpenAI Responses, routed ([request compatibility](#openai-responses-inference)) |
 | `POST /v1beta/models/:action`  | Gemini `generateContent`, routed         |
-| `POST /v1/route`               | Returns the decision, no upstream call   |
+| `POST /v1/route`               | Returns the decision (model, effort, provider, reason), no upstream call (full decisions are preview-only, see note below); `route_decision_format=compact` returns the upstream gateway contract (model, effort, thinking) ([docs](UPSTREAM_GATEWAY_SERVICE.md)) |
+| `POST /v1/route/chat/completions` | `/v1/route` for an OpenAI Chat Completions body ([docs](UPSTREAM_GATEWAY_SERVICE.md#request-handling)) |
+| `POST /v1/route/responses`     | `/v1/route` for an OpenAI Responses body ([docs](UPSTREAM_GATEWAY_SERVICE.md#request-handling)) |
+| `POST /v1/route/usage`         | Reports a compact route turn's served model and Anthropic or OpenAI `usage` with the `x-weave-route-token` header returned by the compact route-decision endpoint; updates session switch history only, `202 {"applied": bool}` ([docs](UPSTREAM_GATEWAY_SERVICE.md#request-handling)) |
 | `GET /v1/models` &nbsp;·&nbsp; `POST /v1/messages/count_tokens` | Anthropic passthrough |
 | `GET /livez` &nbsp;·&nbsp; `GET /startupz` | process responsive check + completed initialization |
 | `GET /health` &nbsp;·&nbsp; `GET /readyz` &nbsp;·&nbsp; `GET /validate` | responsive-check alias + dependency diagnostics + key check |
-| `POST /v1/client-events`       | Harness CLI's `off`/`on`/`uninstall` report (`harness` = `claude_code`/`codex`/`opencode`/`pi`); logged + exported as `router.harness_lifecycle`, nothing stored |
+| `POST /v1/client-events`       | Harness CLI's `off`/`on`/`uninstall` report, or the Claude Desktop proxy's one-time `connected` report (`harness` = `claude_code`/`codex`/`opencode`/`pi`/`copilot`/`claude_desktop`); logged + exported as `router.harness_lifecycle` (`connected` as `router.harness_connected`), nothing stored |
 | `GET /v1/sessions/:session_id/cost` | One session's committed cost + savings, scoped to your key's installation; `rk_` or `ra_` key ([docs](SESSION_COST.md)) |
-| `GET /v1/analytics/routing-decisions` | Raw routing decisions as cursor-paginated NDJSON ([docs](ANALYTICS_EXPORT.md)) |
-| `GET /v1/analytics/schema` &nbsp;·&nbsp; `GET /v1/analytics/models` | Export field dictionary + price book |
+| `GET /v1/analytics/routing-decisions` | **Deprecated.** Raw routing decisions as cursor-paginated NDJSON ([docs](ANALYTICS_EXPORT.md)) |
+| `GET /v1/analytics/schema` &nbsp;·&nbsp; `GET /v1/analytics/models` | **Deprecated.** Export field dictionary + price book |
+
+`POST /v1/route` and its `/v1/route/chat/completions` and
+`/v1/route/responses` variants return a preview decision and serve nothing.
+A `full` decision does not read or write session pins, and serving the turn
+re-runs routing, including arm selection for that turn, so the served model
+can differ from the previewed one. Check the served turn's `x-router-model`
+header when the model matters. `route_decision_format=compact` is the
+exception: it runs the same session-pin lookup as a served turn
+([docs](UPSTREAM_GATEWAY_SERVICE.md#request-handling)).
 
 Use `/startupz` for Cloud Run startup and `/livez` for its process responsive
 check. The listener starts after artifact/client initialization and bounded
@@ -23,9 +36,33 @@ the process stays running. Provider preparation failures only log warnings.
 embedding or HMM inference; it cannot guarantee the latency of first inference.
 `/readyz` retains dependency diagnostics.
 
+`POST /v1/messages/count_tokens` is a pre-flight the Anthropic SDK issues
+before `/v1/messages`; a hard failure here blocks the call behind it.
+A routing model ID, an upstream-gateway request, an installation holding a BYOK
+gateway key, an installation or deployment that excludes `anthropic`, or a
+request with no reachable Anthropic credential gets a local byte-length
+estimate without an upstream call. Otherwise the upstream answer is
+authoritative and gets five seconds, well inside the route timeout.
+A transport error, that deadline, or a 408, 429 or 5xx (including 529) is
+answered with the local estimate; client-fault statuses such as 400, 401 or
+404 are replayed verbatim, and a deployment fault (provider not configured or
+not implemented) stays an error.
+
 Routed non-stream responses include `x-router-cost-usd`,
 `x-router-cost-input-usd`, `x-router-cost-output-usd`,
 `x-router-cache-read-tokens`, and `x-router-cache-creation-tokens`. Streaming
 responses cannot carry the final cost in HTTP headers because headers flush
 before usage is known; stream clients should read the `weave_cost` object on
 the final Anthropic `message_delta` usage event.
+
+## OpenAI Responses inference
+
+`POST /v1/responses` performs routed inference. Use `POST /v1/route/responses`
+to request the routing decision alone.
+
+When the router translates a Responses request to Chat Completions, it omits
+`truncation` and `include`, including `include: ["reasoning.encrypted_content"]`.
+For requests that need to work across providers, send content directly as
+message items where possible. An `item_reference` may require a native Responses
+route. See [Responses API translation](RESPONSES_TRANSLATION.md) for supported
+input and tool shapes.

@@ -5,24 +5,21 @@ import (
 	"net/http"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
-	"weave-os/router/internal/proxy"
 
 	"github.com/gin-gonic/gin"
 )
 
-// discoverModelsRequest carries an unsaved key's connection details for pre-save model discovery.
-// Only bearer auth is accepted; derived types (key-pair, WIF) need the stored secret and use the GET route.
 type discoverModelsRequest struct {
 	Provider string  `json:"provider" binding:"required"`
 	Key      string  `json:"key" binding:"required"`
 	BaseURL  *string `json:"base_url"`
 }
 
-// DiscoverModelsHandler lists models an endpoint publishes using unsaved bearer credentials.
-// The credential is used for a single upstream call; it is never persisted or echoed back.
-func DiscoverModelsHandler(proxySvc *proxy.Service) gin.HandlerFunc {
+func DiscoverModelsHandler(lister dispatch.UpstreamModelLister) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req discoverModelsRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
@@ -38,8 +35,8 @@ func DiscoverModelsHandler(proxySvc *proxy.Service) gin.HandlerFunc {
 		if baseURL != nil {
 			key.BaseURL = *baseURL
 		}
-		creds := proxy.BuildCredentialsMap([]*auth.ExternalAPIKey{key})[req.Provider]
-		models, err := proxySvc.ListUpstreamModels(c.Request.Context(), req.Provider, creds)
+		creds := credentials.BuildCredentialsMap([]*auth.ExternalAPIKey{key})[req.Provider]
+		models, err := lister.ListUpstreamModels(c.Request.Context(), req.Provider, creds)
 		if err != nil {
 			abortForListingError(c, req.Provider, "", err)
 			return
@@ -48,9 +45,7 @@ func DiscoverModelsHandler(proxySvc *proxy.Service) gin.HandlerFunc {
 	}
 }
 
-// ListUpstreamModelsHandler returns model IDs a saved BYOK endpoint publishes.
-// 501 means no listing surface; keep manual alias entry.
-func ListUpstreamModelsHandler(authSvc *auth.Service, proxySvc *proxy.Service) gin.HandlerFunc {
+func ListUpstreamModelsHandler(authSvc *auth.Service, lister dispatch.UpstreamModelLister) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		installation, ok := resolveInstallation(c, authSvc)
 		if !ok {
@@ -79,8 +74,8 @@ func ListUpstreamModelsHandler(authSvc *auth.Service, proxySvc *proxy.Service) g
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Failed to load provider key."})
 			return
 		}
-		creds := proxy.BuildCredentialsMap([]*auth.ExternalAPIKey{key})[key.Provider]
-		models, err := proxySvc.ListUpstreamModels(c.Request.Context(), key.Provider, creds)
+		creds := credentials.BuildCredentialsMap([]*auth.ExternalAPIKey{key})[key.Provider]
+		models, err := lister.ListUpstreamModels(c.Request.Context(), key.Provider, creds)
 		if err != nil {
 			abortForListingError(c, key.Provider, key.ID, err)
 			return
@@ -89,12 +84,8 @@ func ListUpstreamModelsHandler(authSvc *auth.Service, proxySvc *proxy.Service) g
 	}
 }
 
-// abortForListingError maps listing errors without exposing endpoint details.
-// A destination refusal answers 400 for saved and unsaved keys alike: it is a
-// rejected configuration, and reporting it as a 502 would read as an endpoint
-// outage and send an operator debugging the wrong system.
 func abortForListingError(c *gin.Context, provider, keyID string, err error) {
-	if errors.Is(err, proxy.ErrModelListingUnsupported) || errors.Is(err, proxy.ErrProviderNotConfigured) {
+	if errors.Is(err, dispatch.ErrModelListingUnsupported) || errors.Is(err, dispatch.ErrProviderNotConfigured) {
 		c.AbortWithStatusJSON(http.StatusNotImplemented, gin.H{"error": "This provider does not support model listing; enter aliases manually."})
 		return
 	}

@@ -9,11 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func announcementReplayBody(t *testing.T, history ...string) []byte {
@@ -28,8 +30,8 @@ func announcementReplayBody(t *testing.T, history ...string) []byte {
 }
 
 func announcementReplayContext() context.Context {
-	return context.WithValue(context.Background(), proxy.ClientIdentityContextKey{}, proxy.ClientIdentity{
-		ClientApp: proxy.ClientAppCodex, SessionID: "synthetic-shared-conversation",
+	return context.WithValue(context.Background(), proxy.ClientIdentityContextKey{}, requestcontext.ClientIdentity{
+		ClientApp: requestcontext.ClientAppCodex, SessionID: "synthetic-shared-conversation",
 	})
 }
 
@@ -47,11 +49,12 @@ func testRoutingAnnouncementOverlap(t *testing.T) {
 		<-release
 		responsesTextUpstream(w)
 	}}
-	first := openAIChatServiceWithDecision(firstProvider, decision, nil)
+	first := openAIChatServiceWithDecision(firstProvider, decision)
 	writer := newObservedResponseWriter()
+	body := announcementReplayBody(t)
 	go func() {
-		done <- first.ProxyOpenAIResponses(announcementReplayContext(), announcementReplayBody(t), writer,
-			httptest.NewRequest(http.MethodPost, "/v1/responses", nil))
+		done <- first.ProxyOpenAIResponses(announcementReplayContext(), body, writer,
+			httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil))
 	}()
 	select {
 	case <-started:
@@ -64,10 +67,10 @@ func testRoutingAnnouncementOverlap(t *testing.T) {
 	// Another worker resumes the same client after its eager badge, before
 	// completion or usage history from the first request can be written.
 	secondProvider := &fakeProvider{proxyResponse: responsesTextUpstream}
-	second := openAIChatServiceWithDecision(secondProvider, decision, nil)
+	second := openAIChatServiceWithDecision(secondProvider, decision)
 	rec := httptest.NewRecorder()
 	require.NoError(t, second.ProxyOpenAIResponses(announcementReplayContext(), announcementReplayBody(t, visible), rec,
-		httptest.NewRequest(http.MethodPost, "/v1/responses", nil)))
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil)))
 	text := strings.Join(responsesTextDeltas(t, rec.Body.Bytes()), "")
 	assert.NotContains(t, text, "Weave Router", "a model already announced to this client must not repeat before completion")
 	assert.Contains(t, text, "cached answer")
@@ -91,10 +94,10 @@ func testLatestClientAnnouncement(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			provider := &fakeProvider{proxyResponse: responsesTextUpstream}
-			svc := openAIChatServiceWithDecision(provider, router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-6-luna", Reason: "test"}, nil)
+			svc := openAIChatServiceWithDecision(provider, router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-6-luna", Reason: "test"})
 			rec := httptest.NewRecorder()
 			require.NoError(t, svc.ProxyOpenAIResponses(announcementReplayContext(), announcementReplayBody(t, test.history...), rec,
-				httptest.NewRequest(http.MethodPost, "/v1/responses", nil)))
+				httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil)))
 			text := strings.Join(responsesTextDeltas(t, rec.Body.Bytes()), "")
 			assert.Equal(t, test.wantBadge, strings.Contains(text, "✦ **Weave Router** → gpt-6-luna"))
 			assert.Contains(t, text, "cached answer")
@@ -116,10 +119,10 @@ func testSidecarClientAnnouncement(t *testing.T) {
 	var history []string
 	for turn := range 2 {
 		provider := &fakeProvider{proxyResponse: responsesTextUpstream}
-		svc := openAIChatServiceWithDecision(provider, decision, nil)
+		svc := openAIChatServiceWithDecision(provider, decision)
 		rec := httptest.NewRecorder()
 		require.NoError(t, svc.ProxyOpenAIResponses(announcementReplayContext(), announcementReplayBody(t, history...), rec,
-			httptest.NewRequest(http.MethodPost, "/v1/responses", nil)))
+			httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil)))
 		text := strings.Join(responsesTextDeltas(t, rec.Body.Bytes()), "")
 		assert.Contains(t, text, "cached answer")
 		if turn == 0 {

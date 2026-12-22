@@ -12,8 +12,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"weave-os/router/internal/billing"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/credentials/usage"
+	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/providers"
-	"weave-os/router/internal/proxy/usage"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/eligibility"
@@ -29,7 +33,7 @@ func maxScopedContext() context.Context {
 }
 
 func TestMaxRequestCarriesTheBoundaryAndHardExclusions(t *testing.T) {
-	svc := &Service{}
+	svc := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}
 
 	req := svc.withPolicyRequestContext(maxScopedContext(), router.Request{})
 
@@ -37,26 +41,26 @@ func TestMaxRequestCarriesTheBoundaryAndHardExclusions(t *testing.T) {
 	// Desugared into the HARD set, not AutomaticExcludedModels: a router may
 	// drop the soft set to keep a pool non-empty, which would serve exactly
 	// the models Max does not sell.
-	assert.Contains(t, req.ExcludedModels, "claude-opus-4-8")
-	assert.Contains(t, req.ExcludedModels, "muse-spark-1.3")
-	assert.NotContains(t, req.ExcludedModels, "deepseek/deepseek-v4-pro")
-	assert.NotContains(t, req.AutomaticExcludedModels, "claude-opus-4-8")
+	assert.Contains(t, req.Candidates.ExcludedModels, "claude-opus-4-8")
+	assert.Contains(t, req.Candidates.ExcludedModels, "muse-spark-1.3")
+	assert.NotContains(t, req.Candidates.ExcludedModels, "deepseek/deepseek-v4-pro")
+	assert.NotContains(t, req.Candidates.AutomaticExcludedModels, "claude-opus-4-8")
 }
 
 func TestUnsubscribedRequestKeepsUnrestrictedRouting(t *testing.T) {
-	svc := &Service{}
+	svc := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}
 
 	req := svc.withPolicyRequestContext(context.Background(), router.Request{})
 
 	assert.False(t, req.ProductEligibility.Restricts())
-	assert.Empty(t, req.ExcludedModels)
+	assert.Empty(t, req.Candidates.ExcludedModels)
 }
 
 // A router that reaches a closed-source model anyway — from a pin, a fallback
 // table, or its deployed-set default — is refused rather than dispatched.
 func TestMaxRouteRefusesAClosedSourceDecision(t *testing.T) {
 	closedRouter := &registryRouter{decision: router.Decision{Model: "claude-opus-4-8", Provider: providers.ProviderAnthropic}}
-	svc := &Service{router: closedRouter}
+	svc := serviceWithDefaultRouter(closedRouter)
 
 	_, err := svc.Route(maxScopedContext(), router.Request{})
 
@@ -66,7 +70,7 @@ func TestMaxRouteRefusesAClosedSourceDecision(t *testing.T) {
 
 func TestMaxRouteRefusesAnUnknownSourceDecision(t *testing.T) {
 	unknownRouter := &registryRouter{decision: router.Decision{Model: "muse-spark-1.3", Provider: providers.ProviderMeta}}
-	svc := &Service{router: unknownRouter}
+	svc := serviceWithDefaultRouter(unknownRouter)
 
 	_, err := svc.Route(maxScopedContext(), router.Request{})
 
@@ -75,7 +79,7 @@ func TestMaxRouteRefusesAnUnknownSourceDecision(t *testing.T) {
 
 func TestMaxRouteServesOpenSourceDecision(t *testing.T) {
 	openRouter := &registryRouter{decision: router.Decision{Model: "deepseek/deepseek-v4-pro", Provider: providers.ProviderFireworks}}
-	svc := &Service{router: openRouter}
+	svc := serviceWithDefaultRouter(openRouter)
 
 	decision, err := svc.Route(maxScopedContext(), router.Request{})
 
@@ -89,7 +93,7 @@ func TestMaxRouteServesOpenSourceDecision(t *testing.T) {
 // buy a closed-source model.
 func TestFundingCannotWidenMaxEligibility(t *testing.T) {
 	closedRouter := &registryRouter{decision: router.Decision{Model: "claude-opus-4-8", Provider: providers.ProviderAnthropic}}
-	svc := &Service{router: closedRouter}
+	svc := serviceWithDefaultRouter(closedRouter)
 
 	for name, ctx := range map[string]context.Context{
 		// Included allowance paying for the turn.
@@ -102,7 +106,7 @@ func TestFundingCannotWidenMaxEligibility(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			req := svc.withPolicyRequestContext(ctx, router.Request{})
-			assert.Contains(t, req.ExcludedModels, "claude-opus-4-8")
+			assert.Contains(t, req.Candidates.ExcludedModels, "claude-opus-4-8")
 
 			_, err := svc.Route(ctx, router.Request{})
 			require.ErrorIs(t, err, eligibility.ErrModelIneligible)
@@ -119,10 +123,10 @@ func TestDispatchRefusesAnIneligibleDecisionTheTurnLoopMinted(t *testing.T) {
 	svc := newServiceWithProviders(t, map[string]providers.Client{providers.ProviderAnthropic: anthropic})
 
 	rec := httptest.NewRecorder()
-	in := plannedInputs(rec, newPreludeBuffer(rec), []catalog.ProviderBinding{{Provider: providers.ProviderAnthropic}}, nil)
-	in.initialDecision = router.Decision{Model: "claude-opus-4-8", Provider: providers.ProviderAnthropic}
+	in := plannedInputs(t.Context(), rec, newPreludeBuffer(rec), []catalog.ProviderBinding{{Provider: providers.ProviderAnthropic}}, nil)
+	in.InitialDecision = router.Decision{Model: "claude-opus-4-8", Provider: providers.ProviderAnthropic}
 
-	_, err := svc.dispatchWithFallback(maxScopedContext(), in)
+	_, err := fallbackFor(svc).Dispatch(maxScopedContext(), in)
 
 	require.ErrorIs(t, err, eligibility.ErrModelIneligible)
 	assert.Zero(t, anthropic.calls)
@@ -133,9 +137,9 @@ func TestDispatchServesAnEligibleDecision(t *testing.T) {
 	svc := newServiceWithProviders(t, map[string]providers.Client{providers.ProviderFireworks: fireworks})
 
 	rec := httptest.NewRecorder()
-	in := plannedInputs(rec, newPreludeBuffer(rec), []catalog.ProviderBinding{{Provider: providers.ProviderFireworks}}, nil)
+	in := plannedInputs(t.Context(), rec, newPreludeBuffer(rec), []catalog.ProviderBinding{{Provider: providers.ProviderFireworks}}, nil)
 
-	_, err := svc.dispatchWithFallback(maxScopedContext(), in)
+	_, err := fallbackFor(svc).Dispatch(maxScopedContext(), in)
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, fireworks.calls)
@@ -149,9 +153,9 @@ func TestUsageBypassDisengagesForAnIneligibleModel(t *testing.T) {
 	threshold := 0.80
 	obs := usage.NewObserver([]byte("salt"), 10*time.Minute, time.Now)
 	obs.Record(obs.Key([]byte(token)), usage.Snapshot{Primary: usage.Window{UsedPercent: 0.20, WindowMinutes: 300}})
-	svc := &Service{usageObserver: obs}
-	ctx := context.WithValue(maxScopedContext(), AnthropicSubscriptionContextKey{}, token)
-	ctx = context.WithValue(ctx, InstallationUsageBypassContextKey{}, UsageBypassConfig{Enabled: true, Threshold: &threshold})
+	svc := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), credentials: credentials.Brokerage{UsageObserver: obs}}
+	ctx := context.WithValue(maxScopedContext(), credentials.AnthropicSubscriptionContextKey{}, token)
+	ctx = context.WithValue(ctx, requestcontext.InstallationUsageBypassContextKey{}, requestcontext.UsageBypassConfig{Enabled: true, Threshold: &threshold})
 
 	_, engaged := svc.usageBypassDecision(ctx, http.Header{}, router.Request{
 		RequestedModel:     "claude-sonnet-4-6",
@@ -164,16 +168,30 @@ func TestUsageBypassDisengagesForAnIneligibleModel(t *testing.T) {
 // Agent-shadow evaluation forces a preplanned canonical model and skips the
 // scorer entirely, so it is gated on the boundary directly.
 func TestAgentShadowEvaluationRefusesAnIneligibleModel(t *testing.T) {
-	svc := &Service{}
+	svc := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}
 	env := bypassAnthropicEnvelope(t)
 
 	_, err := svc.runAgentShadowEvaluationRoute(
 		maxScopedContext(), env, translate.RoutingFeatures{Model: "claude-opus-4-8"}, uuid.Nil,
 		router.Request{ProductEligibility: eligibility.MaxOpenSourceOnly},
-		AgentShadowEvaluation{Model: "claude-opus-4-8", RolloutID: "rollout-1", StateID: "state-1"},
+		requestcontext.AgentShadowEvaluation{Model: "claude-opus-4-8", RolloutID: "rollout-1", StateID: "state-1"},
 	)
 
 	require.ErrorIs(t, err, eligibility.ErrModelIneligible)
+}
+
+func TestAgentShadowEvaluationRefusesASignedHistoryModelOnUnsignedToolHistory(t *testing.T) {
+	svc := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}
+	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"look it up"},{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"lookup","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}]}`))
+	require.NoError(t, err)
+
+	_, err = svc.runAgentShadowEvaluationRoute(
+		context.Background(), env, translate.RoutingFeatures{Model: "claude-sonnet-5-5"}, uuid.Nil,
+		router.Request{},
+		requestcontext.AgentShadowEvaluation{Model: "gemini-4-carbon", RolloutID: "rollout-1", StateID: "state-1"},
+	)
+
+	require.ErrorIs(t, err, router.ErrNoEligibleProvider)
 }
 
 // A refusal is the caller's problem to fix (pick a covered model), not an
@@ -182,7 +200,7 @@ func TestIneligibleModelIsAClassifiedClientError(t *testing.T) {
 	cls, matched := ClassifyDispatchError(fmt.Errorf("strategy %q: %w", "cluster", eligibility.ErrModelIneligible))
 
 	require.True(t, matched)
-	assert.Equal(t, DispatchErrorProductIneligible, cls.Kind)
+	assert.Equal(t, ingress.DispatchErrorProductIneligible, cls.Kind)
 	assert.Equal(t, http.StatusForbidden, cls.Status)
 	assert.True(t, cls.Kind.IsClientError())
 }
@@ -190,7 +208,7 @@ func TestIneligibleModelIsAClassifiedClientError(t *testing.T) {
 // The operator escape hatch replaces the exclusion set wholesale; the
 // product boundary still survives it.
 func TestExcludedModelsOverrideCannotWidenTheBoundary(t *testing.T) {
-	svc := &Service{excludedModelsOverride: map[string]struct{}{"gpt-5.5": {}}}
+	svc := (&Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}).WithExcludedModelsOverride([]string{"gpt-5.5"})
 
 	excluded := svc.excludedModelsForRequest(maxScopedContext())
 
@@ -198,5 +216,5 @@ func TestExcludedModelsOverrideCannotWidenTheBoundary(t *testing.T) {
 	assert.Contains(t, excluded, "muse-spark-1.3")
 	assert.Contains(t, excluded, "gpt-5.5")
 	assert.NotContains(t, excluded, "deepseek/deepseek-v4-pro")
-	assert.NotContains(t, svc.excludedModelsOverride, "claude-opus-4-8")
+	assert.NotContains(t, NewRoutingCatalog(svc).ExcludedModelsOverride(), "claude-opus-4-8")
 }

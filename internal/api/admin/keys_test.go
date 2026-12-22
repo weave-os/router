@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -15,7 +17,7 @@ import (
 	"weave-os/router/internal/api/admin"
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/providers"
-	"weave-os/router/internal/router/cluster"
+	"weave-os/router/internal/router"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -123,7 +125,7 @@ func TestListAPIKeysHandler_ReturnsKeysForInstallation(t *testing.T) {
 	require.NoError(t, err)
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/admin/v1/keys", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/admin/v1/keys", nil)
 	apiKeysEngine(svc).ServeHTTP(rec, req)
 
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -141,7 +143,7 @@ func TestIssueAPIKeyHandler_ReturnsTokenMatchingFingerprint(t *testing.T) {
 	svc := newAuthServiceForKeyTests(repo, nil)
 
 	body, _ := json.Marshal(map[string]string{"name": "ci-key"})
-	req := httptest.NewRequest(http.MethodPost, "/admin/v1/keys", bytes.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/keys", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	apiKeysEngine(svc).ServeHTTP(rec, req)
@@ -185,7 +187,7 @@ func TestIssueAPIKeyHandler_ScopeSelectsCredentialKind(t *testing.T) {
 			svc := newAuthServiceForKeyTests(&fakeAPIKeyRepository{}, nil)
 
 			body, _ := json.Marshal(map[string]string{"scope": tt.bodyScope})
-			req := httptest.NewRequest(http.MethodPost, "/admin/v1/keys", bytes.NewReader(body))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/keys", bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
 			apiKeysEngine(svc).ServeHTTP(rec, req)
@@ -209,7 +211,7 @@ func TestIssueAPIKeyHandler_RejectsUnknownScope(t *testing.T) {
 	svc := newAuthServiceForKeyTests(&fakeAPIKeyRepository{}, nil)
 
 	body, _ := json.Marshal(map[string]string{"scope": "admin"})
-	req := httptest.NewRequest(http.MethodPost, "/admin/v1/keys", bytes.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/keys", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	apiKeysEngine(svc).ServeHTTP(rec, req)
@@ -225,7 +227,7 @@ func TestRotateAPIKeyHandler_PreservesScope(t *testing.T) {
 	oldKey, _, err := svc.IssueScopedAPIKey(context.Background(), testInstallationID, auth.ScopeAnalyticsRead, nil, nil)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPost, "/admin/v1/keys/"+oldKey.ID+"/rotate", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/keys/"+oldKey.ID+"/rotate", nil)
 	rec := httptest.NewRecorder()
 	apiKeysEngine(svc).ServeHTTP(rec, req)
 
@@ -247,7 +249,7 @@ func TestRotateAPIKeyHandler_SoftDeletesOldKeyAndIssuesNew(t *testing.T) {
 	oldKey, _, err := svc.IssueAPIKey(context.Background(), testInstallationID, nil, nil)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPost, "/admin/v1/keys/"+oldKey.ID+"/rotate", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/keys/"+oldKey.ID+"/rotate", nil)
 	rec := httptest.NewRecorder()
 	apiKeysEngine(svc).ServeHTTP(rec, req)
 
@@ -272,7 +274,7 @@ func TestRotateAPIKeyHandler_ForeignKeyIDReturnsNotFound(t *testing.T) {
 	foreignKey, _, err := svc.IssueAPIKey(context.Background(), "other-inst", nil, nil)
 	require.NoError(t, err)
 
-	req := httptest.NewRequest(http.MethodPost, "/admin/v1/keys/"+foreignKey.ID+"/rotate", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/keys/"+foreignKey.ID+"/rotate", nil)
 	rec := httptest.NewRecorder()
 	apiKeysEngine(svc).ServeHTTP(rec, req)
 
@@ -293,7 +295,7 @@ func TestListExternalKeysHandler_ReturnsProviderKeysForInstallation(t *testing.T
 	repo := &fakeExternalAPIKeyRepo{keys: []*auth.ExternalAPIKey{externalKey}}
 	svc := newAuthServiceForKeyTests(&fakeAPIKeyRepository{}, repo)
 
-	req := httptest.NewRequest(http.MethodGet, "/admin/v1/provider-keys", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/admin/v1/provider-keys", nil)
 	rec := httptest.NewRecorder()
 	apiKeysEngine(svc).ServeHTTP(rec, req)
 
@@ -362,6 +364,24 @@ func (f *fakeExternalAPIKeyRepo) UpdateModelAliases(_ context.Context, installat
 	return nil, auth.ErrExternalAPIKeyNotFound
 }
 func (f *fakeExternalAPIKeyRepo) MarkUsed(context.Context, string) error { return nil }
+func (f *fakeExternalAPIKeyRepo) ActiveFundingPriority(_ context.Context, installationID, provider string) (auth.FundingPriority, error) {
+	for _, k := range f.keys {
+		if k.InstallationID == installationID && k.Provider == provider {
+			return k.FundingPriority, nil
+		}
+	}
+	return "", nil
+}
+
+func (f *fakeExternalAPIKeyRepo) UpdateFundingPriority(_ context.Context, installationID, id string, priority auth.FundingPriority) (*auth.ExternalAPIKey, error) {
+	for _, k := range f.keys {
+		if k.ID == id && k.InstallationID == installationID {
+			k.FundingPriority = priority
+			return k, nil
+		}
+	}
+	return nil, auth.ErrExternalAPIKeyNotFound
+}
 
 // upsertKeyEngine wires UpsertExternalKeyHandler behind a middleware that injects
 // an already-authed installation, so the handler reaches the env-shadow guard
@@ -370,27 +390,27 @@ func upsertKeyEngine(svc *auth.Service) *gin.Engine {
 	return upsertKeyEngineWithModels(svc, nil)
 }
 
-func upsertKeyEngineWithModels(svc *auth.Service, models admin.DeployedModelsSource) *gin.Engine {
+func upsertKeyEngineWithModels(svc *auth.Service, models admin.HMMRosterSource) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	engine.POST("/admin/v1/provider-keys", func(c *gin.Context) {
 		c.Set("router_installation", &auth.Installation{ID: "inst-1"})
-	}, admin.UpsertExternalKeyHandler(svc, models))
+	}, admin.UpsertExternalKeyHandler(svc, models, admin.Config{HasDeploymentProviderKey: func(p string) bool { return os.Getenv(providers.APIKeyEnvVar(p)) != "" }}))
 	return engine
 }
 
-func postProviderKey(engine *gin.Engine, provider string) *httptest.ResponseRecorder {
+func postProviderKey(ctx context.Context, engine *gin.Engine, provider string) *httptest.ResponseRecorder {
 	body, _ := json.Marshal(map[string]string{"provider": provider, "key": "sk-test-key"})
-	return postProviderKeyBody(engine, body)
+	return postProviderKeyBody(ctx, engine, body)
 }
 
-func postProviderKeyWithBaseURL(engine *gin.Engine, provider, baseURL string) *httptest.ResponseRecorder {
+func postProviderKeyWithBaseURL(ctx context.Context, engine *gin.Engine, provider, baseURL string) *httptest.ResponseRecorder {
 	body, _ := json.Marshal(map[string]string{"provider": provider, "key": "sk-test-key", "base_url": baseURL})
-	return postProviderKeyBody(engine, body)
+	return postProviderKeyBody(ctx, engine, body)
 }
 
-func postProviderKeyBody(engine *gin.Engine, body []byte) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, "/admin/v1/provider-keys", bytes.NewReader(body))
+func postProviderKeyBody(ctx context.Context, engine *gin.Engine, body []byte) *httptest.ResponseRecorder {
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/admin/v1/provider-keys", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	engine.ServeHTTP(rec, req)
@@ -407,7 +427,7 @@ func TestUpsertExternalKeyHandler_RejectsEnvShadowedProvider(t *testing.T) {
 	repo := &fakeExternalAPIKeyRepo{}
 	svc := auth.NewService(nil, nil, repo, nil, auth.NoOpAPIKeyCache{}, nil, func() time.Time { return time.Unix(0, 0) })
 
-	rec := postProviderKey(upsertKeyEngine(svc), providers.ProviderAnthropic)
+	rec := postProviderKey(t.Context(), upsertKeyEngine(svc), providers.ProviderAnthropic)
 
 	assert.Equal(t, http.StatusConflict, rec.Code,
 		"a provider with a deployment env key must not accept a dashboard BYOK key")
@@ -426,7 +446,7 @@ func TestUpsertExternalKeyHandler_AllowsFederationAlongsideDeploymentKey(t *test
 		},
 	})
 	require.NoError(t, err)
-	rec := postProviderKeyBody(upsertKeyEngine(newUpsertKeyService(repo)), body)
+	rec := postProviderKeyBody(t.Context(), upsertKeyEngine(newUpsertKeyService(repo)), body)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	assert.Equal(t, 1, repo.created)
 	assert.Contains(t, rec.Body.String(), "fdrl_synthetic")
@@ -439,7 +459,7 @@ func TestUpsertExternalKeyHandler_AllowsProviderWithoutEnvKey(t *testing.T) {
 	repo := &fakeExternalAPIKeyRepo{}
 	svc := auth.NewService(nil, nil, repo, nil, auth.NoOpAPIKeyCache{}, nil, func() time.Time { return time.Unix(0, 0) })
 
-	rec := postProviderKey(upsertKeyEngine(svc), providers.ProviderAnthropic)
+	rec := postProviderKey(t.Context(), upsertKeyEngine(svc), providers.ProviderAnthropic)
 
 	require.Equal(t, http.StatusCreated, rec.Code)
 	assert.Equal(t, 1, repo.created, "the BYOK key must be persisted when no env key shadows it")
@@ -449,7 +469,7 @@ func TestUpsertExternalKeyHandler_PersistsAndReturnsBaseURL(t *testing.T) {
 	t.Setenv(providers.APIKeyEnvVar(providers.ProviderAnthropicGateway), "")
 
 	repo := &fakeExternalAPIKeyRepo{}
-	rec := postProviderKeyWithBaseURL(
+	rec := postProviderKeyWithBaseURL(t.Context(),
 		upsertKeyEngine(newUpsertKeyService(repo)),
 		providers.ProviderAnthropicGateway,
 		"https://gateway.example.com/llm/",
@@ -472,7 +492,7 @@ func TestUpsertExternalKeyHandler_RejectsGatewayKeyWithoutBaseURL(t *testing.T) 
 	t.Setenv(providers.APIKeyEnvVar(providers.ProviderAnthropicGateway), "")
 
 	repo := &fakeExternalAPIKeyRepo{}
-	rec := postProviderKey(upsertKeyEngine(newUpsertKeyService(repo)), providers.ProviderAnthropicGateway)
+	rec := postProviderKey(t.Context(), upsertKeyEngine(newUpsertKeyService(repo)), providers.ProviderAnthropicGateway)
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code,
 		"a gateway has no default endpoint, so a key without one could never be dispatched")
@@ -483,7 +503,7 @@ func TestUpsertExternalKeyHandler_RejectsGatewayKeyWithSlashOnlyBaseURL(t *testi
 	t.Setenv(providers.APIKeyEnvVar(providers.ProviderAnthropicGateway), "")
 
 	repo := &fakeExternalAPIKeyRepo{}
-	rec := postProviderKeyWithBaseURL(
+	rec := postProviderKeyWithBaseURL(t.Context(),
 		upsertKeyEngine(newUpsertKeyService(repo)),
 		providers.ProviderAnthropicGateway,
 		"///",
@@ -500,7 +520,7 @@ func TestUpsertExternalKeyHandler_RejectsRelativeBaseURL(t *testing.T) {
 	t.Setenv(providers.APIKeyEnvVar(providers.ProviderAnthropic), "")
 
 	repo := &fakeExternalAPIKeyRepo{}
-	rec := postProviderKeyWithBaseURL(
+	rec := postProviderKeyWithBaseURL(t.Context(),
 		upsertKeyEngine(newUpsertKeyService(repo)),
 		providers.ProviderAnthropic,
 		"gateway.example.com",
@@ -511,19 +531,19 @@ func TestUpsertExternalKeyHandler_RejectsRelativeBaseURL(t *testing.T) {
 	assert.Equal(t, 0, repo.created)
 }
 
-func postProviderKeyWithAliases(engine *gin.Engine, provider string, aliases map[string]string) *httptest.ResponseRecorder {
+func postProviderKeyWithAliases(ctx context.Context, engine *gin.Engine, provider string, aliases map[string]string) *httptest.ResponseRecorder {
 	body, _ := json.Marshal(map[string]any{"provider": provider, "key": "sk-test-key", "model_aliases": aliases})
-	return postProviderKeyBody(engine, body)
+	return postProviderKeyBody(ctx, engine, body)
 }
 
 func TestUpsertExternalKeyHandler_PersistsAndReturnsModelAliases(t *testing.T) {
 	t.Setenv(providers.APIKeyEnvVar(providers.ProviderAnthropic), "")
 
 	repo := &fakeExternalAPIKeyRepo{}
-	models := fakeDeployedModels{entries: []cluster.DeployedEntry{
+	models := &fakeHMMRoster{entries: []router.DeployedEntry{
 		{Model: "claude-fable-5", Provider: providers.ProviderAnthropic},
 	}}
-	rec := postProviderKeyWithAliases(
+	rec := postProviderKeyWithAliases(t.Context(),
 		upsertKeyEngineWithModels(newUpsertKeyService(repo), models),
 		providers.ProviderAnthropic,
 		map[string]string{"claude-fable-5": " gateway-claude-fable-5 "},
@@ -545,10 +565,10 @@ func TestUpsertExternalKeyHandler_RejectsAliasForUnknownModel(t *testing.T) {
 	t.Setenv(providers.APIKeyEnvVar(providers.ProviderAnthropic), "")
 
 	repo := &fakeExternalAPIKeyRepo{}
-	models := fakeDeployedModels{entries: []cluster.DeployedEntry{
+	models := &fakeHMMRoster{entries: []router.DeployedEntry{
 		{Model: "claude-fable-5", Provider: providers.ProviderAnthropic},
 	}}
-	rec := postProviderKeyWithAliases(
+	rec := postProviderKeyWithAliases(t.Context(),
 		upsertKeyEngineWithModels(newUpsertKeyService(repo), models),
 		providers.ProviderAnthropic,
 		map[string]string{"claude-fabel-5": "gateway-claude-fable-5"},
@@ -561,19 +581,19 @@ func TestUpsertExternalKeyHandler_RejectsAliasForUnknownModel(t *testing.T) {
 		"a rejected upsert must not take out the working key it would have replaced")
 }
 
-func postProviderKeyWithIdentityHeader(engine *gin.Engine, provider, header, format string) *httptest.ResponseRecorder {
+func postProviderKeyWithIdentityHeader(ctx context.Context, engine *gin.Engine, provider, header, format string) *httptest.ResponseRecorder {
 	body, _ := json.Marshal(map[string]any{
 		"provider": provider, "key": "sk-test-key",
 		"identity_header": header, "identity_header_format": format,
 	})
-	return postProviderKeyBody(engine, body)
+	return postProviderKeyBody(ctx, engine, body)
 }
 
 func TestUpsertExternalKeyHandler_PersistsAndReturnsIdentityHeader(t *testing.T) {
 	t.Setenv(providers.APIKeyEnvVar(providers.ProviderAnthropic), "")
 
 	repo := &fakeExternalAPIKeyRepo{}
-	rec := postProviderKeyWithIdentityHeader(
+	rec := postProviderKeyWithIdentityHeader(t.Context(),
 		upsertKeyEngine(newUpsertKeyService(repo)),
 		providers.ProviderAnthropic, " X-Caller-Identity ", "JSON",
 	)
@@ -595,7 +615,7 @@ func TestUpsertExternalKeyHandler_RejectsReservedIdentityHeader(t *testing.T) {
 	t.Setenv(providers.APIKeyEnvVar(providers.ProviderAnthropic), "")
 
 	repo := &fakeExternalAPIKeyRepo{}
-	rec := postProviderKeyWithIdentityHeader(
+	rec := postProviderKeyWithIdentityHeader(t.Context(),
 		upsertKeyEngine(newUpsertKeyService(repo)),
 		providers.ProviderAnthropic, "Authorization", "email",
 	)
@@ -619,7 +639,7 @@ func TestUpsertExternalKeyHandler_RejectsCollidingHeaderDestinationsBeforeReplac
 		"identity_header_format":   auth.IdentityFormatEmail,
 	})
 	require.NoError(t, err)
-	rec := postProviderKeyBody(upsertKeyEngine(newUpsertKeyService(repo)), body)
+	rec := postProviderKeyBody(t.Context(), upsertKeyEngine(newUpsertKeyService(repo)), body)
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Zero(t, repo.created)
@@ -627,7 +647,7 @@ func TestUpsertExternalKeyHandler_RejectsCollidingHeaderDestinationsBeforeReplac
 		"invalid effective configuration must leave the active key untouched")
 }
 
-func aliasUpdateEngine(svc *auth.Service, models admin.DeployedModelsSource) *gin.Engine {
+func aliasUpdateEngine(svc *auth.Service, models admin.HMMRosterSource) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	engine.PUT("/admin/v1/provider-keys/:id/model-aliases", func(c *gin.Context) {
@@ -636,9 +656,9 @@ func aliasUpdateEngine(svc *auth.Service, models admin.DeployedModelsSource) *gi
 	return engine
 }
 
-func putModelAliases(engine *gin.Engine, id string, aliases map[string]string) *httptest.ResponseRecorder {
+func putModelAliases(ctx context.Context, engine *gin.Engine, aliases map[string]string) *httptest.ResponseRecorder {
 	body, _ := json.Marshal(map[string]any{"model_aliases": aliases})
-	req := httptest.NewRequest(http.MethodPut, "/admin/v1/provider-keys/"+id+"/model-aliases", bytes.NewReader(body))
+	req := httptest.NewRequestWithContext(ctx, http.MethodPut, "/admin/v1/provider-keys/"+"ext-1"+"/model-aliases", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	engine.ServeHTTP(rec, req)
@@ -649,9 +669,9 @@ func TestUpdateExternalKeyAliasesHandler_ReplacesAliasesWithoutTheSecret(t *test
 	repo := &fakeExternalAPIKeyRepo{keys: []*auth.ExternalAPIKey{
 		{ID: "ext-1", InstallationID: "inst-1", Provider: providers.ProviderOpenAIGateway},
 	}}
-	models := fakeDeployedModels{entries: []cluster.DeployedEntry{{Model: "gpt-5", Provider: providers.ProviderOpenAI}}}
+	models := &fakeHMMRoster{entries: []router.DeployedEntry{{Model: "gpt-5", Provider: providers.ProviderOpenAI}}}
 
-	rec := putModelAliases(aliasUpdateEngine(newUpsertKeyService(repo), models), "ext-1", map[string]string{"gpt-5": "openai-gpt-5"})
+	rec := putModelAliases(t.Context(), aliasUpdateEngine(newUpsertKeyService(repo), models), map[string]string{"gpt-5": "openai-gpt-5"})
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, map[string]string{"gpt-5": "openai-gpt-5"}, repo.keys[0].ModelAliases,
@@ -667,22 +687,103 @@ func TestUpdateExternalKeyAliasesHandler_RejectsUnknownCatalogModel(t *testing.T
 	repo := &fakeExternalAPIKeyRepo{keys: []*auth.ExternalAPIKey{
 		{ID: "ext-1", InstallationID: "inst-1", Provider: providers.ProviderOpenAIGateway},
 	}}
-	models := fakeDeployedModels{entries: []cluster.DeployedEntry{{Model: "gpt-5", Provider: providers.ProviderOpenAI}}}
+	models := &fakeHMMRoster{entries: []router.DeployedEntry{{Model: "gpt-5", Provider: providers.ProviderOpenAI}}}
 
-	rec := putModelAliases(aliasUpdateEngine(newUpsertKeyService(repo), models), "ext-1", map[string]string{"gpt-6": "openai-gpt-6"})
+	rec := putModelAliases(t.Context(), aliasUpdateEngine(newUpsertKeyService(repo), models), map[string]string{"gpt-6": "openai-gpt-6"})
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Nil(t, repo.keys[0].ModelAliases, "a typo'd catalog id must fail at write time, not silently at runtime")
+}
+
+func TestExternalKeyHandlers_RosterUnavailableIs503(t *testing.T) {
+	t.Setenv(providers.APIKeyEnvVar(providers.ProviderAnthropic), "")
+	models := &fakeHMMRoster{err: errors.New("policy not loaded")}
+
+	repo := &fakeExternalAPIKeyRepo{keys: []*auth.ExternalAPIKey{
+		{ID: "ext-1", InstallationID: "inst-1", Provider: providers.ProviderOpenAIGateway},
+	}}
+	upsert := postProviderKeyWithAliases(t.Context(),
+		upsertKeyEngineWithModels(newUpsertKeyService(repo), models),
+		providers.ProviderAnthropic,
+		map[string]string{"claude-fable-5": "gateway-claude-fable-5"},
+	)
+	assert.Equal(t, http.StatusServiceUnavailable, upsert.Code)
+	assert.Zero(t, repo.created, "aliases must not be stored unvalidated when the roster is unavailable")
+
+	update := putModelAliases(t.Context(), aliasUpdateEngine(newUpsertKeyService(repo), models), map[string]string{"gpt-5": "openai-gpt-5"})
+	assert.Equal(t, http.StatusServiceUnavailable, update.Code)
+	assert.Nil(t, repo.keys[0].ModelAliases)
 }
 
 func TestUpdateExternalKeyAliasesHandler_ForeignKeyIsNotFound(t *testing.T) {
 	repo := &fakeExternalAPIKeyRepo{keys: []*auth.ExternalAPIKey{
 		{ID: "ext-1", InstallationID: "inst-2", Provider: providers.ProviderOpenAIGateway},
 	}}
-	models := fakeDeployedModels{entries: []cluster.DeployedEntry{{Model: "gpt-5", Provider: providers.ProviderOpenAI}}}
+	models := &fakeHMMRoster{entries: []router.DeployedEntry{{Model: "gpt-5", Provider: providers.ProviderOpenAI}}}
 
-	rec := putModelAliases(aliasUpdateEngine(newUpsertKeyService(repo), models), "ext-1", map[string]string{"gpt-5": "openai-gpt-5"})
+	rec := putModelAliases(t.Context(), aliasUpdateEngine(newUpsertKeyService(repo), models), map[string]string{"gpt-5": "openai-gpt-5"})
 
 	assert.Equal(t, http.StatusNotFound, rec.Code, "another tenant's key must read as absent, not as a server error")
 	assert.Nil(t, repo.keys[0].ModelAliases)
+}
+
+func TestUpdateExternalKeyFundingPriorityHandler(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		ownerID    string
+		priority   auth.FundingPriority
+		wantStatus int
+		wantStored auth.FundingPriority
+	}{
+		{name: "sets key first", ownerID: "inst-1", priority: auth.FundingPriorityKeyFirst, wantStatus: http.StatusOK, wantStored: auth.FundingPriorityKeyFirst},
+		{name: "rejects unknown priority", ownerID: "inst-1", priority: "weave_first", wantStatus: http.StatusBadRequest, wantStored: auth.FundingPriorityPlanFirst},
+		{name: "rejects empty priority", ownerID: "inst-1", priority: "", wantStatus: http.StatusBadRequest, wantStored: auth.FundingPriorityPlanFirst},
+		{name: "foreign key is not found", ownerID: "inst-2", priority: auth.FundingPriorityKeyFirst, wantStatus: http.StatusNotFound, wantStored: auth.FundingPriorityPlanFirst},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeExternalAPIKeyRepo{keys: []*auth.ExternalAPIKey{
+				{ID: "ext-1", InstallationID: tc.ownerID, Provider: providers.ProviderAnthropic, FundingPriority: auth.FundingPriorityPlanFirst},
+			}}
+
+			gin.SetMode(gin.TestMode)
+			engine := gin.New()
+			engine.PUT("/admin/v1/provider-keys/:id/funding-priority", func(c *gin.Context) {
+				c.Set("router_installation", &auth.Installation{ID: "inst-1"})
+			}, admin.UpdateExternalKeyFundingPriorityHandler(newUpsertKeyService(repo)))
+			reqBody, _ := json.Marshal(map[string]any{"funding_priority": tc.priority})
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/admin/v1/provider-keys/ext-1/funding-priority", bytes.NewReader(reqBody))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			engine.ServeHTTP(rec, req)
+
+			require.Equal(t, tc.wantStatus, rec.Code)
+			assert.Equal(t, tc.wantStored, repo.keys[0].FundingPriority)
+			if tc.wantStatus != http.StatusOK {
+				return
+			}
+			var body struct {
+				FundingPriority auth.FundingPriority `json:"funding_priority"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+			assert.Equal(t, tc.wantStored, body.FundingPriority)
+		})
+	}
+}
+
+func TestDeleteAPIKeyHandler_ForeignKeyIDReturnsNotFound(t *testing.T) {
+	repo := &fakeAPIKeyRepository{}
+	svc := newAuthServiceForKeyTests(repo, nil)
+	foreign, _, err := svc.IssueAPIKey(context.Background(), "other-inst", nil, nil)
+	require.NoError(t, err)
+	engine := apiKeysEngine(svc)
+	engine.DELETE("/admin/v1/keys/:id", func(c *gin.Context) {
+		c.Set("router_installation", &auth.Installation{ID: testInstallationID})
+	}, admin.DeleteAPIKeyHandler(svc))
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/admin/v1/keys/"+foreign.ID, nil)
+	rr := httptest.NewRecorder()
+	engine.ServeHTTP(rr, req)
+
+	assert.Equal(t, http.StatusNotFound, rr.Code)
+	assert.Empty(t, repo.softDeletedSnapshot())
 }

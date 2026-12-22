@@ -1,0 +1,46 @@
+package credentials
+
+import (
+	"context"
+	"errors"
+
+	"weave-os/router/internal/billing"
+	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/subscriptionlane"
+)
+
+var ErrWeaveCreditsDisabled = errors.New("weave credits are disabled and no customer plan or provider key can serve this request")
+
+func CustomerFunded(creds *requestcontext.Credentials) bool {
+	if creds == nil || creds.CredentialError != nil || len(creds.APIKey) == 0 {
+		return false
+	}
+	return creds.OAuth || creds.Source == requestcontext.SourceBYOK || creds.Source == requestcontext.SourceClient
+}
+
+func CustomerKeyFunded(creds *requestcontext.Credentials) bool {
+	return CustomerFunded(creds) && creds.Source == requestcontext.SourceBYOK
+}
+
+func UnfundedKeyFunds(ctx context.Context, creds *requestcontext.Credentials) bool {
+	return CustomerKeyFunded(creds) && !billing.ByokFeeUnpayable(ctx)
+}
+
+type PreferredFundingProviderKey struct{}
+
+func WithPreferredFundingProvider(ctx context.Context, provider string) context.Context {
+	return context.WithValue(ctx, PreferredFundingProviderKey{}, provider)
+}
+
+func PreferredKeyFunds(ctx context.Context, creds *requestcontext.Credentials, provider string) bool {
+	preferred, _ := ctx.Value(PreferredFundingProviderKey{}).(string)
+	return preferred != "" && preferred == provider && UnfundedKeyFunds(ctx, creds)
+}
+
+func QuotaProofExempt(ctx context.Context, creds *requestcontext.Credentials) bool {
+	return creds != nil && creds.OAuth || PaidCapacityUnfunded(ctx) && UnfundedKeyFunds(ctx, creds)
+}
+
+func PaidCapacityUnfunded(ctx context.Context) bool {
+	return !subscriptionlane.Permits(billing.SubscriptionLaneFromContext(ctx), subscriptionlane.OrganizationCreditsServed)
+}

@@ -41,6 +41,7 @@ func prepareDirectTest(c *gin.Context, svc *auth.Service, cfg *ServingAdmissionC
 	credential := extractToken(c)
 	c.Request.Header.Del("Authorization")
 	c.Request.Header.Del("x-api-key")
+	c.Request.Header.Del("x-goog-api-key")
 	c.Request.Header.Del("X-Weave-User-Email")
 	c.Request.Header.Del("X-Weave-User-Name")
 	c.Request.Header.Set(auth.RouterKeyHeader, credential)
@@ -53,14 +54,22 @@ func directAssertion(ctx context.Context, cfg *ServingAdmissionConfig, installat
 		return *assertion, nil
 	}
 	session := directConversationID(r, body)
+	pin, _ := ctx.Value(benchmarkKey{}).(*policyregistry.BenchmarkPin)
+	if pin != nil && session != "" {
+		session = "benchmark:" + pin.Activation.ID + ":" + session
+	}
 	decider := policyregistry.ServingAdmission{Store: cfg.Store}
+	decide := decider.Decide
+	if pin != nil {
+		decide = pin.Admission(decide)
+	}
 	var scope policyregistry.AdmissionScope
 	var binding policyregistry.SessionReleaseBinding
 	var err error
 	if model, selectsRouter := directRoutingModel(r, body); selectsRouter {
-		scope, binding, err = cfg.Decisions.AdmitRoutingModel(ctx, installationID, keyID, session, model, decider.Decide)
+		scope, binding, err = cfg.Decisions.AdmitRoutingModel(ctx, installationID, keyID, session, model, decide)
 	} else {
-		scope, binding, err = cfg.Decisions.Admit(ctx, installationID, keyID, session, decider.Decide)
+		scope, binding, err = cfg.Decisions.Admit(ctx, installationID, keyID, session, decide)
 	}
 	if err != nil {
 		return policyregistry.ServingAssertion{}, err
@@ -68,53 +77,61 @@ func directAssertion(ctx context.Context, cfg *ServingAdmissionConfig, installat
 	if binding.Target != cfg.Identity.Target {
 		return policyregistry.ServingAssertion{}, errServingFleetMismatch
 	}
-	// Historical policy/classifier references survive a code release; physical
-	// revision identity remains mandatory for release preparation, not retention.
+	if pin != nil && (binding.ActivationID != pin.Activation.ID || binding.Selection.Binding != pin.Activation.SelectionSet) {
+		return policyregistry.ServingAssertion{}, errors.New("benchmark admission changed")
+	}
 	if _, err := policyregistry.ResolveAdmissionBinding(ctx, cfg.Store, binding); err != nil {
 		return policyregistry.ServingAssertion{}, err
 	}
 	return policyregistry.ServingAssertion{APIKeyID: keyID, BodySHA256: policyregistry.Digest(body), Scope: scope, Admission: binding}, nil
 }
 
-// directRoutingModel returns a classifier selector when the request chooses one.
-// Concrete upstream models do not establish a classifier pin for the conversation.
 func directRoutingModel(r *http.Request, body []byte) (router.RoutingModel, bool) {
 	if r.Method != http.MethodPost {
 		return "", false
 	}
 	model := gjson.GetBytes(body, "model").String()
 	switch r.URL.Path {
-	case "/v1/messages", "/v1/chat/completions", "/v1/responses", "/v1/route", "/v1/route/preview", "/v1/route/handoff":
+	case "/v1/messages", "/v1/chat/completions", "/v1/responses", "/v1/route", "/v1/route/chat/completions", "/v1/route/responses", "/v1/route/preview", "/v1/route/handoff":
 	default:
 		if !strings.HasPrefix(r.URL.Path, "/v1beta/models/") || (!strings.HasSuffix(r.URL.Path, ":generateContent") && !strings.HasSuffix(r.URL.Path, ":streamGenerateContent")) {
 			return "", false
 		}
-		// Gemini's handler injects this URL model over any synthetic body.model.
 		model, _, _ = strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1beta/models/"), ":")
 	}
 	if model == "" {
 		return router.ModelAutomatic, true
 	}
 	if router.IsRoutingModel(model) {
-		return router.RoutingModel(model), true
-	}
-	if strings.HasPrefix(model, "weave-") {
-		return "", false // Unknown selectors are rejected by routing-model middleware.
+		return router.CanonicalRoutingModel(model), true
 	}
 	return "", false
 }
+
+const cloudCodeStreamGeneratePath = "/v1internal/rpc/streamGenerateContent"
 
 func directConversationID(r *http.Request, body []byte) string {
 	surface := requestcontext.ConversationChat
 	switch r.URL.Path {
 	case "/v1/messages", "/v1/messages/count_tokens", "/v1/route", "/v1/route/preview", "/v1/route/handoff":
 		surface = requestcontext.ConversationAnthropic
-	case "/v1/responses":
+	case "/v1/responses", "/v1/route/responses":
 		surface = requestcontext.ConversationResponses
+	case cloudCodeStreamGeneratePath:
+		if session := requestcontext.NormalizeClientIdentifier(gjson.GetBytes(body, "request.sessionId").String()); session != "" {
+			return "cloud_code_session:" + session
+		}
+		surface, body = requestcontext.ConversationGemini, []byte(gjson.GetBytes(body, "request").Raw)
 	default:
 		if strings.HasPrefix(r.URL.Path, "/v1beta/models/") {
 			surface = requestcontext.ConversationGemini
 		}
+	}
+	if upstreamGateway, ok := requestcontext.UpstreamGatewayFrom(r.Context()); ok {
+		if upstreamGateway.SessionID != "" {
+			return upstreamGateway.SessionID
+		}
+		return requestcontext.ConversationFingerprint(body, surface)
 	}
 	if id := requestcontext.CanonicalConversationID(r.Header, body, surface); id != "" {
 		return id
@@ -130,7 +147,7 @@ func directTestSurface(r *http.Request) bool {
 		return false
 	}
 	switch r.URL.Path {
-	case "/v1/messages", "/v1/messages/count_tokens", "/v1/route", "/v1/route/preview", "/v1/chat/completions", "/v1/responses", "/v1/router/threads":
+	case "/v1/messages", "/v1/messages/count_tokens", "/v1/route", "/v1/route/chat/completions", "/v1/route/responses", "/v1/route/preview", "/v1/chat/completions", "/v1/responses", "/v1/router/threads":
 		return true
 	}
 	return strings.HasPrefix(r.URL.Path, "/v1beta/models/") &&

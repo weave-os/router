@@ -13,28 +13,38 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// ErrTargetMismatch is returned when a prepared upstream request names a model
-// other than the plan target, so the request never reaches the wire.
 var ErrTargetMismatch = errors.New("prepared request does not match plan target")
 
-// ValidatePreparedTarget checks that the wire-format body prepared for one
-// attempt names the target the plan authorized. Bodies carry either the
-// catalog ID (adapters rewrite to the upstream ID) or the upstream ID itself.
-// Bodies without a top-level model (Gemini carries it in the URL path) are
-// accepted; callers with a path-carried model use ValidateWireModel.
+var ErrRoutingModelOnWire = errors.New("routing model must not be sent to an upstream provider")
+
 func ValidatePreparedTarget(prep providers.PreparedRequest, target inference.Target) error {
-	model := gjson.GetBytes(prep.Body, "model")
+	var model gjson.Result
+	modelCount := 0
+	gjson.ParseBytes(prep.Body).ForEach(func(key, value gjson.Result) bool {
+		if key.String() == "model" {
+			modelCount++
+			model = value
+			if modelCount > 1 {
+				return false
+			}
+		}
+		return true
+	})
+	if modelCount > 1 {
+		return fmt.Errorf("%w: duplicate top-level model key for target %s/%s", ErrTargetMismatch, target.Provider, target.CatalogID)
+	}
 	if !model.Exists() {
 		return nil
 	}
 	return ValidateWireModel(model.String(), target)
 }
 
-// ValidateWireModel checks that the model identity about to be sent upstream
-// is the plan target's catalog or upstream ID.
 func ValidateWireModel(model string, target inference.Target) error {
 	if model == "" {
 		return fmt.Errorf("%w: empty wire model for target %s/%s", ErrTargetMismatch, target.Provider, target.CatalogID)
+	}
+	if router.IsRoutingModel(model) {
+		return fmt.Errorf("%w: %w: wire model %q for target %s/%s", ErrTargetMismatch, ErrRoutingModelOnWire, model, target.Provider, target.CatalogID)
 	}
 	if model == target.CatalogID || (target.UpstreamID != "" && model == target.UpstreamID) {
 		return nil
@@ -42,9 +52,6 @@ func ValidateWireModel(model string, target inference.Target) error {
 	return fmt.Errorf("%w: wire model %q, plan target %s/%s (upstream %q)", ErrTargetMismatch, model, target.Provider, target.CatalogID, target.UpstreamID)
 }
 
-// GuardTarget wraps client so every Proxy call is checked against target
-// before it reaches the wire. Surfaces that prepare the upstream body inside
-// their attempt closure get the same pre-I/O guarantee as Buffered.
 func GuardTarget(client providers.Client, target inference.Target) providers.Client {
 	return targetGuard{Client: client, target: target}
 }

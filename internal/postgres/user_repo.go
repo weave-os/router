@@ -2,12 +2,14 @@ package postgres
 
 import (
 	"context"
+	"errors"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/postgres/dbbudget"
 	"weave-os/router/internal/sqlc"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -15,7 +17,6 @@ type userRepo struct {
 	tx sqlc.DBTX
 }
 
-// NewUserRepository wires the SQLC user queries to auth.UserRepository.
 func NewUserRepository(tx sqlc.DBTX) auth.UserRepository {
 	return &userRepo{tx: tx}
 }
@@ -29,25 +30,13 @@ func (r *userRepo) UpsertByEmail(ctx context.Context, params auth.UpsertUserPara
 	row, err := q.UpsertModelRouterUserByEmail(ctx, sqlc.UpsertModelRouterUserByEmailParams{
 		InstallationID:    installationID,
 		Email:             params.Email,
-		ClaudeAccountUUID: claudeAccountUUIDArg(params.ClaudeAccountUUID),
+		ClaudeAccountUUID: nullableUUIDArg(params.ClaudeAccountUUID),
 		DisplayName:       nullableTextArg(params.DisplayName),
 	})
 	if err != nil {
 		return nil, err
 	}
-	// The merge-or-insert CTE returns a generated UNION row type with the
-	// same fields as RouterModelRouterUser; map by field to reuse toAuthUser.
-	return toAuthUser(sqlc.RouterModelRouterUser{
-		ID:                  row.ID,
-		InstallationID:      row.InstallationID,
-		Email:               row.Email,
-		ClaudeAccountUUID:   row.ClaudeAccountUUID,
-		FirstSeenAt:         row.FirstSeenAt,
-		LastSeenAt:          row.LastSeenAt,
-		DeletedAt:           row.DeletedAt,
-		DisplayName:         row.DisplayName,
-		CredentialSubjectID: row.CredentialSubjectID,
-	}), nil
+	return toAuthUser(sqlc.RouterModelRouterUser(row)), nil
 }
 
 func (r *userRepo) UpsertByAccountUUID(ctx context.Context, params auth.UpsertUserByAccountUUIDParams) (*auth.User, error) {
@@ -60,31 +49,60 @@ func (r *userRepo) UpsertByAccountUUID(ctx context.Context, params auth.UpsertUs
 		return nil, err
 	}
 	q := dbbudget.Queries(r.tx)
-	row, err := q.UpsertModelRouterUserByAccountUUID(ctx, sqlc.UpsertModelRouterUserByAccountUUIDParams{
-		InstallationID:    installationID,
-		ClaudeAccountUUID: accountUUID,
-		DisplayName:       nullableTextArg(params.DisplayName),
-	})
-	if err != nil {
-		return nil, err
+	queryParams := sqlc.UpsertModelRouterUserByAccountUUIDParams{
+		InstallationID:      installationID,
+		ClaudeAccountUUID:   accountUUID,
+		CredentialSubjectID: nullableUUIDArg(params.CredentialSubjectID),
+		DisplayName:         nullableTextArg(params.DisplayName),
 	}
-	return toAuthUser(row), nil
+	const maxUniqueConflictRetries = 3
+	var row sqlc.UpsertModelRouterUserByAccountUUIDRow
+	for range maxUniqueConflictRetries {
+		row, err = q.UpsertModelRouterUserByAccountUUID(ctx, queryParams)
+		if err == nil {
+			return toAuthUser(sqlc.RouterModelRouterUser(row)), nil
+		}
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != uniqueViolationCode {
+			return nil, err
+		}
+	}
+	return nil, err
 }
 
 func (r *userRepo) UpsertByCredentialSubject(ctx context.Context, params auth.UpsertUserByCredentialSubjectParams) (*auth.User, error) {
-	installationID, err := uuid.Parse(params.InstallationID)
-	if err != nil {
-		return nil, err
-	}
-	credentialSubjectID, err := uuid.Parse(params.CredentialSubjectID)
-	if err != nil {
-		return nil, err
-	}
-	row, err := dbbudget.Queries(r.tx).UpsertModelRouterUserByCredentialSubject(ctx, sqlc.UpsertModelRouterUserByCredentialSubjectParams{
-		InstallationID:      installationID,
-		CredentialSubjectID: credentialSubjectID,
-		DisplayName:         nullableTextArg(params.DisplayName),
+	return upsertScopedUser(params.InstallationID, params.CredentialSubjectID, func(installationID, credentialSubjectID uuid.UUID) (sqlc.RouterModelRouterUser, error) {
+		row, err := dbbudget.Queries(r.tx).UpsertModelRouterUserByCredentialSubject(ctx, sqlc.UpsertModelRouterUserByCredentialSubjectParams{
+			InstallationID:      installationID,
+			CredentialSubjectID: credentialSubjectID,
+			DisplayName:         nullableTextArg(params.DisplayName),
+		})
+		if err != nil {
+			return sqlc.RouterModelRouterUser{}, err
+		}
+		return sqlc.RouterModelRouterUser(row), nil
 	})
+}
+
+func (r *userRepo) UpsertByUnidentifiedKey(ctx context.Context, params auth.UpsertUserByUnidentifiedKeyParams) (*auth.User, error) {
+	return upsertScopedUser(params.InstallationID, params.SharedKeyID, func(installationID, sharedKeyID uuid.UUID) (sqlc.RouterModelRouterUser, error) {
+		return dbbudget.Queries(r.tx).UpsertModelRouterUserByUnidentifiedKey(ctx, sqlc.UpsertModelRouterUserByUnidentifiedKeyParams{
+			InstallationID: installationID,
+			SharedKeyID:    sharedKeyID,
+		})
+	})
+}
+
+func upsertScopedUser(installationID, scopeID string, upsert func(installationID, scopeID uuid.UUID) (sqlc.RouterModelRouterUser, error)) (*auth.User, error) {
+	parsedInstallationID, err := uuid.Parse(installationID)
+	if err != nil {
+		return nil, err
+	}
+	parsedScopeID, err := uuid.Parse(scopeID)
+	if err != nil {
+		return nil, err
+	}
+	row, err := upsert(parsedInstallationID, parsedScopeID)
 	if err != nil {
 		return nil, err
 	}
@@ -136,6 +154,10 @@ func toAuthUser(row sqlc.RouterModelRouterUser) *auth.User {
 		s := uuid.UUID(row.ClaudeAccountUUID.Bytes).String()
 		user.ClaudeAccountUUID = &s
 	}
+	if row.CredentialSubjectID.Valid {
+		s := uuid.UUID(row.CredentialSubjectID.Bytes).String()
+		user.CredentialSubjectID = &s
+	}
 	if row.DisplayName != nil {
 		s := *row.DisplayName
 		user.DisplayName = &s
@@ -143,7 +165,7 @@ func toAuthUser(row sqlc.RouterModelRouterUser) *auth.User {
 	return user
 }
 
-func claudeAccountUUIDArg(s *string) pgtype.UUID {
+func nullableUUIDArg(s *string) pgtype.UUID {
 	if s == nil || *s == "" {
 		return pgtype.UUID{Valid: false}
 	}
@@ -154,9 +176,6 @@ func claudeAccountUUIDArg(s *string) pgtype.UUID {
 	return pgtype.UUID{Bytes: parsed, Valid: true}
 }
 
-// nullableTextArg lifts an optional Go string into the *string shape SQLC
-// generates for sqlc.narg('display_name')::text. Empty values map to NULL so
-// COALESCE on conflict preserves the row's existing value.
 func nullableTextArg(s *string) *string {
 	if s == nil || *s == "" {
 		return nil

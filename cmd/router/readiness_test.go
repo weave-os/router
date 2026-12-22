@@ -39,11 +39,11 @@ func TestReadinessCheckerRequiresDatabase(t *testing.T) {
 	}), healthCheckerFunc(func(context.Context) error {
 		t.Fatal("HMM readiness should not run when PostgreSQL is unavailable")
 		return nil
-	}), strategySet{router.StrategyCluster: true}, router.StrategyCluster)
+	}), strategySet{router.StrategyHMMEmbedding: true}, router.StrategyHMMEmbedding)
 
 	err := checker.CheckHealth(context.Background())
 	require.Error(t, err)
-	assert.ErrorIs(t, err, databaseErr)
+	require.ErrorIs(t, err, databaseErr)
 	assert.ErrorContains(t, err, "postgres readiness check failed")
 }
 
@@ -56,26 +56,26 @@ func TestReadinessCheckerChecksHMMAfterDatabase(t *testing.T) {
 	}), healthCheckerFunc(func(context.Context) error {
 		checks = append(checks, "hmm")
 		return hmmErr
-	}), strategySet{router.StrategyCluster: true}, router.StrategyCluster)
+	}), strategySet{router.StrategyHMMEmbedding: true}, router.StrategyHMMEmbedding)
 
 	err := checker.CheckHealth(context.Background())
 	require.Error(t, err)
-	assert.ErrorIs(t, err, hmmErr)
+	require.ErrorIs(t, err, hmmErr)
 	assert.Equal(t, []string{"postgres", "hmm"}, checks)
 }
 
 func TestReadinessCheckerWithoutHMM(t *testing.T) {
-	checker := newReadinessChecker(databasePingerFunc(healthyDatabase), nil, strategySet{router.StrategyCluster: true}, router.StrategyCluster)
+	checker := newReadinessChecker(databasePingerFunc(healthyDatabase), nil, strategySet{router.StrategyHMMEmbedding: true}, router.StrategyHMMEmbedding)
 
 	assert.NoError(t, checker.CheckHealth(context.Background()))
 }
 
 func TestReadinessCheckerFailsWhenDefaultStrategyHasNoRouter(t *testing.T) {
-	checker := newReadinessChecker(databasePingerFunc(healthyDatabase), nil, strategySet{router.StrategyCluster: true}, router.StrategyHMMEmbedding)
+	checker := newReadinessChecker(databasePingerFunc(healthyDatabase), nil, strategySet{router.StrategyHMM: true}, router.StrategyHMMEmbedding)
 
 	err := checker.CheckHealth(context.Background())
 	require.Error(t, err)
-	assert.ErrorIs(t, err, router.ErrStrategyUnavailable)
+	require.ErrorIs(t, err, router.ErrStrategyUnavailable)
 	assert.ErrorContains(t, err, `default strategy "hmm_embedding"`)
 }
 

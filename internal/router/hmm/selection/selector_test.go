@@ -8,9 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"weave-os/router/internal/router/escalation"
-	"weave-os/router/internal/router/hmm/rosterdata"
 	"weave-os/router/internal/router/hmm/selection"
 	"weave-os/router/internal/router/policy"
+	"weave-os/router/internal/router/rosterdata"
 )
 
 func TestSelectorReturnsDeterministicPick(t *testing.T) {
@@ -33,7 +33,8 @@ func TestSelectorFailsClosedWithoutClassification(t *testing.T) {
 
 	_, err := selector(context.Background(), policy.SelectionInput{Harness: "claude-code"})
 
-	assert.ErrorIs(t, err, selection.ErrNoEligibleArm)
+	require.ErrorIs(t, err, selection.ErrInvalidClassifierOutput)
+	assert.NotErrorIs(t, err, selection.ErrNoEligibleArm, "a broken classifier is an outage, not an eligibility result")
 }
 
 func TestSelectorUnscorableUsesRosterAndDoesNotDowngradeEscalation(t *testing.T) {
@@ -79,8 +80,8 @@ func TestSelectorRejectsMismatchedClassOrder(t *testing.T) {
 	}
 
 	_, err := selector(context.Background(), input)
-	assert.ErrorIs(t, err, selection.ErrClassifierTaxonomyMismatch)
-	assert.NotErrorIs(t, err, selection.ErrNoEligibleArm)
+	require.ErrorIs(t, err, selection.ErrClassifierTaxonomyMismatch)
+	require.NotErrorIs(t, err, selection.ErrNoEligibleArm)
 
 	input.ClassOrder = append([]string(nil), roster.ClassOrder...)
 	pick, err := selector(context.Background(), input)
@@ -99,12 +100,12 @@ func TestSelectorKeepsCrossProviderCandidatesAndAppliesBoundedPreferences(t *tes
 				Arms: []string{
 					"openai/gpt-5.6-sol",
 					"x-ai/grok-4.6",
-					"anthropic/claude-fable-5.1",
+					"anthropic/claude-fable-5.2",
 				},
 				ArmScores: map[string]float64{
 					"openai/gpt-5.6-sol":         30,
 					"x-ai/grok-4.6":              29.8,
-					"anthropic/claude-fable-5.1": 29.7,
+					"anthropic/claude-fable-5.2": 29.7,
 				},
 			},
 		},
@@ -116,7 +117,7 @@ func TestSelectorKeepsCrossProviderCandidatesAndAppliesBoundedPreferences(t *tes
 		CandidateRosterIDs: []string{
 			"openai/gpt-5.6-sol",
 			"x-ai/grok-4.6",
-			"anthropic/claude-fable-5.1",
+			"anthropic/claude-fable-5.2",
 		},
 		PreferredModels: []string{"grok-4.6"},
 	}

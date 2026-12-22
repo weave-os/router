@@ -11,6 +11,8 @@ import (
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/billing"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
 	"weave-os/router/internal/subscriptions/entitlement"
 
@@ -129,6 +131,7 @@ func runAllowanceMiddleware(
 	allowances *stubAllowances,
 	apiKey *auth.APIKey,
 ) (*httptest.ResponseRecorder, bool, entitlement.Coverage) {
+	t.Helper()
 	return runAllowanceMiddlewareWithAuth(t, entitlements, allowances, apiKey, "")
 }
 
@@ -152,7 +155,7 @@ func runAllowanceMiddlewareWithAuth(
 		if apiKey != nil {
 			c.Set("router_api_key", apiKey)
 		}
-		middleware.WithSubscriberAllowance(svc)(c)
+		middleware.WithSubscriberAllowance(svc, credentials.RequestPresentsCoveringSubscription)(c)
 		if c.IsAborted() {
 			return
 		}
@@ -162,7 +165,7 @@ func runAllowanceMiddlewareWithAuth(
 	})
 
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
 	if authHeader != "" {
 		req.Header.Set("Authorization", authHeader)
 	}
@@ -196,7 +199,7 @@ func TestWithSubscriberAllowance_ClaudeOAuthDoesNotRestrictNonSubscriber(t *test
 	engine := gin.New()
 	engine.POST("/v1/messages", func(c *gin.Context) {
 		c.Set("router_api_key", subscriberAPIKey())
-		middleware.WithSubscriberAllowance(svc)(c)
+		middleware.WithSubscriberAllowance(svc, credentials.RequestPresentsCoveringSubscription)(c)
 		if c.IsAborted() {
 			return
 		}
@@ -205,7 +208,7 @@ func TestWithSubscriberAllowance_ClaudeOAuthDoesNotRestrictNonSubscriber(t *test
 		c.Status(http.StatusOK)
 	})
 
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
 	req.Header.Set("Authorization", "Bearer sk-ant-oat-abc123")
 	engine.ServeHTTP(httptest.NewRecorder(), req)
 
@@ -293,10 +296,10 @@ func runSubscriberOrganizationBillingChain(
 		c.Set("router_api_key", subscriberAPIKey())
 		c.Next()
 	})
-	engine.Use(middleware.WithSubscriberAllowance(allowanceService))
-	engine.Use(middleware.WithBalanceCheck(billingService, billing.MinBalanceMicros))
-	engine.Use(middleware.WithAPIKeySpendCap(billingService))
-	engine.Use(middleware.WithOrgMonthlySpendCap(billingService))
+	engine.Use(middleware.WithSubscriberAllowance(allowanceService, credentials.RequestPresentsCoveringSubscription))
+	engine.Use(middleware.WithBalanceCheck(billingService, billing.MinBalanceMicros, credentials.RequestHasCustomerFunding))
+	engine.Use(middleware.WithAPIKeySpendCap(billingService, credentials.RequestHasCustomerFunding))
+	engine.Use(middleware.WithOrgMonthlySpendCap(billingService, credentials.RequestHasCustomerFunding))
 	reached := false
 	engine.POST("/v1/messages", func(c *gin.Context) {
 		reached = true
@@ -304,7 +307,7 @@ func runSubscriberOrganizationBillingChain(
 	})
 
 	recorder := httptest.NewRecorder()
-	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v1/messages", nil))
+	engine.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil))
 	return recorder, reached
 }
 
@@ -384,7 +387,7 @@ func TestWithSubscriberAllowance_ExhaustedServesOnOrganizationCredits(t *testing
 	engine := gin.New()
 	engine.POST("/v1/messages", func(c *gin.Context) {
 		c.Set("router_api_key", subscriberAPIKey())
-		middleware.WithSubscriberAllowance(svc)(c)
+		middleware.WithSubscriberAllowance(svc, credentials.RequestPresentsCoveringSubscription)(c)
 		if c.IsAborted() {
 			return
 		}
@@ -392,7 +395,7 @@ func TestWithSubscriberAllowance_ExhaustedServesOnOrganizationCredits(t *testing
 		c.Status(http.StatusOK)
 	})
 	w := httptest.NewRecorder()
-	engine.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/messages", nil))
+	engine.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil))
 
 	assert.True(t, reached, "a spent allowance falls back to organization credits")
 	assert.Equal(t, http.StatusOK, w.Code)
@@ -418,10 +421,12 @@ func TestWithSubscriberAllowance_503WhenAllowanceUnreadable(t *testing.T) {
 			require.Equal(t, http.StatusServiceUnavailable, w.Code)
 
 			var body struct {
-				Error string `json:"error"`
+				Error struct {
+					Code string `json:"code"`
+				} `json:"error"`
 			}
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
-			assert.Equal(t, "billing_unavailable", body.Error)
+			assert.Equal(t, "billing_unavailable", body.Error.Code)
 		})
 	}
 }
@@ -497,11 +502,11 @@ func TestWithSubscriberAllowance_ChargesTheResolvedCaller(t *testing.T) {
 			APIKeyID:     subscriberAPIKey().ID,
 		})
 		entitlements.observe = func(id entitlement.SubscriberID) { metered = id }
-		middleware.WithSubscriberAllowance(svc)(c)
+		middleware.WithSubscriberAllowance(svc, credentials.RequestPresentsCoveringSubscription)(c)
 		c.Status(http.StatusOK)
 	})
 
-	engine.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/messages", nil))
+	engine.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil))
 
 	assert.Equal(t, entitlement.SubscriberID(callerSubscriberID), metered)
 }
@@ -523,11 +528,11 @@ func TestWithSubscriberAllowance_StampsSpentWindow(t *testing.T) {
 			engine := gin.New()
 			engine.POST("/v1/messages", func(c *gin.Context) {
 				c.Set("router_api_key", subscriberAPIKey())
-				middleware.WithSubscriberAllowance(svc)(c)
+				middleware.WithSubscriberAllowance(svc, credentials.RequestPresentsCoveringSubscription)(c)
 				window, spent = entitlement.SpentWindowFromContext(c.Request.Context())
 				c.Status(http.StatusOK)
 			})
-			engine.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/messages", nil))
+			engine.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil))
 
 			require.Equal(t, testCase.spent, spent)
 			if testCase.spent {
@@ -539,4 +544,42 @@ func TestWithSubscriberAllowance_StampsSpentWindow(t *testing.T) {
 			}
 		})
 	}
+}
+
+func runPoolAllowanceMiddleware(t *testing.T, entitlements *stubEntitlements, prepare func(context.Context) context.Context) (bool, entitlement.Coverage) {
+	t.Helper()
+	svc := entitlement.NewService(entitlements, &stubAllowances{}).WithClock(func() time.Time { return allowanceNow })
+	reached := false
+	var observed entitlement.Coverage
+	engine := gin.New()
+	engine.POST("/v1/messages", func(c *gin.Context) {
+		c.Set("router_api_key", &auth.APIKey{ID: "33333333-3333-3333-3333-333333333333"})
+		c.Set("router_installation", &auth.Installation{ID: "installation", PoolSubjectID: allowanceSubscriberID})
+		c.Request = c.Request.WithContext(prepare(c.Request.Context()))
+		middleware.WithSubscriberAllowance(svc, credentials.RequestPresentsCoveringSubscription)(c)
+		if c.IsAborted() {
+			return
+		}
+		reached = true
+		observed, _ = entitlement.CoverageFromContext(c.Request.Context())
+		c.Status(http.StatusOK)
+	})
+	engine.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil))
+	return reached, observed
+}
+
+func TestWithSubscriberAllowance_OwnerlessKeyIgnoresInstallationPool(t *testing.T) {
+	entitlements := &stubEntitlements{current: activeSubscriberEntitlement(), found: true}
+	reached, coverage := runPoolAllowanceMiddleware(t, entitlements, func(ctx context.Context) context.Context { return ctx })
+	require.True(t, reached)
+	assert.Empty(t, coverage.SubscriberID)
+}
+
+func TestWithSubscriberAllowance_InternalTestIgnoresInstallationPool(t *testing.T) {
+	entitlements := &stubEntitlements{current: activeSubscriberEntitlement(), found: true}
+	reached, coverage := runPoolAllowanceMiddleware(t, entitlements, func(ctx context.Context) context.Context {
+		return requestcontext.WithInternalTestIdentity(ctx, requestcontext.InternalTestIdentity{SubjectID: "subject", SessionID: "session"})
+	})
+	require.True(t, reached)
+	assert.Empty(t, coverage.SubscriberID)
 }

@@ -26,12 +26,12 @@ func newClock() *clock { return &clock{now: time.Date(2026, 10, 20, 12, 0, 0, 0,
 
 func anyModel(string) bool { return true }
 
-// stateOf reports the position of model's shared circuit, or of org's
-// isolated circuit for it when isolated is set.
-func stateOf(r *Registry, org, model string, isolated bool) State {
+// circuitStateOf reports the position of overloadedModel's shared circuit, or of
+// org's isolated circuit for it when isolated is set.
+func circuitStateOf(r *Registry, org string, isolated bool) State {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	c := r.circuits[circuitKey(org, model, isolated)]
+	c := r.circuits[circuitKey(org, overloadedModel, isolated)]
 	switch {
 	case c == nil:
 		return StateClosed
@@ -42,8 +42,9 @@ func stateOf(r *Registry, org, model string, isolated bool) State {
 }
 
 func withdrawnFrom(r *Registry, org, model string) bool {
-	_, ok := r.Withdrawn(org)[model]
-	return ok
+	_, shared := r.Withdrawn(org, false)[model]
+	_, isolated := r.Withdrawn(org, true)[model]
+	return shared || isolated
 }
 
 func newRegistry(c *clock) *Registry {
@@ -69,12 +70,12 @@ func strike(r *Registry, org, model string, isolated bool, times int) Transition
 func openShared(t *testing.T, r *Registry) {
 	t.Helper()
 	strike(r, weaveOrg, overloadedModel, false, 3)
-	require.Equal(t, StateOpen, stateOf(r, weaveOrg, overloadedModel, false))
+	require.Equal(t, StateOpen, circuitStateOf(r, weaveOrg, false))
 }
 
 func claim(t *testing.T, r *Registry, org string) Probe {
 	t.Helper()
-	probe, _, ok := r.ClaimProbe(org, anyModel)
+	probe, _, ok := r.ClaimProbe(org, false, anyModel)
 	require.True(t, ok)
 	return probe
 }
@@ -85,7 +86,7 @@ func TestSharedCircuitOpensOnStrikesFromAnyOrganization(t *testing.T) {
 
 	r.RecordOverload(weaveOrg, overloadedModel, false)
 	r.RecordOverload(musinsaOrg, overloadedModel, false)
-	assert.Equal(t, StateClosed, stateOf(r, weaveOrg, overloadedModel, false))
+	assert.Equal(t, StateClosed, circuitStateOf(r, weaveOrg, false))
 
 	opened := r.RecordOverload(cortexOrg, overloadedModel, false)
 
@@ -146,8 +147,8 @@ func TestStrikesOutsideWindowAgeOut(t *testing.T) {
 	c.Advance(2*time.Minute + time.Second)
 	r.RecordOverload(weaveOrg, overloadedModel, false)
 
-	assert.Equal(t, StateClosed, stateOf(r, weaveOrg, overloadedModel, false))
-	assert.Nil(t, r.Withdrawn(weaveOrg))
+	assert.Equal(t, StateClosed, circuitStateOf(r, weaveOrg, false))
+	assert.Nil(t, r.Withdrawn(weaveOrg, false))
 }
 
 // A gateway organization's circuit is its own: its failures never move the
@@ -161,9 +162,9 @@ func TestIsolatedCircuitStaysWithItsOrganization(t *testing.T) {
 	assert.Equal(t, StateOpen, opened.To)
 	assert.True(t, opened.Isolated)
 	assert.True(t, withdrawnFrom(r, cortexOrg, overloadedModel), "the owner needs no further confirmation")
-	assert.Equal(t, StateClosed, stateOf(r, cortexOrg, overloadedModel, false), "the shared circuit is untouched")
+	assert.Equal(t, StateClosed, circuitStateOf(r, cortexOrg, false), "the shared circuit is untouched")
 	assert.False(t, withdrawnFrom(r, weaveOrg, overloadedModel))
-	assert.Equal(t, StateClosed, stateOf(r, weaveOrg, overloadedModel, true))
+	assert.Equal(t, StateClosed, circuitStateOf(r, weaveOrg, true))
 }
 
 // Shared evidence does not reach a gateway organization's own circuit either.
@@ -172,7 +173,7 @@ func TestSharedCircuitDoesNotTouchIsolatedCircuits(t *testing.T) {
 	r := newRegistry(c)
 	openShared(t, r)
 
-	assert.Equal(t, StateClosed, stateOf(r, cortexOrg, overloadedModel, true))
+	assert.Equal(t, StateClosed, circuitStateOf(r, cortexOrg, true))
 	assert.False(t, withdrawnFrom(r, cortexOrg, overloadedModel))
 }
 
@@ -182,7 +183,7 @@ func TestOpenCircuitIsNotDueBeforeRecoveryTimeout(t *testing.T) {
 	openShared(t, r)
 
 	c.Advance(29 * time.Second)
-	_, _, ok := r.ClaimProbe(weaveOrg, anyModel)
+	_, _, ok := r.ClaimProbe(weaveOrg, false, anyModel)
 
 	assert.False(t, ok)
 }
@@ -200,7 +201,7 @@ func TestHalfOpenAdmitsExactlyOneProbe(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, _, ok := r.ClaimProbe(org, anyModel); ok {
+			if _, _, ok := r.ClaimProbe(org, false, anyModel); ok {
 				mu.Lock()
 				claims++
 				mu.Unlock()
@@ -210,7 +211,7 @@ func TestHalfOpenAdmitsExactlyOneProbe(t *testing.T) {
 	wg.Wait()
 
 	assert.Equal(t, 1, claims)
-	assert.Equal(t, StateHalfOpen, stateOf(r, weaveOrg, overloadedModel, false))
+	assert.Equal(t, StateHalfOpen, circuitStateOf(r, weaveOrg, false))
 	assert.True(t, withdrawnFrom(r, weaveOrg, overloadedModel), "half-open stays withdrawn for everyone but the prober")
 }
 
@@ -226,10 +227,10 @@ func TestServedProbeClosesForEveryOrganization(t *testing.T) {
 	closed := r.ProbeSucceeded(claim(t, r, musinsaOrg))
 
 	assert.Equal(t, StateClosed, closed.To)
-	assert.Nil(t, r.Withdrawn(weaveOrg))
-	assert.Nil(t, r.Withdrawn(musinsaOrg))
+	assert.Nil(t, r.Withdrawn(weaveOrg, false))
+	assert.Nil(t, r.Withdrawn(musinsaOrg, false))
 	strike(r, weaveOrg, overloadedModel, false, 2)
-	assert.Equal(t, StateClosed, stateOf(r, weaveOrg, overloadedModel, false), "strikes from before the outage do not carry over")
+	assert.Equal(t, StateClosed, circuitStateOf(r, weaveOrg, false), "strikes from before the outage do not carry over")
 }
 
 // An organization that never confirmed may still probe, so a shared circuit
@@ -251,13 +252,68 @@ func TestOnlyTheOwnerProbesAnIsolatedCircuit(t *testing.T) {
 	strike(r, cortexOrg, overloadedModel, true, 3)
 	c.Advance(30 * time.Second)
 
-	_, _, claimedByOther := r.ClaimProbe(weaveOrg, anyModel)
-	owner, _, ok := r.ClaimProbe(cortexOrg, anyModel)
+	_, _, claimedByOther := r.ClaimProbe(weaveOrg, true, anyModel)
+	owner, _, ok := r.ClaimProbe(cortexOrg, true, anyModel)
 
 	assert.False(t, claimedByOther)
 	require.True(t, ok)
 	assert.Equal(t, StateClosed, r.ProbeSucceeded(owner).To)
-	assert.Nil(t, r.Withdrawn(cortexOrg))
+	assert.Nil(t, r.Withdrawn(cortexOrg, true))
+}
+
+// A due shared circuit is offered to provider-direct traffic only: a request
+// through an organization's own gateway cannot take its probe, whether or not
+// that organization confirmed the circuit.
+func TestGatewayTrafficIsNotOfferedSharedCircuit(t *testing.T) {
+	c := newClock()
+	r := newRegistry(c)
+	openShared(t, r)
+	c.Advance(30 * time.Second)
+
+	_, _, claimedByGateway := r.ClaimProbe(cortexOrg, true, anyModel)
+	_, _, claimedByConfirmedGateway := r.ClaimProbe(weaveOrg, true, anyModel)
+
+	assert.False(t, claimedByGateway)
+	assert.False(t, claimedByConfirmedGateway)
+	assert.Equal(t, StateOpen, circuitStateOf(r, weaveOrg, false), "the probe is still due for provider-direct traffic")
+	assert.False(t, claim(t, r, musinsaOrg).Isolated())
+}
+
+// An organization's provider-direct traffic is no evidence about its gateway:
+// only a request through the gateway probes the organization's own circuit.
+func TestDirectTrafficIsNotOfferedIsolatedCircuit(t *testing.T) {
+	c := newClock()
+	r := newRegistry(c)
+	strike(r, cortexOrg, overloadedModel, true, 3)
+	c.Advance(30 * time.Second)
+
+	_, _, claimedDirect := r.ClaimProbe(cortexOrg, false, anyModel)
+	owner, _, ok := r.ClaimProbe(cortexOrg, true, anyModel)
+
+	assert.False(t, claimedDirect)
+	require.True(t, ok)
+	assert.True(t, owner.Isolated())
+}
+
+// A circuit withdraws the model from its own kind of traffic only: an
+// organization with both circuits open sees the shared one on provider-direct
+// requests and its own on gateway requests, and each closes without the other.
+func TestWithdrawalStaysInsideTheCircuitsDomain(t *testing.T) {
+	c := newClock()
+	r := newRegistry(c)
+	openShared(t, r)
+	assert.Nil(t, r.Withdrawn(weaveOrg, true), "a confirmed shared circuit does not withdraw gateway traffic")
+	strike(r, weaveOrg, overloadedModel, true, 3)
+	c.Advance(30 * time.Second)
+	own, _, ok := r.ClaimProbe(weaveOrg, true, anyModel)
+	require.True(t, ok)
+
+	r.ProbeSucceeded(own)
+
+	assert.Nil(t, r.Withdrawn(weaveOrg, true), "the gateway circuit closed on its own probe")
+	assert.Equal(t, map[string]struct{}{overloadedModel: {}}, r.Withdrawn(weaveOrg, false), "the shared circuit is still open")
+	assert.Equal(t, StateClosed, r.ProbeSucceeded(claim(t, r, weaveOrg)).To)
+	assert.Nil(t, r.Withdrawn(weaveOrg, false))
 }
 
 func TestFailedProbeReopensWithBackoffUpToCap(t *testing.T) {
@@ -275,7 +331,7 @@ func TestFailedProbeReopensWithBackoffUpToCap(t *testing.T) {
 		assert.True(t, withdrawnFrom(r, weaveOrg, overloadedModel), "confirmations carry over a failed probe")
 	}
 	c.Advance(2*time.Minute - time.Second)
-	_, _, ok := r.ClaimProbe(weaveOrg, anyModel)
+	_, _, ok := r.ClaimProbe(weaveOrg, false, anyModel)
 	assert.False(t, ok, "the capped recovery timeout still applies")
 }
 
@@ -290,7 +346,7 @@ func TestOverloadWhileHalfOpenLeavesProbeInCharge(t *testing.T) {
 
 	r.RecordOverload(weaveOrg, overloadedModel, false)
 
-	assert.Equal(t, StateHalfOpen, stateOf(r, weaveOrg, overloadedModel, false))
+	assert.Equal(t, StateHalfOpen, circuitStateOf(r, weaveOrg, false))
 	assert.Equal(t, StateClosed, r.ProbeSucceeded(probe).To)
 }
 
@@ -337,7 +393,7 @@ func TestStaleProbeCannotResolveCircuit(t *testing.T) {
 
 	assert.False(t, r.ProbeSucceeded(stale).Changed(), "a resolved probe cannot close the circuit")
 	assert.False(t, r.ReleaseProbe(stale).Changed())
-	assert.Equal(t, StateHalfOpen, stateOf(r, weaveOrg, overloadedModel, false))
+	assert.Equal(t, StateHalfOpen, circuitStateOf(r, weaveOrg, false))
 	assert.Equal(t, StateClosed, r.ProbeSucceeded(current).To)
 }
 
@@ -349,9 +405,9 @@ func TestAbandonedProbeIsReclaimedAfterLease(t *testing.T) {
 	stale := claim(t, r, weaveOrg)
 
 	c.Advance(probeLease - time.Second)
-	_, _, early := r.ClaimProbe(weaveOrg, anyModel)
+	_, _, early := r.ClaimProbe(weaveOrg, false, anyModel)
 	c.Advance(time.Second)
-	_, _, late := r.ClaimProbe(weaveOrg, anyModel)
+	_, _, late := r.ClaimProbe(weaveOrg, false, anyModel)
 
 	assert.False(t, early)
 	assert.True(t, late)
@@ -364,10 +420,10 @@ func TestClaimSkipsIneligibleModels(t *testing.T) {
 	openShared(t, r)
 	c.Advance(30 * time.Second)
 
-	_, _, ok := r.ClaimProbe(weaveOrg, func(string) bool { return false })
+	_, _, ok := r.ClaimProbe(weaveOrg, false, func(string) bool { return false })
 
 	assert.False(t, ok)
-	assert.Equal(t, StateOpen, stateOf(r, weaveOrg, overloadedModel, false), "an ineligible request leaves the circuit due for the next one")
+	assert.Equal(t, StateOpen, circuitStateOf(r, weaveOrg, false), "an ineligible request leaves the circuit due for the next one")
 }
 
 // An organization with withdrawals of its own still never sees another
@@ -380,8 +436,9 @@ func TestIsolatedCircuitDoesNotLeakIntoOtherOrganizationsWithdrawals(t *testing.
 
 	strike(r, cortexOrg, overloadedModel, true, 3)
 
-	assert.Equal(t, map[string]struct{}{otherModel: {}}, r.Withdrawn(weaveOrg))
-	assert.Equal(t, map[string]struct{}{overloadedModel: {}}, r.Withdrawn(cortexOrg))
+	assert.Equal(t, map[string]struct{}{otherModel: {}}, r.Withdrawn(weaveOrg, false))
+	assert.Nil(t, r.Withdrawn(weaveOrg, true))
+	assert.Equal(t, map[string]struct{}{overloadedModel: {}}, r.Withdrawn(cortexOrg, true))
 }
 
 // Claiming and releasing a probe run on every eligible request while a
@@ -396,9 +453,9 @@ func TestClaimAndReleaseDoNotTakeTheLock(t *testing.T) {
 
 	done := make(chan bool)
 	go func() {
-		probe, _, ok := r.ClaimProbe(weaveOrg, anyModel)
+		probe, _, ok := r.ClaimProbe(weaveOrg, false, anyModel)
 		released := r.ReleaseProbe(probe).Changed()
-		withdrawn := r.Withdrawn(weaveOrg) != nil
+		withdrawn := r.Withdrawn(weaveOrg, false) != nil
 		done <- ok && released && withdrawn
 	}()
 
@@ -427,4 +484,16 @@ func TestAgedOutClosedCircuitsAreSwept(t *testing.T) {
 	_, liveKept := r.circuits[circuitKey(weaveOrg, otherModel, true)]
 	assert.False(t, staleKept, "a closed circuit whose strikes all aged out is dropped")
 	assert.True(t, liveKept, "a closed circuit with a strike inside the window is kept")
+}
+
+func TestOverloadStormKeepsAtMostOrgConfirmationsFailuresPerOrg(t *testing.T) {
+	c := newClock()
+	r := newRegistry(c)
+	openShared(t, r)
+	strike(r, cortexOrg, overloadedModel, false, 50)
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	failures := r.circuits[circuitKey(weaveOrg, overloadedModel, false)].orgFailures[cortexOrg]
+	assert.Len(t, failures, 2)
 }

@@ -3,7 +3,6 @@ package policyregistry_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -18,8 +17,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/api/option"
 
+	"weave-os/router/internal/gcsregistry"
 	"weave-os/router/internal/policyregistry"
-	"weave-os/router/internal/router/hmm/rosterdata"
+	"weave-os/router/internal/router/rosterdata"
 )
 
 type servingGCSFixture struct {
@@ -115,14 +115,14 @@ func (f *servingGCSFixture) writeAttrs(w http.ResponseWriter, name string, gener
 	_ = json.NewEncoder(w).Encode(map[string]any{"name": name, "bucket": "registry-test", "generation": strconv.FormatInt(generation, 10), "metageneration": "1", "size": strconv.Itoa(len(f.objects[name][generation])), "contentType": "application/json"})
 }
 
-func newServingGCSFixture(t *testing.T) (*policyregistry.Registry, *servingGCSFixture) {
+func newServingGCSFixture(t *testing.T) (*gcsregistry.Registry, *servingGCSFixture) {
 	t.Helper()
 	fixture := &servingGCSFixture{objects: make(map[string]map[int64][]byte), current: make(map[string]int64)}
 	server := httptest.NewServer(fixture)
 	t.Cleanup(server.Close)
 	client, err := storage.NewClient(context.Background(), option.WithEndpoint(server.URL), option.WithoutAuthentication(), storage.WithJSONReads())
 	require.NoError(t, err)
-	registry, err := policyregistry.NewRegistry(client, testRegistryRoot)
+	registry, err := gcsregistry.NewRegistry(client, testRegistryRoot)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, registry.Close()) })
 	return registry, fixture
@@ -199,7 +199,7 @@ func TestGCSManagedServingV2ObjectsRoundTripThroughReadServingObjectAndReadPrepa
 	ctx := context.Background()
 	store, _, set := controllerFixture(t)
 	v2 := newV2Fixture(t, store, set)
-	candidate := store.object(t, policyregistry.ServingCandidate, v2.candidate).(*policyregistry.CandidateV2)
+	candidate := mustAs[*policyregistry.CandidateV2](t, store.object(t, policyregistry.ServingCandidate, v2.candidate))
 	policy, err := store.ReadServingPolicy(ctx, policyregistry.ObjectRef{URI: candidate.Policy.URI, SHA256: candidate.Policy.SHA256, Generation: candidate.Policy.Generation})
 	require.NoError(t, err)
 	policyBytes, err := rosterdata.CanonicalBytes(policy)
@@ -283,7 +283,7 @@ func TestGCSManagedServingConcurrentRegistrationReturnsOneImmutableReference(t *
 		}
 		require.Equal(t, expected, ref)
 	}
-	require.Equal(t, policyregistry.Digest(payload), expected.SHA256)
+	require.Equal(t, expected.SHA256, policyregistry.Digest(payload))
 	require.NoError(t, policyregistry.ValidateServingRef(expected, testRegistryRoot, policyregistry.ServingSelectionSet))
 }
 
@@ -316,7 +316,7 @@ func TestGCSManagedServingGenerationCASAndAuthoritativeExactRead(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, second, observed)
 	fixture.mu.Lock()
-	require.GreaterOrEqual(t, fixture.exactReads, 2, fmt.Sprintf("reads: %d", fixture.exactReads))
+	require.GreaterOrEqual(t, fixture.exactReads, 2, "reads: %d", fixture.exactReads)
 	fixture.mu.Unlock()
 }
 

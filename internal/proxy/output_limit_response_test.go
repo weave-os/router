@@ -8,10 +8,15 @@ import (
 	"testing"
 	"time"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/continuity"
+	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/telemetry/turnrecord"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -40,7 +45,10 @@ func TestProxyOutputLimitAcrossResponsePaths(t *testing.T) {
 		{"chat", "chat", providers.ProviderOpenRouter, capChatModel},
 		{"chat", "responses", providers.ProviderOpenAI, capResponsesModel},
 		{"chat", "gemini", providers.ProviderGoogle, capGeminiModel},
+		{"responses", "anthropic", providers.ProviderAnthropic, capAnthropicModel},
+		{"responses", "chat", providers.ProviderOpenRouter, capChatModel},
 		{"responses", "responses", providers.ProviderOpenAI, capResponsesModel},
+		{"responses", "gemini", providers.ProviderGoogle, capGeminiModel},
 		{"gemini", "gemini", providers.ProviderGoogle, capGeminiModel},
 	}
 	for _, path := range paths {
@@ -58,32 +66,32 @@ func TestProxyOutputLimitAcrossResponsePaths(t *testing.T) {
 						w.WriteHeader(http.StatusOK)
 						_, _ = w.Write([]byte(response))
 					}}
-					svc := proxy.NewService(&fakeRouter{decision: router.Decision{Provider: path.provider, Model: path.model, Reason: "fresh"}},
-						map[string]providers.Client{path.provider: provider}, nil, false, nil, store, false, path.provider, path.model, nil).
-						WithOpenAIResponsesBroad(path.wire == "responses").
-						WithNativeAnthropicResponseSignals(false).
-						WithNativeOpenAIResponseSignals(false)
+					svc := proxy.WithDeps(proxy.WithStrategyPorts(proxy.NewService(&fakeRouter{decision: router.Decision{Provider: path.provider, Model: path.model, Reason: "fresh"}},
+						dispatch.NewClients(map[string]providers.Client{path.provider: provider}), nil, store, false, path.provider, path.model, nil), hmm.ServingPorts()),
+						proxy.Deps{Telemetry: proxy.TelemetryDeps{Flags: &proxy.TelemetryFlags{TurnSignalCapture: true}}}).
+						WithIngress(responsesBroadFormats(needsBroadResponsesFormats(path.ingress, path.wire)))
 					ctx := authedCtx(uuid.NewString())
 					rec := httptest.NewRecorder()
 					body := []byte(fmt.Sprintf(`{"model":%q,"max_tokens":64000,"stream":%t,"messages":[{"role":"user","content":"Inspect the repository files"}]}`, path.model, stream))
 					switch path.ingress {
 					case "messages":
-						require.NoError(t, svc.ProxyMessages(ctx, body, rec, httptest.NewRequest(http.MethodPost, "/v1/messages", nil)))
+						require.NoError(t, svc.ProxyMessages(ctx, body, rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)))
 					case "chat":
-						require.NoError(t, svc.ProxyOpenAIChatCompletion(ctx, body, rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)))
+						require.NoError(t, svc.ProxyOpenAIChatCompletion(ctx, body, rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", nil)))
 					case "responses":
 						body = []byte(fmt.Sprintf(`{"model":"auto","stream":%t,"input":"Inspect the repository files"}`, stream))
-						require.NoError(t, svc.ProxyOpenAIResponses(ctx, body, rec, httptest.NewRequest(http.MethodPost, "/v1/responses", nil)))
+						require.NoError(t, svc.ProxyOpenAIResponses(ctx, body, rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil)))
 					case "gemini":
 						body = []byte(`{"contents":[{"role":"user","parts":[{"text":"Inspect the repository files"}]}],"generationConfig":{"maxOutputTokens":64000}}`)
 						action := "generateContent"
 						if stream {
 							action = "streamGenerateContent"
 						}
-						require.NoError(t, svc.ProxyGeminiGenerateContent(ctx, body, rec, httptest.NewRequest(http.MethodPost, "/v1beta/models/"+path.model+":"+action, nil)))
+						require.NoError(t, svc.ProxyGeminiGenerateContent(ctx, body, rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/"+path.model+":"+action, nil)))
 					}
 					assert.Equal(t, http.StatusOK, rec.Code)
 					assert.NotEmpty(t, rec.Body.String())
+					assertResponsesOutputLimitWire(t, path.ingress, rec.Body.String(), stream, capped)
 					require.NotEmpty(t, store.usages, "a pin store requires usage capture even with all telemetry off")
 					got := store.usages[len(store.usages)-1]
 					assert.Equal(t, path.model, got.ServedModel)
@@ -105,12 +113,13 @@ func TestProxyGeminiTelemetryClassifiesOutputCap(t *testing.T) {
 				_, _ = w.Write([]byte(response))
 			}}
 			telem := newCaptureTelemetry()
-			svc := proxy.NewService(&fakeRouter{decision: router.Decision{Provider: providers.ProviderGoogle, Model: capGeminiModel, Reason: "fresh"}},
-				map[string]providers.Client{providers.ProviderGoogle: provider}, nil, false, nil, newFakePinStore(), false,
-				providers.ProviderGoogle, capGeminiModel, telem)
+			svc := proxy.WithStrategyPorts(proxy.NewService(&fakeRouter{decision: router.Decision{Provider: providers.ProviderGoogle, Model: capGeminiModel, Reason: "fresh"}},
+				dispatch.NewClients(map[string]providers.Client{providers.ProviderGoogle: provider}), nil, newFakePinStore(), false,
+				providers.ProviderGoogle, capGeminiModel, telem), hmm.ServingPorts())
+
 			body := []byte(`{"contents":[{"role":"user","parts":[{"text":"Inspect the repository files"}]}],"generationConfig":{"maxOutputTokens":64000}}`)
 			require.NoError(t, svc.ProxyGeminiGenerateContent(authedCtx(uuid.NewString()), body, httptest.NewRecorder(),
-				httptest.NewRequest(http.MethodPost, "/v1beta/models/"+capGeminiModel+":generateContent", nil)))
+				httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/"+capGeminiModel+":generateContent", nil)))
 
 			select {
 			case <-telem.notify:
@@ -120,9 +129,9 @@ func TestProxyGeminiTelemetryClassifiesOutputCap(t *testing.T) {
 			telem.mu.Lock()
 			defer telem.mu.Unlock()
 			require.NotEmpty(t, telem.rows)
-			want := proxy.TurnErrorClass("")
+			want := turnrecord.TurnErrorClass("")
 			if capped {
-				want = proxy.TurnErrorMaxTokens
+				want = turnrecord.TurnErrorMaxTokens
 			}
 			assert.Equal(t, want, telem.rows[len(telem.rows)-1].ErrorClass)
 		})
@@ -180,6 +189,33 @@ func capWireResponse(wire string, stream, capped bool) string {
 	panic("unknown test wire format")
 }
 
+func needsBroadResponsesFormats(ingressName, wire string) bool {
+	return wire == "responses" || ingressName == "responses"
+}
+
+func assertResponsesOutputLimitWire(t *testing.T, ingressName, body string, stream, capped bool) {
+	t.Helper()
+	if ingressName != "responses" {
+		return
+	}
+	if stream {
+		if capped {
+			assert.Contains(t, body, `"type":"response.incomplete"`)
+			assert.Contains(t, body, `"reason":"max_output_tokens"`)
+			assert.NotContains(t, body, `"type":"response.completed"`)
+			return
+		}
+		assert.Contains(t, body, `"type":"response.completed"`)
+		return
+	}
+	if capped {
+		assert.Contains(t, body, `"status":"incomplete"`)
+		assert.Contains(t, body, `"reason":"max_output_tokens"`)
+		return
+	}
+	assert.Contains(t, body, `"status":"completed"`)
+}
+
 func TestTurnLoop_HighOutputKeepsActiveAndExpiredPins(t *testing.T) {
 	for _, expired := range []bool{false, true} {
 		t.Run(fmt.Sprintf("expired=%t", expired), func(t *testing.T) {
@@ -193,10 +229,10 @@ func TestTurnLoop_HighOutputKeepsActiveAndExpiredPins(t *testing.T) {
 			store.pin = sessionpin.Pin{Provider: providers.ProviderAnthropic, Model: capAnthropicModel, LastServedModel: capAnthropicModel,
 				Reason: "cluster", LastOutputTokens: 32000, LastTurnEndedAt: time.Now().Add(-time.Second), PinnedUntil: until}
 			routes := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: freshModel, Reason: "fresh"}}
-			svc := newPinSvc(routes, store).WithPlannerEnabled(false).WithAvailableModels(map[string]struct{}{capAnthropicModel: {}, freshModel: {}})
+			svc := newPinSvc(routes, store).EditContinuityConfig(func(c *continuity.Config) { c.PlannerEnabled = false }).WithAvailableModels(map[string]struct{}{capAnthropicModel: {}, freshModel: {}})
 			rec := httptest.NewRecorder()
-			require.NoError(t, svc.ProxyMessages(authedCtx(uuid.NewString()), []byte(pinTestBody), rec, httptest.NewRequest(http.MethodPost, "/v1/messages", nil)))
-			assert.Equal(t, capAnthropicModel, rec.Header().Get(proxy.HeaderRouterModel))
+			require.NoError(t, svc.ProxyMessages(authedCtx(uuid.NewString()), []byte(pinTestBody), rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)))
+			assert.Equal(t, capAnthropicModel, rec.Header().Get(requestcontext.HeaderRouterModel))
 		})
 	}
 }

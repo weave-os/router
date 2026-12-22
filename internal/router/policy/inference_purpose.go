@@ -5,30 +5,29 @@ import "weave-os/router/internal/inference"
 type Purpose = inference.Purpose
 
 const (
-	PurposeAnthropicMessages         = inference.PurposeAnthropicMessages
-	PurposeOpenAIChatCompletions     = inference.PurposeOpenAIChatCompletions
-	PurposeOpenAIResponses           = inference.PurposeOpenAIResponses
-	PurposeGeminiGenerateContent     = inference.PurposeGeminiGenerateContent
-	PurposeEscalationJudge           = inference.PurposeEscalationJudge
-	PurposeHandoverSummary           = inference.PurposeHandoverSummary
-	PurposePrecompactionSummary      = inference.PurposePrecompactionSummary
-	PurposeCompactionHandoverSummary = inference.PurposeCompactionHandoverSummary
-	PurposeTitleGeneration           = inference.PurposeTitleGeneration
-	PurposeClassifier                = inference.PurposeClassifier
-	PurposeProbe                     = inference.PurposeProbe
-	PurposeSubAgentDispatch          = inference.PurposeSubAgentDispatch
-	PurposeClientCompaction          = inference.PurposeClientCompaction
-	PurposeAgentShadowEvaluation     = inference.PurposeAgentShadowEvaluation
-	PurposeCountTokens               = inference.PurposeCountTokens
-	PurposeUpstreamModelListing      = inference.PurposeUpstreamModelListing
-	PurposePolicySidecarDecision     = inference.PurposePolicySidecarDecision
-	PurposePolicySidecarPreview      = inference.PurposePolicySidecarPreview
-	PurposePolicySidecarOutcome      = inference.PurposePolicySidecarOutcome
-	PurposePolicySidecarFeedback     = inference.PurposePolicySidecarFeedback
-	PurposeTaskDomainClassification  = inference.PurposeTaskDomainClassification
-	PurposeClusterEmbedding          = inference.PurposeClusterEmbedding
-	PurposeSemanticCacheEmbedding    = inference.PurposeSemanticCacheEmbedding
-	PurposeNativeWebSearch           = inference.PurposeNativeWebSearch
+	PurposeAnthropicMessages        = inference.PurposeAnthropicMessages
+	PurposeOpenAIChatCompletions    = inference.PurposeOpenAIChatCompletions
+	PurposeOpenAIResponses          = inference.PurposeOpenAIResponses
+	PurposeGeminiGenerateContent    = inference.PurposeGeminiGenerateContent
+	PurposeEscalationJudge          = inference.PurposeEscalationJudge
+	PurposeHandoverSummary          = inference.PurposeHandoverSummary
+	PurposePrecompactionSummary     = inference.PurposePrecompactionSummary
+	PurposeTitleGeneration          = inference.PurposeTitleGeneration
+	PurposeClassifier               = inference.PurposeClassifier
+	PurposeProbe                    = inference.PurposeProbe
+	PurposeSubAgentDispatch         = inference.PurposeSubAgentDispatch
+	PurposeClientCompaction         = inference.PurposeClientCompaction
+	PurposeAgentShadowEvaluation    = inference.PurposeAgentShadowEvaluation
+	PurposeCountTokens              = inference.PurposeCountTokens
+	PurposeUpstreamModelListing     = inference.PurposeUpstreamModelListing
+	PurposePolicySidecarDecision    = inference.PurposePolicySidecarDecision
+	PurposePolicySidecarPreview     = inference.PurposePolicySidecarPreview
+	PurposePolicySidecarOutcome     = inference.PurposePolicySidecarOutcome
+	PurposePolicySidecarFeedback    = inference.PurposePolicySidecarFeedback
+	PurposeTaskDomainClassification = inference.PurposeTaskDomainClassification
+	PurposeClusterEmbedding         = inference.PurposeClusterEmbedding
+	PurposeSemanticCacheEmbedding   = inference.PurposeSemanticCacheEmbedding
+	PurposeNativeWebSearch          = inference.PurposeNativeWebSearch
 )
 
 var knownPurposes = []Purpose{
@@ -39,7 +38,6 @@ var knownPurposes = []Purpose{
 	PurposeEscalationJudge,
 	PurposeHandoverSummary,
 	PurposePrecompactionSummary,
-	PurposeCompactionHandoverSummary,
 	PurposeTitleGeneration,
 	PurposeClassifier,
 	PurposeProbe,
@@ -58,7 +56,6 @@ var knownPurposes = []Purpose{
 	PurposeNativeWebSearch,
 }
 
-// KnownPurposes returns every purpose the registry must cover.
 func KnownPurposes() []Purpose {
 	return append([]Purpose(nil), knownPurposes...)
 }
@@ -86,7 +83,6 @@ const (
 	SelectionStrategyNone                = inference.SelectionStrategyNone
 )
 
-// CandidateSource identifies where the selectable target set originates.
 type CandidateSource string
 
 const (
@@ -98,7 +94,6 @@ const (
 	CandidateSourceNone            CandidateSource = "none"
 )
 
-// FallbackKind identifies the only fallback family a policy permits.
 type FallbackKind string
 
 const (
@@ -121,7 +116,6 @@ const (
 	OverrideSourceClientAuthoritative = inference.OverrideSourceClientAuthoritative
 )
 
-// MigrationStatus records which execution boundary currently owns a purpose.
 type MigrationStatus string
 
 const (

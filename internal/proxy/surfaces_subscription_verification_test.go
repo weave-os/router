@@ -2,12 +2,6 @@ package proxy
 
 import (
 	"context"
-	"github.com/stretchr/testify/require"
-	"github.com/tidwall/gjson"
-	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
-	tracev1 "go.opentelemetry.io/proto/otlp/trace/v1"
-	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,12 +10,24 @@ import (
 	"sync"
 	"testing"
 	"time"
+
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/observability/otel"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/openai"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/subscriptions"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	tracev1 "go.opentelemetry.io/proto/otlp/trace/v1"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestVerificationSafeSubscriptionIngressConformance(t *testing.T) {
@@ -45,7 +51,7 @@ func TestVerificationSafeSubscriptionIngressConformance(t *testing.T) {
 					if r.URL.Path == "/v1/traces" {
 						body, _ := io.ReadAll(r.Body)
 						var exported coltracepb.ExportTraceServiceRequest
-						require.NoError(t, proto.Unmarshal(body, &exported))
+						assert.NoError(t, proto.Unmarshal(body, &exported))
 						spanMu.Lock()
 						for _, resource := range exported.ResourceSpans {
 							for _, scope := range resource.ScopeSpans {
@@ -63,7 +69,7 @@ func TestVerificationSafeSubscriptionIngressConformance(t *testing.T) {
 				defer collector.Close()
 				emitter, err := otel.NewEmitter(otel.EmitterConfig{Endpoint: collector.URL, Workers: 1, QueueSize: 100, BatchSize: 1, FlushInterval: time.Millisecond})
 				require.NoError(t, err)
-				defer emitter.Shutdown(context.Background())
+				defer func() { _ = emitter.Shutdown(context.Background()) }()
 				var sent []byte
 				var bearer, path, providerAccount string
 				var gatewayMu sync.Mutex
@@ -100,14 +106,14 @@ func TestVerificationSafeSubscriptionIngressConformance(t *testing.T) {
 				client := openai.NewClient("", server.URL)
 				client.SetCodexBaseURL(server.URL)
 				leaser := &scriptedSubscriptionLeaser{leases: []subscriptions.Lease{{AccountID: "10000000-0000-4000-8000-000000000001", OwnerID: "10000000-0000-4000-8000-000000000002", Tier: auth.SubscriptionTierShared, AccessToken: "synthetic-included-token", ProviderAccount: "synthetic-provider-account"}}}
-				svc := NewService(staticRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: codexCoveredModel, Reason: "test"}}, map[string]providers.Client{providers.ProviderOpenAI: client}, emitter, false, nil, nil, false, providers.ProviderOpenAI, codexCoveredModel, nil).WithManagedSubscriptions(leaser)
+				svc := withHMMPorts(NewService(staticRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: codexCoveredModel, Reason: "test"}}, dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: client}), emitter, nil, false, providers.ProviderOpenAI, codexCoveredModel, nil)).WithManagedSubscriptions(leaser)
 				body := fixture.body[:len(fixture.body)-1] + `,"stream":` + map[bool]string{false: "false", true: "true"}[stream] + `}`
-				ctx := context.WithValue(managedSubscriptionContext(auth.SubscriptionProviderCodex), InstallationIDContextKey{}, "11111111-1111-1111-1111-111111111111")
-				ctx = context.WithValue(ctx, ExternalIDContextKey{}, "org_subscription_verification")
-				ctx = context.WithValue(ctx, APIKeyIDContextKey{}, "10000000-0000-4000-8000-000000000003")
-				ctx = context.WithValue(ctx, ClientIdentityContextKey{}, ClientIdentity{ClientApp: ClientAppCodex})
+				ctx := context.WithValue(managedSubscriptionContext(auth.SubscriptionProviderCodex), requestcontext.InstallationIDContextKey{}, "11111111-1111-1111-1111-111111111111")
+				ctx = context.WithValue(ctx, requestcontext.ExternalIDContextKey{}, "org_subscription_verification")
+				ctx = context.WithValue(ctx, requestcontext.APIKeyIDContextKey{}, "10000000-0000-4000-8000-000000000003")
+				ctx = context.WithValue(ctx, ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppCodex})
 				rec := httptest.NewRecorder()
-				err = fixture.run(svc, ctx, []byte(body), rec, httptest.NewRequest(http.MethodPost, fixture.path, strings.NewReader(body)))
+				err = fixture.run(svc, ctx, []byte(body), rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, fixture.path, strings.NewReader(body)))
 				require.NoError(t, err)
 				gatewayMu.Lock()
 				defer gatewayMu.Unlock()
@@ -122,7 +128,7 @@ func TestVerificationSafeSubscriptionIngressConformance(t *testing.T) {
 				}
 				require.Contains(t, rec.Body.String(), "read_file")
 				require.Contains(t, rec.Body.String(), "fixture.go")
-				winner := ctx.Value(ManagedSubscriptionUsageContextKey{}).(*ManagedSubscriptionUsage)
+				winner := mustAs[*credentials.ManagedSubscriptionUsage](t, ctx.Value(credentials.ManagedSubscriptionUsageContextKey{}))
 				require.True(t, winner.Served)
 				require.Equal(t, "10000000-0000-4000-8000-000000000001", winner.SubscriptionAccountID)
 				require.Equal(t, "10000000-0000-4000-8000-000000000002", winner.SubscriptionOwnerID)

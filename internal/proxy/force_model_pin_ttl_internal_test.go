@@ -5,9 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/translate"
 
 	"github.com/google/uuid"
@@ -62,16 +64,15 @@ func (s *recordingPinStore) SweepExpired(context.Context) error { return nil }
 // model. User-forced pins must carry the never-expires sentinel; every other
 // reason keeps the sliding session TTL.
 func TestPinExpiry_UserForcedNeverExpires(t *testing.T) {
-	assert.Equal(t, pinNeverExpires, pinExpiry(translate.ReasonUserForceModel),
+	assert.Equal(t, routingpolicy.PinNeverExpires, routingpolicy.PinExpiry(translate.ReasonUserForceModel, time.Time{}),
 		"user-forced pins must never expire")
 	// The "+tier_clamp" suffix is written when a forced pin is clamped for a
 	// turn; the underlying directive is still user-forced and must not expire.
-	assert.Equal(t, pinNeverExpires, pinExpiry(translate.ReasonUserForceModel+"+tier_clamp"),
+	assert.Equal(t, routingpolicy.PinNeverExpires, routingpolicy.PinExpiry(translate.ReasonUserForceModel+"+tier_clamp", time.Time{}),
 		"a tier-clamped user-forced pin must still never expire")
 
-	got := pinExpiry("cluster:v0.67 top_p=[2,4]")
-	assert.True(t, got.After(time.Now()), "cluster pin keeps a live TTL")
-	assert.True(t, got.Before(time.Now().Add(pinSessionTTL+time.Minute)),
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	assert.Equal(t, now.Add(routingpolicy.PinSessionTTL), routingpolicy.PinExpiry("cluster:v0.67 top_p=[2,4]", now),
 		"cluster pin keeps the bounded one-hour session TTL, not the sentinel")
 }
 
@@ -80,28 +81,28 @@ func TestPinExpiry_UserForcedNeverExpires(t *testing.T) {
 // can never silently drop the user's directive.
 func TestSetForceModelSessionPin_WritesNeverExpiresSentinel(t *testing.T) {
 	store := &recordingPinStore{}
-	svc := NewService(nil, nil, nil, false, nil, store, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
 
 	var key [sessionpin.SessionKeyLen]byte
-	require.NoError(t, svc.setForceModelSessionPin(
+	require.NoError(t, routingpolicy.NewForceModelPins(svc.pinStore, svc.clock.Now).Set(
 		context.Background(), key, uuid.New(),
 		"claude-opus-4-8", providers.ProviderAnthropic, "", ""))
 
 	require.Len(t, store.upserts, 1)
 	assert.Equal(t, forceModelSessionRole, store.upserts[0].Role)
 	assert.Equal(t, translate.ReasonUserForceModel, store.upserts[0].Reason)
-	assert.Equal(t, pinNeverExpires, store.upserts[0].PinnedUntil,
+	assert.Equal(t, routingpolicy.PinNeverExpires, store.upserts[0].PinnedUntil,
 		"a /force-model pin must be written with the never-expires sentinel")
 }
 
 func TestSetForceModelSessionPin_IsStrategyIndependent(t *testing.T) {
 	store := &recordingPinStore{}
-	svc := NewService(nil, nil, nil, false, nil, store, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
 
 	ctx := router.WithStrategy(context.Background(), router.StrategyHMMBeta)
-	require.NoError(t, svc.setForceModelSessionPin(
+	require.NoError(t, routingpolicy.NewForceModelPins(svc.pinStore, svc.clock.Now).Set(
 		ctx, [sessionpin.SessionKeyLen]byte{}, uuid.New(),
 		"claude-opus-4-8", providers.ProviderAnthropic, "", ""))
 

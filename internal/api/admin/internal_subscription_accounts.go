@@ -13,23 +13,39 @@ import (
 )
 
 type internalSubscriptionAccountResponse struct {
-	ID                string                        `json:"id"`
-	Provider          auth.SubscriptionProvider     `json:"provider"`
-	ExternalAccountID string                        `json:"external_account_id"`
-	DisplayName       string                        `json:"display_name,omitempty"`
-	Enabled           bool                          `json:"enabled"`
-	State             auth.SubscriptionAccountState `json:"state"`
-	CooldownUntil     *time.Time                    `json:"cooldown_until,omitempty"`
-	CreatedAt         time.Time                     `json:"created_at"`
-	RejectionStrikes  int                           `json:"rejection_strikes"`
+	ID                  string                          `json:"id"`
+	Provider            auth.SubscriptionProvider       `json:"provider"`
+	ExternalAccountID   string                          `json:"external_account_id"`
+	DisplayName         string                          `json:"display_name,omitempty"`
+	Enabled             bool                            `json:"enabled"`
+	State               auth.SubscriptionAccountState   `json:"state"`
+	CooldownUntil       *time.Time                      `json:"cooldown_until,omitempty"`
+	CreatedAt           time.Time                       `json:"created_at"`
+	RejectionStrikes    int                             `json:"rejection_strikes"`
+	CredentialKind      auth.SubscriptionCredentialKind `json:"credential_kind,omitempty"`
+	CredentialExpiresAt *time.Time                      `json:"credential_expires_at,omitempty"`
+}
+
+func toInternalSubscriptionAccountResponse(account auth.SubscriptionAccount) internalSubscriptionAccountResponse {
+	return internalSubscriptionAccountResponse{
+		ID:                  account.ID,
+		Provider:            account.Provider,
+		ExternalAccountID:   account.ExternalAccountID,
+		DisplayName:         account.DisplayName,
+		Enabled:             account.Enabled,
+		State:               account.State,
+		CooldownUntil:       account.CooldownUntil,
+		CreatedAt:           account.CreatedAt,
+		RejectionStrikes:    account.CredentialRejections,
+		CredentialKind:      account.CredentialKind,
+		CredentialExpiresAt: account.CredentialExpiresAt,
+	}
 }
 
 type internalUpdateSubscriptionAccountRequest struct {
 	Enabled *bool `json:"enabled"`
 }
 
-// InternalListSubscriptionAccountsHandler exposes credential-free account
-// health to the Weave control plane.
 func InternalListSubscriptionAccountsHandler(authSvc *auth.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		owner, ok := internalSubscriptionOwner(c)
@@ -44,24 +60,12 @@ func InternalListSubscriptionAccountsHandler(authSvc *auth.Service) gin.HandlerF
 		}
 		response := make([]internalSubscriptionAccountResponse, 0, len(accounts))
 		for _, account := range accounts {
-			response = append(response, internalSubscriptionAccountResponse{
-				ID:                account.ID,
-				Provider:          account.Provider,
-				ExternalAccountID: account.ExternalAccountID,
-				DisplayName:       account.DisplayName,
-				Enabled:           account.Enabled,
-				State:             account.State,
-				CooldownUntil:     account.CooldownUntil,
-				CreatedAt:         account.CreatedAt,
-				RejectionStrikes:  account.CredentialRejections,
-			})
+			response = append(response, toInternalSubscriptionAccountResponse(*account))
 		}
 		c.JSON(http.StatusOK, response)
 	}
 }
 
-// InternalUpdateSubscriptionAccountHandler enables or disables one account
-// owned by the requested subscriber.
 func InternalUpdateSubscriptionAccountHandler(authSvc *auth.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		owner, ok := internalSubscriptionOwner(c)
@@ -92,8 +96,6 @@ func InternalUpdateSubscriptionAccountHandler(authSvc *auth.Service) gin.Handler
 	}
 }
 
-// InternalDeleteSubscriptionAccountHandler removes one account owned by the
-// requested subscriber.
 func InternalDeleteSubscriptionAccountHandler(authSvc *auth.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		owner, ok := internalSubscriptionOwner(c)
@@ -120,10 +122,10 @@ func InternalDeleteSubscriptionAccountHandler(authSvc *auth.Service) gin.Handler
 }
 
 func internalSubscriptionOwner(c *gin.Context) (auth.SubscriptionOwner, bool) {
-	subscriberID := c.Param("subscriberID")
-	if _, err := uuid.Parse(subscriberID); err != nil {
+	subscriberID, err := uuid.Parse(c.Param("subscriberID"))
+	if err != nil {
 		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_subscriber"})
 		return auth.SubscriptionOwner{}, false
 	}
-	return auth.SubscriptionOwner{SubscriberID: subscriberID}, true
+	return auth.SubscriptionOwner{SubscriberID: subscriberID.String()}, true
 }

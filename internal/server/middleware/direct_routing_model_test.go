@@ -7,11 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"weave-os/router/internal/policyregistry"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestDirectRoutingModelSelection(t *testing.T) {
@@ -25,18 +26,21 @@ func TestDirectRoutingModelSelection(t *testing.T) {
 	}{
 		{name: "implicit current classifier", method: http.MethodPost, path: "/v1/messages", body: `{}`, model: router.ModelAutomatic, selectsRouter: true},
 		{name: "explicit current classifier", method: http.MethodPost, path: "/v1/responses", body: `{"model":"` + string(router.ModelAutomatic) + `"}`, model: router.ModelAutomatic, selectsRouter: true},
+		{name: "display name selects current classifier", method: http.MethodPost, path: "/v1/chat/completions", body: `{"model":"` + router.ModelAutomaticDisplayName + `"}`, model: router.ModelAutomatic, selectsRouter: true},
 		{name: "new HMM", method: http.MethodPost, path: "/v1/chat/completions", body: `{"model":"` + string(router.ModelHMM) + `"}`, model: router.ModelHMM, selectsRouter: true},
 		{name: "concrete model does not select a classifier", method: http.MethodPost, path: "/v1/responses", body: `{"model":"` + catalog.ModelGPT6Luna + `"}`},
 		{name: "Qwen", method: http.MethodPost, path: "/v1/messages", body: `{"model":"` + string(router.ModelQwen) + `"}`, model: router.ModelQwen, selectsRouter: true},
 		{name: "Gemini selector", method: http.MethodPost, path: "/v1beta/models/" + string(router.ModelQwen) + ":streamGenerateContent", body: `{}`, model: router.ModelQwen, selectsRouter: true},
 		{name: "Gemini URL overrides new HMM body", method: http.MethodPost, path: "/v1beta/models/" + string(router.ModelQwen) + ":generateContent", body: `{"model":"` + string(router.ModelHMM) + `"}`, model: router.ModelQwen, selectsRouter: true},
 		{name: "Gemini URL overrides current HMM body", method: http.MethodPost, path: "/v1beta/models/" + string(router.ModelQwen) + ":streamGenerateContent", body: `{"model":"` + string(router.ModelAutomatic) + `"}`, model: router.ModelQwen, selectsRouter: true},
+		{name: "Chat route decision", method: http.MethodPost, path: "/v1/route/chat/completions", body: `{"model":"` + string(router.ModelHMM) + `"}`, model: router.ModelHMM, selectsRouter: true},
+		{name: "Responses route decision", method: http.MethodPost, path: "/v1/route/responses", body: `{}`, model: router.ModelAutomatic, selectsRouter: true},
 		{name: "inspection", method: http.MethodGet, path: "/v1/models", body: `{}`},
 		{name: "prepare", method: http.MethodPost, path: "/v1/router/models/" + string(router.ModelQwen) + "/prepare", body: `{}`},
 		{name: "unknown selector", method: http.MethodPost, path: "/v1/messages", body: `{"model":"weave-unknown"}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			request := httptest.NewRequest(test.method, test.path, nil)
+			request := httptest.NewRequestWithContext(t.Context(), test.method, test.path, nil)
 			model, selectsRouter := directRoutingModel(request, []byte(test.body))
 			assert.Equal(t, test.model, model)
 			assert.Equal(t, test.selectsRouter, selectsRouter)
@@ -66,7 +70,7 @@ func TestGeminiRoutingModelPersistsURLClassifier(t *testing.T) {
 			decide := func(context.Context, policyregistry.SerializedAdmission) (policyregistry.SessionReleaseBinding, error) {
 				return policyregistry.SessionReleaseBinding{Target: policyregistry.TargetInternal}, nil
 			}
-			request := httptest.NewRequest(http.MethodPost, "/v1beta/models/"+string(router.ModelQwen)+":generateContent", nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/"+string(router.ModelQwen)+":generateContent", nil)
 			model, selectsRouter := directRoutingModel(request, []byte(`{"model":"`+string(bodyModel)+`"}`))
 			require.True(t, selectsRouter)
 			_, binding, err := cache.AdmitRoutingModel(context.Background(), "installation", "credential", "conversation", model, decide)

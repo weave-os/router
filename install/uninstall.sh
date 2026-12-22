@@ -54,9 +54,9 @@ router-off||local-toggle|yes|yes|no|no|manual|command,skill
 router-on||local-toggle|yes|yes|no|no|manual|command,skill
 router-status||local-toggle|yes|yes|no|no|manual|command,skill
 router-session||prompt|yes|yes|no|no|manual|command,skill
-router-models|models|local-toggle|yes|yes|no|no|manual|command,skill
+router-help||prompt|yes|yes|no|no|manual|command,skill
+list-models||prompt|yes|yes|no|no|manual|command,skill
 disable-routing||local-toggle|no|yes|no|no|manual|skill
-beta||prompt|yes|no|no|yes|manual|command
 WEAVE_REGISTRY_EOF
 )
 
@@ -262,6 +262,101 @@ weave_command_router_owned() {
   return 1
 }
 
+# retired_models_shipped_body mirrors install.sh so uninstall recognizes
+# unmodified pre-sidecar /router-models and /models wrappers without deleting
+# customized or user-authored files.
+retired_models_shipped_body() {
+  local desc
+  if [ "$1" = "models" ]; then
+    desc="Alias for /router-models — list the models the Weave Router may route to, and turn them on or off."
+  else
+    desc="List the models the Weave Router may route to, and turn them on or off."
+  fi
+  cat <<EOF
+---
+description: $desc
+argument-hint: [model or provider to enable/disable]
+allowed-tools: Bash(npx:*)
+---
+
+Show me which models this installation lets the Weave Router pick from, and
+change that selection when I ask. This is the same list — and the same stored
+setting — as the checkboxes on the router dashboard's settings page.
+
+Start by running:
+
+\`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models --claude)\`
+
+That prints every deployed model grouped by provider, with \`[x]\` for models the
+router may pick and \`[ ]\` for models it may not. Present it back to me as a
+compact checklist in that same \`[x]\` / \`[ ]\` form, keeping the provider
+grouping and the exact model ids — I select models by id.
+
+Then:
+
+- If I named models or providers in \`\$ARGUMENTS\`, work out whether I want them
+  on or off from how I phrased it, and apply it with
+  \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models enable <id>... --claude)\` or
+  \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models disable <id>... --claude)\` (add
+  \`providers\` before \`enable\`/\`disable\` to switch a whole provider). Several
+  ids can go in one call. Then re-run the list and show me the result.
+- If I named nothing, stop after the list and ask which ones I want to change.
+  Don't change anything I didn't ask for.
+
+Other things I might ask for:
+
+- Rank models by preference:
+  \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models prefer <id> <id>... --claude)\` (order
+  matters), or \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models prefer clear --claude)\` to
+  drop the ranking.
+- Providers only: \`(cd "\${HOME:?}" && WEAVE_SESSION_DIR="\$OLDPWD" npx --prefix "\$HOME" --ignore-scripts --package @weave-os/router@latest -y -- sh -c 'cd "\$WEAVE_SESSION_DIR" && exec weave-router "\$@"' weave-router models providers --claude)\`.
+
+If the command reports that this router doesn't expose model selection, that's
+a Weave-hosted router: model selection belongs to the whole organization there,
+so tell me to change it at https://app.weaveos.com/organization/settings/weave-router/models —
+don't try to work around it. Its listing carries no on/off state, so present it
+as a plain list; don't infer which models are enabled.
+
+Disabling a model takes effect on the router's next routing decision; no
+restart is needed.
+EOF
+}
+
+# remove_retired_commands deletes router-owned wrappers an earlier installer
+# wrote (/beta, /router-models, /models) and leaves same-named user commands alone.
+remove_retired_commands() {
+  local commands_dir="$1" client="$2" retired command_file ownership_file shipped_body installed is_ours
+  [ -d "$commands_dir" ] || return 0
+  refuse_if_symlink "$commands_dir"
+  for retired in beta router-models models; do
+    command_file="$commands_dir/$retired.md"
+    ownership_file="$command_file.weave-router"
+    [ -f "$command_file" ] || continue
+    refuse_if_symlink "$command_file"
+    refuse_if_symlink "$ownership_file"
+    is_ours=0
+    if [ -f "$ownership_file" ]; then
+      weave_command_router_owned "$command_file" "$retired" && is_ours=1
+    elif weave_command_router_owned "$command_file" "$retired"; then
+      is_ours=1
+    elif [ "$retired" = "beta" ]; then
+      # shellcheck disable=SC2016 # the shipped body holds a literal $ARGUMENTS
+      shipped_body="$(printf '%s\n' '---' 'description: Toggle beta HMM routing for this session.' '---' '' '/beta $ARGUMENTS')"
+      [ "$(sed '/^<!-- weave-router managed command: .* -->$/d' "$command_file")" = "$shipped_body" ] && is_ours=1
+    else
+      shipped_body="$(retired_models_shipped_body "$retired")"
+      installed="$(sed -E 's/--claude( --scope project| --dir [^)]+)\)/--claude)/g' "$command_file")"
+      [ "$installed" = "$shipped_body" ] && is_ours=1
+    fi
+    if [ "$is_ours" -eq 1 ]; then
+      rm -f "$command_file" "$ownership_file"
+      ok "Removed retired $client command $command_file"
+    else
+      warn "Leaving user-owned $client command at $command_file untouched."
+    fi
+  done
+}
+
 # Git Bash rewrites $HOME's /c/... form to C:/... in arguments to native
 # executables such as jq.exe, so the stored command can use either form.
 statusline_commands_match() {
@@ -314,6 +409,9 @@ while [ $# -gt 0 ]; do
     --pi)
       target="pi"; target_explicit="true"; shift
       ;;
+    --antigravity)
+      target="antigravity"; target_explicit="true"; shift
+      ;;
     --copilot)
       target="copilot"; target_explicit="true"; shift
       ;;
@@ -356,6 +454,7 @@ client_label() {
     claude) printf 'Claude Code' ;;
     codex)  printf 'Codex' ;;
     copilot) printf 'Copilot CLI' ;;
+    antigravity) printf 'Antigravity CLI' ;;
     claude-desktop) printf 'Claude Desktop' ;;
     *)      printf '%s' "$1" ;;
   esac
@@ -376,7 +475,7 @@ if [ "$target_explicit" = "false" ] && [ -z "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] \
   fi
   removed=""
   failed=""
-  for client in claude codex opencode pi copilot claude-desktop; do
+  for client in claude codex opencode pi copilot antigravity claude-desktop; do
     child_status=0
     WEAVE_UNINSTALL_ALL_CHILD=1 bash "$uninstall_self" "${uninstall_args[@]+"${uninstall_args[@]}"}" "--$client" || child_status=$?
     case "$child_status" in
@@ -403,77 +502,6 @@ if [ -z "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && { [ "$target" = "claude" ] || [ "$
   exit 1
 fi
 
-# Claude Desktop runs through a local proxy service (see install.sh); remove the
-# service, its certificate and the stored router key.
-if [ "$target" = "claude-desktop" ]; then
-  if [ "$scope" = "project" ]; then
-    [ -z "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] || exit 3
-    err "--claude-desktop installs in user scope only; drop --scope project."
-    exit 2
-  fi
-  desktop_shim_dir="${install_dir:-$HOME}/.weave-router/desktop-shim"
-  desktop_shim_config="$desktop_shim_dir/config.json"
-  desktop_shim_plist="$HOME/Library/LaunchAgents/ai.workweave.router-desktop-shim.plist"
-  desktop_shim_unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/weave-router-desktop-shim.service"
-  skip_if_not_installed "$desktop_shim_config" 'router_base_url'
-  # The service files live under $HOME whatever --dir says; only remove the ones
-  # that run this install's config.
-  desktop_shim_config_xml="$(printf '%s' "$desktop_shim_config" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')"
-  if [ -f "$desktop_shim_plist" ] && grep -Fq "<string>$desktop_shim_config_xml</string>" "$desktop_shim_plist"; then
-    launchctl bootout "gui/$(id -u)/ai.workweave.router-desktop-shim" >/dev/null 2>&1 || true
-    rm -f "$desktop_shim_plist"
-    ok "Removed $desktop_shim_plist"
-  fi
-  if [ -f "$desktop_shim_unit" ] && grep -Fq "\"$desktop_shim_config\"" "$desktop_shim_unit"; then
-    systemctl --user disable --now weave-router-desktop-shim.service >/dev/null 2>&1 || true
-    rm -f "$desktop_shim_unit"
-    systemctl --user daemon-reload >/dev/null 2>&1 || true
-    ok "Removed $desktop_shim_unit"
-  fi
-  # Undo the trusted certificate and the auto-proxy, but only where they are this install's.
-  desktop_shim_pac="http://127.0.0.1:$(jq -r '.listen_port // 47821' "$desktop_shim_config" 2>/dev/null || echo 47821)/proxy.pac"
-  case "$(uname -s)" in
-    Darwin)
-      if [ -f "$desktop_shim_dir/ca.pem" ] \
-        && security find-certificate -c "Weave Router Claude Desktop proxy" "$HOME/Library/Keychains/login.keychain-db" >/dev/null 2>&1; then
-        if ! security remove-trusted-cert "$desktop_shim_dir/ca.pem" \
-          || ! security delete-certificate -Z "$(openssl x509 -noout -fingerprint -sha1 -in "$desktop_shim_dir/ca.pem" | sed 's/.*=//; s/://g')" \
-            "$HOME/Library/Keychains/login.keychain-db" >/dev/null; then
-          desktop_shim_ca_left="true"
-        fi
-      fi
-      while IFS= read -r service; do
-        if [ "$(networksetup -getautoproxyurl "$service" | sed -n 's/^URL: //p')" = "$desktop_shim_pac" ]; then
-          sudo networksetup -setautoproxystate "$service" off
-        fi
-      done < <(networksetup -listallnetworkservices | tail -n +2 | grep -v '^\*')
-      ;;
-    Linux)
-      desktop_shim_ca_store="/usr/local/share/ca-certificates/weave-router-claude-desktop.crt"
-      if [ -f "$desktop_shim_ca_store" ] && cmp -s "$desktop_shim_dir/ca.pem" "$desktop_shim_ca_store"; then
-        if ! { sudo rm -f "$desktop_shim_ca_store" && sudo update-ca-certificates --fresh >/dev/null; }; then
-          desktop_shim_ca_left="true"
-        fi
-      fi
-      if [ "$(gsettings get org.gnome.system.proxy autoconfig-url 2>/dev/null)" = "'$desktop_shim_pac'" ]; then
-        gsettings set org.gnome.system.proxy mode 'none'
-        gsettings reset org.gnome.system.proxy autoconfig-url
-      fi
-      ;;
-  esac
-  # Keep ca.pem and the config while the OS still trusts the CA, so a rerun can remove it.
-  if [ "${desktop_shim_ca_left:-}" = "true" ]; then
-    warn "Could not remove the proxy certificate from the OS trust store (a cancelled password prompt?). Rerun: npx @weave-os/router --uninstall --claude-desktop"
-  elif [ -d "$desktop_shim_dir" ]; then
-    refuse_if_symlink "$desktop_shim_dir"
-    rm -rf "$desktop_shim_dir"
-    rmdir "$(dirname "$desktop_shim_dir")" 2>/dev/null || true
-    ok "Removed $desktop_shim_dir"
-  fi
-  info "Quit and reopen Claude Desktop so new sessions go direct to Anthropic."
-  exit 0
-fi
-
 # ---------- lifecycle report ----------
 #
 # report_uninstall_event tells this install's router that the uninstall is
@@ -496,6 +524,14 @@ uninstall_json_get() {
   jq -r "${2} // empty" "$1" 2>/dev/null || true
 }
 
+# uninstall_router_url_safe mirrors install.sh's router_url_safe: only an https
+# or loopback http URL may be written back into settings.json.
+UNINSTALL_SAFE_HTTPS_URL='^https://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?)(:[0-9]{1,5})?(/[A-Za-z0-9._~%+!$&()*,;=:@/-]*)?$'
+UNINSTALL_SAFE_LOOPBACK_URL='^http://(127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|localhost|\[::1\])(:[0-9]{1,5})?(/[A-Za-z0-9._~%+!$&()*,;=:@/-]*)?$'
+uninstall_router_url_safe() {
+  [[ "$1" =~ $UNINSTALL_SAFE_HTTPS_URL ]] || [[ "$1" =~ $UNINSTALL_SAFE_LOOPBACK_URL ]]
+}
+
 # uninstall_file_is_own mirrors key_source_is_own: only a project-scoped file
 # is reachable by a repo, and one git tracks is not this user's install.
 uninstall_file_is_own() {
@@ -504,13 +540,28 @@ uninstall_file_is_own() {
   [ -L "$f" ] && return 1
   [ "$scope" = "project" ] && [ -z "$install_dir" ] || return 0
   command -v git >/dev/null 2>&1 || return 1
-  git -C "$(dirname "$f")" ls-files --error-unmatch -- "$f" >/dev/null 2>&1 && return 1
+  uninstall_file_is_tracked "$f" && return 1
   return 0
 }
 
+# uninstall_file_is_tracked mirrors install.sh's endpoint_file_tracked_by_git:
+# matches case-insensitively when core.ignorecase=true and fails closed on git
+# errors or missing git.
 uninstall_file_is_tracked() {
-  command -v git >/dev/null 2>&1 || return 1
-  git -C "$(dirname "$1")" ls-files --error-unmatch -- "$1" >/dev/null 2>&1
+  local file="$1" dir prefix magic="literal" out
+  command -v git >/dev/null 2>&1 || return 0
+  [ -n "$file" ] || return 0
+  dir="$(dirname "$file")"
+  if ! prefix="$(git -C "$dir" rev-parse --show-prefix 2>/dev/null)"; then
+    case "$(LC_ALL=C git -C "$dir" rev-parse --show-prefix 2>&1)" in
+      *"not a git repository"*) return 1 ;;
+      *) return 0 ;;
+    esac
+  fi
+  [ "$(git -C "$dir" config --bool core.ignorecase 2>/dev/null)" = true ] && magic="literal,icase"
+  out="$(GIT_LITERAL_PATHSPECS=0 GIT_NOGLOB_PATHSPECS=0 GIT_GLOB_PATHSPECS=0 GIT_ICASE_PATHSPECS=0 \
+    git -C "$dir" ls-files -- ":(top,$magic)$prefix$(basename "$file")" 2>/dev/null)" || return 0
+  [ -n "$out" ]
 }
 
 # uninstall_claude_key_from FILE prints the router key header value out of a
@@ -639,6 +690,84 @@ report_pi_uninstall_event() {
   [ -n "$key" ] || key="$(uninstall_json_get "$models" '.providers.weave.headers["X-Weave-Router-Key"]')"
   report_uninstall_event pi "$endpoint" "$key"
 }
+
+report_desktop_uninstall_event() {
+  local f="$1"
+  uninstall_file_is_own "$f" || return 0
+  report_uninstall_event claude_desktop "$(uninstall_json_get "$f" '.router_base_url')" "$(uninstall_json_get "$f" '.router_key')"
+}
+
+# Claude Desktop runs through a local proxy service (see install.sh); remove the
+# service, its certificate and the stored router key.
+if [ "$target" = "claude-desktop" ]; then
+  if [ "$scope" = "project" ]; then
+    [ -z "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] || exit 3
+    err "--claude-desktop installs in user scope only; drop --scope project."
+    exit 2
+  fi
+  desktop_shim_dir="${install_dir:-$HOME}/.weave-router/desktop-shim"
+  desktop_shim_config="$desktop_shim_dir/config.json"
+  desktop_shim_plist="$HOME/Library/LaunchAgents/ai.workweave.router-desktop-shim.plist"
+  desktop_shim_unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/weave-router-desktop-shim.service"
+  skip_if_not_installed "$desktop_shim_config" 'router_base_url'
+  # The service files live under $HOME whatever --dir says; only remove the ones
+  # that run this install's config.
+  desktop_shim_config_xml="$(printf '%s' "$desktop_shim_config" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')"
+  if [ -f "$desktop_shim_plist" ] && grep -Fq "<string>$desktop_shim_config_xml</string>" "$desktop_shim_plist"; then
+    launchctl bootout "gui/$(id -u)/ai.workweave.router-desktop-shim" >/dev/null 2>&1 || true
+    rm -f "$desktop_shim_plist"
+    ok "Removed $desktop_shim_plist"
+  fi
+  if [ -f "$desktop_shim_unit" ] && grep -Fq "\"$desktop_shim_config\"" "$desktop_shim_unit"; then
+    systemctl --user disable --now weave-router-desktop-shim.service >/dev/null 2>&1 || true
+    rm -f "$desktop_shim_unit"
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+    ok "Removed $desktop_shim_unit"
+  fi
+  # Undo the trusted certificate and the auto-proxy, but only where they are this install's.
+  desktop_shim_pac="http://127.0.0.1:$(jq -r '.listen_port // 47821' "$desktop_shim_config" 2>/dev/null || echo 47821)/proxy.pac"
+  case "$(uname -s)" in
+    Darwin)
+      if [ -f "$desktop_shim_dir/ca.pem" ] \
+        && security find-certificate -c "Weave Router Claude Desktop proxy" "$HOME/Library/Keychains/login.keychain-db" >/dev/null 2>&1; then
+        if ! security remove-trusted-cert "$desktop_shim_dir/ca.pem" \
+          || ! security delete-certificate -Z "$(openssl x509 -noout -fingerprint -sha1 -in "$desktop_shim_dir/ca.pem" | sed 's/.*=//; s/://g')" \
+            "$HOME/Library/Keychains/login.keychain-db" >/dev/null; then
+          desktop_shim_ca_left="true"
+        fi
+      fi
+      while IFS= read -r service; do
+        if [ "$(networksetup -getautoproxyurl "$service" | sed -n 's/^URL: //p')" = "$desktop_shim_pac" ]; then
+          sudo networksetup -setautoproxystate "$service" off
+        fi
+      done < <(networksetup -listallnetworkservices | tail -n +2 | grep -v '^\*')
+      ;;
+    Linux)
+      desktop_shim_ca_store="/usr/local/share/ca-certificates/weave-router-claude-desktop.crt"
+      if [ -f "$desktop_shim_ca_store" ] && cmp -s "$desktop_shim_dir/ca.pem" "$desktop_shim_ca_store"; then
+        if ! { sudo rm -f "$desktop_shim_ca_store" && sudo update-ca-certificates --fresh >/dev/null; }; then
+          desktop_shim_ca_left="true"
+        fi
+      fi
+      if [ "$(gsettings get org.gnome.system.proxy autoconfig-url 2>/dev/null)" = "'$desktop_shim_pac'" ]; then
+        gsettings set org.gnome.system.proxy mode 'none'
+        gsettings reset org.gnome.system.proxy autoconfig-url
+      fi
+      ;;
+  esac
+  # Keep ca.pem and the config while the OS still trusts the CA, so a rerun can remove it.
+  if [ "${desktop_shim_ca_left:-}" = "true" ]; then
+    warn "Could not remove the proxy certificate from the OS trust store (a cancelled password prompt?). Rerun: npx @weave-os/router --uninstall --claude-desktop"
+  elif [ -d "$desktop_shim_dir" ]; then
+    refuse_if_symlink "$desktop_shim_dir"
+    report_desktop_uninstall_event "$desktop_shim_config"
+    rm -rf "$desktop_shim_dir"
+    rmdir "$(dirname "$desktop_shim_dir")" 2>/dev/null || true
+    ok "Removed $desktop_shim_dir"
+  fi
+  info "Quit and reopen Claude Desktop so new sessions go direct to Anthropic."
+  exit 0
+fi
 
 # Markers must stay in sync with install.sh. Keep verbatim.
 WEAVE_CODEX_BEGIN_MARKER="# >>> weave-router managed (do not edit between markers) >>>"
@@ -798,7 +927,8 @@ strip_codex_block() {
     skip        { next }
     /^[[:space:]]*\[/ {
       in_section = 1
-      if ($0 ~ /^[[:space:]]*\[[[:space:]]*model_providers[[:space:]]*\.[[:space:]]*weave[[:space:]]*(\.[^]]*)?\][[:space:]]*(#.*)?$/) {
+      if ($0 ~ /^[[:space:]]*\[[[:space:]]*model_providers[[:space:]]*\.[[:space:]]*weave[[:space:]]*(\.[^]]*)?\][[:space:]]*(#.*)?$/ \
+          || $0 ~ /^[[:space:]]*\[[[:space:]]*(model_providers|profiles)[[:space:]]*\.[[:space:]]*"?weave-beta"?[[:space:]]*(\.[^]]*)?\][[:space:]]*(#.*)?$/) {
         in_weave_provider = 1
         next
       }
@@ -808,7 +938,7 @@ strip_codex_block() {
     !in_section && /^[[:space:]]*#[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave".*weave-router: off/ { next }
     !in_section && /^[[:space:]]*#[[:space:]]*model[[:space:]]*=[[:space:]]*"weave-auto".*weave-router: off/ { next }
     !in_section && /^[[:space:]]*model_provider[[:space:]]*=[[:space:]]*"weave"[[:space:]]*$/ { next }
-    !in_section && /^[[:space:]]*model[[:space:]]*=[[:space:]]*"weave-auto"[[:space:]]*$/ { next }
+    !in_section && /^[[:space:]]*model[[:space:]]*=[[:space:]]*["'\'']weave-auto["'\''][[:space:]]*(#.*)?$/ { next }
     { print }
   ' "$config_file" >"$tmp"
   mv "$tmp" "$config_file"
@@ -819,6 +949,24 @@ strip_codex_block() {
 $(weave_owned_codex_helpers)
 EOF
   strip_weave_codex_hooks "$config_file" ${owned_helpers[@]+"${owned_helpers[@]}"}
+}
+
+restore_codex_previous_model() {
+  local config_file="$1" prev_model_file="$2" prev_line tmp
+  refuse_if_symlink "$prev_model_file"
+  [ -f "$prev_model_file" ] || return 0
+  prev_line="$(head -n 1 "$prev_model_file" 2>/dev/null || true)"
+  if printf '%s\n' "$prev_line" | grep -Eq '^[[:space:]]*model[[:space:]]*=[[:space:]]*("""[^"]*"""|'\'''\'''\''[^'\'']*'\'''\'''\''|"[^"]*"|'\''[^'\'']*'\'')[[:space:]]*(#.*)?$'; then
+    if [ ! -f "$config_file" ] || ! awk '/^[[:space:]]*\[/ { exit } /^[[:space:]]*model[[:space:]]*=/ { found = 1 } END { exit(found ? 0 : 1) }' "$config_file"; then
+      tmp="$(mktemp -t weave-codex-restore-model.XXXXXX)"
+      {
+        printf '%s\n' "$prev_line"
+        [ -f "$config_file" ] && cat "$config_file"
+      } >"$tmp"
+      mv "$tmp" "$config_file"
+    fi
+  fi
+  rm -f "$prev_model_file"
 }
 
 # ---------- opencode uninstall path ----------
@@ -996,9 +1144,127 @@ EOF
   exit 0
 fi
 
+# ---------- antigravity uninstall path ----------
+
+if [ "$target" = "antigravity" ]; then
+  if [ "$scope" = "project" ]; then
+    [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && exit 3
+    err "--antigravity installs in user scope only. Drop --scope project."
+    exit 2
+  fi
+  antigravity_base="$HOME"
+  if [ -n "$install_dir" ]; then
+    antigravity_base="$(cd "$install_dir" 2>/dev/null && pwd || echo "$install_dir")"
+  fi
+  antigravity_user_install=false
+  if [ -z "$install_dir" ] || [ "$(cd "$antigravity_base" 2>/dev/null && pwd -P)" = "$(cd "$HOME" && pwd -P)" ]; then
+    antigravity_user_install=true
+  fi
+  antigravity_key_file="$antigravity_base/.weave/antigravity/router_key"
+  antigravity_settings_file="$antigravity_base/.weave/antigravity/settings.json"
+  antigravity_launcher="$antigravity_base/.weave/bin/agy"
+  antigravity_cmd_launcher="$antigravity_base/.weave/bin/agy.cmd"
+  [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && [ ! -e "$antigravity_key_file" ] \
+    && [ ! -e "$antigravity_settings_file" ] \
+    && ! grep -Fq "# Weave Router Antigravity launcher." "$antigravity_launcher" 2>/dev/null \
+    && ! grep -Fq "# Weave Router Antigravity launcher." "$antigravity_cmd_launcher" 2>/dev/null && exit 3
+  for antigravity_path in "$antigravity_base/.weave" "$(dirname "$antigravity_key_file")" \
+      "$(dirname "$antigravity_launcher")" "$antigravity_launcher" "$antigravity_cmd_launcher" \
+      "$antigravity_key_file" "$antigravity_settings_file"; do
+    refuse_if_symlink "$antigravity_path"
+  done
+  if [ -f "$antigravity_launcher" ] && grep -Fq "# Weave Router Antigravity launcher." "$antigravity_launcher"; then
+    rm -f "$antigravity_launcher"
+    ok "Removed $antigravity_launcher"
+  elif [ -e "$antigravity_launcher" ]; then
+    warn "Leaving user-owned $antigravity_launcher untouched."
+  fi
+  if [ -f "$antigravity_cmd_launcher" ] && grep -Fq "# Weave Router Antigravity launcher." "$antigravity_cmd_launcher"; then
+    rm -f "$antigravity_cmd_launcher"
+    ok "Removed $antigravity_cmd_launcher"
+  elif [ -e "$antigravity_cmd_launcher" ]; then
+    warn "Leaving user-owned $antigravity_cmd_launcher untouched."
+  fi
+  antigravity_app_launcher="$antigravity_base/.weave/bin/antigravity-app"
+  antigravity_app_entry="${XDG_DATA_HOME:-$antigravity_base/.local/share}/applications/weave-antigravity.desktop"
+  if [ "$(uname -s)" = "Darwin" ]; then
+    antigravity_app_entry="$antigravity_base/Library/LaunchAgents/ai.workweave.router-antigravity-app.plist"
+  fi
+  antigravity_app_paths=("$antigravity_app_launcher")
+  [ "$antigravity_user_install" = false ] || antigravity_app_paths+=("$antigravity_app_entry")
+  antigravity_app_cloud_code_url() {
+    local launcher="$1/.weave/bin/antigravity-app" key_file="$1/.weave/antigravity/router_key"
+    grep -Fq "Weave Router Antigravity App launcher." "$launcher" 2>/dev/null && [ -f "$key_file" ] || return 0
+    printf '%s\n' "$(sed -n "s/^endpoint='\(.*\)'$/\1/p" "$launcher")/k/$(head -n 1 "$key_file")"
+  }
+  antigravity_cloud_code_url="$(antigravity_app_cloud_code_url "$antigravity_base")"
+  antigravity_user_cloud_code_url=""
+  [ "$antigravity_user_install" = true ] || antigravity_user_cloud_code_url="$(antigravity_app_cloud_code_url "$HOME")"
+  for antigravity_path in "${antigravity_app_paths[@]}"; do
+    refuse_if_symlink "$antigravity_path"
+    grep -Fq "Weave Router Antigravity App launcher." "$antigravity_path" 2>/dev/null || continue
+    case "$antigravity_path" in
+      *.plist)
+        launchctl bootout "gui/$(id -u)/ai.workweave.router-antigravity-app" >/dev/null 2>&1 || true
+        ;;
+    esac
+    rm -f "$antigravity_path"
+    ok "Removed $antigravity_path"
+  done
+  if [ "$(uname -s)" = "Darwin" ] && [ -n "$antigravity_cloud_code_url" ] \
+      && [ "$antigravity_cloud_code_url" != "$antigravity_user_cloud_code_url" ] \
+      && [ "$(launchctl getenv CLOUD_CODE_URL 2>/dev/null)" = "$antigravity_cloud_code_url" ]; then
+    if [ -n "$antigravity_user_cloud_code_url" ]; then
+      launchctl setenv CLOUD_CODE_URL "$antigravity_user_cloud_code_url" >/dev/null 2>&1 || true
+    else
+      launchctl unsetenv CLOUD_CODE_URL >/dev/null 2>&1 || true
+    fi
+  fi
+  if [ -f "$antigravity_settings_file" ]; then
+    if [ "$(tr -d ' \t\r\n' <"$antigravity_settings_file" 2>/dev/null)" = '{"modelProvider":"gemini"}' ]; then
+      rm -f "$antigravity_settings_file"
+      ok "Removed $antigravity_settings_file"
+    else
+      warn "Leaving user-owned $antigravity_settings_file untouched."
+    fi
+  fi
+  if [ -f "$antigravity_key_file" ]; then
+    rm -f "$antigravity_key_file"
+    ok "Removed $antigravity_key_file"
+  fi
+  rmdir "$(dirname "$antigravity_key_file")" 2>/dev/null || true
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+      rmdir "$(dirname "$antigravity_launcher")" 2>/dev/null || true
+      rmdir "$antigravity_base/.weave" 2>/dev/null || true
+      ;;
+  esac
+  antigravity_path_marker='# Weave Router: run agy through the router (npx @weave-os/router --uninstall --antigravity removes it)'
+  if [ -z "$install_dir" ]; then
+    for antigravity_rc in "${ZDOTDIR:-$HOME}/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+      grep -Fxq "$antigravity_path_marker" "$antigravity_rc" 2>/dev/null || continue
+      antigravity_rc_kept="$(awk -v marker="$antigravity_path_marker" -v line='export PATH="$HOME/.weave/bin:$PATH"' '
+        $0 == marker { skip = 1; next }
+        skip && $0 == line { skip = 0; next }
+        { skip = 0; print }' "$antigravity_rc")"
+      if ! { [ -z "$antigravity_rc_kept" ] || printf '%s\n' "$antigravity_rc_kept"; } 2>/dev/null >"$antigravity_rc"; then
+        warn "Could not write $antigravity_rc; remove the Weave Router PATH line from it by hand."
+        continue
+      fi
+      ok "Removed the Antigravity PATH line from $antigravity_rc"
+    done
+  fi
+  exit 0
+fi
+
 # ---------- copilot uninstall path ----------
 
 if [ "$target" = "copilot" ]; then
+  if [ "$scope" = "project" ]; then
+    [ -n "${WEAVE_UNINSTALL_ALL_CHILD:-}" ] && exit 3
+    err "--copilot installs in user scope only. Drop --scope project, or use --dir for a throwaway COPILOT_HOME."
+    exit 2
+  fi
   # Mirrors install.sh: user scope only; --dir is a throwaway COPILOT_HOME.
   if [ -n "$install_dir" ]; then
     install_dir="$(cd "$install_dir" 2>/dev/null && pwd || echo "$install_dir")"
@@ -1139,15 +1405,15 @@ if [ "$target" = "pi" ]; then
   # router. Leaving defaultProvider="weave" after removing the provider would
   # break pi startup, so reverting is the correct reverse of the install.
   # defaultModel is reverted ONLY when defaultProvider was "weave" (the state
-  # install creates): install sets defaultModel only when it was empty, so a user
-  # who independently picked claude-sonnet-4-6 with their own provider keeps it.
+  # install creates) and it names a model install wrote: "auto", or
+  # claude-sonnet-4-6 from installs before weave/auto.
   if [ -f "$pi_settings_file" ]; then
     cleaned="$(jq '
       (if .packages then .packages -= ["npm:@workweave/router", "npm:@weave-os/router", "npm:@workweave/pi-router"] else . end)
       | (if (.packages // []) == [] then del(.packages) else . end)
       | (if .defaultProvider == "weave"
            then del(.defaultProvider)
-                | (if .defaultModel == "claude-sonnet-4-6" then del(.defaultModel) else . end)
+                | (if .defaultModel == "auto" or .defaultModel == "claude-sonnet-4-6" then del(.defaultModel) else . end)
            else . end)
     ' "$pi_settings_file")"
     printf '%s\n' "$cleaned" >"$pi_settings_file"
@@ -1233,10 +1499,11 @@ if [ "$target" = "codex" ]; then
   # exits before strip_codex_block, so one symlinked helper left the config
   # wired to a router the uninstall had just been asked to remove.
 
-  skip_if_not_installed "$codex_config_file" 'model_providers.weave'
+  skip_if_not_installed "$codex_config_file" 'model_providers.weave' "$codex_dir/.weave-previous-model" "$codex_dir/.weave-auto-hidden"
   report_codex_uninstall_event "$codex_config_file" || true
   if [ -f "$codex_config_file" ]; then
     strip_codex_block "$codex_config_file"
+    restore_codex_previous_model "$codex_config_file" "$codex_dir/.weave-previous-model"
     # If the file now contains only whitespace/comments, leave it: the user
     # may have other comments worth keeping. Truly empty files we delete so
     # we don't leave a zero-byte artifact behind.
@@ -1247,8 +1514,12 @@ if [ "$target" = "codex" ]; then
       ok "Cleaned $codex_config_file"
     fi
   else
+    refuse_if_symlink "$codex_dir/.weave-previous-model"
+    rm -f "$codex_dir/.weave-previous-model"
     info "No Codex config at $codex_config_file (already uninstalled?)"
   fi
+  refuse_if_symlink "$codex_dir/.weave-auto-hidden"
+  rm -f "$codex_dir/.weave-auto-hidden"
 
   # A user config with an existing [features] table receives the installer
   # hook setting outside the managed block; remove only our tagged line.
@@ -1285,6 +1556,8 @@ if [ "$target" = "codex" ]; then
   if [ -d "$codex_prompts_dir" ]; then
     refuse_if_symlink "$codex_prompts_dir"
     while IFS= read -r cmd; do
+      # router-help was only ever shipped as a Codex skill, never a legacy prompt.
+      [ "$cmd" = "router-help" ] && continue
       cmd_file="$codex_prompts_dir/$cmd.md"
       if [ -f "$cmd_file" ]; then
         refuse_if_symlink "$cmd_file"
@@ -1335,6 +1608,7 @@ EOF
       fi
     done <<EOF
 $(weave_registry_skill_assets codex)
+router-models
 EOF
     # Drop skills/ when nothing is left in it, matching how the prompts and
     # Claude command paths clean up their now-empty directories. rmdir refuses
@@ -1429,6 +1703,7 @@ else
 fi
 
 skip_if_not_installed "$settings_file" 'ANTHROPIC_BASE_URL|Weave Router|cc-statusline' \
+  "$(dirname "$settings_file")/weave-beta.json" \
   "$(dirname "$settings_file")/.weave-parked.json" "$(dirname "$settings_file")/.weave-context-window.json" "$statusline_file"
 statusline_file_owned="false"
 statusline_setting_owned="false"
@@ -1461,13 +1736,31 @@ report_claude_uninstall_event || true
 
 
 if [ -f "$settings_file" ]; then
+  # `beta on` for a self-hosted beta host also names it in WEAVE_ROUTER_BETA_URL
+  # so the status line shows BETA; the switch sidecar records the value it
+  # replaced. Put that back while the setting still holds the beta host.
+  beta_switch_file="$(dirname "$settings_file")/.weave-beta-switch.json"
+  beta_override_set="" beta_override_host="" beta_override_before=""
+  if [ -f "$beta_switch_file" ] && [ ! -L "$beta_switch_file" ]; then
+    beta_override_set="$(uninstall_json_get "$beta_switch_file" '.statusline_beta_url_set')"
+    beta_override_host="$(uninstall_json_get "$beta_switch_file" '.beta_base_url')"
+    beta_override_before="$(uninstall_json_get "$beta_switch_file" '.statusline_beta_url_before')"
+    # The value is written back into settings.json, so it must be a URL the
+    # installer itself would have recorded.
+    uninstall_router_url_safe "$beta_override_before" || beta_override_before=""
+  fi
   # Only remove keys we actually installed: scrub our env vars, and only
   # delete `statusLine` / `apiKeyHelper` when they point at scripts this
   # installer used in older versions. Otherwise an unrelated user-configured
   # statusLine or apiKeyHelper would be silently clobbered.
-  cleaned="$(jq --arg statusline_setting_owned "$statusline_setting_owned" "$CLAUDE_WEAVE_AUTO_STRIP_JQ"' | 
+  cleaned="$(jq --arg statusline_setting_owned "$statusline_setting_owned" \
+    --arg beta_override_set "$beta_override_set" --arg beta_override_host "$beta_override_host" \
+    --arg beta_override_before "$beta_override_before" "$CLAUDE_WEAVE_AUTO_STRIP_JQ"' | 
     if .env then
-      .env |= (del(.ANTHROPIC_BASE_URL, .ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ENABLE_TOOL_SEARCH, .CLAUDE_CODE_AUTO_MODE_SERVER))
+      .env |= ((.ANTHROPIC_CUSTOM_HEADERS // "" | tostring | test("(^|\n)X-Weave-Router-Key:")) as $routed | del(.ANTHROPIC_BASE_URL, .ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ENABLE_TOOL_SEARCH) | (if $routed and .CLAUDE_CODE_AUTO_MODE_SERVER == "0" then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end))
+      | (if $beta_override_set == "true" and $beta_override_host != "" and .env.WEAVE_ROUTER_BETA_URL == $beta_override_host then
+           (if $beta_override_before == "" then .env |= del(.WEAVE_ROUTER_BETA_URL) else .env.WEAVE_ROUTER_BETA_URL = $beta_override_before end)
+         else . end)
       | (if (.env | length) == 0 then del(.env) else . end)
     else . end
     | (if $statusline_setting_owned == "true" then del(.statusLine) else . end)
@@ -1498,13 +1791,38 @@ if [ -n "$local_settings_file" ] && [ -f "$local_settings_file" ]; then
   # router key; scrub both so uninstall fully reverts the local config.
   cleaned="$(jq "$CLAUDE_WEAVE_AUTO_STRIP_JQ"' |
     if .env then
-      .env |= (del(.ANTHROPIC_BASE_URL, .ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ENABLE_TOOL_SEARCH, .CLAUDE_CODE_AUTO_MODE_SERVER, .WEAVE_ROUTER_BASE_URL))
+      .env |= ((.ANTHROPIC_CUSTOM_HEADERS // "" | tostring | test("(^|\n)X-Weave-Router-Key:")) as $routed | del(.ANTHROPIC_BASE_URL, .ANTHROPIC_AUTH_TOKEN, .ANTHROPIC_CUSTOM_HEADERS, .ENABLE_TOOL_SEARCH, .WEAVE_ROUTER_BASE_URL) | (if $routed and .CLAUDE_CODE_AUTO_MODE_SERVER == "0" then del(.CLAUDE_CODE_AUTO_MODE_SERVER) else . end))
       | (if (.env | length) == 0 then del(.env) else . end)
     else . end
     | del(.apiKeyHelper)
   ' "$local_settings_file")"
   printf '%s\n' "$cleaned" >"$local_settings_file"
   ok "Cleaned $local_settings_file"
+fi
+
+# Beta channel assets: weave-beta.json (carries the router key), the
+# `beta on` sidecar, and the claude-beta launcher when it is ours.
+for beta_asset in "$(dirname "$settings_file")/weave-beta.json" "$(dirname "$settings_file")/.weave-beta-switch.json"; do
+  # rm -f removes a symlink itself, never its target, so a linked file cannot
+  # stop the cleanup of the key-bearing files that follow.
+  if [ "${beta_asset##*/}" = "weave-beta.json" ] && [ -f "$beta_asset" ] && [ ! -L "$beta_asset" ] \
+      && ! jq -e '(keys == ["env"]) and (.env | keys - ["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS",
+            "ENABLE_TOOL_SEARCH", "CLAUDE_CODE_AUTO_MODE_SERVER", "WEAVE_ROUTER_BETA_URL"] | length == 0)' "$beta_asset" >/dev/null 2>&1; then
+    warn "Leaving user-owned $beta_asset untouched."
+  elif [ -f "$beta_asset" ] || [ -L "$beta_asset" ]; then
+    rm -f "$beta_asset"
+    ok "Removed $beta_asset"
+  fi
+done
+beta_launcher="$(dirname "$(dirname "$settings_file")")/.weave/bin/claude-beta"
+if [ -f "$beta_launcher" ]; then
+  refuse_if_symlink "$beta_launcher"
+  if grep -Fq "# Weave Router beta launcher." "$beta_launcher"; then
+    rm -f "$beta_launcher"
+    ok "Removed $beta_launcher"
+  else
+    warn "Leaving user-owned $beta_launcher untouched."
+  fi
 fi
 
 # Drop the toggle parked sidecar (carries the router key header when off).
@@ -1538,6 +1856,7 @@ fi
 # files in commands/ alone. The directory itself stays if it still contains
 # unrelated user commands.
 commands_dir="$(dirname "$settings_file")/commands"
+remove_retired_commands "$commands_dir" Claude
 if [ -d "$commands_dir" ]; then
   refuse_if_symlink "$commands_dir"
   while IFS= read -r cmd; do

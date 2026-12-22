@@ -12,10 +12,16 @@ import (
 	"time"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/candidates"
+	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/translate"
 
 	"github.com/google/uuid"
@@ -89,17 +95,15 @@ func (s *demotionStubPinStore) Consume(context.Context, [sessionpin.SessionKeyLe
 func (s *demotionStubPinStore) SweepExpired(context.Context) error { return nil }
 
 func newDemotionTestService(store sessionpin.Store, flagOn bool) *Service {
-	return NewService(
+	return withHMMPorts(NewService(
 		nil,
-		nil,
-		nil,
-		false,
+		dispatch.NewClients(nil),
 		nil,
 		store,
 		false,
 		"anthropic", "claude-haiku-4-5",
-		nil,
-	).WithCommittedStreamArmDemotion(flagOn)
+		nil)).
+		WithCommittedStreamArmDemotion(flagOn)
 }
 
 const demotedArm = "claude-opus-4-7"
@@ -128,7 +132,7 @@ func TestMaybeDemoteArmAfterUnrescuedStall(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &demotionStubPinStore{}
-			svc := NewService(nil, nil, nil, false, nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil).
+			svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
 				WithRescuedFailureArmDemotion(tc.flagOn)
 			ctx := context.Background()
 			if tc.cancelled {
@@ -142,7 +146,8 @@ func TestMaybeDemoteArmAfterUnrescuedStall(t *testing.T) {
 			}
 
 			demoted := svc.maybeDemoteArmAfterUnrescuedStall(ctx, tc.rescueRan, tc.committed, tc.hardPinned, tc.err,
-				decision, uuid.New(), nonZeroSessionKey(), sessionpin.DefaultRole, sessionpin.DefaultRole)
+				decision, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(ctx), InstallationID: uuid.New(), SessionKey: nonZeroSessionKey()},
+				sessionpin.DefaultRole, sessionpin.DefaultRole)
 
 			if tc.wantStrike {
 				assert.Equal(t, demotedArm, demoted)
@@ -196,11 +201,9 @@ func TestMaybeDemoteArmAfterCommittedStreamFailure_Classification(t *testing.T) 
 				false,
 				tc.err,
 				demotedArm,
-				"cluster:v0.57 model=claude-opus-4-7 provider=anthropic",
-				installationID,
-				nonZeroSessionKey(),
-				sessionpin.DefaultRole, sessionpin.DefaultRole,
-			)
+				"cluster:v0.57 model=claude-opus-4-7 provider=anthropic", routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(ctx), InstallationID: installationID, SessionKey: nonZeroSessionKey()},
+
+				sessionpin.DefaultRole, sessionpin.DefaultRole)
 
 			if !tc.want {
 				assert.Empty(t, demoted)
@@ -212,7 +215,7 @@ func TestMaybeDemoteArmAfterCommittedStreamFailure_Classification(t *testing.T) 
 			assert.Equal(t, demotedArm, demoted)
 			assert.Equal(t, []demotionCall{
 				{role: sessionpin.DefaultRole, model: demotedArm, reason: sessionpin.DemotionReasonCommittedStreamFailure},
-				{role: hmmHistoryRole(sessionpin.DefaultRole), model: demotedArm, reason: sessionpin.DemotionReasonCommittedStreamFailure},
+				{role: hmm.HistoryRole(sessionpin.DefaultRole), model: demotedArm, reason: sessionpin.DemotionReasonCommittedStreamFailure},
 			}, store.demotions, "the strike must land on both rows the next turn merges")
 			assert.Empty(t, store.upserts, "expiry must ride the guarded demotion write, not a plain upsert")
 			require.Len(t, store.expired, 2, "demotion must expire the pin and its HMM history row")
@@ -220,7 +223,7 @@ func TestMaybeDemoteArmAfterCommittedStreamFailure_Classification(t *testing.T) 
 			assert.Equal(t, sessionpin.DefaultRole, expired.Role)
 			assert.Equal(t, installationID, expired.InstallationID)
 			assert.Equal(t, router.StrategyFromContext(ctx), expired.Strategy, "the write must be guarded by this request's strategy")
-			assert.Equal(t, hmmHistoryRole(sessionpin.DefaultRole), store.expired[1].Role)
+			assert.Equal(t, hmm.HistoryRole(sessionpin.DefaultRole), store.expired[1].Role)
 			assert.Empty(t, expired.Model, "expired pin must clear model so loadPin discards it")
 			assert.True(t, expired.PinnedUntil.Before(time.Now()))
 			assert.Equal(t, string(sessionpin.DemotionReasonCommittedStreamFailure), expired.Reason)
@@ -240,11 +243,9 @@ func TestMaybeDemoteArmAfterCommittedStreamFailure_FiresWithoutStickyPin(t *test
 		false,
 		&providers.UpstreamStatusError{Status: http.StatusBadGateway},
 		demotedArm,
-		"hmm:authoritative model=claude-opus-4-7",
-		uuid.New(),
-		nonZeroSessionKey(),
-		sessionpin.DefaultRole, sessionpin.DefaultRole,
-	)
+		"hmm:authoritative model=claude-opus-4-7", routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: nonZeroSessionKey()},
+
+		sessionpin.DefaultRole, sessionpin.DefaultRole)
 
 	assert.Equal(t, demotedArm, demoted)
 	assert.Len(t, store.demotions, 2)
@@ -263,11 +264,9 @@ func TestMaybeDemoteArmAfterCommittedStreamFailure_HardPinnedSkipped(t *testing.
 		true,
 		&providers.UpstreamStatusError{Status: http.StatusBadGateway},
 		demotedArm,
-		nativeWebSearchPassthroughReason,
-		uuid.New(),
-		nonZeroSessionKey(),
-		sessionpin.DefaultRole, sessionpin.DefaultRole,
-	)
+		candidates.NativeWebSearchPassthroughReason, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: nonZeroSessionKey()},
+
+		sessionpin.DefaultRole, sessionpin.DefaultRole)
 
 	assert.Empty(t, demoted)
 	assert.Empty(t, store.demotions)
@@ -297,7 +296,7 @@ func TestMaybeDemoteArmAfterCommittedStreamFailure_ClusterAllowlistPinSkipped(t 
 			svc := newDemotionTestService(store, true)
 			ctx := context.Background()
 			if tc.keyLists != nil {
-				ctx = context.WithValue(ctx, ClusterModelListsContextKey{}, tc.keyLists)
+				ctx = context.WithValue(ctx, requestcontext.ClusterModelListsContextKey{}, tc.keyLists)
 			}
 			if tc.userLists != nil {
 				ctx = context.WithValue(ctx, auth.UserClusterModelListsContextKey{}, tc.userLists)
@@ -309,11 +308,9 @@ func TestMaybeDemoteArmAfterCommittedStreamFailure_ClusterAllowlistPinSkipped(t 
 				false,
 				&providers.UpstreamStatusError{Status: http.StatusBadGateway},
 				demotedArm,
-				"hmm:authoritative model=claude-opus-4-7",
-				uuid.New(),
-				nonZeroSessionKey(),
-				sessionpin.DefaultRole, sessionpin.DefaultRole,
-			)
+				"hmm:authoritative model=claude-opus-4-7", routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(ctx), InstallationID: uuid.New(), SessionKey: nonZeroSessionKey()},
+
+				sessionpin.DefaultRole, sessionpin.DefaultRole)
 
 			if !tc.wantDemoted {
 				assert.Empty(t, demoted)
@@ -340,7 +337,7 @@ func TestDemotionRoles(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, demotionRoles(tc.role, tc.pinRole))
+			assert.Equal(t, tc.want, demotionRoles(hmm.ServingPorts().History, tc.role, tc.pinRole))
 		})
 	}
 }
@@ -358,11 +355,9 @@ func TestMaybeDemoteArmAfterCommittedStreamFailure_UserForcedSkipped(t *testing.
 			false,
 			&providers.UpstreamStatusError{Status: http.StatusBadGateway},
 			demotedArm,
-			reason,
-			uuid.New(),
-			nonZeroSessionKey(),
-			sessionpin.DefaultRole, sessionpin.DefaultRole,
-		)
+			reason, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: nonZeroSessionKey()},
+
+			sessionpin.DefaultRole, sessionpin.DefaultRole)
 
 		assert.Empty(t, demoted, "user-forced pins (%q) must not be demoted", reason)
 		assert.Empty(t, store.demotions)
@@ -391,11 +386,9 @@ func TestMaybeDemoteArmAfterCommittedStreamFailure_UnaddressableSkipped(t *testi
 				false,
 				&providers.UpstreamStatusError{Status: http.StatusBadGateway},
 				demotedArm,
-				"cluster:v0.57 model=claude-opus-4-7 provider=anthropic",
-				tc.installationID,
-				tc.sessionKey,
-				sessionpin.DefaultRole, sessionpin.DefaultRole,
-			)
+				"cluster:v0.57 model=claude-opus-4-7 provider=anthropic", routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: tc.installationID, SessionKey: tc.sessionKey},
+
+				sessionpin.DefaultRole, sessionpin.DefaultRole)
 
 			assert.Empty(t, demoted)
 			assert.Empty(t, store.demotions)
@@ -438,7 +431,8 @@ func (s *rowBackedPinStore) ExpireAndDemoteModel(ctx context.Context, expired se
 		s.rows[expired.Role] = expired
 		return nil
 	}
-	if !(row.Strategy == expired.Strategy || (row.Strategy == "" && expired.Strategy != router.StrategyHMMBeta)) {
+	sameStrategy := row.Strategy == expired.Strategy || (row.Strategy == "" && expired.Strategy != router.StrategyHMMBeta)
+	if !sameStrategy {
 		return nil
 	}
 	demoted := row.DemotedModels
@@ -461,7 +455,7 @@ func TestMaybeDemoteArmAfterCommittedStreamFailure_PersistsWithoutExistingRow(t 
 		role string
 	}{
 		{name: "base role", role: sessionpin.DefaultRole},
-		{name: "hmm history role", role: hmmHistoryRole(sessionpin.DefaultRole)},
+		{name: "hmm history role", role: hmm.HistoryRole(sessionpin.DefaultRole)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -474,14 +468,12 @@ func TestMaybeDemoteArmAfterCommittedStreamFailure_PersistsWithoutExistingRow(t 
 				false,
 				&providers.UpstreamStatusError{Status: http.StatusBadGateway},
 				demotedArm,
-				"hmm:authoritative model=claude-opus-4-7",
-				uuid.New(),
-				nonZeroSessionKey(),
-				tc.role, sessionpin.DefaultRole,
-			)
+				"hmm:authoritative model=claude-opus-4-7", routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: nonZeroSessionKey()},
+
+				tc.role, sessionpin.DefaultRole)
 
 			assert.Equal(t, demotedArm, demoted)
-			for _, role := range []string{sessionpin.DefaultRole, hmmHistoryRole(sessionpin.DefaultRole)} {
+			for _, role := range []string{sessionpin.DefaultRole, hmm.HistoryRole(sessionpin.DefaultRole)} {
 				row, ok := store.rows[role]
 				require.True(t, ok, "demotion must seed row %q", role)
 				assert.Equal(t, []string{demotedArm}, row.DemotedModels, "row %q", role)
@@ -492,17 +484,15 @@ func TestMaybeDemoteArmAfterCommittedStreamFailure_PersistsWithoutExistingRow(t 
 }
 
 func newRescuedDemotionTestService(store sessionpin.Store, flagOn bool) *Service {
-	return NewService(
+	return withHMMPorts(NewService(
 		nil,
-		nil,
-		nil,
-		false,
+		dispatch.NewClients(nil),
 		nil,
 		store,
 		false,
 		"anthropic", "claude-haiku-4-5",
-		nil,
-	).WithRescuedFailureArmDemotion(flagOn)
+		nil)).
+		WithRescuedFailureArmDemotion(flagOn)
 }
 
 func rescuedPrimaryDecision(reason string) router.Decision {
@@ -534,7 +524,7 @@ func TestMaybeDemoteArmAfterRescuedFailure_Classification(t *testing.T) {
 		{name: "no primary error", rescueRan: true, flagOn: true, err: nil, want: false},
 		{name: "provider overloaded 529", rescueRan: true, flagOn: true, err: &providers.UpstreamErrorResponse{Status: providerOverloadedStatus}, want: false},
 		{name: "gateway lacks model", rescueRan: true, flagOn: true, err: &providers.UpstreamErrorResponse{Status: http.StatusNotFound}, want: false},
-		{name: "subscription pool exhausted", rescueRan: true, flagOn: true, err: ErrSubscriptionPoolExhausted, want: false},
+		{name: "subscription pool exhausted", rescueRan: true, flagOn: true, err: credentials.ErrSubscriptionPoolExhausted, want: false},
 		{name: "client cancellation", rescueRan: true, flagOn: true, err: fmt.Errorf("copy body: %w", context.Canceled), want: false},
 		{name: "unrescued caller deadline", rescueRan: false, flagOn: true, err: context.DeadlineExceeded, want: false},
 		{name: "flag off", rescueRan: true, flagOn: false, err: &providers.UpstreamErrorResponse{Status: http.StatusBadGateway}, want: false},
@@ -551,11 +541,7 @@ func TestMaybeDemoteArmAfterRescuedFailure_Classification(t *testing.T) {
 				tc.rescueRan,
 				false,
 				tc.err,
-				rescuedPrimaryDecision("hmm:authoritative model=claude-opus-4-7"),
-				installationID,
-				nonZeroSessionKey(),
-				sessionpin.DefaultRole, sessionpin.DefaultRole,
-			)
+				rescuedPrimaryDecision("hmm:authoritative model=claude-opus-4-7"), routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: installationID, SessionKey: nonZeroSessionKey()})
 
 			if !tc.want {
 				assert.Empty(t, demoted)
@@ -571,7 +557,7 @@ func TestMaybeDemoteArmAfterRescuedFailure_Classification(t *testing.T) {
 			}
 			assert.Equal(t, []demotionCall{
 				{role: sessionpin.DefaultRole, model: demotedArm, reason: wantDemotionReason},
-				{role: hmmHistoryRole(sessionpin.DefaultRole), model: demotedArm, reason: wantDemotionReason},
+				{role: hmm.HistoryRole(sessionpin.DefaultRole), model: demotedArm, reason: wantDemotionReason},
 			}, store.demotions, "the strike must land on both rows the next turn merges")
 			assert.Empty(t, store.upserts, "expiry must ride the guarded demotion write, not a plain upsert")
 			require.Len(t, store.expired, 2, "demotion must expire the pin and its HMM history row")
@@ -596,25 +582,23 @@ func TestUnrescuedResponseHeaderTimeoutExcludesPrimaryOnNextTurn(t *testing.T) {
 		false,
 		false,
 		responseHeaderTimeoutErr(t),
-		primary,
-		installationID,
-		sessionKey,
+		primary, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(turnContext), InstallationID: installationID, SessionKey: sessionKey},
+
 		sessionpin.DefaultRole,
-		sessionpin.DefaultRole,
-	)
+		sessionpin.DefaultRole)
 
 	assert.Equal(t, demotedPinModel, demoted)
 	assert.Equal(t, sessionpin.DemotionReasonResponseHeaderTimeout, demotionReason)
 	require.Contains(t, store.rows[sessionpin.DefaultRole].DemotedModels, demotedPinModel)
-	require.Contains(t, store.rows[hmmHistoryRole(sessionpin.DefaultRole)].DemotedModels, demotedPinModel)
+	require.Contains(t, store.rows[hmm.HistoryRole(sessionpin.DefaultRole)].DemotedModels, demotedPinModel)
 
 	scorer := &authoritativeTestRouter{decision: router.Decision{
 		Provider: providers.ProviderAnthropic,
 		Model:    freshTurnModel,
 		Reason:   "response-header-timeout-next-turn",
 	}}
-	nextTurnService := NewService(nil, nil, nil, false, nil, &rolePinStore{byRole: store.rows}, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil).
+	nextTurnService := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, &rolePinStore{byRole: store.rows}, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
 		WithPolicyStrategy(policy.StrategySpec{
 			Strategy: strategy,
 			Router:   scorer,
@@ -627,7 +611,7 @@ func TestUnrescuedResponseHeaderTimeoutExcludesPrimaryOnNextTurn(t *testing.T) {
 	turnResult := runDemotionTurnLoop(t, nextTurnService, turnContext)
 	assert.Equal(t, freshTurnModel, turnResult.Decision.Model)
 	require.Len(t, scorer.requests, 1)
-	assert.Contains(t, scorer.requests[0].AutomaticExcludedModels, demotedPinModel)
+	assert.Contains(t, scorer.requests[0].Candidates.AutomaticExcludedModels, demotedPinModel)
 }
 
 // The two demotion hooks are independent: a turn whose primary was rescued
@@ -657,15 +641,14 @@ func TestRescuedAndCommittedDemotionsAreIndependentlyFlagged(t *testing.T) {
 			committed := svc.maybeDemoteArmAfterCommittedStreamFailure(
 				context.Background(), true, false,
 				&providers.UpstreamStatusError{Status: http.StatusBadGateway},
-				rescuer, "hmm:authoritative model=claude-opus-4-7",
-				installationID, key, sessionpin.DefaultRole, sessionpin.DefaultRole,
-			)
+				rescuer, "hmm:authoritative model=claude-opus-4-7", routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: installationID, SessionKey: key},
+
+				sessionpin.DefaultRole, sessionpin.DefaultRole)
+
 			rescued := svc.maybeDemoteArmAfterRescuedFailure(
 				context.Background(), true, false,
 				&providers.UpstreamErrorResponse{Status: http.StatusBadGateway},
-				rescuedPrimaryDecision("hmm:authoritative model=claude-opus-4-7"),
-				installationID, key, sessionpin.DefaultRole, sessionpin.DefaultRole,
-			)
+				rescuedPrimaryDecision("hmm:authoritative model=claude-opus-4-7"), routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: installationID, SessionKey: key})
 
 			assert.Equal(t, tc.wantCommited, committed)
 			assert.Equal(t, tc.wantRescued, rescued)
@@ -673,13 +656,13 @@ func TestRescuedAndCommittedDemotionsAreIndependentlyFlagged(t *testing.T) {
 			if tc.wantCommited != "" {
 				want = append(want,
 					demotionCall{role: sessionpin.DefaultRole, model: rescuer, reason: sessionpin.DemotionReasonCommittedStreamFailure},
-					demotionCall{role: hmmHistoryRole(sessionpin.DefaultRole), model: rescuer, reason: sessionpin.DemotionReasonCommittedStreamFailure},
+					demotionCall{role: hmm.HistoryRole(sessionpin.DefaultRole), model: rescuer, reason: sessionpin.DemotionReasonCommittedStreamFailure},
 				)
 			}
 			if tc.wantRescued != "" {
 				want = append(want,
 					demotionCall{role: sessionpin.DefaultRole, model: demotedArm, reason: sessionpin.DemotionReasonRescuedFailure},
-					demotionCall{role: hmmHistoryRole(sessionpin.DefaultRole), model: demotedArm, reason: sessionpin.DemotionReasonRescuedFailure},
+					demotionCall{role: hmm.HistoryRole(sessionpin.DefaultRole), model: demotedArm, reason: sessionpin.DemotionReasonRescuedFailure},
 				)
 			}
 			assert.Equal(t, want, store.demotions)
@@ -695,7 +678,7 @@ func TestMaybeDemoteArmAfterRescuedFailure_PinnedPrimarySkipped(t *testing.T) {
 		hardPinned bool
 		reason     string
 	}{
-		{name: "hard pinned", hardPinned: true, reason: nativeWebSearchPassthroughReason},
+		{name: "hard pinned", hardPinned: true, reason: candidates.NativeWebSearchPassthroughReason},
 		{name: "user forced", reason: translate.ReasonUserForceModel},
 		{name: "user forced with tier clamp", reason: translate.ReasonUserForceModel + "+tier_clamp"},
 	}
@@ -709,11 +692,7 @@ func TestMaybeDemoteArmAfterRescuedFailure_PinnedPrimarySkipped(t *testing.T) {
 				true,
 				tc.hardPinned,
 				&providers.UpstreamErrorResponse{Status: http.StatusBadGateway},
-				rescuedPrimaryDecision(tc.reason),
-				uuid.New(),
-				nonZeroSessionKey(),
-				sessionpin.DefaultRole, sessionpin.DefaultRole,
-			)
+				rescuedPrimaryDecision(tc.reason), routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: nonZeroSessionKey()})
 
 			assert.Empty(t, demoted)
 			assert.Empty(t, store.demotions)
@@ -741,7 +720,7 @@ func TestMaybeDemoteArmAfterRescuedFailure_ClusterAllowlistPinSkipped(t *testing
 			svc := newRescuedDemotionTestService(store, true)
 			ctx := context.Background()
 			if tc.keyLists != nil {
-				ctx = context.WithValue(ctx, ClusterModelListsContextKey{}, tc.keyLists)
+				ctx = context.WithValue(ctx, requestcontext.ClusterModelListsContextKey{}, tc.keyLists)
 			}
 
 			demoted := svc.maybeDemoteArmAfterRescuedFailure(
@@ -749,11 +728,7 @@ func TestMaybeDemoteArmAfterRescuedFailure_ClusterAllowlistPinSkipped(t *testing
 				true,
 				false,
 				&providers.UpstreamErrorResponse{Status: http.StatusBadGateway},
-				rescuedPrimaryDecision("hmm:authoritative model=claude-opus-4-7"),
-				uuid.New(),
-				nonZeroSessionKey(),
-				sessionpin.DefaultRole, sessionpin.DefaultRole,
-			)
+				rescuedPrimaryDecision("hmm:authoritative model=claude-opus-4-7"), routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(ctx), InstallationID: uuid.New(), SessionKey: nonZeroSessionKey()})
 
 			if !tc.wantDemoted {
 				assert.Empty(t, demoted)
@@ -778,14 +753,10 @@ func TestMaybeDemoteArmAfterRescuedFailure_PersistsWithoutExistingRow(t *testing
 		true,
 		false,
 		&providers.UpstreamErrorResponse{Status: http.StatusBadGateway},
-		rescuedPrimaryDecision("hmm:authoritative model=claude-opus-4-7"),
-		uuid.New(),
-		nonZeroSessionKey(),
-		sessionpin.DefaultRole, sessionpin.DefaultRole,
-	)
+		rescuedPrimaryDecision("hmm:authoritative model=claude-opus-4-7"), routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: nonZeroSessionKey()})
 
 	assert.Equal(t, demotedArm, demoted)
-	for _, role := range []string{sessionpin.DefaultRole, hmmHistoryRole(sessionpin.DefaultRole)} {
+	for _, role := range []string{sessionpin.DefaultRole, hmm.HistoryRole(sessionpin.DefaultRole)} {
 		row, ok := store.rows[role]
 		require.True(t, ok, "eviction must seed row %q before the demotion writes to it", role)
 		assert.Equal(t, []string{demotedArm}, row.DemotedModels, "row %q", role)
@@ -819,7 +790,7 @@ func TestMaybeDemoteArmAfterCommittedStreamFailure_LateFailureLeavesReplacementS
 	}
 	require.NoError(t, store.Upsert(context.Background(), betaPin))
 	betaHistory := betaPin
-	betaHistory.Role = hmmHistoryRole(sessionpin.DefaultRole)
+	betaHistory.Role = hmm.HistoryRole(sessionpin.DefaultRole)
 	require.NoError(t, store.Upsert(context.Background(), betaHistory))
 	store.upserts = nil
 
@@ -830,11 +801,9 @@ func TestMaybeDemoteArmAfterCommittedStreamFailure_LateFailureLeavesReplacementS
 		false,
 		&providers.UpstreamStatusError{Status: http.StatusBadGateway},
 		demotedArm,
-		"hmm:authoritative model=claude-opus-4-7",
-		installationID,
-		key,
-		sessionpin.DefaultRole, sessionpin.DefaultRole,
-	)
+		"hmm:authoritative model=claude-opus-4-7", routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(ctxA), InstallationID: installationID, SessionKey: key},
+
+		sessionpin.DefaultRole, sessionpin.DefaultRole)
 
 	assert.Equal(t, demotedArm, demoted, "the turn still reports its own demotion attempt")
 	assert.Empty(t, store.upserts, "no plain upsert may run ahead of the guarded write")
@@ -842,8 +811,8 @@ func TestMaybeDemoteArmAfterCommittedStreamFailure_LateFailureLeavesReplacementS
 		assert.Equal(t, router.StrategyHMM, expired.Strategy, "row %q: the write must carry the failing request's strategy", expired.Role)
 	}
 	for role, want := range map[string]sessionpin.Pin{
-		sessionpin.DefaultRole:                 betaPin,
-		hmmHistoryRole(sessionpin.DefaultRole): betaHistory,
+		sessionpin.DefaultRole:                  betaPin,
+		hmm.HistoryRole(sessionpin.DefaultRole): betaHistory,
 	} {
 		row, ok := store.rows[role]
 		require.True(t, ok, "row %q", role)
@@ -889,7 +858,7 @@ func TestIsCommittedStreamFailure_ClientDisconnect(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, isCommittedStreamFailure(tc.ctx, tc.err))
+			assert.Equal(t, tc.want, dispatch.IsCommittedStreamFailure(tc.ctx, tc.err))
 		})
 	}
 }
@@ -935,20 +904,14 @@ func TestIsCommittedStreamFailure_SSEErrorFrameKeepsCause(t *testing.T) {
 				var status *providers.UpstreamStatusError
 				require.ErrorAs(t, framed, &status)
 				assert.Same(t, tc.err, status.Cause)
-				assert.Equal(t, tc.want, isCommittedStreamFailure(tc.ctx, framed))
+				assert.Equal(t, tc.want, dispatch.IsCommittedStreamFailure(tc.ctx, framed))
 				// ProxyMessages' deferred flush frames the committed attempt's
 				// already-framed error a second time.
 				reframed := render(httptest.NewRecorder(), framed)
-				assert.Equal(t, tc.want, isCommittedStreamFailure(tc.ctx, reframed))
+				assert.Equal(t, tc.want, dispatch.IsCommittedStreamFailure(tc.ctx, reframed))
 			})
 		}
 	}
-}
-
-// The completion line's reason field is only populated on a real demotion.
-func TestArmDemotionReason(t *testing.T) {
-	assert.Equal(t, "", armDemotionReason(""))
-	assert.Equal(t, "committed_stream_failure", armDemotionReason(demotedArm))
 }
 
 // arm_demoted names the committed-stream strike when it landed and the

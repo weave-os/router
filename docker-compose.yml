@@ -5,6 +5,11 @@
 # limits, default credentials below). Do not deploy this compose file to any
 # environment exposed beyond localhost.
 #
+# The router defaults to the HMM policy (hmm_embedding) and refuses to boot
+# without one, so this stack serves the local-development stub classifier and
+# its read-only v5 serving registry from smoke/hmmstub (every turn lands in one
+# routing group).
+#
 # Usage:
 #   docker compose up --build
 #   # Optional capture in .env.local: ROUTER_HTTP_CAPTURE_FILE=/router-captures/router-traffic.jsonl
@@ -93,6 +98,8 @@ services:
         condition: service_completed_successfully
       pubsub-emulator:
         condition: service_healthy
+      hmm-stub:
+        condition: service_healthy
     # Load API keys from the same .env files `make dev` uses, so
     # docker compose up and make dev resolve identically. Compose
     # evaluates env_file entries in order; .env.local wins on
@@ -113,18 +120,6 @@ services:
     environment:
       DATABASE_URL: postgres://router:router@postgres:5432/router?sslmode=disable
       PORT: "8080"
-      # .env.development sets ROUTER_ONNX_ASSETS_DIR to a repo-relative path
-      # that's correct for `make dev` outside Docker but wrong inside the
-      # container, where the Dockerfile populates /opt/router/assets/. The
-      # `environment:` block overrides env_file values, so we pin the
-      # in-container path here. Without this override, the Go embedder's
-      # resolveAssetsDir() picks up the dev-only path, the cluster scorer
-      # fails to load, and the router silently falls open to the heuristic.
-      ROUTER_ONNX_ASSETS_DIR: /opt/router/assets
-      # .env.local may set ROUTER_ONNX_LIBRARY_DIR to a macOS Homebrew path
-      # that doesn't exist inside the container. The Dockerfile copies
-      # libonnxruntime.so to /usr/lib which is on the default linker path.
-      ROUTER_ONNX_LIBRARY_DIR: /usr/lib
       # Pub/Sub broadcast for cross-replica cache invalidation. main.go
       # panics at startup if any of these is unset (config.MustGet). The
       # gcppubsub client honors PUBSUB_EMULATOR_HOST and routes there
@@ -136,17 +131,52 @@ services:
       # The server listens on the container interface when capture is enabled;
       # the published port below remains host-loopback-only.
       ROUTER_HTTP_CAPTURE_LISTEN_HOST: "0.0.0.0"
+      # Local-development worker identity bound by the stub's v5 serving
+      # registry (smoke/hmmstub/serving.go); the router serves it through the
+      # same managed serving runtime production uses.
+      ROUTER_SERVING_TARGET: prod/stable
+      ROUTER_SERVING_PROJECT: local
+      ROUTER_SERVING_REGION: local
+      ROUTER_SERVING_REVISION: hmm-stub-router
+      ROUTER_SERVING_IMAGE_DIGEST: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      ROUTER_SERVING_REGISTRY_URI: /policy/registry
+      ROUTER_ALLOW_LOCAL_SERVING_REGISTRY: "true"
+      ROUTER_SERVING_CONFIGURATION_URI: gs://hmm-stub-fixture/registry/artifacts/5e512326f32fd6b47871cc8927e61e0244ec09a9a6b4258ad9dfc12fe8165af5.json
+      ROUTER_SERVING_CONFIGURATION_SHA256: 5e512326f32fd6b47871cc8927e61e0244ec09a9a6b4258ad9dfc12fe8165af5
+      ROUTER_SERVING_CONFIGURATION_GENERATION: "1"
+      ROUTER_SERVING_SELECTION_SET_URI: gs://hmm-stub-fixture/registry/artifacts/50909073bddd4c1412b5d1cf00a7f57708ab0591d1d65bb8f94e19320862d227.json
+      ROUTER_SERVING_SELECTION_SET_SHA256: 50909073bddd4c1412b5d1cf00a7f57708ab0591d1d65bb8f94e19320862d227
+      ROUTER_SERVING_SELECTION_SET_GENERATION: "1"
+      ROUTER_HMM_SIDECAR_AUTH: none
     volumes:
       # Set ROUTER_HTTP_CAPTURE_FILE=/router-captures/<new-file>.jsonl in
       # .env.local to enable Compose capture and keep the output on the host.
       - ./.local/router-captures:/router-captures
+      - hmm_stub_registry:/policy/registry:ro
     ports:
       - "127.0.0.1:8080:8080"
     restart: unless-stopped
 
-  # Optional frozen HMM policy. It is not part of the default stack and does
-  # not change the router's default strategy. Start it through `make up-hmm`,
-  # which also supplies the sidecar URL to the router via the HMM override.
+  # Local-dev only: stub HMM classifier that also bakes the matching policy
+  # release into the shared volume, so the default stack boots with no
+  # classifier credentials. Not a production or self-hosted serving path.
+  hmm-stub:
+    image: router-hmm-stub
+    build:
+      context: .
+      dockerfile: smoke/hmmstub/Dockerfile
+    volumes:
+      - hmm_stub_registry:/registry
+    healthcheck:
+      test: ["CMD", "/hmm-stub", "-healthcheck"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+
+  # Frozen HMM classifier. Start it through `make up-hmm`, which points the
+  # router at it instead of the stub. Local-dev only: its legacy v4 policy release
+  # comes from ROUTER_POLICY_ENVIRONMENT until a public v5 classifier package exists.
   hmm-sidecar:
     profiles:
       - hmm
@@ -190,4 +220,5 @@ services:
     restart: "no"
 
 volumes:
+  hmm_stub_registry:
   router_postgres_data:

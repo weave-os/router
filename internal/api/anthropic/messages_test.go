@@ -8,14 +8,19 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	anthropicapi "weave-os/router/internal/api/anthropic"
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/flags"
+	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
-	"weave-os/router/internal/router/cluster"
+	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/policy"
 
 	"github.com/gin-gonic/gin"
@@ -58,6 +63,11 @@ func (r *countingUserRepository) UpsertByCredentialSubject(context.Context, auth
 	return &auth.User{ID: "unexpected"}, nil
 }
 
+func (r *countingUserRepository) UpsertByUnidentifiedKey(context.Context, auth.UpsertUserByUnidentifiedKeyParams) (*auth.User, error) {
+	r.upserts++
+	return &auth.User{ID: "unexpected"}, nil
+}
+
 func (*countingUserRepository) Get(context.Context, string) (*auth.User, error) {
 	return nil, nil
 }
@@ -85,6 +95,7 @@ func (f *fakeRouter) Route(_ context.Context, req router.Request) (router.Decisi
 // fakeProviderClient is a minimal providers.Client double: Proxy/Passthrough
 // return whatever the test wants, optionally writing a response first.
 type fakeProviderClient struct {
+	called                 bool
 	proxyErr               error
 	proxyStatus            int
 	proxyBody              string
@@ -94,6 +105,7 @@ type fakeProviderClient struct {
 }
 
 func (f *fakeProviderClient) Proxy(_ context.Context, _ router.Decision, _ providers.PreparedRequest, w http.ResponseWriter, _ *http.Request) error {
+	f.called = true
 	if f.proxyErr != nil {
 		return f.proxyErr
 	}
@@ -115,6 +127,7 @@ func (f *fakeProviderClient) Proxy(_ context.Context, _ router.Decision, _ provi
 }
 
 func (f *fakeProviderClient) Passthrough(_ context.Context, _ providers.PreparedRequest, w http.ResponseWriter, _ *http.Request) error {
+	f.called = true
 	if f.passthroughErr != nil {
 		return f.passthroughErr
 	}
@@ -132,7 +145,7 @@ func newTestService(r router.Router, clientName string, client providers.Client)
 	if clientName != "" && client != nil {
 		providerMap[clientName] = client
 	}
-	return proxy.NewService(r, providerMap, nil, false, nil, nil, false, "", "", nil)
+	return proxy.WithStrategyPorts(proxy.NewService(r, dispatch.NewClients(providerMap), nil, nil, false, "", "", nil), hmm.ServingPorts())
 }
 
 func errorEnvelope(t *testing.T, body []byte) map[string]any {
@@ -148,13 +161,13 @@ func errorEnvelope(t *testing.T, body []byte) map[string]any {
 func messagesEngine(svc *proxy.Service) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	engine.POST("/v1/messages", anthropicapi.MessagesHandler(svc, nil))
+	engine.POST("/v1/messages", anthropicapi.MessagesHandler(svc, nil, errorVocabulary))
 	return engine
 }
 
-func postMessages(engine *gin.Engine, body []byte) *httptest.ResponseRecorder {
+func postMessages(ctx context.Context, engine *gin.Engine, body []byte) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(body)))
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", bytes.NewReader(body)))
 	return rec
 }
 
@@ -162,8 +175,8 @@ func TestMessagesHandler_RequestTooLarge(t *testing.T) {
 	svc := newTestService(&fakeRouter{}, "", nil)
 	engine := messagesEngine(svc)
 
-	oversized := bytes.Repeat([]byte("a"), proxy.MaxRequestBodyBytes+1)
-	rec := postMessages(engine, oversized)
+	oversized := bytes.Repeat([]byte("a"), requestcontext.MaxRequestBodyBytes+1)
+	rec := postMessages(t.Context(), engine, oversized)
 
 	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
 	errObj := errorEnvelope(t, rec.Body.Bytes())
@@ -182,7 +195,7 @@ func TestMessagesHandler_BodyOverLegacyTenMegabyteCapIsAccepted(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	rec := postMessages(engine, body)
+	rec := postMessages(t.Context(), engine, body)
 
 	assert.NotEqual(t, http.StatusRequestEntityTooLarge, rec.Code)
 }
@@ -193,18 +206,42 @@ func TestMessagesHandler_MalformedBodyReturns400(t *testing.T) {
 
 	// A JSON array is valid JSON but not a JSON object, so ParseAnthropic
 	// returns translate.ErrNotJSONObject.
-	rec := postMessages(engine, []byte(`[]`))
+	rec := postMessages(t.Context(), engine, []byte(`[]`))
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	errObj := errorEnvelope(t, rec.Body.Bytes())
 	assert.Equal(t, "invalid_request_error", errObj["type"])
 }
 
-func TestMessagesHandler_NoEligibleProviderReturns400(t *testing.T) {
-	svc := newTestService(&fakeRouter{err: cluster.ErrNoEligibleProvider}, "", nil)
+func TestMessagesHandler_DeepNestingAndDuplicateKeysReturn400(t *testing.T) {
+	provider := &fakeProviderClient{}
+	svc := newTestService(&fakeRouter{
+		decision: router.Decision{Provider: "anthropic", Model: "claude-haiku-4-5"},
+	}, "anthropic", provider)
 	engine := messagesEngine(svc)
 
-	rec := postMessages(engine, []byte(validAnthropicBody))
+	deepBody := []byte(`{"model":"claude-haiku-4-5","a":` + strings.Repeat("[", 300) + `1` + strings.Repeat("]", 300) + `}`)
+	cases := map[string][]byte{
+		"deep nesting":            deepBody,
+		"plain duplicate model":   []byte(`{"model":"claude-haiku-4-5","model":"claude-opus-4-6","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`),
+		"escaped duplicate model": []byte(`{"model":"claude-haiku-4-5","\u006dodel":"claude-opus-4-6","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`),
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			rec := postMessages(t.Context(), engine, body)
+			require.Equal(t, http.StatusBadRequest, rec.Code)
+			errObj := errorEnvelope(t, rec.Body.Bytes())
+			assert.Equal(t, "invalid_request_error", errObj["type"])
+			assert.False(t, provider.called, "upstream provider must not be called on rejected body")
+		})
+	}
+}
+
+func TestMessagesHandler_NoEligibleProviderReturns400(t *testing.T) {
+	svc := newTestService(&fakeRouter{err: router.ErrNoEligibleProvider}, "", nil)
+	engine := messagesEngine(svc)
+
+	rec := postMessages(t.Context(), engine, []byte(validAnthropicBody))
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	errObj := errorEnvelope(t, rec.Body.Bytes())
@@ -212,21 +249,21 @@ func TestMessagesHandler_NoEligibleProviderReturns400(t *testing.T) {
 }
 
 func TestMessagesHandler_InvalidRoutingKnobsReturns400(t *testing.T) {
-	svc := newTestService(&fakeRouter{err: cluster.ErrInvalidRoutingKnobs}, "", nil)
+	svc := newTestService(&fakeRouter{err: router.ErrInvalidRoutingKnobs}, "", nil)
 	engine := messagesEngine(svc)
 
-	rec := postMessages(engine, []byte(validAnthropicBody))
+	rec := postMessages(t.Context(), engine, []byte(validAnthropicBody))
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	errObj := errorEnvelope(t, rec.Body.Bytes())
 	assert.Equal(t, "invalid_request_error", errObj["type"])
 }
 
-func TestMessagesHandler_ClusterUnavailableReturns503WithRetryAfter(t *testing.T) {
-	svc := newTestService(&fakeRouter{err: cluster.ErrClusterUnavailable}, "", nil)
+func TestMessagesHandler_RoutingUnavailableReturns503WithRetryAfter(t *testing.T) {
+	svc := newTestService(&fakeRouter{err: router.ErrRoutingUnavailable}, "", nil)
 	engine := messagesEngine(svc)
 
-	rec := postMessages(engine, []byte(validAnthropicBody))
+	rec := postMessages(t.Context(), engine, []byte(validAnthropicBody))
 
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
 	assert.Equal(t, "1", rec.Header().Get("Retry-After"))
@@ -234,52 +271,28 @@ func TestMessagesHandler_ClusterUnavailableReturns503WithRetryAfter(t *testing.T
 	assert.Equal(t, "api_error", errObj["type"])
 }
 
-func TestMessagesHandler_RLPolicyUnavailableReturns503(t *testing.T) {
-	// No RL router wired — strategy fails closed rather than falling back to cluster scorer.
+func TestMessagesHandler_UnconfiguredStrategyReturns503(t *testing.T) {
+	// No router wired for the requested strategy — it fails closed rather than falling back.
 	svc := newTestService(&fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-4-5"}}, "", nil)
 	engine := messagesEngine(svc)
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader([]byte(validAnthropicBody)))
-	req = req.WithContext(router.WithStrategy(req.Context(), router.StrategyRL))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", bytes.NewReader([]byte(validAnthropicBody)))
+	req = req.WithContext(router.WithStrategy(req.Context(), router.Strategy("rl")))
 	engine.ServeHTTP(rec, req)
 
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
 	assert.Equal(t, "1", rec.Header().Get("Retry-After"))
 	errObj := errorEnvelope(t, rec.Body.Bytes())
 	assert.Equal(t, "api_error", errObj["type"])
-	assert.Contains(t, errObj["message"], "RL policy router")
+	assert.Contains(t, errObj["message"], "selected policy router is not configured")
 }
 
-func TestMessagesHandler_BanditUnavailableReturns503(t *testing.T) {
-	// No bandit router wired, mirroring the RL case above.
-	svc := newTestService(&fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-4-5"}}, "", nil)
-	engine := messagesEngine(svc)
-
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader([]byte(validAnthropicBody)))
-	req = req.WithContext(router.WithStrategy(req.Context(), router.StrategyBandit))
-	engine.ServeHTTP(rec, req)
-
-	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
-	assert.Equal(t, "1", rec.Header().Get("Retry-After"))
-	errObj := errorEnvelope(t, rec.Body.Bytes())
-	assert.Equal(t, "api_error", errObj["type"])
-	assert.Contains(t, errObj["message"], "bandit router")
-}
-
-// TestMessagesHandler_ProviderNotConfiguredReturns502 guards the fix for the
-// anthropic handler previously falling through to the generic 502
-// "Upstream call failed." branch (with no dedicated log line) whenever
-// ProxyMessages returned proxy.ErrProviderNotConfigured — the exact error the
-// dispatch switch in service.go returns for a decision naming a provider with
-// no known translation family. openai and gemini already special-cased this
-// sentinel; anthropic was missing it before the shared proxy.ClassifyDispatchError.
 func TestMessagesHandler_ProviderNotConfiguredReturns502(t *testing.T) {
 	svc := newTestService(&fakeRouter{decision: router.Decision{Provider: "not-a-real-provider", Model: "claude-sonnet-4-5"}}, "", nil)
 	engine := messagesEngine(svc)
 
-	rec := postMessages(engine, []byte(validAnthropicBody))
+	rec := postMessages(t.Context(), engine, []byte(validAnthropicBody))
 
 	require.Equal(t, http.StatusBadGateway, rec.Code)
 	errObj := errorEnvelope(t, rec.Body.Bytes())
@@ -295,7 +308,7 @@ func TestMessagesHandler_UpstreamStatusErrorPassesThroughStatus(t *testing.T) {
 	)
 	engine := messagesEngine(svc)
 
-	rec := postMessages(engine, []byte(validAnthropicBody))
+	rec := postMessages(t.Context(), engine, []byte(validAnthropicBody))
 
 	require.Equal(t, http.StatusTooManyRequests, rec.Code)
 	errObj := errorEnvelope(t, rec.Body.Bytes())
@@ -316,13 +329,13 @@ data: {"type":"response.failed","response":{"id":"resp_1","status":"failed","err
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
 			client := &fakeProviderClient{proxyStatus: http.StatusOK, proxyBody: responsesOverflow, flushProxyBody: true, propagateProxyWriteErr: true}
-			svc := proxy.NewService(
+			svc := proxy.WithStrategyPorts(proxy.NewService(
 				&fakeRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-5-mini", Reason: "test"}},
-				map[string]providers.Client{providers.ProviderOpenAI: client},
-				nil, false, nil, nil, false, providers.ProviderOpenAI, "gpt-5-mini", nil,
-			)
+				dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: client}),
+				nil, nil, false, providers.ProviderOpenAI, "gpt-5-mini", nil), hmm.ServingPorts())
+
 			reqBody := fmt.Sprintf(`{"model":"gpt-5-mini","max_tokens":1024,"stream":%t,"messages":[{"role":"user","content":"hi"}]}`, stream)
-			rec := postMessages(messagesEngine(svc), []byte(reqBody))
+			rec := postMessages(t.Context(), messagesEngine(svc), []byte(reqBody))
 
 			require.Equal(t, http.StatusBadRequest, rec.Code)
 			errObj := errorEnvelope(t, rec.Body.Bytes())
@@ -341,7 +354,7 @@ func TestMessagesHandler_UnknownErrorReturns502(t *testing.T) {
 	)
 	engine := messagesEngine(svc)
 
-	rec := postMessages(engine, []byte(validAnthropicBody))
+	rec := postMessages(t.Context(), engine, []byte(validAnthropicBody))
 
 	require.Equal(t, http.StatusBadGateway, rec.Code)
 	errObj := errorEnvelope(t, rec.Body.Bytes())
@@ -356,7 +369,7 @@ func TestMessagesHandler_HappyPathServesUpstreamResponse(t *testing.T) {
 	)
 	engine := messagesEngine(svc)
 
-	rec := postMessages(engine, []byte(validAnthropicBody))
+	rec := postMessages(t.Context(), engine, []byte(validAnthropicBody))
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, `{"id":"msg_1","type":"message"}`, rec.Body.String())
@@ -375,16 +388,16 @@ func TestMessagesHandler_AgentShadowDoesNotUpsertRouterUser(t *testing.T) {
 	engine := gin.New()
 	engine.Use(func(c *gin.Context) {
 		c.Set("router_installation", &auth.Installation{ID: uuid.NewString()})
-		ctx := context.WithValue(c.Request.Context(), proxy.AgentShadowEvalContextKey{}, proxy.AgentShadowEvaluation{
+		ctx := context.WithValue(c.Request.Context(), requestcontext.AgentShadowEvalContextKey{}, requestcontext.AgentShadowEvaluation{
 			Model: "claude-opus-4-8", RolloutID: "pilot-1", StateID: "state-1",
 		})
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	})
-	engine.POST("/v1/messages", anthropicapi.MessagesHandler(svc, authSvc))
+	engine.POST("/v1/messages", anthropicapi.MessagesHandler(svc, authSvc, errorVocabulary))
 	body := []byte(`{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"hi"}],"metadata":{"user_id":"{\"account_uuid\":\"real-account\",\"email\":\"person@example.com\"}"},"max_tokens":4096}`)
 
-	recorder := postMessages(engine, body)
+	recorder := postMessages(t.Context(), engine, body)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	assert.Zero(t, users.upserts, "eval traffic must not mutate router-user identity state")
@@ -395,16 +408,21 @@ func TestMessagesHandler_AgentShadowDoesNotUpsertRouterUser(t *testing.T) {
 func routeEngine(svc *proxy.Service) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	engine.POST("/v1/route", anthropicapi.RouteHandler(svc))
+	engine.Use(func(c *gin.Context) {
+		overrides := flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatFull)}}
+		c.Request = c.Request.WithContext(flags.WithOverrides(c.Request.Context(), overrides))
+		c.Next()
+	})
+	engine.POST("/v1/route", anthropicapi.RouteHandler(svc, nil, compactRouteModelName))
 	return engine
 }
 
 func TestRouteHandler_InvalidRoutingKnobsReturns400(t *testing.T) {
-	svc := newTestService(&fakeRouter{err: cluster.ErrInvalidRoutingKnobs}, "", nil)
+	svc := newTestService(&fakeRouter{err: router.ErrInvalidRoutingKnobs}, "", nil)
 	engine := routeEngine(svc)
 
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/route", bytes.NewReader([]byte(validAnthropicBody))))
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(validAnthropicBody))))
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	errObj := errorEnvelope(t, rec.Body.Bytes())
@@ -416,7 +434,7 @@ func TestRouteHandler_PolicyPinUnavailableReturns503(t *testing.T) {
 	engine := routeEngine(svc)
 
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/route", bytes.NewReader([]byte(validAnthropicBody))))
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(validAnthropicBody))))
 
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
 	errObj := errorEnvelope(t, rec.Body.Bytes())
@@ -429,7 +447,7 @@ func TestRouteHandler_GenericRoutingErrorReturns502(t *testing.T) {
 	engine := routeEngine(svc)
 
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/route", bytes.NewReader([]byte(validAnthropicBody))))
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(validAnthropicBody))))
 
 	require.Equal(t, http.StatusBadGateway, rec.Code)
 	errObj := errorEnvelope(t, rec.Body.Bytes())
@@ -440,9 +458,9 @@ func TestRouteHandler_RequestTooLarge(t *testing.T) {
 	svc := newTestService(&fakeRouter{}, "", nil)
 	engine := routeEngine(svc)
 
-	oversized := bytes.Repeat([]byte("a"), proxy.MaxRequestBodyBytes+1)
+	oversized := bytes.Repeat([]byte("a"), requestcontext.MaxRequestBodyBytes+1)
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/route", bytes.NewReader(oversized)))
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader(oversized)))
 
 	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
 }
@@ -453,7 +471,7 @@ func TestRouteHandler_HappyPathReturnsDecision(t *testing.T) {
 	engine := routeEngine(svc)
 
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/route", bytes.NewReader([]byte(validAnthropicBody))))
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(validAnthropicBody))))
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	var got map[string]any
@@ -461,15 +479,31 @@ func TestRouteHandler_HappyPathReturnsDecision(t *testing.T) {
 	assert.Equal(t, "claude-haiku-4-5", got["model"])
 	assert.Equal(t, providers.ProviderAnthropic, got["provider"])
 	assert.Equal(t, "cheap_and_cheerful", got["reason"])
+	assert.Contains(t, got, "effort")
+}
+
+func TestRouteHandler_ReturnsTheEffortToSend(t *testing.T) {
+	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-4-8", Effort: "high"}
+	svc := newTestService(&fakeRouter{decision: decision}, "", nil)
+	engine := routeEngine(svc)
+
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(validAnthropicBody))))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	assert.Equal(t, "claude-opus-4-8", got["model"])
+	assert.Equal(t, "high", got["effort"])
 }
 
 func TestRouteHandler_ForwardsAuthorizationForProviderEligibility(t *testing.T) {
 	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-haiku-4-5"}
 	var got router.Request
-	svc := newTestService(&fakeRouter{decision: decision, got: &got}, providers.ProviderAnthropic, &fakeProviderClient{}).
-		WithByokOnly(true)
+	svc := proxy.WithDeps(newTestService(&fakeRouter{decision: decision, got: &got}, providers.ProviderAnthropic, &fakeProviderClient{}),
+		proxy.Deps{BYOKOnly: true})
 	engine := routeEngine(svc)
-	req := httptest.NewRequest(http.MethodPost, "/v1/route", bytes.NewReader([]byte(validAnthropicBody)))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route", bytes.NewReader([]byte(validAnthropicBody)))
 	req.Header.Set("Authorization", "Bearer sk-ant-oat01-claude-code-token")
 	rec := httptest.NewRecorder()
 
@@ -497,7 +531,7 @@ func TestPreviewRouteHandler_RejectsInstallationWithoutEvalAuthorization(t *test
 	engine := previewRouteEngine(newTestService(&fakeRouter{}, "", nil), false)
 	recorder := httptest.NewRecorder()
 
-	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v1/route/preview", bytes.NewReader([]byte(validAnthropicBody))))
+	engine.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route/preview", bytes.NewReader([]byte(validAnthropicBody))))
 
 	require.Equal(t, http.StatusForbidden, recorder.Code)
 	errObj := errorEnvelope(t, recorder.Body.Bytes())
@@ -512,14 +546,14 @@ func TestPreviewRouteHandler_ReturnsFrozenPolicyPlan(t *testing.T) {
 		RosterSHA256:         "sha256:roster",
 		EligibleRosterIDs:    []string{"anthropic/claude-opus-4-8", "openai/gpt-5.5"},
 	}}
-	svc := newTestService(&fakeRouter{}, "", nil).WithPolicyStrategy(policy.StrategySpec{
+	svc := proxy.WithDeps(newTestService(&fakeRouter{}, "", nil), proxy.Deps{Routing: &proxy.RoutingDeps{Strategies: []policy.StrategySpec{{
 		Strategy: router.StrategyHMM,
 		Router:   previewer,
-	})
+	}}}})
 	engine := previewRouteEngine(svc, true)
 	recorder := httptest.NewRecorder()
 
-	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v1/route/preview", bytes.NewReader([]byte(validAnthropicBody))))
+	engine.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route/preview", bytes.NewReader([]byte(validAnthropicBody))))
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	assert.Contains(t, recorder.Body.String(), `"policy_artifact_sha256":"sha256:artifact"`)
@@ -541,7 +575,7 @@ func TestRouteAnthropicRequest_ForwardsValidInstallationIDUUIDVerbatim(t *testin
 	var got router.Request
 	svc := newTestService(&fakeRouter{decision: decision, got: &got}, "", nil)
 
-	ctx := context.WithValue(context.Background(), proxy.InstallationIDContextKey{}, installID.String())
+	ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, installID.String())
 	_, err := svc.RouteAnthropicRequest(ctx, []byte(validAnthropicBody), nil)
 	require.NoError(t, err)
 	assert.Equal(t, installID.String(), got.InstallationID,
@@ -555,10 +589,10 @@ func TestRouteAnthropicRequest_DropsMalformedInstallationIDInsteadOfForwardingRa
 
 	// "not-a-uuid" is the regression case: pre-fix leaked through verbatim,
 	// diverging tenant attribution from ProxyMessages (which drops invalid IDs).
-	ctx := context.WithValue(context.Background(), proxy.InstallationIDContextKey{}, "not-a-uuid")
+	ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, "not-a-uuid")
 	_, err := svc.RouteAnthropicRequest(ctx, []byte(validAnthropicBody), nil)
 	require.NoError(t, err)
-	assert.Equal(t, "", got.InstallationID,
+	assert.Empty(t, got.InstallationID,
 		"malformed installation ID must collapse to empty string so the HMM "+
 			"sidecar omits the field, matching ProxyMessages's runTurnLoop behavior")
 }
@@ -568,10 +602,10 @@ func TestRouteAnthropicRequest_DropsEmptyInstallationIDInsteadOfForwardingRaw(t 
 	var got router.Request
 	svc := newTestService(&fakeRouter{decision: decision, got: &got}, "", nil)
 
-	ctx := context.WithValue(context.Background(), proxy.InstallationIDContextKey{}, "")
+	ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, "")
 	_, err := svc.RouteAnthropicRequest(ctx, []byte(validAnthropicBody), nil)
 	require.NoError(t, err)
-	assert.Equal(t, "", got.InstallationID,
+	assert.Empty(t, got.InstallationID,
 		"empty installation ID must collapse to empty string")
 }
 
@@ -584,7 +618,7 @@ func TestRouteAnthropicRequest_DropsMissingInstallationIDInsteadOfForwardingRaw(
 	// InstallationIDContextKey on the context at all.
 	_, err := svc.RouteAnthropicRequest(context.Background(), []byte(validAnthropicBody), nil)
 	require.NoError(t, err)
-	assert.Equal(t, "", got.InstallationID,
+	assert.Empty(t, got.InstallationID,
 		"missing installation ID context value must collapse to empty string")
 }
 
@@ -593,7 +627,7 @@ func TestRouteAnthropicRequest_DropsMissingInstallationIDInsteadOfForwardingRaw(
 func passthroughEngine(svc *proxy.Service) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	engine.POST("/v1/messages/count_tokens", anthropicapi.PassthroughHandler(svc))
+	engine.POST("/v1/messages/count_tokens", anthropicapi.PassthroughHandler(svc, errorVocabulary))
 	return engine
 }
 
@@ -603,7 +637,7 @@ func TestPassthroughHandler_NotImplementedReturns501(t *testing.T) {
 	engine := passthroughEngine(svc)
 
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", bytes.NewReader([]byte(validAnthropicBody))))
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages/count_tokens", bytes.NewReader([]byte(validAnthropicBody))))
 
 	require.Equal(t, http.StatusNotImplemented, rec.Code)
 	errObj := errorEnvelope(t, rec.Body.Bytes())
@@ -614,9 +648,9 @@ func TestPassthroughHandler_RequestTooLarge(t *testing.T) {
 	svc := newTestService(&fakeRouter{}, "", nil)
 	engine := passthroughEngine(svc)
 
-	oversized := bytes.Repeat([]byte("a"), proxy.MaxRequestBodyBytes+1)
+	oversized := bytes.Repeat([]byte("a"), requestcontext.MaxRequestBodyBytes+1)
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", bytes.NewReader(oversized)))
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages/count_tokens", bytes.NewReader(oversized)))
 
 	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
 }
@@ -627,7 +661,7 @@ func TestPassthroughHandler_HappyPath(t *testing.T) {
 	engine := passthroughEngine(svc)
 
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/messages/count_tokens", bytes.NewReader([]byte(validAnthropicBody))))
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages/count_tokens", bytes.NewReader([]byte(validAnthropicBody))))
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, `{"input_tokens":42}`, rec.Body.String())
@@ -638,16 +672,76 @@ func TestMessagesHandler_UnservableCompactionTellsClientNotToRetry(t *testing.T)
 		Status: http.StatusBadRequest,
 		Body:   []byte(`{"message":"prompt is too long: 2100056 tokens \u003e 1000000 maximum"}`),
 	}}
-	svc := proxy.NewService(
+	svc := proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-4-5", Reason: "test"}},
-		map[string]providers.Client{providers.ProviderAnthropic: client},
-		nil, false, nil, nil, false, providers.ProviderAnthropic, "claude-sonnet-4-5", nil,
-	)
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: client}),
+		nil, nil, false, providers.ProviderAnthropic, "claude-sonnet-4-5", nil), hmm.ServingPorts())
+
 	body := `{"model":"claude-sonnet-4-5","max_tokens":4096,"messages":[{"role":"user","content":"Your task is to create a detailed summary of the conversation so far. Do not call any tools."}]}`
 
-	rec := postMessages(messagesEngine(svc), []byte(body))
+	rec := postMessages(t.Context(), messagesEngine(svc), []byte(body))
 
 	require.Equal(t, http.StatusBadGateway, rec.Code)
 	assert.Equal(t, "false", rec.Header().Get("x-should-retry"))
 	assert.NotContains(t, rec.Body.String(), "Compact the conversation")
+}
+
+var errorVocabulary = ingress.ErrorVocabulary{Classify: proxy.ClassifyDispatchError, TerminalMessage: proxy.TerminalErrorMessage}
+
+type capturingMessagesProxy struct {
+	body []byte
+	ctx  context.Context
+}
+
+func (p *capturingMessagesProxy) ProxyMessages(ctx context.Context, body []byte, w http.ResponseWriter, _ *http.Request) error {
+	p.body, p.ctx = body, ctx
+	w.WriteHeader(http.StatusOK)
+	return nil
+}
+
+func TestMessagesHandler_UpstreamGatewayDropsClaudeCodeUserMetadata(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	body := []byte(`{"model":"weave-auto","max_tokens":4096,"messages":[{"role":"user","content":"hi"}],"metadata":{"user_id":"{\"device_id\":\"d1\",\"account_uuid\":\"a1\",\"session_id\":\"s1\",\"email\":\"engineer@example.com\"}"}}`)
+	for name, gateway := range map[string]bool{"gateway": true, "direct": false} {
+		t.Run(name, func(t *testing.T) {
+			proxySvc := &capturingMessagesProxy{}
+			engine := gin.New()
+			engine.POST("/v1/messages", anthropicapi.MessagesHandler(proxySvc, nil, errorVocabulary))
+			ctx := t.Context()
+			if gateway {
+				ctx = requestcontext.WithUpstreamGateway(ctx, requestcontext.UpstreamGatewaySession{Asserted: "signed-session"}, http.Header{})
+			}
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", bytes.NewReader(body))
+			req.Header.Set("X-Weave-User-Email", "engineer@example.com")
+			rec := httptest.NewRecorder()
+			engine.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code)
+
+			id := requestcontext.ClientIdentityFrom(proxySvc.ctx)
+			if !gateway {
+				assert.Equal(t, "engineer@example.com", id.Email, "direct callers keep their Claude Code identity")
+				return
+			}
+			assert.NotContains(t, string(proxySvc.body), "engineer@example.com", "the inner call body must not carry the end user")
+			assert.Empty(t, id.Email)
+			assert.Empty(t, id.AccountID)
+			assert.Equal(t, "signed-session", id.SessionID)
+		})
+	}
+}
+
+func TestMessagesHandler_OpenCodeNativeSessionHeaderIsTheSession(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	proxySvc := &capturingMessagesProxy{}
+	engine := gin.New()
+	engine.POST("/v1/messages", anthropicapi.MessagesHandler(proxySvc, nil, errorVocabulary))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", bytes.NewReader([]byte(validAnthropicBody)))
+	req.Header.Set("User-Agent", "opencode/1.0.0")
+	req.Header.Set(requestcontext.OpenCodeSessionHeader, "ses_opencode_route")
+	rec := httptest.NewRecorder()
+
+	engine.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "ses_opencode_route", requestcontext.ClientIdentityFrom(proxySvc.ctx).SessionID)
 }

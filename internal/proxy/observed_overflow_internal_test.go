@@ -5,14 +5,17 @@ import (
 	"net/http"
 	"testing"
 	"time"
+	"weave-os/router/internal/routingpolicy"
 
 	"github.com/stretchr/testify/assert"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/telemetry/turnrecord"
 )
 
 func observedOverflowRequest() router.Request {
@@ -30,29 +33,29 @@ func observedOverflowRequest() router.Request {
 func TestExcludeObservedOverflowModelsDropsModelsPastTheThreadsUsage(t *testing.T) {
 	svc, ctx, _, _ := gatewayCompactionFixture(nil)
 	estimate := 900_000
-	res := turnLoopResult{
+	res := routingpolicy.TurnRoute{
 		ContextEstimate: estimate,
 		TokenizerCalibration: sessionpin.TokenizerCalibration{}.
 			Observe(sessionpin.TokenizerFamilyOpenAI, 700_000, estimate, time.Now()),
 	}
 	req := observedOverflowRequest()
-	req.OverflowAdmittedModels = map[string]struct{}{gatewayCompactionOpusModel: {}}
-	req.ExcludedModels = map[string]struct{}{"caller-excluded": {}}
+	req.Candidates.OverflowAdmittedModels = map[string]struct{}{gatewayCompactionOpusModel: {}}
+	req.Candidates.ExcludedModels = map[string]struct{}{"caller-excluded": {}}
 
 	got, _ := svc.excludeObservedOverflowModels(ctx, req, res, contextWindowOutputReserve)
 
-	assert.Contains(t, got.ExcludedModels, gatewayCompactionOpusModel)
-	assert.Contains(t, got.ContextWindowExcludedModels, gatewayCompactionOpusModel)
-	assert.NotContains(t, got.OverflowAdmittedModels, gatewayCompactionOpusModel)
-	assert.NotContains(t, got.ExcludedModels, catalog.ModelGPT6Luna, "700k still fits Luna")
-	assert.Contains(t, got.SafetyExcludedModels, gatewayCompactionOpusModel, "subscription bypass honors it too")
-	assert.Equal(t, map[string]struct{}{"caller-excluded": {}}, req.ExcludedModels, "the caller's exclusion set is not mutated")
+	assert.Contains(t, got.Candidates.ExcludedModels, gatewayCompactionOpusModel)
+	assert.Contains(t, got.Candidates.ContextWindowExcludedModels, gatewayCompactionOpusModel)
+	assert.NotContains(t, got.Candidates.OverflowAdmittedModels, gatewayCompactionOpusModel)
+	assert.NotContains(t, got.Candidates.ExcludedModels, catalog.ModelGPT6Luna, "700k still fits Luna")
+	assert.Contains(t, got.Candidates.SafetyExcludedModels, gatewayCompactionOpusModel, "subscription bypass honors it too")
+	assert.Equal(t, map[string]struct{}{"caller-excluded": {}}, req.Candidates.ExcludedModels, "the caller's exclusion set is not mutated")
 }
 
 // After compaction the body shrinks, so the same thread fits again.
 func TestExcludeObservedOverflowModelsReadmitsACompactedThread(t *testing.T) {
 	svc, ctx, _, _ := gatewayCompactionFixture(nil)
-	res := turnLoopResult{
+	res := routingpolicy.TurnRoute{
 		ContextEstimate: 30_000,
 		TokenizerCalibration: sessionpin.TokenizerCalibration{}.
 			Observe(sessionpin.TokenizerFamilyOpenAI, 700_000, 900_000, time.Now()),
@@ -60,15 +63,15 @@ func TestExcludeObservedOverflowModelsReadmitsACompactedThread(t *testing.T) {
 
 	got, _ := svc.excludeObservedOverflowModels(ctx, observedOverflowRequest(), res, contextWindowOutputReserve)
 
-	assert.Empty(t, got.ExcludedModels)
+	assert.Empty(t, got.Candidates.ExcludedModels)
 }
 
 // A context overflow names its own cause in the badge instead of
 // "rejected the request (client issue)".
 func TestRescueDetailLineNamesContextOverflow(t *testing.T) {
-	attempt := tracedAttempt{
+	attempt := dispatch.TracedAttempt{
 		Target:    inference.Target{Provider: providers.ProviderAnthropicGateway, CatalogID: gatewayCompactionOpusModel},
-		Diagnosis: inference.AttemptDiagnosis{FailureOwner: string(FailureOwnerClient)},
+		Diagnosis: inference.AttemptDiagnosis{FailureOwner: string(turnrecord.FailureOwnerClient)},
 		Err: &providers.UpstreamErrorResponse{
 			Status: http.StatusBadRequest,
 			Body:   []byte(`{"message":"prompt is too long: 1400000 tokens > 1000000 maximum"}`),

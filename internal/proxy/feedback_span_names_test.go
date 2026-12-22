@@ -10,11 +10,14 @@ import (
 	"testing"
 	"time"
 
-	feedbacktoken "weave-os/router/internal/feedback"
+	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/feedback"
 	"weave-os/router/internal/observability/otel"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/sessionpin"
 
 	"github.com/google/uuid"
@@ -40,9 +43,9 @@ func newSpanCollector(t *testing.T) *spanCollector {
 	c := &spanCollector{byName: make(map[string][]*tracev1.Span)}
 	c.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
-		require.NoError(t, err)
+		assert.NoError(t, err)
 		var req coltracepb.ExportTraceServiceRequest
-		require.NoError(t, proto.Unmarshal(body, &req))
+		assert.NoError(t, proto.Unmarshal(body, &req))
 		c.mu.Lock()
 		for _, rs := range req.ResourceSpans {
 			for _, ss := range rs.ScopeSpans {
@@ -95,11 +98,10 @@ func TestFeedbackSpans_UseDistinctNamesAndSchemas(t *testing.T) {
 
 	// --- Pipeline A: signed feedback-link submission ---
 	repo := &fakeFeedbackRepoForSpanTest{}
-	signer := feedbacktoken.NewSigner("secret", time.Hour)
-	linkSvc := proxy.NewService(nil, nil, emitter, false, nil, nil, false, "", "", nil).
-		WithFeedback(repo, signer, "https://router.example.com")
+	signer := feedback.NewSigner("secret", time.Hour)
+	links := feedback.NewLinks(repo, signer, "https://router.example.com", emitter, time.Now)
 
-	err := linkSvc.SubmitFeedback(context.Background(), proxy.SubmitFeedbackParams{
+	err := links.SubmitFeedback(context.Background(), feedback.SubmitFeedbackParams{
 		InstallationID: "inst-1",
 		ExternalID:     "org-1",
 		RequestID:      "req-1",
@@ -114,18 +116,16 @@ func TestFeedbackSpans_UseDistinctNamesAndSchemas(t *testing.T) {
 	store.pin = sessionpin.Pin{Provider: providers.ProviderAnthropic, Model: "claude-haiku-4-5", LastServedModel: "claude-haiku-4-5"}
 	feedbackStore := &fakeFeedbackStore{}
 	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-4-6", Reason: "cluster"}}
-	cmdSvc := proxy.NewService(
+	cmdSvc := proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}},
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
 		emitter,
-		false,
-		nil,
 		store,
 		false,
 		providers.ProviderAnthropic,
 		"claude-haiku-4-5",
-		nil,
-	).WithRouterFeedbackStore(feedbackStore)
+		nil), hmm.ServingPorts()).
+		WithRouterFeedbackStore(feedbackStore)
 
 	const body = `{
 		"model":"claude-sonnet-4-6",
@@ -134,10 +134,10 @@ func TestFeedbackSpans_UseDistinctNamesAndSchemas(t *testing.T) {
 			{"role":"user","content":"/router-feedback got stuck on Haiku for too long"}
 		]
 	}`
-	ctx := context.WithValue(context.Background(), proxy.APIKeyIDContextKey{}, "key-1")
-	ctx = context.WithValue(ctx, proxy.InstallationIDContextKey{}, uuid.New().String())
+	ctx := context.WithValue(context.Background(), requestcontext.APIKeyIDContextKey{}, "key-1")
+	ctx = context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, uuid.New().String())
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, cmdSvc.ProxyMessages(ctx, []byte(body), rec, httpReq))
 
 	// Force both buffers to flush and the emitter to export before asserting.
@@ -169,10 +169,10 @@ func TestFeedbackSpans_UseDistinctNamesAndSchemas(t *testing.T) {
 
 type fakeFeedbackRepoForSpanTest struct{}
 
-func (f *fakeFeedbackRepoForSpanTest) Upsert(_ context.Context, _ proxy.UpsertFeedbackParams) error {
+func (f *fakeFeedbackRepoForSpanTest) Upsert(_ context.Context, _ feedback.UpsertFeedbackParams) error {
 	return nil
 }
 
-func (f *fakeFeedbackRepoForSpanTest) GetContext(_ context.Context, _, _ string) (proxy.FeedbackContext, error) {
-	return proxy.FeedbackContext{}, nil
+func (f *fakeFeedbackRepoForSpanTest) GetContext(_ context.Context, _, _ string) (feedback.FeedbackContext, error) {
+	return feedback.FeedbackContext{}, nil
 }

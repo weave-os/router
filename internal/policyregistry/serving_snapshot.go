@@ -5,18 +5,17 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	lru "github.com/hashicorp/golang-lru/v2"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
-	"weave-os/router/internal/router/hmm/armid"
 )
 
 type servingSnapshotContextKey struct{}
 type servingAssertionContextKey struct{}
 
-// ServingAssertionFromContext returns the verified test admission for cost-free preflight.
 func ServingAssertionFromContext(ctx context.Context) *ServingAssertion {
 	assertion, _ := ctx.Value(servingAssertionContextKey{}).(*ServingAssertion)
 	return assertion
@@ -24,7 +23,6 @@ func ServingAssertionFromContext(ctx context.Context) *ServingAssertion {
 
 const servingRuntimeCacheSize = 128
 
-// WithServingAssertion derives attribution and isolated state keys from verified admission.
 func WithServingAssertion(ctx context.Context, assertion ServingAssertion) context.Context {
 	if assertion.TestPlan != nil {
 		ctx = context.WithValue(ctx, servingAssertionContextKey{}, &assertion)
@@ -45,8 +43,6 @@ func WithServingAssertion(ctx context.Context, assertion ServingAssertion) conte
 		StateNamespace:     Digest(namespace),
 		CredentialIdentity: assertion.Scope.CredentialIdentity,
 	}
-	// Shared credentials retain legacy preference key bytes. Personal subjects
-	// survive key rotation but must not share preferences across installations.
 	if assertion.Scope.CredentialIdentity != assertion.APIKeyID {
 		credentialScope, _ := CanonicalBytes(struct {
 			Installation string
@@ -63,7 +59,27 @@ func WithServingAssertion(ctx context.Context, assertion ServingAssertion) conte
 	return requestcontext.WithServingIdentity(ctx, identity)
 }
 
-// WithServingSnapshot pins every routing/outcome/feedback call on one admitted runtime.
+func WithServingRecipe(ctx context.Context, worker WorkerIdentity, snapshot *Snapshot) context.Context {
+	identity, managed := requestcontext.ServingIdentityFromContext(ctx)
+	if !managed {
+		return ctx
+	}
+	identity.Recipe = requestcontext.ServingRecipe{
+		WorkerRevision:            worker.Revision,
+		WorkerImageDigest:         worker.ImageDigest,
+		WorkerConfigurationSHA256: worker.Configuration.SHA256,
+	}
+	variants := make([]string, 0, len(snapshot.ClassifierEnabledVariants))
+	for _, variant := range snapshot.ClassifierEnabledVariants {
+		variants = append(variants, string(variant))
+	}
+	slices.Sort(variants)
+	identity.Recipe.PolicySHA256 = snapshot.Release.Policy.SHA256
+	identity.Recipe.ClassifierReleaseID = snapshot.ClassifierReleaseID
+	identity.Recipe.ClassifierEnabledVariants = strings.Join(variants, ",")
+	return requestcontext.WithServingIdentity(ctx, identity)
+}
+
 func WithServingSnapshot(ctx context.Context, snapshot *Snapshot) context.Context {
 	if snapshot == nil {
 		return ctx
@@ -71,13 +87,11 @@ func WithServingSnapshot(ctx context.Context, snapshot *Snapshot) context.Contex
 	return context.WithValue(ctx, servingSnapshotContextKey{}, snapshot)
 }
 
-// ServingSnapshotFromContext returns the request-bound snapshot, if any.
 func ServingSnapshotFromContext(ctx context.Context) *Snapshot {
 	snapshot, _ := ctx.Value(servingSnapshotContextKey{}).(*Snapshot)
 	return snapshot
 }
 
-// ServingRuntimeCache materializes exact admitted releases instead of the latest lane head.
 type ServingRuntimeCache struct {
 	store   ServingStore
 	builder Builder
@@ -93,7 +107,6 @@ type servingSnapshotKey struct {
 	HasProfile bool
 }
 
-// NewServingRuntimeCache keeps independently validated snapshots for concurrent old and new sessions.
 func NewServingRuntimeCache(store ServingStore, builder Builder) (*ServingRuntimeCache, error) {
 	if store == nil || builder == nil {
 		return nil, errors.New("serving runtime cache requires a store and snapshot builder")
@@ -102,12 +115,9 @@ func NewServingRuntimeCache(store ServingStore, builder Builder) (*ServingRuntim
 	if err != nil {
 		return nil, err
 	}
-	// Eviction drops only cache ownership: requests keep their snapshot, and later
-	// admissions rebuild the exact immutable selection. Idle HTTP connections time out.
 	return &ServingRuntimeCache{store: store, builder: builder, loaded: loaded}, nil
 }
 
-// Snapshot loads or reuses the immutable runtime for one admission binding.
 func (c *ServingRuntimeCache) Snapshot(ctx context.Context, admission SessionReleaseBinding) (*Snapshot, error) {
 	if c == nil {
 		return nil, errors.New("serving runtime cache is required for managed admission")
@@ -124,13 +134,12 @@ func (c *ServingRuntimeCache) Snapshot(ctx context.Context, admission SessionRel
 	if err != nil {
 		return nil, err
 	}
-	if diagnostics := armid.ValidateRosterIDs(prepared.Policy.AllArms()); len(diagnostics) != 0 {
+	if diagnostics := prepared.Policy.CatalogDiagnostics(); len(diagnostics) != 0 {
 		return nil, errors.New("admitted policy contains arms absent from the worker catalog")
 	}
 	candidate := Candidate{
 		AuxiliaryModels: maps.Clone(prepared.Candidate.Classifier.AuxiliaryModels),
 		HeadSnapshot: HeadSnapshot{
-			// Binding generations are request-scoped, not properties of cached bytes.
 			Generation: 0,
 			Head: LaneHead{
 				ReleaseURI:            admission.Selection.Release.URI,

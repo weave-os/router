@@ -5,68 +5,92 @@ import (
 	"errors"
 )
 
-// ErrStrategyUnavailable signals that a selected strategy has no configured
-// implementation. Strategy-specific sentinels may wrap this error.
 var ErrStrategyUnavailable = errors.New("router: strategy unavailable")
 
-// Strategy identifies the routing policy selected for a request. The zero
-// value ("") means the deployment default (cluster).
 type Strategy string
 
 const (
-	// StrategyCluster is the default cluster-scorer strategy (AvengersPro).
-	StrategyCluster Strategy = "cluster"
-	// StrategyRL routes via the trained RL/DPO policy served by the
-	// out-of-process policy sidecar. Opt-in only; never the silent default.
-	StrategyRL Strategy = "rl"
-	// StrategyHMM routes via an out-of-process policy sidecar. Opt-in only;
-	// never the silent default.
-	StrategyHMM Strategy = "hmm"
-	// StrategyHMMEmbedding uses the HMM sidecar with the embedding-quality-seeded bandit prior.
-	StrategyHMMEmbedding Strategy = "hmm_embedding"
-	// StrategyHMMBeta selects the beta HMM classifier.
-	// It is selected explicitly by a routing model ID or a legacy session toggle.
-	StrategyHMMBeta Strategy = "hmm_beta"
-	// StrategyHMMQwen selects Qwen through the same classifier sidecar.
-	StrategyHMMQwen Strategy = "hmm_qwen"
-	// StrategyDecisionModel asks the decision model judge for task and call complexity and picks models in Go.
+	StrategyHMM           Strategy = "hmm"
+	StrategyHMMEmbedding  Strategy = "hmm_embedding"
+	StrategyHMMBeta       Strategy = "hmm_beta"
+	StrategyHMMQwen       Strategy = "hmm_qwen"
 	StrategyDecisionModel Strategy = "decision_model"
-	// StrategyBandit routes via Thompson sampling over a frozen
-	// ts_posterior.json (cluster×model reward posterior). Opt-in only; wired
-	// when ROUTER_BANDIT_POSTERIOR_FILE is set at boot.
-	StrategyBandit Strategy = "bandit"
-	// StrategyLLMClassifier requires an authenticated, release-bound thread handshake.
 	StrategyLLMClassifier Strategy = "llm_classifier"
 )
 
-// IsHMMStrategy reports whether strategy uses the HMM policy contract and
-// lifecycle semantics.
 func IsHMMStrategy(strategy Strategy) bool {
 	return strategy == StrategyHMM || strategy == StrategyHMMEmbedding || IsBetaStrategy(strategy)
 }
 
-// IsBetaStrategy identifies explicit session classifier overrides.
+func ClassifiesThreads(strategy Strategy) bool {
+	return strategy == StrategyLLMClassifier
+}
+
+func IsInternalOnlyStrategy(strategy Strategy) bool {
+	return strategy == StrategyHMMQwen
+}
+
 func IsBetaStrategy(strategy Strategy) bool {
 	return strategy == StrategyHMMBeta || strategy == StrategyHMMQwen
 }
 
-type strategyContextKey struct{}
+type StrategySelection struct {
+	Strategy     Strategy
+	RoutingModel RoutingModel
+}
 
-// WithStrategy stashes a routing-strategy override on ctx. An empty strategy
-// leaves ctx unchanged so StrategyFromContext falls back to the default.
+func (s StrategySelection) Effective() Strategy {
+	if s.Strategy == "" {
+		return StrategyHMMEmbedding
+	}
+	return s.Strategy
+}
+
+func (s StrategySelection) RoutingModelSelected() bool {
+	return s.RoutingModel != ""
+}
+
+type strategySelectionContextKey struct{}
+
+func WithStrategySelection(ctx context.Context, selection StrategySelection) context.Context {
+	return context.WithValue(ctx, strategySelectionContextKey{}, selection)
+}
+
+func StrategySelectionFromContext(ctx context.Context) StrategySelection {
+	selection, _ := ctx.Value(strategySelectionContextKey{}).(StrategySelection)
+	return selection
+}
+
 func WithStrategy(ctx context.Context, s Strategy) context.Context {
 	if s == "" {
 		return ctx
 	}
-	return context.WithValue(ctx, strategyContextKey{}, s)
+	selection := StrategySelectionFromContext(ctx)
+	selection.Strategy = s
+	return WithStrategySelection(ctx, selection)
 }
 
-// StrategyFromContext returns the per-request strategy override, or
-// StrategyCluster when none was set.
 func StrategyFromContext(ctx context.Context) Strategy {
-	s, ok := ctx.Value(strategyContextKey{}).(Strategy)
-	if !ok || s == "" {
-		return StrategyCluster
+	return StrategySelectionFromContext(ctx).Effective()
+}
+
+func StrategyUnavailableError(strategy Strategy) error {
+	switch strategy {
+	case StrategyHMM, StrategyHMMEmbedding, StrategyHMMBeta, StrategyHMMQwen:
+		return ErrHMMUnavailable
+	default:
+		return ErrStrategyUnavailable
 	}
-	return s
+}
+
+func IsStableHMMStrategy(strategy Strategy) bool {
+	return strategy == StrategyHMM || strategy == StrategyHMMEmbedding
+}
+
+func HMMRosterLane(raw string) (Strategy, bool) {
+	strategy := NormalizeStrategy(raw)
+	if strategy == "" || strategy == StrategyHMMEmbedding {
+		strategy = StrategyHMM
+	}
+	return strategy, strategy == StrategyHMM || strategy == StrategyHMMBeta
 }

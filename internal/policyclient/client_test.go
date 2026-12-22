@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,8 +24,8 @@ import (
 func TestClientPostsVersionedRouteAndParsesPolicyMetadata(t *testing.T) {
 	var got routeRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		require.Equal(t, "/route", request.URL.Path)
-		require.NoError(t, json.NewDecoder(request.Body).Decode(&got))
+		assert.Equal(t, "/route", request.URL.Path)
+		assert.NoError(t, json.NewDecoder(request.Body).Decode(&got))
 		_ = json.NewEncoder(w).Encode(routeResponse{
 			SchemaVersion:        policy.SchemaVersionV1,
 			RouteID:              "route-1",
@@ -117,7 +120,7 @@ func TestClientPostsVersionedRouteAndParsesPolicyMetadata(t *testing.T) {
 	assert.Equal(t, "high", got.RoutingIntent)
 	assert.Equal(t, []string{"moonshotai/kimi-k2.7"}, got.PreferredModels)
 	require.NotNil(t, got.QualityBias)
-	assert.Equal(t, 0.7, *got.QualityBias)
+	assert.InDelta(t, 0.7, *got.QualityBias, 1e-9)
 	assert.True(t, got.TrainingAllowed)
 	assert.True(t, got.DebugEnabled)
 	assert.Equal(t, "latest hello", got.LatestUserText)
@@ -165,7 +168,7 @@ func TestClientPostsVersionedRouteAndParsesPolicyMetadata(t *testing.T) {
 	assert.Equal(t, "roster-v2", result.RosterVersion)
 	assert.Equal(t, "arm-kimi-fireworks", result.ArmID)
 	assert.Equal(t, "debug-1", result.DebugRef)
-	assert.Equal(t, 0.91, result.Score)
+	assert.InDelta(t, 0.91, result.Score, 1e-9)
 	assert.Equal(t, map[string]float32{"moonshotai/kimi-k2.7-code": 0.91}, result.CandidateScores)
 }
 
@@ -189,7 +192,7 @@ func validClassifierResponseV4() classifierResponseV4 {
 func TestClientPostsClassifierOnlyV4RequestAndParsesFacts(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		var requestPayload map[string]json.RawMessage
-		require.NoError(t, json.NewDecoder(request.Body).Decode(&requestPayload))
+		assert.NoError(t, json.NewDecoder(request.Body).Decode(&requestPayload))
 		for _, field := range []string{
 			"candidate_models",
 			"candidate_providers",
@@ -202,7 +205,7 @@ func TestClientPostsClassifierOnlyV4RequestAndParsesFacts(t *testing.T) {
 		} {
 			assert.NotContains(t, requestPayload, field)
 		}
-		require.NoError(t, json.NewEncoder(w).Encode(validClassifierResponseV4()))
+		assert.NoError(t, json.NewEncoder(w).Encode(validClassifierResponseV4()))
 	}))
 	defer server.Close()
 
@@ -238,11 +241,11 @@ func TestClientRejectsSelectionAuthorityInV4Response(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		response := validClassifierResponseV4()
 		payload, err := json.Marshal(response)
-		require.NoError(t, err)
+		assert.NoError(t, err)
 		var responsePayload map[string]interface{}
-		require.NoError(t, json.Unmarshal(payload, &responsePayload))
+		assert.NoError(t, json.Unmarshal(payload, &responsePayload))
 		responsePayload["model"] = "openai/gpt-5.6-luna"
-		require.NoError(t, json.NewEncoder(w).Encode(responsePayload))
+		assert.NoError(t, json.NewEncoder(w).Encode(responsePayload))
 	}))
 	defer server.Close()
 
@@ -258,9 +261,9 @@ func TestClientRejectsSelectionAuthorityInV4Response(t *testing.T) {
 func TestClientIgnoresUnknownTimingStagesInV4Response(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		payload, err := json.Marshal(validClassifierResponseV4())
-		require.NoError(t, err)
+		assert.NoError(t, err)
 		var responsePayload map[string]interface{}
-		require.NoError(t, json.Unmarshal(payload, &responsePayload))
+		assert.NoError(t, json.Unmarshal(payload, &responsePayload))
 		responsePayload["timings"] = map[string]interface{}{
 			"route_ms":             20.0,
 			"infer_ms":             14.0,
@@ -276,7 +279,7 @@ func TestClientIgnoresUnknownTimingStagesInV4Response(t *testing.T) {
 			"embed_cache_misses":   1,
 			"embed_inflight_joins": 0,
 		}
-		require.NoError(t, json.NewEncoder(w).Encode(responsePayload))
+		assert.NoError(t, json.NewEncoder(w).Encode(responsePayload))
 	}))
 	defer server.Close()
 
@@ -289,9 +292,9 @@ func TestClientIgnoresUnknownTimingStagesInV4Response(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "high", result.PredictedLabel)
 	require.NotNil(t, result.Timings)
-	assert.Equal(t, 12.5, *result.Timings.EmbedMs)
-	assert.Equal(t, 3.5, *result.Timings.SelectMs)
-	assert.Equal(t, 4.0, *result.Timings.OtherMs)
+	assert.InDelta(t, 12.5, *result.Timings.EmbedMs, 1e-9)
+	assert.InDelta(t, 3.5, *result.Timings.SelectMs, 1e-9)
+	assert.InDelta(t, 4.0, *result.Timings.OtherMs, 1e-9)
 	require.NotNil(t, result.ServingStats)
 	assert.Equal(t, int64(2), *result.ServingStats.EmbedCacheHits)
 }
@@ -321,10 +324,10 @@ func TestClientDecideDecomposesFullTimingsIntoDisjointStagesSummingToRouteMs(t *
 	require.NotNil(t, result.Timings.EmbedMs)
 	require.NotNil(t, result.Timings.SelectMs)
 	require.NotNil(t, result.Timings.OtherMs)
-	assert.Equal(t, 12.5, *result.Timings.EmbedMs)
-	assert.Equal(t, 3.5, *result.Timings.SelectMs)
-	assert.Equal(t, routeMs-12.5-3.5, *result.Timings.OtherMs)
-	assert.Equal(t, routeMs, *result.Timings.EmbedMs+*result.Timings.SelectMs+*result.Timings.OtherMs)
+	assert.InDelta(t, 12.5, *result.Timings.EmbedMs, 1e-9)
+	assert.InDelta(t, 3.5, *result.Timings.SelectMs, 1e-9)
+	assert.InDelta(t, routeMs-12.5-3.5, *result.Timings.OtherMs, 1e-9)
+	assert.InDelta(t, routeMs, *result.Timings.EmbedMs+*result.Timings.SelectMs+*result.Timings.OtherMs, 1e-9)
 }
 
 func TestClientDecideLeavesSelectAndOtherNilForEmbedOnlyTimings(t *testing.T) {
@@ -332,7 +335,7 @@ func TestClientDecideLeavesSelectAndOtherNilForEmbedOnlyTimings(t *testing.T) {
 
 	require.NotNil(t, result.Timings)
 	require.NotNil(t, result.Timings.EmbedMs)
-	assert.Equal(t, 12.5, *result.Timings.EmbedMs)
+	assert.InDelta(t, 12.5, *result.Timings.EmbedMs, 1e-9)
 	assert.Nil(t, result.Timings.SelectMs)
 	assert.Nil(t, result.Timings.OtherMs)
 }
@@ -343,8 +346,8 @@ func TestClientDecidePreservesPresentZeroEmbedMsAndComputesOtherFromRoute(t *tes
 	require.NotNil(t, result.Timings)
 	require.NotNil(t, result.Timings.EmbedMs)
 	require.NotNil(t, result.Timings.OtherMs)
-	assert.Equal(t, 0.0, *result.Timings.EmbedMs)
-	assert.Equal(t, 3.0, *result.Timings.OtherMs)
+	assert.InDelta(t, 0.0, *result.Timings.EmbedMs, 1e-9)
+	assert.InDelta(t, 3.0, *result.Timings.OtherMs, 1e-9)
 }
 
 func TestClientDecideLeavesTimingsNilWhenOmittedEntirely(t *testing.T) {
@@ -471,70 +474,6 @@ func TestClientOmitsV2CandidateFieldsFromV1(t *testing.T) {
 	}
 }
 
-func TestClientPostsArmProviderMapForV2(t *testing.T) {
-	var got routeRequest
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		require.NoError(t, json.NewDecoder(request.Body).Decode(&got))
-		_ = json.NewEncoder(w).Encode(routeResponse{
-			SchemaVersion:    policy.SchemaVersionV2,
-			SelectedArmID:    "arm-fireworks",
-			SelectedRosterID: "deepseek/deepseek-v4-pro",
-		})
-	}))
-	defer server.Close()
-
-	_, err := New(server.URL, server.Client(), 0).Decide(context.Background(), policy.Query{
-		SchemaVersion: policy.SchemaVersionV2,
-		Candidates: []policy.Candidate{
-			{
-				ArmID:        "arm-fireworks",
-				RosterID:     "deepseek/deepseek-v4-pro",
-				CatalogID:    "deepseek/deepseek-v4-pro",
-				Provider:     providers.ProviderFireworks,
-				BindingIndex: 0,
-			},
-			{
-				ArmID:        "arm-makora",
-				RosterID:     "deepseek/deepseek-v4-pro",
-				CatalogID:    "deepseek/deepseek-v4-pro",
-				Provider:     providers.ProviderMakora,
-				BindingIndex: 1,
-			},
-		},
-	})
-
-	require.NoError(t, err)
-	assert.Equal(t, map[string]string{
-		"arm-fireworks": providers.ProviderFireworks,
-		"arm-makora":    providers.ProviderMakora,
-	}, got.CandidateProviders)
-	assert.Equal(t, []string{"arm-fireworks", "arm-makora"}, got.CandidateModels)
-	require.NotNil(t, got.Candidates[0].BindingIndex)
-	assert.Equal(t, 0, *got.Candidates[0].BindingIndex)
-	assert.Equal(t, "arm-fireworks", got.Candidates[0].ArmID)
-}
-
-func TestClientPreviewAcceptsV2Schema(t *testing.T) {
-	var got routeRequest
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		require.NoError(t, json.NewDecoder(request.Body).Decode(&got))
-		_ = json.NewEncoder(w).Encode(previewResponse{
-			SchemaVersion: policy.SchemaVersionV2,
-		})
-	}))
-	defer server.Close()
-
-	result, err := New(server.URL, server.Client(), 0).Preview(context.Background(), policy.Query{
-		SchemaVersion: policy.SchemaVersionV2,
-		ExecutionMode: policy.ExecutionModePreview,
-		Candidates:    []policy.Candidate{{ArmID: "arm-a", RosterID: "model-a"}},
-	})
-
-	require.NoError(t, err)
-	assert.Equal(t, policy.SchemaVersionV2, got.SchemaVersion)
-	assert.Equal(t, policy.SchemaVersionV2, result.SchemaVersion)
-}
-
 func TestClientAcceptsLegacyRouteResponse(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{"model": "anthropic/claude-opus-4-8"})
@@ -553,8 +492,8 @@ func TestClientAcceptsLegacyRouteResponse(t *testing.T) {
 func TestClientPreviewPostsNonLearningRequestAndReturnsEveryArm(t *testing.T) {
 	var got routeRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		require.Equal(t, "/preview", request.URL.Path)
-		require.NoError(t, json.NewDecoder(request.Body).Decode(&got))
+		assert.Equal(t, "/preview", request.URL.Path)
+		assert.NoError(t, json.NewDecoder(request.Body).Decode(&got))
 		_ = json.NewEncoder(w).Encode(previewResponse{
 			SchemaVersion:         policy.SchemaVersionV1,
 			RouteID:               "preview-1",
@@ -597,6 +536,39 @@ func TestClientPreviewPostsNonLearningRequestAndReturnsEveryArm(t *testing.T) {
 	assert.Equal(t, "sha256:roster", result.RosterSHA256)
 }
 
+func TestBearerUsesPolicyTimeoutForDefaultHTTPClient(t *testing.T) {
+	configured := NewBearer("https://sidecar.example.test", "fixture-token", nil, 3*time.Second)
+	assert.Equal(t, 3*time.Second, configured.client.Timeout)
+
+	defaults := NewBearer("https://sidecar.example.test", "fixture-token", nil, 0)
+	assert.Equal(t, DefaultTimeout, defaults.client.Timeout)
+}
+
+func TestPinnedPreviewRejectsWrongResponseIdentity(t *testing.T) {
+	const digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	for _, tc := range []struct {
+		name, routeID, digest string
+	}{
+		{"wrong route", "another-route", digest},
+		{"wrong digest", "preview-1", "another-digest"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				assert.Equal(t, "/preview", request.URL.Path)
+				_ = json.NewEncoder(w).Encode(previewResponse{
+					SchemaVersion: policy.SchemaVersionV1, RouteID: tc.routeID, PolicySHA256: tc.digest,
+				})
+			}))
+			defer server.Close()
+			client := New(server.URL, server.Client(), 0, WithExpectedPolicySHA256(digest))
+			_, err := client.Preview(context.Background(), policy.Query{
+				RouteID: "preview-1", ExecutionMode: policy.ExecutionModePreview,
+			})
+			require.ErrorIs(t, err, router.ErrPolicyPinUnavailable)
+		})
+	}
+}
+
 func TestClientPreviewRequiresPreviewExecutionMode(t *testing.T) {
 	_, err := New("http://unused.invalid", nil, 0).Preview(context.Background(), policy.Query{})
 
@@ -607,7 +579,7 @@ func TestClientPreviewRequiresPreviewExecutionMode(t *testing.T) {
 func TestClientOmitsHMMTrainingTranscriptWithoutPermission(t *testing.T) {
 	var got routeRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		require.NoError(t, json.NewDecoder(request.Body).Decode(&got))
+		assert.NoError(t, json.NewDecoder(request.Body).Decode(&got))
 		_ = json.NewEncoder(w).Encode(routeResponse{SelectedRosterID: "model"})
 	}))
 	defer server.Close()
@@ -753,7 +725,7 @@ func TestClientReportsAttemptBudgetWhenEveryAttemptStalls(t *testing.T) {
 	assert.Contains(t, err.Error(), "attempt budget")
 	// The proxy degrades on deadline errors, so the attempt bound must not
 	// disguise itself as an ordinary transport failure.
-	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Equal(t, defaultRouteAttempts, attempts)
 }
 
@@ -774,7 +746,7 @@ func TestClientAttemptBudgetNeverOutlivesDecisionBudget(t *testing.T) {
 	)
 
 	require.Error(t, err)
-	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Less(t, time.Since(started), 3*time.Second)
 	assert.Equal(t, 1, attempts)
 }
@@ -846,23 +818,23 @@ func TestExhaustedPolicyErrShapes(t *testing.T) {
 	sidecarErr := &PolicyStatusError{Status: http.StatusServiceUnavailable, Message: "fail closed"}
 
 	both := exhaustedPolicyErr(sidecarErr, nil, context.DeadlineExceeded)
-	assert.ErrorIs(t, both, context.DeadlineExceeded)
+	require.ErrorIs(t, both, context.DeadlineExceeded)
 	assert.Contains(t, both.Error(), "fail closed")
 
 	onlySidecar := exhaustedPolicyErr(sidecarErr, nil, nil)
-	assert.NotErrorIs(t, onlySidecar, context.DeadlineExceeded,
+	require.NotErrorIs(t, onlySidecar, context.DeadlineExceeded,
 		"with no deadline anywhere, none should be invented")
 	assert.Contains(t, onlySidecar.Error(), "fail closed")
 
 	onlyDeadline := exhaustedPolicyErr(nil, nil, context.DeadlineExceeded)
-	assert.ErrorIs(t, onlyDeadline, context.DeadlineExceeded)
+	require.ErrorIs(t, onlyDeadline, context.DeadlineExceeded)
 	assert.Contains(t, onlyDeadline.Error(), "retries exhausted")
 
 	// A transport deadline is not printed twice: the sentinel is already
 	// reachable through the wrapped attempt error.
 	transportErr := fmt.Errorf("call policy sidecar: %w", context.DeadlineExceeded)
 	deduped := exhaustedPolicyErr(nil, transportErr, context.DeadlineExceeded)
-	assert.ErrorIs(t, deduped, context.DeadlineExceeded)
+	require.ErrorIs(t, deduped, context.DeadlineExceeded)
 	assert.Equal(t, 1, strings.Count(deduped.Error(), context.DeadlineExceeded.Error()))
 
 	cancelled := exhaustedPolicyErr(nil, fmt.Errorf("call policy sidecar: %w", context.Canceled), nil)
@@ -904,10 +876,10 @@ func TestExhaustedLadderPrefersTheSidecarStatusOverATruncatedAttempt(t *testing.
 }
 
 func TestClientCapabilities(t *testing.T) {
-	for _, schemaVersion := range []string{policy.SchemaVersionV1, policy.SchemaVersionV2} {
+	for _, schemaVersion := range []string{policy.SchemaVersionV1, policy.SchemaVersionV4} {
 		t.Run(schemaVersion, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-				require.Equal(t, "/capabilities", request.URL.Path)
+				assert.Equal(t, "/capabilities", request.URL.Path)
 				_ = json.NewEncoder(w).Encode(policy.Capabilities{
 					SchemaVersion:   schemaVersion,
 					ReportsFeedback: true,
@@ -1033,6 +1005,61 @@ func TestQwenWarmingStopsClassificationRetries(t *testing.T) {
 	defer server.Close()
 	client := New(server.URL, server.Client(), time.Second)
 	_, err := client.Decide(context.Background(), policy.Query{Strategy: router.StrategyHMMQwen, RouteID: "cold", SchemaVersion: policy.SchemaVersionV4})
-	require.ErrorContains(t, err, "Qwen classifier is warming")
+	require.ErrorIs(t, err, policy.ErrClassifierWarming)
 	require.Equal(t, 1, calls, "cold GPU startup should be prepared explicitly, not retried inside classification")
+}
+
+type burstGate struct {
+	arrived atomic.Int32
+	release chan struct{}
+}
+
+func TestPolicyClientReusesConnectionsAcrossBursts(t *testing.T) {
+	const burstSize = 8
+	var connections atomic.Int64
+	var gate atomic.Pointer[burstGate]
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		current := gate.Load()
+		if current.arrived.Add(1) == burstSize {
+			close(current.release)
+		}
+		select {
+		case <-current.release:
+		case <-request.Context().Done():
+		case <-time.After(10 * time.Second):
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	server.Start()
+	defer server.Close()
+
+	client := New(server.URL, nil, 10*time.Second)
+	runBurst := func() {
+		gate.Store(&burstGate{release: make(chan struct{})})
+		failures := make(chan error, burstSize)
+		var waiting sync.WaitGroup
+		for range burstSize {
+			waiting.Add(1)
+			go func() {
+				defer waiting.Done()
+				failures <- client.ReportOutcome(context.Background(), map[string]interface{}{"route_id": "route-1"})
+			}()
+		}
+		waiting.Wait()
+		close(failures)
+		for err := range failures {
+			require.NoError(t, err)
+		}
+	}
+
+	runBurst()
+	runBurst()
+
+	assert.LessOrEqual(t, connections.Load(), int64(burstSize),
+		"the second burst must reuse the idle connections the first burst left behind")
 }

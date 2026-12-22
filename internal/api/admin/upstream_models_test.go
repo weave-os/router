@@ -12,9 +12,13 @@ import (
 
 	"weave-os/router/internal/api/admin"
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/hmm"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -26,7 +30,7 @@ import (
 type modelListingClient struct {
 	models    []string
 	err       error
-	seenCreds *proxy.Credentials
+	seenCreds *requestcontext.Credentials
 }
 
 func (c *modelListingClient) Proxy(context.Context, router.Decision, providers.PreparedRequest, http.ResponseWriter, *http.Request) error {
@@ -36,7 +40,7 @@ func (c *modelListingClient) Passthrough(context.Context, providers.PreparedRequ
 	return nil
 }
 func (c *modelListingClient) ListModels(ctx context.Context) ([]string, error) {
-	c.seenCreds = proxy.CredentialsFromContext(ctx)
+	c.seenCreds = credentials.CredentialsFromContext(ctx)
 	return c.models, c.err
 }
 
@@ -55,7 +59,7 @@ func upstreamModelsEngine(authSvc *auth.Service, proxySvc *proxy.Service) *gin.E
 	engine := gin.New()
 	engine.GET("/admin/v1/provider-keys/:id/models", func(c *gin.Context) {
 		c.Set("router_installation", &auth.Installation{ID: testInstallationID})
-	}, admin.ListUpstreamModelsHandler(authSvc, proxySvc))
+	}, admin.ListUpstreamModelsHandler(authSvc, proxy.DispatchEngine(proxySvc)))
 	return engine
 }
 
@@ -65,7 +69,7 @@ func upstreamModelsAuthService(keys []*auth.ExternalAPIKey) *auth.Service {
 }
 
 func upstreamModelsProxyService(providerMap map[string]providers.Client) *proxy.Service {
-	return proxy.NewService(nil, providerMap, nil, false, nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	return proxy.WithStrategyPorts(proxy.NewService(nil, dispatch.NewClients(providerMap), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts())
 }
 
 func TestListUpstreamModelsHandler_ReturnsEndpointModels(t *testing.T) {
@@ -83,7 +87,7 @@ func TestListUpstreamModelsHandler_ReturnsEndpointModels(t *testing.T) {
 	)
 
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/v1/provider-keys/ext-1/models", nil))
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/admin/v1/provider-keys/ext-1/models", nil))
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	var body struct {
@@ -103,7 +107,7 @@ func TestListUpstreamModelsHandler_UnknownKeyIs404(t *testing.T) {
 	)
 
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/v1/provider-keys/missing/models", nil))
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/admin/v1/provider-keys/missing/models", nil))
 
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 }
@@ -121,7 +125,7 @@ func TestListUpstreamModelsHandler_UnsupportedProviderIs501(t *testing.T) {
 	)
 
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/v1/provider-keys/ext-1/models", nil))
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/admin/v1/provider-keys/ext-1/models", nil))
 
 	assert.Equal(t, http.StatusNotImplemented, rec.Code,
 		"a provider with no model-listing surface must tell the dashboard to keep manual entry")
@@ -130,7 +134,7 @@ func TestListUpstreamModelsHandler_UnsupportedProviderIs501(t *testing.T) {
 func discoverModelsEngine(proxySvc *proxy.Service) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	engine.POST("/admin/v1/provider-keys/discover-models", admin.DiscoverModelsHandler(proxySvc))
+	engine.POST("/admin/v1/provider-keys/discover-models", admin.DiscoverModelsHandler(proxy.DispatchEngine(proxySvc)))
 	return engine
 }
 
@@ -145,7 +149,7 @@ func TestDiscoverModelsHandler_UsesBodyCredentials(t *testing.T) {
 		"key":      "sk-unsaved",
 		"base_url": "https://cortex.example/api/v2/cortex/v1/",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/admin/v1/provider-keys/discover-models", bytes.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/provider-keys/discover-models", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	engine.ServeHTTP(rec, req)
@@ -163,7 +167,7 @@ func TestDiscoverModelsHandler_RejectsMissingKey(t *testing.T) {
 	)
 
 	body, _ := json.Marshal(map[string]string{"provider": providers.ProviderOpenAIGateway})
-	req := httptest.NewRequest(http.MethodPost, "/admin/v1/provider-keys/discover-models", bytes.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/provider-keys/discover-models", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	engine.ServeHTTP(rec, req)
@@ -183,7 +187,7 @@ func TestDiscoverModelsHandler_RejectsBlockedDestinationAs400(t *testing.T) {
 		"base_url": "https://gateway.example/v1",
 	})
 	require.NoError(t, err)
-	req := httptest.NewRequest(http.MethodPost, "/admin/v1/provider-keys/discover-models", bytes.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/v1/provider-keys/discover-models", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	engine.ServeHTTP(rec, req)
@@ -209,7 +213,7 @@ func TestListUpstreamModelsHandler_EndpointFailureIs502(t *testing.T) {
 	)
 
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/v1/provider-keys/ext-1/models", nil))
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/admin/v1/provider-keys/ext-1/models", nil))
 
 	assert.Equal(t, http.StatusBadGateway, rec.Code)
 	assert.NotContains(t, rec.Body.String(), upstreamSecret)
@@ -233,7 +237,7 @@ func TestListUpstreamModelsHandler_BlockedDestinationIs400(t *testing.T) {
 	)
 
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/v1/provider-keys/ext-1/models", nil))
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/admin/v1/provider-keys/ext-1/models", nil))
 
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.NotContains(t, rec.Body.String(), "gateway.example")

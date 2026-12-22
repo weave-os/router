@@ -4,25 +4,25 @@ import (
 	"net/http"
 	"strings"
 
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/translate"
 )
 
 const (
-	// Verified against the shipped client's custom-base-URL window calculation.
 	claudeCodeBudgetVersion        = "2.1.257"
 	claudeCodeDefaultWindow        = 200_000
 	claudeCodeCompactOutputReserve = 20_000
 	claudeCodeAutoCompactBuffer    = 13_000
 )
 
-func resolveClientBudget(clientIdentity ClientIdentity, headers http.Header, model string, hadVariant bool) router.ClientBudget {
+func resolveClientBudget(clientIdentity requestcontext.ClientIdentity, headers http.Header, model string, hadVariant bool) router.ClientBudget {
 	budget := router.ClientBudget{
 		ModelVariant1M:   hadVariant,
 		InboundContext1M: translate.HasContext1MBeta(headers),
 	}
-	if clientIdentity.ClientApp != ClientAppClaudeCode {
+	if clientIdentity.ClientApp != requestcontext.ClientAppClaudeCode {
 		return budget
 	}
 	versionAndMetadata, ok := strings.CutPrefix(clientIdentity.UserAgent, "claude-cli/")
@@ -40,8 +40,6 @@ func resolveClientBudget(clientIdentity ClientIdentity, headers http.Header, mod
 	if _, known := catalog.ByID(model); !known || !strings.HasPrefix(model, "claude-") {
 		return budget
 	}
-	// ANTHROPIC_BETAS can add this capability without changing the local window.
-	// The shipped client also strips a real [1m] suffix before sending it.
 	if budget.InboundContext1M && !hadVariant && router.Lookup(model).Supports(router.CapExtendedContext) {
 		budget.Evidence = router.ClientBudgetAmbiguousLongContext
 		return budget

@@ -1,7 +1,7 @@
-// Package classifier exposes the authenticated, explicit new-thread handshake.
 package classifier
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,13 +11,15 @@ import (
 	"github.com/google/uuid"
 
 	"weave-os/router/internal/observability"
-	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 )
 
-// StartThreadHandler requires a fresh idempotency UUID for each new thread.
-// A client must retain that UUID for handshake retries, never for child threads.
-func StartThreadHandler(service *proxy.Service) gin.HandlerFunc {
+type ClassifierThreads interface {
+	StartClassifierThread(ctx context.Context, requestID uuid.UUID) (string, error)
+}
+
+func StartThreadHandler(service ClassifierThreads) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		var startRequest struct {
@@ -26,7 +28,6 @@ func StartThreadHandler(service *proxy.Service) gin.HandlerFunc {
 		decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 1024))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&startRequest); err != nil || startRequest.NewChatID == uuid.Nil {
-			// Strict-decoder errors may echo arbitrary input field names.
 			observability.FromGin(c).Debug("Invalid classifier handshake UUID or JSON", "path", c.FullPath())
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_new_chat_id"})
 			return
@@ -46,6 +47,6 @@ func StartThreadHandler(service *proxy.Service) gin.HandlerFunc {
 			c.AbortWithStatusJSON(status, gin.H{"error": "classifier_thread_unavailable"})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"thread_token": ticket, "header": proxy.ClassifierThreadHeader})
+		c.JSON(http.StatusOK, gin.H{"thread_token": ticket, "header": requestcontext.ClassifierThreadHeader})
 	}
 }

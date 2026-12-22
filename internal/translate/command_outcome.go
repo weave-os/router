@@ -1,14 +1,13 @@
 package translate
 
-// CommandKind identifies router control operations independently of their prose.
 type CommandKind string
 
 const (
 	CommandForceModel     CommandKind = "force_model"
 	CommandRouterSession  CommandKind = "router_session"
-	CommandRouterModels   CommandKind = "router_models"
+	CommandRouterHelp     CommandKind = "router_help"
+	CommandListModels     CommandKind = "list_models"
 	CommandRouterFeedback CommandKind = "router_feedback"
-	CommandLoopStop       CommandKind = "loop_stop"
 )
 
 type CommandDisposition string
@@ -33,8 +32,6 @@ type CommandPin struct {
 	Effort     string        `json:"effort,omitempty"`
 }
 
-// CommandOutcome records one command application. It is historical evidence,
-// not a snapshot of the current server pin. Only persistence owners decide Pin.
 type CommandOutcome struct {
 	Version     int                `json:"version"`
 	ID          string             `json:"id"`

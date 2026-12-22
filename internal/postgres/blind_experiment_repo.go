@@ -14,7 +14,6 @@ type blindExperimentRepo struct {
 	tx sqlc.DBTX
 }
 
-// NewBlindExperimentRepo constructs the read-only experiment assignment repository.
 func NewBlindExperimentRepo(tx sqlc.DBTX) auth.BlindExperimentRepository {
 	return &blindExperimentRepo{tx: tx}
 }
@@ -48,6 +47,8 @@ func (repo *blindExperimentRepo) GetForUser(ctx context.Context, installationID,
 		Enabled:             row.Enabled,
 		RouterOnPercentage:  int(row.RouterOnPercentage),
 		Seed:                row.Seed,
+		SessionMode:         row.SessionMode,
+		ControlModel:        servableControlModel(ctx, installationID, row.ControlModel),
 		CanonicalSubjectKey: derefString(row.CanonicalSubjectKey),
 		AutomaticArm:        auth.BlindExperimentArm(derefString(row.AutomaticArm)),
 		ManualOverride:      auth.BlindExperimentArm(derefString(row.ManualOverride)),

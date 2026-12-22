@@ -138,7 +138,7 @@ while IFS= read -r artifact; do
 		echo "cmd/genprices writes $artifact but the classifier does not gate on it" >&2
 		exit 1
 	fi
-done < <(grep -oE '"(install|bench)/[^"]+"' "$repo_root/cmd/genprices/main.go" |
+done < <(find "$repo_root/cmd/genprices" -name "*.go" ! -name "*_test.go" -exec cat {} + | grep -oE '"(install|bench|export)/[^"]+"' |
 	tr -d '"' | sort -u)
 
 echo "Go CI relevance classifier tests passed"

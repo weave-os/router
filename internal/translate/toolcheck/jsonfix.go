@@ -2,11 +2,6 @@ package toolcheck
 
 import "strings"
 
-// repairJSON conservatively repairs malformed tool-argument JSON: markdown
-// fences, trailing commas, and mid-stream truncation. Returns "" if no
-// repair applied (caller falls back to "{}").
-//
-// TODO: switch to a full repairer (kaptinlin/jsonrepair) once go 1.26 lands.
 func repairJSON(raw string) (out string, actions []string) {
 	if len(raw) > maxArgsBytes {
 		return "", nil
@@ -30,32 +25,26 @@ func repairJSON(raw string) (out string, actions []string) {
 	return out, actions
 }
 
-// stripMarkdownFence removes a ```json ... ``` (or bare ```) wrapper.
 func stripMarkdownFence(s string) (out string, ok bool) {
 	if !strings.HasPrefix(s, "```") {
 		return s, false
 	}
 	body := strings.TrimPrefix(s, "```")
 	if nl := strings.IndexByte(body, '\n'); nl >= 0 {
-		// Drop the info string ("json") on the opening fence line.
 		body = body[nl+1:]
 	}
 	body = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(body), "```"))
 	return body, true
 }
 
-// balanceJSON tracks string/escape state to drop trailing commas, truncate
-// content after the top-level value closes, and close whatever truncation
-// left open — stripping a dangling partial member like `,"key":` first.
 func balanceJSON(s string) (out string, actions []string) {
 	var stack []byte
 	inString := false
 	escaped := false
-	// expectKey marks whether the next string is an object KEY, not a value:
-	// a key's closing quote must not count as "last complete value".
+
 	expectKey := false
 	stringIsKey := false
-	lastComplete := -1 // index AFTER the last byte that ends a complete value
+	lastComplete, completeDepth := -1, 0
 	var b strings.Builder
 	b.Grow(len(s) + 4)
 
@@ -73,7 +62,7 @@ func balanceJSON(s string) (out string, actions []string) {
 			case '"':
 				inString = false
 				if !stringIsKey {
-					lastComplete = b.Len()
+					lastComplete, completeDepth = b.Len(), len(stack)
 				}
 			}
 			continue
@@ -103,15 +92,13 @@ func balanceJSON(s string) (out string, actions []string) {
 				want = '['
 			}
 			if len(stack) == 0 || stack[len(stack)-1] != want {
-				// Mismatched closer: unrepairable by this minimal pass.
 				return "", nil
 			}
 			stack = stack[:len(stack)-1]
 			expectKey = false
 			b.WriteByte(c)
-			lastComplete = b.Len()
+			lastComplete, completeDepth = b.Len(), len(stack)
 			if len(stack) == 0 {
-				// Top-level value closed; anything after is trailing garbage.
 				if i+1 < len(s) && strings.TrimSpace(s[i+1:]) != "" {
 					actions = append(actions, "json_repair_strip_trailing")
 				}
@@ -120,20 +107,18 @@ func balanceJSON(s string) (out string, actions []string) {
 		default:
 			b.WriteByte(c)
 			if c != ',' && c != ':' && !isJSONWhitespace(c) {
-				lastComplete = b.Len()
+				lastComplete, completeDepth = b.Len(), len(stack)
 			}
 		}
 	}
 
 	if len(stack) == 0 && !inString {
-		return "", nil // already balanced; the syntax error is something else
+		return "", nil
 	}
 
-	// Truncated input: close an open value string, cut back to the last
-	// complete value, then close remaining open scopes in reverse order.
 	out = b.String()
 	if inString && !stringIsKey {
-		out += `"`
+		out = trimPartialEscape(out, escaped) + `"`
 		actions = append(actions, "json_repair_close_string")
 		lastComplete = len(out)
 	}
@@ -142,12 +127,17 @@ func balanceJSON(s string) (out string, actions []string) {
 	}
 	if lastComplete < len(out) {
 		out = out[:lastComplete]
+		stack = stack[:completeDepth]
 		actions = append(actions, "json_repair_drop_partial_member")
 	}
 	for trimmed := strings.TrimRight(out, " \t\r\n"); strings.HasSuffix(trimmed, ","); trimmed = strings.TrimRight(out, " \t\r\n") {
 		out = trimmed[:len(trimmed)-1]
 		actions = append(actions, "json_repair_drop_trailing_comma")
 	}
+	return closeBrackets(out, stack), append(actions, "json_repair_close_brackets")
+}
+
+func closeBrackets(out string, stack []byte) string {
 	for i := len(stack) - 1; i >= 0; i-- {
 		if stack[i] == '{' {
 			out += "}"
@@ -155,8 +145,26 @@ func balanceJSON(s string) (out string, actions []string) {
 			out += "]"
 		}
 	}
-	actions = append(actions, "json_repair_close_brackets")
-	return out, actions
+	return out
+}
+
+func trimPartialEscape(s string, escaped bool) string {
+	if escaped {
+		return s[:len(s)-1]
+	}
+	u := strings.LastIndex(s, `\u`)
+	if u < 0 || len(s)-u >= 6 || strings.TrimLeft(s[u+2:], "0123456789abcdefABCDEF") != "" || !startsEscape(s, u) {
+		return s
+	}
+	return s[:u]
+}
+
+func startsEscape(s string, i int) bool {
+	run := 0
+	for ; i >= 0 && s[i] == '\\'; i-- {
+		run++
+	}
+	return run%2 == 1
 }
 
 func isJSONWhitespace(c byte) bool {

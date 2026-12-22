@@ -11,38 +11,42 @@ import (
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/telemetry/turnrecord"
 	"weave-os/router/internal/translate"
 )
 
 const (
-	upstreamCallFailedMessage = "Upstream call failed."
-	cortexDisplayName         = "Cortex"
+	upstreamCallFailedMessage        = "Upstream call failed."
+	subscriptionPoolThrottledMessage = "All enrolled subscription accounts are rate-limited. Retry shortly."
+	cortexDisplayName                = "Cortex"
 )
 
 var providerDisplayNames = map[string]string{
-	providers.ProviderAnthropic:        "Anthropic",
-	providers.ProviderAnthropicGateway: "your gateway",
-	providers.ProviderOpenAI:           "OpenAI",
-	providers.ProviderOpenAIGateway:    "your gateway",
-	providers.ProviderGoogle:           "Gemini",
-	providers.ProviderOpenRouter:       "OpenRouter",
-	providers.ProviderFireworks:        "Fireworks",
-	providers.ProviderDeepInfra:        "DeepInfra",
-	providers.ProviderBedrock:          "Bedrock",
-	providers.ProviderMakora:           "Makora",
-	providers.ProviderMiniMax:          "MiniMax",
-	providers.ProviderTogether:         "Together",
-	providers.ProviderXAI:              "xAI",
-	providers.ProviderMeta:             "Meta",
-	providers.ProviderWafer:            "Wafer",
-	providers.ProviderWaferAnthropic:   "Wafer",
+	providers.ProviderAnthropic:            "Anthropic",
+	providers.ProviderAnthropicGateway:     "your gateway",
+	providers.ProviderOpenAI:               "OpenAI",
+	providers.ProviderOpenAIGateway:        "your gateway",
+	providers.ProviderGoogle:               "Gemini",
+	providers.ProviderOpenRouter:           "OpenRouter",
+	providers.ProviderFireworks:            "Fireworks",
+	providers.ProviderDeepInfra:            "DeepInfra",
+	providers.ProviderBedrock:              "Bedrock",
+	providers.ProviderMakora:               "Makora",
+	providers.ProviderMiniMax:              "MiniMax",
+	providers.ProviderTogether:             "Together",
+	providers.ProviderXAI:                  "xAI",
+	providers.ProviderMeta:                 "Meta",
+	providers.ProviderWafer:                "Wafer",
+	providers.ProviderWaferAnthropic:       "Wafer",
+	providers.ProviderConcentrate:          "Concentrate",
+	providers.ProviderConcentrateAnthropic: "Concentrate",
 }
 
-// providerDisplayNameFor names who served an attempt. A customer gateway is
-// named by its host so a gateway failure is never blamed on the model vendor.
 func providerDisplayNameFor(provider, baseURL string) string {
 	if baseURL == "" {
 		return providerDisplayName(provider)
@@ -51,15 +55,13 @@ func providerDisplayNameFor(provider, baseURL string) string {
 	if u, err := url.Parse(baseURL); err == nil && u.Host != "" {
 		host, hostname = u.Host, u.Hostname()
 	}
-	// Any Cortex account host, not only the paths IsCortexBaseURL accepts,
-	// since the Anthropic gateway mounts under its own Cortex path.
 	if providers.IsCortexBaseURL(baseURL) || strings.HasSuffix(strings.ToLower(hostname), ".snowflakecomputing.com") {
 		return cortexDisplayName
 	}
 	return "your gateway (" + host + ")"
 }
 
-func (a tracedAttempt) providerName() string {
+func attemptProviderName(a dispatch.TracedAttempt) string {
 	return providerDisplayNameFor(a.Target.Provider, a.BaseURL)
 }
 
@@ -73,14 +75,12 @@ func providerDisplayName(provider string) string {
 	return provider
 }
 
-// failureWording is how a failed attempt reads in a routing badge ("timed
-// out") and in a terminal error ("timeout").
 type failureWording struct {
 	badge    string
 	terminal string
 }
 
-func failureWordingFor(a tracedAttempt) failureWording {
+func failureWordingFor(a dispatch.TracedAttempt) failureWording {
 	status := upstreamStatus(a.Err)
 	withStatus := func(text string) string {
 		if status == 0 {
@@ -91,36 +91,55 @@ func failureWordingFor(a tracedAttempt) failureWording {
 	if providers.IsUpstreamCyberPolicyRefusal(a.Err) {
 		return failureWording{"declined the request", "declined the request"}
 	}
-	if errors.Is(a.Err, ErrSubscriptionPoolExhausted) {
-		return failureWording{"had no subscription capacity", "subscription capacity exhausted"}
+	if limit, ok := codexUsageLimitOf(a); ok {
+		return limit.wording()
+	}
+	if quotaUnverified(a.Err) {
+		return failureWording{"could not verify its subscription quota", "subscription quota unverified"}
+	}
+	if wording, exhausted := subscriptionPoolExhaustedWording(a.Err, status, withStatus); exhausted {
+		return wording
+	}
+	if errors.Is(a.Err, credentials.ErrSubscriptionPoolThrottled) {
+		return failureWording{"had every subscription seat rate-limited", "subscription seats rate-limited"}
+	}
+	if errors.Is(a.Err, credentials.ErrSubscriptionPoolUnavailable) {
+		return failureWording{"had no usable subscription seat", "no usable subscription seat"}
+	}
+	if errors.Is(a.Err, translate.ErrToolCallTruncated) {
+		return failureWording{"ran out of output tokens mid tool call", "tool call cut off by the output token limit"}
 	}
 	if errors.Is(a.Err, translate.ErrCustomToolArguments) {
-		return failureWording{"sent tool arguments we couldn't translate", "tool call translation failed"}
+		return failureWording{"sent malformed tool arguments", "malformed tool call arguments"}
 	}
-	switch TurnErrorClass(a.Diagnosis.ErrorClass) {
-	case TurnErrorStreamStalled:
+	switch turnrecord.TurnErrorClass(a.Diagnosis.ErrorClass) {
+	case turnrecord.TurnErrorStreamStalled:
 		return failureWording{"stalled", "stream stalled"}
-	case TurnErrorTimeout:
+	case turnrecord.TurnErrorTimeout:
 		return failureWording{"timed out", "timeout"}
-	case TurnErrorRateLimited:
+	case turnrecord.TurnErrorRateLimited:
 		if status == providerOverloadedStatus {
 			return failureWording{"was overloaded", withStatus("overloaded")}
 		}
 		return failureWording{"was rate-limited", withStatus("rate limited")}
-	case TurnErrorUpstream5xx:
+	case turnrecord.TurnErrorUpstream5xx:
 		return failureWording{"returned a " + strconv.Itoa(status), "server error " + strconv.Itoa(status)}
-	case TurnErrorStreamCut:
+	case turnrecord.TurnErrorStreamCut:
 		return failureWording{"cut the stream", "stream cut"}
-	case TurnErrorRefusal:
+	case turnrecord.TurnErrorRefusal:
 		return failureWording{"declined the request", "declined the request"}
-	case TurnErrorClientCanceled:
+	case turnrecord.TurnErrorClientCanceled:
 		return failureWording{"was canceled", "request canceled"}
+	default:
 	}
 	if isUpstreamContextOverflow(a.Err) {
 		return failureWording{"found the conversation too long for its context window", withStatus("context window exceeded")}
 	}
+	if providers.IsUpstreamCredentialRefusal(a.Err) {
+		return failureWording{"refused our account credential", withStatus("refused our account credential")}
+	}
 	if status >= 400 && status < 500 {
-		if a.Diagnosis.BodyTranslated && a.owner() == FailureOwnerRouter {
+		if a.Diagnosis.BodyTranslated && attemptOwner(a) == turnrecord.FailureOwnerRouter {
 			return failureWording{"rejected our translated request", withStatus("rejected our translated request")}
 		}
 		return failureWording{"rejected the request", withStatus("rejected the request")}
@@ -128,22 +147,33 @@ func failureWordingFor(a tracedAttempt) failureWording {
 	return failureWording{"failed", "error"}
 }
 
-// rescueDetailLine is the badge's second line naming the failed attempt the
-// rescue replaced and who owned the failure.
-func rescueDetailLine(a tracedAttempt) string {
-	owner := a.owner()
-	if owner == "" || owner == FailureOwnerUnknown {
-		return ""
+func subscriptionPoolExhaustedWording(err error, status int, withStatus func(string) string) (failureWording, bool) {
+	if !errors.Is(err, credentials.ErrSubscriptionPoolExhausted) {
+		return failureWording{}, false
 	}
-	// The conversation outgrew this model's window: neither side did anything wrong.
-	if isUpstreamContextOverflow(a.Err) {
-		return translate.RescueDetailPrefix + a.providerName() + " " + failureWordingFor(a).badge + "\n\n"
+	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return failureWording{"rejected the subscription login", "subscription login rejected"}, true
+	case credentials.CodexModelQuotaExhausted(err):
+		return failureWording{"had no included quota left for that model", "included quota for that model exhausted"}, true
+	case upstreamServerFailure(err):
+		return failureWording{"was overloaded", withStatus("subscription seats overloaded")}, true
+	default:
+		return failureWording{"had no subscription capacity", "subscription capacity exhausted"}, true
 	}
-	return translate.RescueDetailPrefix + a.providerName() + " " + failureWordingFor(a).badge + " (" + string(owner) + " issue)\n\n"
 }
 
-// withRescueDetail appends the rescue detail line to a rendered badge. An
-// empty badge (suppressed or not shown) stays empty.
+func rescueDetailLine(a dispatch.TracedAttempt) string {
+	owner := attemptOwner(a)
+	if owner == "" || owner == turnrecord.FailureOwnerUnknown {
+		return ""
+	}
+	if _, limited := codexUsageLimitOf(a); limited || isUpstreamContextOverflow(a.Err) {
+		return translate.RescueDetailPrefix + attemptProviderName(a) + " " + failureWordingFor(a).badge + "\n\n"
+	}
+	return translate.RescueDetailPrefix + attemptProviderName(a) + " " + failureWordingFor(a).badge + " (" + string(owner) + " issue)\n\n"
+}
+
 func withRescueDetail(marker, detail string) string {
 	if marker == "" || detail == "" {
 		return marker
@@ -151,19 +181,14 @@ func withRescueDetail(marker, detail string) string {
 	return marker + detail
 }
 
-// lastFailureDetail renders the detail line for the request's latest failed
-// attempt, or "" when none was traced.
-func lastFailureDetail(trace *attemptTrace) string {
-	last, ok := trace.lastFailure()
+func lastFailureDetail(trace *dispatch.AttemptTrace) string {
+	last, ok := trace.LastFailure()
 	if !ok {
 		return ""
 	}
 	return rescueDetailLine(last)
 }
 
-// attributedError carries a terminal message naming the owner of the failed
-// attempt that ended the turn, and the attribution prefixed onto the upstream
-// error message; it unwraps to the attempt's error.
 type attributedError struct {
 	err     error
 	message string
@@ -173,33 +198,44 @@ type attributedError struct {
 func (e attributedError) Error() string { return e.err.Error() }
 func (e attributedError) Unwrap() error { return e.err }
 
-// attributeTerminalError names the owner of err's attempt for the terminal
-// message, unless the request hides router surfaces.
-func attributeTerminalError(trace *attemptTrace, err error) error {
-	if err == nil || trace == nil || trace.hideDetails() {
+func attributeTerminalError(trace *dispatch.AttemptTrace, err error) error {
+	if err == nil || trace == nil || trace.HideDetails() {
 		return err
 	}
-	last, ok := trace.lastFailure()
+	last, ok := trace.LastFailure()
 	if !ok || !errors.Is(err, last.Err) {
 		return err
 	}
-	return attributeAttempt(last, trace.retriesOf(last), err)
+	return attributeAttempt(last, trace.RetriesOf(last), err)
 }
 
-// attributeStreamError attributes a failure the serving attempt hit after its
-// stream committed, before dispatch has traced it.
+func attributeCodexUsageLimitAbort(trace *dispatch.AttemptTrace, err error) error {
+	if err == nil || trace == nil || trace.HideDetails() {
+		return err
+	}
+	last, ok := trace.LastFailure()
+	if !ok {
+		return err
+	}
+	last.Err = err
+	if _, limited := codexUsageLimitOf(last); !limited {
+		return err
+	}
+	return attributeAttempt(last, trace.RetriesOf(last), err)
+}
+
 func attributeStreamError(ctx context.Context, provider string, err error) error {
 	trace := attemptTraceFromContext(ctx)
-	if err == nil || trace.hideDetails() {
+	if err == nil || trace.HideDetails() {
 		return err
 	}
 	var attributed attributedError
 	if errors.As(err, &attributed) {
 		return err
 	}
-	a := tracedAttempt{
+	a := dispatch.TracedAttempt{
 		Target:    inference.Target{Provider: provider},
-		BaseURL:   requestcontext.EffectiveBaseURL(ctx, trace.servingBaseURL()),
+		BaseURL:   requestcontext.EffectiveBaseURL(ctx, trace.ServingBaseURL()),
 		Err:       err,
 		Diagnosis: inference.AttemptDiagnosis{ErrorClass: string(classifyTurnError(err, "", 0))},
 	}
@@ -207,7 +243,7 @@ func attributeStreamError(ctx context.Context, provider string, err error) error
 	return attributeAttempt(a, 0, err)
 }
 
-func attributeAttempt(a tracedAttempt, retries int, err error) error {
+func attributeAttempt(a dispatch.TracedAttempt, retries int, err error) error {
 	prefix := attributionPrefix(a, retries)
 	message := attributedTerminalMessage(a, prefix)
 	if message == "" && prefix == "" {
@@ -216,14 +252,15 @@ func attributeAttempt(a tracedAttempt, retries int, err error) error {
 	return attributedError{err: err, message: message, prefix: prefix}
 }
 
-// attributionPrefix states what the provider did, e.g. "Cortex
-// returned 429 (rate limited) after 2 router retries".
-func attributionPrefix(a tracedAttempt, retries int) string {
-	if a.owner() == FailureOwnerRouter {
+func attributionPrefix(a dispatch.TracedAttempt, retries int) string {
+	limit, limited := codexUsageLimitOf(a)
+	if attemptOwner(a) == turnrecord.FailureOwnerRouter && !limited {
 		return ""
 	}
 	var outcome string
 	switch status := upstreamStatus(a.Err); {
+	case limited:
+		outcome = limit.badge()
 	case status == http.StatusTooManyRequests:
 		outcome = "returned 429 (rate limited)"
 	case status == providerOverloadedStatus:
@@ -233,18 +270,18 @@ func attributionPrefix(a tracedAttempt, retries int) string {
 	case status >= 400:
 		outcome = "returned " + strconv.Itoa(status) + " (" + failureWordingFor(a).badge + ")"
 	default:
-		switch TurnErrorClass(a.Diagnosis.ErrorClass) {
-		case TurnErrorTimeout:
+		switch turnrecord.TurnErrorClass(a.Diagnosis.ErrorClass) {
+		case turnrecord.TurnErrorTimeout:
 			outcome = "timed out"
-		case TurnErrorStreamStalled:
+		case turnrecord.TurnErrorStreamStalled:
 			outcome = "stalled mid-stream"
-		case TurnErrorStreamCut:
+		case turnrecord.TurnErrorStreamCut:
 			outcome = "cut the stream"
 		default:
 			return ""
 		}
 	}
-	prefix := a.providerName() + " " + outcome
+	prefix := attemptProviderName(a) + " " + outcome
 	switch {
 	case retries == 1:
 		prefix += " after 1 router retry"
@@ -254,15 +291,21 @@ func attributionPrefix(a tracedAttempt, retries int) string {
 	return prefix
 }
 
-func terminalMessageFor(a tracedAttempt) string {
+func terminalMessageFor(a dispatch.TracedAttempt) string {
 	return attributedTerminalMessage(a, attributionPrefix(a, 0))
 }
 
-func attributedTerminalMessage(a tracedAttempt, prefix string) string {
+func attributedTerminalMessage(a dispatch.TracedAttempt, prefix string) string {
+	if limit, ok := codexUsageLimitOf(a); ok && prefix != "" {
+		if msg := upstreamErrorText(limit.upstream); msg != "" {
+			return prefix + ": " + msg
+		}
+		return prefix + "."
+	}
 	wording := failureWordingFor(a).terminal
-	provider := a.providerName()
-	switch a.owner() {
-	case FailureOwnerProvider:
+	provider := attemptProviderName(a)
+	switch attemptOwner(a) {
+	case turnrecord.FailureOwnerProvider:
 		if prefix != "" {
 			if msg := upstreamErrorText(a.Err); msg != "" {
 				return prefix + ": " + msg
@@ -270,9 +313,9 @@ func attributedTerminalMessage(a tracedAttempt, prefix string) string {
 			return prefix + " (provider issue)."
 		}
 		return "Provider " + provider + " failed: " + wording + "."
-	case FailureOwnerRouter:
+	case turnrecord.FailureOwnerRouter:
 		return "Router error: " + strings.TrimPrefix(provider+" "+wording, "The provider ") + "."
-	case FailureOwnerClient:
+	case turnrecord.FailureOwnerClient:
 		return "Request rejected by " + provider + ": " + wording + "."
 	default:
 		return ""
@@ -281,7 +324,6 @@ func attributedTerminalMessage(a tracedAttempt, prefix string) string {
 
 const maxUpstreamErrorText = 500
 
-// Reads error.message, then message, from a JSON upstream body.
 func upstreamErrorText(err error) string {
 	var body []byte
 	var resp *providers.UpstreamErrorResponse
@@ -307,20 +349,17 @@ func upstreamErrorText(err error) string {
 	return ""
 }
 
-// TerminalErrorMessage is the client-facing message for a failed dispatch the
-// handler renders generically: the owner-attributed message when dispatch
-// recorded one, else the generic upstream failure text.
 func TerminalErrorMessage(err error) string {
 	var attributed attributedError
 	if errors.As(err, &attributed) && attributed.message != "" {
 		return attributed.message
 	}
+	if errors.Is(err, credentials.ErrSubscriptionPoolThrottled) {
+		return subscriptionPoolThrottledMessage
+	}
 	return upstreamCallFailedMessage
 }
 
-// attributedErrorBody prefixes the error message of an upstream error body
-// with err's attribution. Status, error type and every other field are kept,
-// so client retry decisions are unchanged.
 func attributedErrorBody(body []byte, err error) []byte {
 	var attributed attributedError
 	if !errors.As(err, &attributed) || attributed.prefix == "" || !gjson.ValidBytes(body) {
@@ -344,8 +383,6 @@ func attributedErrorBody(body []byte, err error) []byte {
 	return body
 }
 
-// attributedStreamFailure is the message for a stream failure with no
-// upstream body: the attribution when known, else the generic text.
 func attributedStreamFailure(err error) string {
 	var attributed attributedError
 	if errors.As(err, &attributed) && attributed.prefix != "" {

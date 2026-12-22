@@ -1,0 +1,19 @@
+{
+  "requests": [
+    {
+      "ingress": "anthropic_messages",
+      "stream": false,
+      "routing_decisions": [],
+      "dispatch_attempts": [],
+      "response": {},
+      "dispatch_error": {
+        "outcome": "error: strategy \"rl\" requested but no router configured: router: strategy unavailable",
+        "kind": 14,
+        "status": 503,
+        "message": "Router unavailable: selected policy router is not configured.",
+        "retry_after": true
+      }
+    }
+  ],
+  "scenario": "routing_policy_strategy_without_router_fails_closed"
+}

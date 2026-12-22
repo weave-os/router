@@ -10,7 +10,8 @@ import (
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/billing"
-	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
 	"weave-os/router/internal/subscriptions/entitlement"
 
@@ -44,8 +45,8 @@ func TestWithSubscriberAllowance_MaxIgnoresLinkedSubscriptionAndUsesAllowance(t 
 					c.Set("router_api_key", subscriberAPIKey())
 					withInstallation(c, "org_subscription_conflict")
 				})
-				engine.Use(middleware.WithSubscriberAllowance(allowanceSvc))
-				engine.Use(middleware.WithBalanceCheck(billing.NewService(organizationBilling), billing.MinBalanceMicros))
+				engine.Use(middleware.WithSubscriberAllowance(allowanceSvc, credentials.RequestPresentsCoveringSubscription))
+				engine.Use(middleware.WithBalanceCheck(billing.NewService(organizationBilling), billing.MinBalanceMicros, credentials.RequestHasCustomerFunding))
 				engine.POST(route.path, func(c *gin.Context) {
 					dispatched = true
 					subscriptionOnly = billing.SubscriptionOnlyFromContext(c.Request.Context())
@@ -53,9 +54,9 @@ func TestWithSubscriberAllowance_MaxIgnoresLinkedSubscriptionAndUsesAllowance(t 
 					c.Status(http.StatusOK)
 				})
 
-				request := httptest.NewRequest(http.MethodPost, route.path, nil)
+				request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, route.path, nil)
 				if enrolled {
-					request = request.WithContext(context.WithValue(request.Context(), proxy.ManagedSubscriptionProvidersContextKey{}, map[auth.SubscriptionProvider]struct{}{route.provider: {}}))
+					request = request.WithContext(context.WithValue(request.Context(), credentials.ManagedSubscriptionProvidersContextKey{}, map[auth.SubscriptionProvider]struct{}{route.provider: {}}))
 				} else {
 					request.Header.Set("Authorization", "Bearer "+route.bearer)
 					if route.provider == auth.SubscriptionProviderCodex {
@@ -85,10 +86,10 @@ func TestWithSubscriberAllowance_MaxExplicitSubscriptionOptOutUsesAllowance(t *t
 		dispatched = true
 	})
 
-	request := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
 	request.Header.Set("Authorization", "Bearer sk-ant-oat-test")
-	ctx := context.WithValue(request.Context(), proxy.ManagedSubscriptionProvidersContextKey{}, map[auth.SubscriptionProvider]struct{}{auth.SubscriptionProviderClaude: {}})
-	ctx = context.WithValue(ctx, proxy.InstallationSubscriptionRoutingDisabledContextKey{}, true)
+	ctx := context.WithValue(request.Context(), credentials.ManagedSubscriptionProvidersContextKey{}, map[auth.SubscriptionProvider]struct{}{auth.SubscriptionProviderClaude: {}})
+	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionRoutingDisabledContextKey{}, true)
 	response := httptest.NewRecorder()
 	engine.ServeHTTP(response, request.WithContext(ctx))
 

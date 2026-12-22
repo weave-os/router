@@ -6,8 +6,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/telemetry/spans"
 	"weave-os/router/internal/translate"
 
 	"github.com/stretchr/testify/assert"
@@ -54,29 +56,26 @@ func TestProxyMessagesEmitsHighLevelFlowSpans(t *testing.T) {
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
 	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
 
-	previousTracer := proxyFlowTracer
-	proxyFlowTracer = provider.Tracer("test")
-	t.Cleanup(func() { proxyFlowTracer = previousTracer })
+	previousTracer := spans.FlowTracer
+	spans.FlowTracer = provider.Tracer("test")
+	t.Cleanup(func() { spans.FlowTracer = previousTracer })
 
 	routerImpl := &flowSpanRouter{}
 	providerImpl := &flowSpanProvider{}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		routerImpl,
-		map[string]providers.Client{providers.ProviderAnthropic: providerImpl},
-		nil,
-		false,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: providerImpl}),
 		nil,
 		nil,
 		false,
 		providers.ProviderAnthropic,
 		"claude-haiku-4-5",
-		nil,
-	)
+		nil))
 
 	ctx, requestSpan := provider.Tracer("test").Start(context.Background(), "request")
 	ctx = context.WithValue(ctx, ClientIdentityContextKey{}, ClientIdentity{SessionID: "client-session-abc"})
 	body := []byte(`{"model":"claude-opus-4-8","max_tokens":4096,"tools":[{"name":"Read","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"inspect the repository"}]}`)
-	err := svc.ProxyMessages(ctx, body, httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/messages", nil))
+	err := svc.ProxyMessages(ctx, body, httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil))
 	requestSpan.End()
 	require.NoError(t, err)
 
@@ -100,9 +99,9 @@ func TestProxyOpenAITranslationErrorMarksInferenceSpanFailed(t *testing.T) {
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
 	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
 
-	previousTracer := proxyFlowTracer
-	proxyFlowTracer = provider.Tracer("test")
-	t.Cleanup(func() { proxyFlowTracer = previousTracer })
+	previousTracer := spans.FlowTracer
+	spans.FlowTracer = provider.Tracer("test")
+	t.Cleanup(func() { spans.FlowTracer = previousTracer })
 
 	routerImpl := &flowSpanRouter{decision: router.Decision{
 		Provider: providers.ProviderGoogle,
@@ -110,22 +109,19 @@ func TestProxyOpenAITranslationErrorMarksInferenceSpanFailed(t *testing.T) {
 		Reason:   "cluster",
 	}}
 	providerImpl := &flowSpanProvider{}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		routerImpl,
-		map[string]providers.Client{providers.ProviderGoogle: providerImpl},
-		nil,
-		false,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderGoogle: providerImpl}),
 		nil,
 		nil,
 		false,
 		providers.ProviderGoogle,
 		"gemini-3-pro-preview",
-		nil,
-	)
+		nil))
 
 	ctx, requestSpan := provider.Tracer("test").Start(context.Background(), "request")
 	body := []byte(`{"model":"gpt-5","messages":[{"role":"user","content":"continue"},{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"Bash","arguments":"{}"}}]},{"role":"tool","tool_call_id":"call_1","content":"ok"}]}`)
-	err := svc.ProxyOpenAIChatCompletion(ctx, body, httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
+	err := svc.ProxyOpenAIChatCompletion(ctx, body, httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", nil))
 	requestSpan.End()
 	require.ErrorIs(t, err, translate.ErrGeminiUnsignedToolHistory)
 

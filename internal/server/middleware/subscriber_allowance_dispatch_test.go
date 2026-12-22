@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"weave-os/router/internal/billing"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/server/middleware"
 	"weave-os/router/internal/subscriptions/entitlement"
@@ -33,7 +34,7 @@ func gateServing(
 
 	engine := gin.New()
 	engine.Use(func(c *gin.Context) { c.Set("router_api_key", subscriberAPIKey()) })
-	engine.Use(middleware.WithSubscriberAllowance(svc))
+	engine.Use(middleware.WithSubscriberAllowance(svc, credentials.RequestPresentsCoveringSubscription))
 	engine.POST("/v1/messages", serve)
 	return engine
 }
@@ -51,7 +52,7 @@ func TestWithSubscriberAllowance_SpentAllowanceServesSubscriptionOnly(t *testing
 	})
 
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
 	req.Header.Set("Authorization", "Bearer sk-ant-oat-abc123")
 	engine.ServeHTTP(w, req)
 
@@ -75,7 +76,7 @@ func TestWithSubscriberAllowance_CoveringSubscriptionIsLinkedFirstNotDepleted(t 
 	})
 
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
 	req.Header.Set("Authorization", "Bearer sk-ant-oat-abc123")
 	var logs bytes.Buffer
 	req = req.WithContext(observability.WithLogger(req.Context(), slog.New(slog.NewTextHandler(&logs, nil))))
@@ -101,7 +102,7 @@ func TestWithSubscriberAllowance_MaxCoveringSubscriptionIsNotSubscriptionOnly(t 
 	})
 
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
 	req.Header.Set("Authorization", "Bearer sk-ant-oat-abc123")
 	engine.ServeHTTP(w, req)
 

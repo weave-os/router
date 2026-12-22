@@ -12,7 +12,7 @@
 .PHONY: generate generate-statusline generate-inference-policy check-inference-policy generate-candidate-requirements check-candidate-requirements inference-boundary generate-agent-guides check-agent-guides check-docs build test test-verbose test-statusline setup-install-tests test-install smoke initdb migrate-up migrate-down migrate-create seed setup full-setup db dev check fmt vet precommit install-hooks help install-cc uninstall-cc up up-hmm down down-hmm logs
 
 # Load DATABASE_URL from .env files (matches docker-compose defaults).
-SAFE_AGENT_GOALS := doctor check-plan check-changed smoke
+SAFE_AGENT_GOALS := doctor check-plan check-changed smoke setup-docs
 ifneq ($(filter $(SAFE_AGENT_GOALS),$(MAKECMDGOALS)),)
 ifneq ($(filter-out $(SAFE_AGENT_GOALS),$(MAKECMDGOALS)),)
 $(error Run agent/smoke targets separately from targets that load developer env files)
@@ -49,15 +49,26 @@ check-candidate-requirements: ## Check that the Router candidate requirements de
 inference-boundary: check-inference-policy ## Reject new inference/provider bypasses and stale policy docs
 	go test ./internal/router/policy ./internal/architecture
 
+arch-ratchet: ## Fail if this branch grows functions or files past the size and complexity limits (BASE=origin/main)
+	go run ./scripts/arch_ratchet -base $(or $(BASE),origin/main)
+
 generate-agent-guides: ## Generate AGENTS.md mirrors from authoritative CLAUDE.md guides
 	@python3 scripts/generate_agent_guides.py
 
 check-agent-guides: ## Check that generated AGENTS.md mirrors are current
 	@python3 scripts/generate_agent_guides.py --check
 
-check-docs: ## Check repository-local documentation links, symbols, and index
-	@python3 scripts/check_docs.py
-	@python3 -m unittest scripts/test_check_docs.py
+.PHONY: setup-docs
+DOCS_ENV := scripts/.venv/docs
+setup-docs: scripts/requirements-docs.txt
+	@if ! $(DOCS_ENV)/bin/python -m pip --version >/dev/null 2>&1; then \
+		"$(realpath $(shell command -v python3))" -m venv --clear $(DOCS_ENV); \
+	fi
+	$(DOCS_ENV)/bin/python -m pip install --disable-pip-version-check --only-binary=:all: --require-hashes -r $<
+
+check-docs: setup-docs ## Check repository-local documentation links, skill paths, symbols, and index
+	@$(DOCS_ENV)/bin/python scripts/check_docs.py
+	@$(DOCS_ENV)/bin/python -m unittest scripts/test_check_docs.py scripts/test_weave_checks_pin.py
 
 build: ## Typecheck the entire module
 	go build -o /dev/null ./...
@@ -73,15 +84,18 @@ test-statusline: ## Run the cc-statusline.sh regression tests (offline)
 	@bash install/tests/context-status_test.sh
 
 setup-install-tests: ## Install npm dependencies before running offline installer tests
-	@npm install --prefix install/npm --ignore-scripts --package-lock=false --no-audit --no-fund
+	@npm ci --prefix install/npm --ignore-scripts --no-audit --no-fund
 
 test-install: ## Run offline installer regression tests (after make setup-install-tests)
 	@bash install/tests/jq_bootstrap_test.sh
+	@bash install/tests/jq_compat_test.sh
 	@bash install/tests/claude-status_test.sh
 	@bash install/tests/codex_install_test.sh
 	@bash install/tests/build_skill_install_test.sh
 	@bash install/tests/opencode_install_test.sh
+	@bash install/tests/oauth_browser_test.sh
 	@bash install/tests/copilot_install_test.sh
+	@bash install/tests/antigravity_install_test.sh
 	@bash install/tests/claude_desktop_install_test.sh
 	@node --test install/tests/desktop_shim_test.js
 	@python3 -m unittest discover -s install/pi-router/test -p 'test_*.py'
@@ -100,6 +114,8 @@ test-install: ## Run offline installer regression tests (after make setup-instal
 	@bash install/tests/context_window_test.sh
 	@bash install/tests/claude_weave_auto_test.sh
 	@bash install/tests/client_events_test.sh
+	@bash install/tests/beta_channel_test.sh
+	@bash install/tests/device_signin_test.sh
 
 embed-registry: ## Re-embed install/directives.tsv + registry.sh into install.sh
 	@bash install/scripts/embed-registry.sh
@@ -173,19 +189,8 @@ db: ## Start the compose Postgres only (port 5433)
 	@echo '  DATABASE_URL=postgresql://router:router@localhost:5433/router?sslmode=disable'
 
 dev: ## Run with hot-reload (CompileDaemon)
-	# `-tags ORT` is required for hugot v0.7+ to enable the ONNX Runtime
-	# backend. Without it, cluster.NewEmbedder fails at boot and the
-	# router falls open to the heuristic (Anthropic-only) — which silently
-	# breaks any eval that expects v0.X-cluster routing. The Dockerfile
-	# already builds with this tag; do not drop it from any production-
-	# bound build either. See router/CLAUDE.md "Cluster routing (P0)".
-	#
-	# CGO_LDFLAGS (libtokenizers) and ROUTER_ONNX_LIBRARY_DIR
-	# (libonnxruntime) come from .env.local on macOS — see the comments
-	# there for setup. On Linux the brew/.local paths don't apply; the
-	# Dockerfile is the production path.
 	CompileDaemon \
-		-build="go build -tags ORT -o ./bin/server ./cmd/router" \
+		-build="go build -o ./bin/server ./cmd/router" \
 		-command="./bin/server" \
 		-exclude-dir="vendor" \
 		-exclude-dir=".vscode" \
@@ -211,10 +216,10 @@ dev: ## Run with hot-reload (CompileDaemon)
 		-graceful-kill=true \
 		-log-prefix=false
 
-up: ## Start the compose stack in the background (no install.sh wiring)
+up: ## Start the compose stack in the background on the stub HMM policy (no install.sh wiring)
 	docker compose up --build -d
 
-up-hmm: ## Start the stack with the opt-in frozen HMM policy sidecar
+up-hmm: ## Local-dev only: start the stack with the frozen HMM sidecar on the legacy v4 lane head from ROUTER_POLICY_ENVIRONMENT (TODO: public v5 classifier package)
 	docker compose -f docker-compose.yml -f sidecars/hmm/docker-compose.yml \
 		--profile hmm build hmm-sidecar
 	CLASSIFIER_IMAGE_DIGEST=$$(docker image inspect --format '{{.Id}}' \
@@ -267,7 +272,7 @@ check: check-agent-guides check-docs inference-boundary check-candidate-requirem
 	fi
 	@echo "All checks passed."
 
-.PHONY: doctor check-plan check-changed
+.PHONY: doctor check-plan check-changed arch-ratchet
 doctor: ## Read-only agent prerequisite discovery (no services or cloud calls)
 	python3 scripts/agent_checks.py doctor
 

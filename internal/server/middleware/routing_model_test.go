@@ -50,6 +50,7 @@ func TestRoutingModelSelectsPolicyAndPreservesRequest(t *testing.T) {
 		want            router.Strategy
 	}{
 		{name: "default", model: string(router.ModelAutomatic), initial: router.StrategyHMMEmbedding, status: http.StatusOK, want: router.StrategyHMMEmbedding},
+		{name: "display name", model: router.ModelAutomaticDisplayName, initial: router.StrategyHMMEmbedding, status: http.StatusOK, want: router.StrategyHMMEmbedding},
 		{name: "hmm", model: string(router.ModelHMM), available: true, status: http.StatusOK, want: router.StrategyHMM},
 		{name: "hmm beta", model: string(router.ModelHMMBeta), available: true, status: http.StatusOK, want: router.StrategyHMMBeta},
 		{name: "hmm unavailable", model: string(router.ModelHMM), status: http.StatusServiceUnavailable},
@@ -97,10 +98,11 @@ func TestRoutingModelSelectsPolicyAndPreservesRequest(t *testing.T) {
 				retained, err := io.ReadAll(c.Request.Body)
 				require.NoError(t, err)
 				require.Equal(t, body, string(retained))
-				model, selected := router.RoutingModelFromContext(c.Request.Context())
+				selection := router.StrategySelectionFromContext(c.Request.Context())
+				model, selected := selection.RoutingModel, selection.RoutingModelSelected()
 				require.Equal(t, router.IsRoutingModel(tc.model), selected)
 				if selected {
-					require.Equal(t, router.RoutingModel(tc.model), model)
+					require.Equal(t, router.CanonicalRoutingModel(tc.model), model)
 				}
 				c.Status(http.StatusOK)
 			})
@@ -120,9 +122,9 @@ func TestRoutingModelSelectsPolicyAndPreservesRequest(t *testing.T) {
 					ctx = policyregistry.WithServingSnapshot(ctx, snapshot)
 				}
 			}
-			req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body)).WithContext(ctx)
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", strings.NewReader(body))
 			if tc.force {
-				req.Header.Set(proxy.ForceModelHeader, "gpt-6.1-sol")
+				req.Header.Set(requestcontext.ForceModelHeader, "gpt-6.1-sol")
 			}
 			recorder := httptest.NewRecorder()
 			engine.ServeHTTP(recorder, req)
@@ -131,32 +133,67 @@ func TestRoutingModelSelectsPolicyAndPreservesRequest(t *testing.T) {
 	}
 }
 
+func TestBetaRoutingModelServesOnlyOnTheBetaChannel(t *testing.T) {
+	for _, tc := range []struct {
+		target policyregistry.ServingTarget
+		status int
+	}{
+		{target: policyregistry.TargetBeta, status: http.StatusOK},
+		{target: policyregistry.TargetStable, status: http.StatusMisdirectedRequest},
+		{target: policyregistry.TargetInternal, status: http.StatusMisdirectedRequest},
+		{status: http.StatusMisdirectedRequest},
+	} {
+		t.Run(string(tc.target), func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			engine := gin.New()
+			engine.POST("/v1/messages", middleware.WithClassifierThread(&proxy.Service{}, func(router.Strategy) bool { return true }), func(c *gin.Context) {
+				selection := router.StrategySelectionFromContext(c.Request.Context())
+				require.Equal(t, router.ModelAutomatic, selection.RoutingModel)
+				require.Equal(t, router.StrategyHMMEmbedding, selection.Effective())
+				c.Status(http.StatusOK)
+			})
+			ctx := router.WithStrategy(context.Background(), router.StrategyHMMEmbedding)
+			if tc.target != "" {
+				ctx = requestcontext.WithServingIdentity(ctx, requestcontext.ServingIdentity{Target: string(tc.target), ReleaseID: "reviewed-release", BindingID: "reviewed-binding", CredentialIdentity: "test-principal"})
+			}
+			body := `{"model":"` + string(router.ModelAutoBeta) + `","messages":[{"role":"user","content":"hello"}]}`
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", strings.NewReader(body)))
+			require.Equal(t, tc.status, recorder.Code, recorder.Body.String())
+			if tc.status == http.StatusMisdirectedRequest {
+				require.Contains(t, recorder.Body.String(), "misdirected_serving_channel")
+			}
+		})
+	}
+}
+
 func TestClassifierThreadsRemainExplicitlyEnrolled(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	installation := uuid.New()
 	store := &threadEndpointStore{}
-	svc := &proxy.Service{}
-	require.NoError(t, svc.WithClassifierSessions(proxy.ClassifierSessionConfig{
+	sessions, err := proxy.NewClassifierSessions(proxy.ClassifierSessionConfig{
 		Release: "llm-classifier-v1.0.0", ReleaseSHA256: strings.Repeat("a", 64),
 		SelectionPolicySHA256: strings.Repeat("b", 64), SigningKey: []byte(strings.Repeat("k", 32)),
 		InstallationIDs: []uuid.UUID{installation},
-	}, store, unusedThreadClassifier{}))
-	ctx := context.WithValue(context.Background(), proxy.InstallationIDContextKey{}, installation.String())
-	ctx = context.WithValue(ctx, proxy.APIKeyIDContextKey{}, "test-credential")
+	}, store, unusedThreadClassifier{})
+	require.NoError(t, err)
+	svc := proxy.WithDeps(&proxy.Service{}, proxy.Deps{Routing: &proxy.RoutingDeps{ClassifierSessions: sessions}})
+	ctx := context.WithValue(context.Background(), requestcontext.InstallationIDContextKey{}, installation.String())
+	ctx = context.WithValue(ctx, requestcontext.APIKeyIDContextKey{}, "test-credential")
 	engine := gin.New()
 	engine.POST("/v1/router/threads", classifier.StartThreadHandler(svc))
 	for _, path := range []string{"/v1/messages", "/v1/responses"} {
-		engine.POST(path, middleware.WithClassifierThread(svc, svc.PolicyStrategyAvailable), func(c *gin.Context) {
+		engine.POST(path, middleware.WithClassifierThread(svc, proxy.NewRoutingCatalog(svc).PolicyStrategyAvailable), func(c *gin.Context) {
 			strategy := router.StrategyFromContext(c.Request.Context())
 			if _, enrolled := c.Request.Context().Value(classifierEnrollmentTestKey{}).(bool); enrolled {
 				require.Equal(t, router.StrategyLLMClassifier, strategy)
 			} else {
-				require.Equal(t, router.StrategyCluster, strategy)
+				require.Equal(t, router.StrategyHMMEmbedding, strategy)
 			}
 			c.Status(http.StatusOK)
 		})
 	}
-	startRequest := httptest.NewRequest(http.MethodPost, "/v1/router/threads", strings.NewReader(`{"new_chat_id":"`+uuid.NewString()+`"}`)).WithContext(ctx)
+	startRequest := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/router/threads", strings.NewReader(`{"new_chat_id":"`+uuid.NewString()+`"}`))
 	startResponse := httptest.NewRecorder()
 	engine.ServeHTTP(startResponse, startRequest)
 	require.Equal(t, http.StatusOK, startResponse.Code, startResponse.Body.String())
@@ -166,9 +203,9 @@ func TestClassifierThreadsRemainExplicitlyEnrolled(t *testing.T) {
 	require.NoError(t, json.Unmarshal(startResponse.Body.Bytes(), &ticket))
 	for _, path := range []string{"/v1/messages", "/v1/responses"} {
 		for _, token := range []string{"", "forged", ticket.Token} {
-			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"model":"`+string(router.ModelAutomatic)+`"}`)).WithContext(ctx)
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, path, strings.NewReader(`{"model":"`+string(router.ModelAutomatic)+`"}`))
 			if token != "" {
-				req.Header.Set(proxy.ClassifierThreadHeader, token)
+				req.Header.Set(requestcontext.ClassifierThreadHeader, token)
 			}
 			if token == ticket.Token {
 				req = req.WithContext(context.WithValue(req.Context(), classifierEnrollmentTestKey{}, true))
@@ -193,7 +230,8 @@ func TestRoutingModelReadsGeminiURLModel(t *testing.T) {
 	body := `{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`
 	engine.POST("/v1beta/models/:modelAction", middleware.WithClassifierThread(&proxy.Service{}, func(router.Strategy) bool { return true }), func(c *gin.Context) {
 		require.Equal(t, router.StrategyHMMQwen, router.StrategyFromContext(c.Request.Context()))
-		model, selected := router.RoutingModelFromContext(c.Request.Context())
+		selection := router.StrategySelectionFromContext(c.Request.Context())
+		model, selected := selection.RoutingModel, selection.RoutingModelSelected()
 		require.True(t, selected)
 		require.Equal(t, router.ModelQwen, model)
 		c.Status(http.StatusOK)
@@ -201,7 +239,7 @@ func TestRoutingModelReadsGeminiURLModel(t *testing.T) {
 	identity := requestcontext.ServingIdentity{Target: string(policyregistry.TargetInternal), ReleaseID: "reviewed-release", BindingID: "reviewed-binding", CredentialIdentity: "test-principal"}
 	ctx := requestcontext.WithServingIdentity(context.Background(), identity)
 	ctx = policyregistry.WithServingSnapshot(ctx, &policyregistry.Snapshot{Routers: map[router.Strategy]router.Router{router.StrategyHMMQwen: routingModelTestRouter{}}})
-	req := httptest.NewRequest(http.MethodPost, "/v1beta/models/"+string(router.ModelQwen)+":generateContent", strings.NewReader(body)).WithContext(ctx)
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1beta/models/"+string(router.ModelQwen)+":generateContent", strings.NewReader(body))
 	recorder := httptest.NewRecorder()
 	engine.ServeHTTP(recorder, req)
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
@@ -216,7 +254,8 @@ func TestRoutingModelGeminiURLOverridesBodyAndRejectsForceHeader(t *testing.T) {
 				engine.POST("/v1beta/models/:modelAction", middleware.WithClassifierThread(&proxy.Service{}, func(router.Strategy) bool { return true }), func(c *gin.Context) {
 					require.False(t, forced, "a routing selector cannot bypass conflicting force headers through body.model")
 					require.Equal(t, router.StrategyHMMQwen, router.StrategyFromContext(c.Request.Context()))
-					model, selected := router.RoutingModelFromContext(c.Request.Context())
+					selection := router.StrategySelectionFromContext(c.Request.Context())
+					model, selected := selection.RoutingModel, selection.RoutingModelSelected()
 					require.True(t, selected)
 					require.Equal(t, router.ModelQwen, model)
 					c.Status(http.StatusOK)
@@ -225,9 +264,9 @@ func TestRoutingModelGeminiURLOverridesBodyAndRejectsForceHeader(t *testing.T) {
 				ctx := requestcontext.WithServingIdentity(context.Background(), identity)
 				ctx = policyregistry.WithServingSnapshot(ctx, &policyregistry.Snapshot{Routers: map[router.Strategy]router.Router{router.StrategyHMMQwen: routingModelTestRouter{}}})
 				body := `{"model":"` + string(bodyModel) + `","contents":[{"role":"user","parts":[{"text":"hello"}]}]}`
-				request := httptest.NewRequest(http.MethodPost, "/v1beta/models/"+string(router.ModelQwen)+":generateContent", strings.NewReader(body)).WithContext(ctx)
+				request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1beta/models/"+string(router.ModelQwen)+":generateContent", strings.NewReader(body))
 				if forced {
-					request.Header.Set(proxy.ForceModelHeader, "gpt-6.1-sol")
+					request.Header.Set(requestcontext.ForceModelHeader, "gpt-6.1-sol")
 				}
 				response := httptest.NewRecorder()
 				engine.ServeHTTP(response, request)
@@ -267,7 +306,7 @@ func TestModelPassthroughHeaderServesClientSelectedModels(t *testing.T) {
 			if tc.model != "" {
 				body = `{"model":"` + tc.model + `","messages":[{"role":"user","content":"hello"}]}`
 			}
-			req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(body))
 			if tc.header != "" {
 				req.Header.Set(middleware.ModelPassthroughHeader, tc.header)
 			}
@@ -291,11 +330,44 @@ func TestModelPassthroughKeepsSubscriptionFundingGates(t *testing.T) {
 				require.True(t, auth.ClientModelPassthroughFrom(c.Request.Context()))
 				c.Status(http.StatusOK)
 			})
-			req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"claude-opus-5-5","messages":[{"role":"user","content":"hello"}]}`))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"claude-opus-5-5","messages":[{"role":"user","content":"hello"}]}`))
 			req.Header.Set(middleware.ModelPassthroughHeader, "1")
 			recorder := httptest.NewRecorder()
 			engine.ServeHTTP(recorder, req)
 			require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+		})
+	}
+}
+
+func TestAutoEfficientRequiresManagedServingAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		managed bool
+		status  int
+	}{
+		{name: "unmanaged worker refuses auto-efficient", status: http.StatusForbidden},
+		{name: "managed stable worker serves auto-efficient on the admitted strategy", managed: true, status: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			engine := gin.New()
+			body := `{"model":"` + string(router.ModelAutoEfficient) + `","messages":[{"role":"user","content":"hello"}]}`
+			engine.POST("/v1/messages", middleware.WithClassifierThread(&proxy.Service{}, func(router.Strategy) bool { return true }), func(c *gin.Context) {
+				selection := router.StrategySelectionFromContext(c.Request.Context())
+				require.Equal(t, router.StrategyHMMEmbedding, selection.Strategy)
+				require.Equal(t, router.ModelAutoEfficient, selection.RoutingModel)
+				c.Status(http.StatusOK)
+			})
+			ctx := router.WithStrategy(context.Background(), router.StrategyHMMEmbedding)
+			if tc.managed {
+				ctx = requestcontext.WithServingIdentity(ctx, requestcontext.ServingIdentity{Target: string(policyregistry.TargetStable), ReleaseID: "reviewed-release", BindingID: "reviewed-binding", CredentialIdentity: "test-principal"})
+			}
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", strings.NewReader(body)))
+			require.Equal(t, tc.status, recorder.Code, recorder.Body.String())
+			if tc.status == http.StatusForbidden {
+				require.Contains(t, recorder.Body.String(), "routing_model_not_permitted")
+			}
 		})
 	}
 }

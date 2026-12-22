@@ -21,7 +21,7 @@ func TestToAuthInstallationRoutingQualityWeight(t *testing.T) {
 			RoutingQualityWeight: &quality,
 		})
 		require.NotNil(t, inst.RoutingQualityWeight)
-		assert.Equal(t, 0.7, *inst.RoutingQualityWeight)
+		assert.InDelta(t, 0.7, *inst.RoutingQualityWeight, 1e-9)
 	})
 
 	t.Run("null weight maps to nil", func(t *testing.T) {
@@ -106,4 +106,12 @@ func TestToAuthInstallationSubscriptionStateModelsDisabledIgnoresLegacyLists(t *
 	assert.False(t, inst.SubscriptionStateModelsEnabled)
 	assert.Empty(t, inst.ModelsWhenSubscriptionActive)
 	assert.Empty(t, inst.ModelsWhenSubscriptionInactive)
+}
+
+func TestToAuthInstallationRouteDecisionModelAliases(t *testing.T) {
+	set := toAuthInstallation(sqlc.RouterModelRouterInstallation{ID: uuid.New(), RouteDecisionModelAliases: []byte(`{"gpt-6-luna":"openai-gpt-6-luna"}`)})
+	unset := toAuthInstallation(sqlc.RouterModelRouterInstallation{ID: uuid.New()})
+
+	assert.Equal(t, map[string]string{"gpt-6-luna": "openai-gpt-6-luna"}, set.RouteDecisionModelAliases)
+	assert.Nil(t, unset.RouteDecisionModelAliases)
 }

@@ -3,34 +3,25 @@ package postgres
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/postgres/dbbudget"
-	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/sqlc"
+	"weave-os/router/internal/telemetry/turnrecord"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// usdPerMicro converts BIGINT micros (USD x 1e6) back to a float64 USD value
-// at the adapter boundary. The router's in-Go cost math is float64 USD;
-// micros is the storage representation only.
 const usdPerMicro = 1.0 / 1_000_000.0
 
-// microsToUSD is the inverse of catalog.USDToMicros, used when projecting
-// stored telemetry rows back into the proxy domain types.
 func microsToUSD(micros int64) float64 {
 	return float64(micros) * usdPerMicro
 }
 
-// int64PtrFromUSD converts *float64 USD to *int64 micros. nil stays nil.
-// Uses SignedUSDToMicros so stay-turn EV (often negative) is not clamped to 0.
 func int64PtrFromUSD(usd *float64) *int64 {
 	if usd == nil {
 		return nil
@@ -39,59 +30,22 @@ func int64PtrFromUSD(usd *float64) *int64 {
 	return &v
 }
 
-// TelemetryRepo implements proxy.TelemetryRepository via SQLC.
 type TelemetryRepo struct {
 	tx sqlc.DBTX
 }
 
-// NewTelemetryRepo constructs a TelemetryRepo backed by the given connection.
 func NewTelemetryRepo(tx sqlc.DBTX) *TelemetryRepo {
 	return &TelemetryRepo{tx: tx}
 }
 
-var _ proxy.TelemetryRepository = (*TelemetryRepo)(nil)
-var _ proxy.PolicyShadowStore = (*TelemetryRepo)(nil)
-var _ proxy.InferenceAttemptStore = (*TelemetryRepo)(nil)
+var _ turnrecord.TelemetryRepository = (*TelemetryRepo)(nil)
 
-func (r *TelemetryRepo) InsertPolicyShadowDecision(ctx context.Context, p proxy.PolicyShadowDecision) error {
+func (r *TelemetryRepo) InsertRequestTelemetry(ctx context.Context, p turnrecord.InsertTelemetryParams) error {
 	id, err := uuid.Parse(p.InstallationID)
 	if err != nil {
 		return err
 	}
-	q := dbbudget.Queries(r.tx)
-	return q.InsertPolicyShadowDecision(ctx, sqlc.InsertPolicyShadowDecisionParams{
-		InstallationID:              id,
-		OrganizationID:              stringPtrOrNil(p.OrganizationID),
-		RolloutID:                   stringPtrOrNil(p.RolloutID),
-		ClientApp:                   stringPtrOrNil(p.ClientApp),
-		TrainingAllowed:             p.TrainingAllowed,
-		ServingStrategy:             p.ServingStrategy,
-		ServingModel:                p.ServingModel,
-		ServingProvider:             p.ServingProvider,
-		ServingRouteID:              stringPtrOrNil(p.ServingRouteID),
-		ServingPolicyRouteKey:       stringPtrOrNil(p.ServingPolicyRouteKey),
-		ServingPolicyArtifactID:     stringPtrOrNil(p.ServingPolicyArtifactID),
-		ServingPolicyArtifactSha256: stringPtrOrNil(p.ServingPolicyArtifactSHA256),
-		ShadowStrategy:              p.ShadowStrategy,
-		ShadowModel:                 stringPtrOrNil(p.ShadowModel),
-		ShadowProvider:              stringPtrOrNil(p.ShadowProvider),
-		ShadowRouteID:               stringPtrOrNil(p.ShadowRouteID),
-		ShadowPolicyRouteKey:        stringPtrOrNil(p.ShadowPolicyRouteKey),
-		ShadowPolicyArtifactID:      stringPtrOrNil(p.ShadowPolicyArtifactID),
-		ShadowPolicyArtifactSha256:  stringPtrOrNil(p.ShadowPolicyArtifactSHA256),
-		ShadowLatencyMs:             p.ShadowLatencyMs,
-		ShadowError:                 stringPtrOrNil(p.ShadowError),
-		ModelsAgree:                 p.ModelsAgree,
-	})
-}
-
-func (r *TelemetryRepo) InsertRequestTelemetry(ctx context.Context, p proxy.InsertTelemetryParams) error {
-	id, err := uuid.Parse(p.InstallationID)
-	if err != nil {
-		return err
-	}
-	q := dbbudget.Queries(r.tx)
-	return q.InsertRequestTelemetry(ctx, sqlc.InsertRequestTelemetryParams{
+	params := sqlc.InsertRequestTelemetryParams{
 		InstallationID:                           id,
 		APIKeyID:                                 uuidOrNil(p.APIKeyID),
 		RequestID:                                p.RequestID,
@@ -105,6 +59,8 @@ func (r *TelemetryRepo) InsertRequestTelemetry(ctx context.Context, p proxy.Inse
 		BlindExperimentArm:                       stringPtrOrNil(string(p.BlindExperimentArm)),
 		BlindExperimentAssignmentSource:          stringPtrOrNil(string(p.BlindExperimentAssignmentSource)),
 		BlindExperimentSubjectKey:                stringPtrOrNil(p.BlindExperimentSubjectKey),
+		BlindExperimentMode:                      stringPtrOrNil(string(p.BlindExperimentMode)),
+		BlindExperimentSessionKey:                stringPtrOrNil(p.BlindExperimentSessionKey),
 		CohortExperimentID:                       uuidOrNil(p.CohortExperimentID),
 		CohortGroupID:                            p.CohortGroupID,
 		CohortPhaseIndex:                         p.CohortPhaseIndex,
@@ -246,7 +202,7 @@ func (r *TelemetryRepo) InsertRequestTelemetry(ctx context.Context, p proxy.Inse
 		PlanModel:                                inferenceSummaryString(p.Inference, func(s inference.OperationSummary) string { return s.PlanTarget.CatalogID }),
 		PlanProvider:                             inferenceSummaryString(p.Inference, func(s inference.OperationSummary) string { return s.PlanTarget.Provider }),
 		FallbackReason:                           inferenceSummaryString(p.Inference, func(s inference.OperationSummary) string { return s.FallbackReason }),
-		AccountingOutcome:                        inferenceSummaryString(p.Inference, func(s inference.OperationSummary) string { return string(s.AccountingOutcome) }),
+		AccountingOutcome:                        turnAccountingOutcome(p),
 		UsageKnown:                               inferenceUsageKnown(p.Inference),
 		EffortArm:                                stringPtrOrNil(p.EffortArm),
 		EffortSelected:                           stringPtrOrNil(p.EffortSelected),
@@ -260,11 +216,6 @@ func (r *TelemetryRepo) InsertRequestTelemetry(ctx context.Context, p proxy.Inse
 		LinkedUsageUsdMicros:                     p.LinkedUsageMicros,
 		PrepaidUsageUsdMicros:                    p.PrepaidUsageMicros,
 		SettlementFailed:                         p.SettlementFailed,
-		ServingProfileID:                         stringPtrOrNil(p.ServingProfileID),
-		ServingProfileVersion:                    stringPtrOrNil(p.ServingProfileVersion),
-		ServingReleaseID:                         stringPtrOrNil(p.ServingReleaseID),
-		ServingBindingID:                         stringPtrOrNil(p.ServingBindingID),
-		ServingTarget:                            stringPtrOrNil(p.ServingTarget),
 		BoostOptimizerVersion:                    stringPtrOrNil(p.BoostOptimizerVersion),
 		UserPrompt:                               p.UserPrompt,
 		UserPromptGapMs:                          p.UserPromptGapMs,
@@ -272,208 +223,15 @@ func (r *TelemetryRepo) InsertRequestTelemetry(ctx context.Context, p proxy.Inse
 		ErrorClass:                               stringPtrOrNil(string(p.ErrorClass)),
 		FailureOwner:                             stringPtrOrNil(string(p.FailureOwner)),
 		LatestToolCallCounts:                     p.LatestToolCallCounts,
-	})
-}
-
-// inferenceSummaryString projects one provenance field; nil summary or empty
-// value leaves the column NULL.
-func inferenceSummaryString(summary *inference.OperationSummary, field func(inference.OperationSummary) string) *string {
-	if summary == nil {
-		return nil
 	}
-	return stringPtrOrNil(field(*summary))
+	applyServingTelemetryParams(&params, p)
+	return dbbudget.Queries(r.tx).InsertRequestTelemetry(ctx, params)
 }
 
-func inferenceUsageKnown(summary *inference.OperationSummary) *bool {
-	if summary == nil {
-		return nil
-	}
-	known := summary.Usage.Known
-	return &known
-}
-
-// InsertInferenceAttempt persists one ordered attempt event. Usage and cost
-// columns stay NULL when the attempt's usage is unknown, so an unmeasured
-// attempt is never stored as a zero-cost one.
-func (r *TelemetryRepo) InsertInferenceAttempt(ctx context.Context, p proxy.InsertInferenceAttemptParams) error {
-	id, err := uuid.Parse(p.InstallationID)
-	if err != nil {
-		return err
-	}
-	return dbbudget.Queries(r.tx).InsertInferenceAttempt(ctx, inferenceAttemptParams(id, p.Event))
-}
-
-func inferenceAttemptParams(installationID uuid.UUID, event inference.AttemptEvent) sqlc.InsertInferenceAttemptParams {
-	params := sqlc.InsertInferenceAttemptParams{
-		InstallationID:   installationID,
-		RequestID:        event.RequestID,
-		OperationID:      event.OperationID,
-		AttemptIndex:     int32(event.AttemptIndex),
-		Purpose:          string(event.Purpose),
-		PolicyID:         string(event.PolicyID),
-		RegistryRevision: string(event.RegistryRevision),
-		PolicyRevision:   string(event.PolicyRevision),
-		Model:            event.Target.CatalogID,
-		Provider:         event.Target.Provider,
-		BindingIndex:     int32(event.Target.BindingIndex),
-		Outcome:          string(event.Outcome),
-		FailureReason:    stringPtrOrNil(event.FailureReason),
-		UsageKnown:       event.Usage.Known,
-		ErrorClass:       stringPtrOrNil(event.Diagnosis.ErrorClass),
-		FailureOwner:     stringPtrOrNil(event.Diagnosis.FailureOwner),
-		BodyTranslated:   event.Diagnosis.BodyTranslated,
-	}
-	if event.UpstreamStatusCode != 0 {
-		status := int32(event.UpstreamStatusCode)
-		params.UpstreamStatusCode = &status
-	}
-	if event.Latency > 0 {
-		latency := event.Latency.Milliseconds()
-		params.LatencyMs = &latency
-	}
-	if event.Usage.Known {
-		input, output := int32(event.Usage.InputTokens), int32(event.Usage.OutputTokens)
-		cacheCreation, cacheRead := int32(event.Usage.CacheCreationTokens), int32(event.Usage.CacheReadTokens)
-		cost := catalog.USDToMicros(event.CostUSD)
-		params.InputTokens = &input
-		params.OutputTokens = &output
-		params.CacheCreationTokens = &cacheCreation
-		params.CacheReadTokens = &cacheRead
-		params.CostUsdMicros = &cost
-	}
-	return params
-}
-
-var _ proxy.LoopEscalationStore = (*TelemetryRepo)(nil)
-
-func (r *TelemetryRepo) InsertLoopEscalationEvent(ctx context.Context, p proxy.LoopEscalationEvent) error {
-	id, err := uuid.Parse(p.InstallationID)
-	if err != nil {
-		return err
-	}
-	q := dbbudget.Queries(r.tx)
-	return q.InsertLoopEscalationEvent(ctx, sqlc.InsertLoopEscalationEventParams{
-		InstallationID:   id,
-		SessionKey:       p.SessionKey,
-		Role:             p.Role,
-		LoopingModel:     p.LoopingModel,
-		Action:           p.Action,
-		EscalationTarget: p.EscalationTarget,
-		LoopTool:         p.LoopTool,
-		LoopInputHash:    p.LoopInputHash,
-		RepeatCount:      p.RepeatCount,
-		DistinctRatio:    p.DistinctRatio,
-		WindowSize:       p.WindowSize,
-	})
-}
-
-func (r *TelemetryRepo) CountLoopEscalationEvents(ctx context.Context, sessionKey []byte, role string) (count int64, err error) {
-	q := dbbudget.Queries(r.tx)
-	return q.CountLoopEscalationEvents(ctx, sqlc.CountLoopEscalationEventsParams{
-		SessionKey: sessionKey,
-		Role:       role,
-	})
-}
-
-var _ proxy.RouterFeedbackStore = (*TelemetryRepo)(nil)
-
-func (r *TelemetryRepo) InsertRouterFeedback(ctx context.Context, p proxy.RouterFeedbackEvent) error {
-	id, err := uuid.Parse(p.InstallationID)
-	if err != nil {
-		return err
-	}
-	q := dbbudget.Queries(r.tx)
-	return q.InsertRouterFeedback(ctx, sqlc.InsertRouterFeedbackParams{
-		InstallationID: id,
-		SessionKey:     p.SessionKey,
-		Role:           p.Role,
-		RouterUserID:   uuidOrNil(p.RouterUserID),
-		ClientApp:      stringPtrOrNil(p.ClientApp),
-		SessionID:      stringPtrOrNil(p.SessionID),
-		RequestedModel: p.RequestedModel,
-		ServedModel:    p.ServedModel,
-		Rating:         stringPtrOrNil(p.Rating),
-		SuggestedLabel: stringPtrOrNil(p.SuggestedLabel),
-		Feedback:       p.Feedback,
-		Source:         p.Source,
-		RequestID:      stringPtrOrNil(p.RequestID),
-		RouteID:        stringPtrOrNil(p.RouteID),
-	})
-}
-
-var _ proxy.SpiralShadowStore = (*TelemetryRepo)(nil)
-
-func (r *TelemetryRepo) InsertSpiralShadowEvent(ctx context.Context, p proxy.SpiralShadowEvent) error {
-	id, err := uuid.Parse(p.InstallationID)
-	if err != nil {
-		return err
-	}
-	q := dbbudget.Queries(r.tx)
-	return q.InsertSpiralShadowEvent(ctx, sqlc.InsertSpiralShadowEventParams{
-		InstallationID:     id,
-		SessionKey:         p.SessionKey,
-		Role:               p.Role,
-		RoutedModel:        p.RoutedModel,
-		TurnType:           p.TurnType,
-		Reason:             p.Reason,
-		ErrStreak:          p.ErrStreak,
-		ErroredResults:     p.ErroredResults,
-		ToolResults:        p.ToolResults,
-		MaxSameFileEdits:   p.MaxSameFileEdits,
-		SameFilePathHash:   p.SameFilePathHash,
-		RepeatFrac:         p.RepeatFrac,
-		MonologueLen:       p.MonologueLen,
-		ToolCallCount:      p.ToolCallCount,
-		MessageCount:       p.MessageCount,
-		PingPongLen:        p.PingPongLen,
-		StepsSinceProgress: p.StepsSinceProgress,
-	})
-}
-
-func (r *TelemetryRepo) CountSpiralShadowEvents(ctx context.Context, sessionKey []byte, role, reason string) (count int64, err error) {
-	q := dbbudget.Queries(r.tx)
-	return q.CountSpiralShadowEvents(ctx, sqlc.CountSpiralShadowEventsParams{
-		SessionKey: sessionKey,
-		Role:       role,
-		Reason:     reason,
-	})
-}
-
-var _ proxy.StruggleShadowStore = (*TelemetryRepo)(nil)
-
-func (r *TelemetryRepo) InsertStruggleShadowEvent(ctx context.Context, p proxy.StruggleShadowEvent) error {
-	id, err := uuid.Parse(p.InstallationID)
-	if err != nil {
-		return err
-	}
-	q := dbbudget.Queries(r.tx)
-	return q.InsertStruggleShadowEvent(ctx, sqlc.InsertStruggleShadowEventParams{
-		InstallationID:      id,
-		SessionKey:          p.SessionKey,
-		Role:                p.Role,
-		RoutedModel:         p.RoutedModel,
-		TurnType:            p.TurnType,
-		Reason:              p.Reason,
-		TurnCount:           p.TurnCount,
-		WallSeconds:         p.WallSeconds,
-		SessionEverSwitched: p.SessionEverSwitched,
-		EstInputTokens:      p.EstInputTokens,
-	})
-}
-
-func (r *TelemetryRepo) CountStruggleShadowEvents(ctx context.Context, sessionKey []byte, role, reason string) (count int64, err error) {
-	q := dbbudget.Queries(r.tx)
-	return q.CountStruggleShadowEvents(ctx, sqlc.CountStruggleShadowEventsParams{
-		SessionKey: sessionKey,
-		Role:       role,
-		Reason:     reason,
-	})
-}
-
-func (r *TelemetryRepo) GetTelemetrySummary(ctx context.Context, installationID string, from, to time.Time) (proxy.TelemetrySummary, error) {
+func (r *TelemetryRepo) GetTelemetrySummary(ctx context.Context, installationID string, from, to time.Time) (turnrecord.TelemetrySummary, error) {
 	id, err := uuid.Parse(installationID)
 	if err != nil {
-		return proxy.TelemetrySummary{}, err
+		return turnrecord.TelemetrySummary{}, err
 	}
 	q := dbbudget.Queries(r.tx)
 	row, err := q.GetTelemetrySummary(ctx, sqlc.GetTelemetrySummaryParams{
@@ -482,9 +240,9 @@ func (r *TelemetryRepo) GetTelemetrySummary(ctx context.Context, installationID 
 		ToTime:         pgtype.Timestamptz{Time: to, Valid: true},
 	})
 	if err != nil {
-		return proxy.TelemetrySummary{}, err
+		return turnrecord.TelemetrySummary{}, err
 	}
-	return proxy.TelemetrySummary{
+	return turnrecord.TelemetrySummary{
 		RequestCount:          row.RequestCount,
 		TotalTokens:           row.TotalTokens,
 		TotalRequestedCostUSD: microsToUSD(row.TotalRequestedCostUsd),
@@ -493,63 +251,29 @@ func (r *TelemetryRepo) GetTelemetrySummary(ctx context.Context, installationID 
 	}, nil
 }
 
-func (r *TelemetryRepo) GetTelemetryTimeseries(ctx context.Context, installationID string, from, to time.Time, granularity string) ([]proxy.TelemetryBucket, error) {
-	id, err := uuid.Parse(installationID)
+func (r *TelemetryRepo) GetTelemetryTimeseries(ctx context.Context, installationID string, from, to time.Time, granularity string) ([]turnrecord.TelemetryBucket, error) {
+	window, err := newTelemetryWindow(installationID, from, to)
 	if err != nil {
 		return nil, err
 	}
 	q := dbbudget.Queries(r.tx)
-	fromTs := pgtype.Timestamptz{Time: from, Valid: true}
-	toTs := pgtype.Timestamptz{Time: to, Valid: true}
-
-	return selectTimeseriesGranularity(granularity,
-		func() ([]proxy.TelemetryBucket, error) {
-			rows, err := q.GetTelemetryTimeseriesWeekly(ctx, sqlc.GetTelemetryTimeseriesWeeklyParams{
-				InstallationID: id,
-				FromTime:       fromTs,
-				ToTime:         toTs,
-			})
-			if err != nil {
-				return nil, err
-			}
-			return mapRows(rows, telemetryBucketFromWeeklyRow), nil
-		},
-		func() ([]proxy.TelemetryBucket, error) {
-			rows, err := q.GetTelemetryTimeseriesDaily(ctx, sqlc.GetTelemetryTimeseriesDailyParams{
-				InstallationID: id,
-				FromTime:       fromTs,
-				ToTime:         toTs,
-			})
-			if err != nil {
-				return nil, err
-			}
-			return mapRows(rows, telemetryBucketFromDailyRow), nil
-		},
-		func() ([]proxy.TelemetryBucket, error) {
-			rows, err := q.GetTelemetryTimeseriesHourly(ctx, sqlc.GetTelemetryTimeseriesHourlyParams{
-				InstallationID: id,
-				FromTime:       fromTs,
-				ToTime:         toTs,
-			})
-			if err != nil {
-				return nil, err
-			}
-			return mapRows(rows, telemetryBucketFromHourlyRow), nil
-		},
-	)
+	return pickGranularity(granularity,
+		windowQuery(q.GetTelemetryTimeseriesWeekly, telemetryBucketFromWeeklyRow),
+		windowQuery(q.GetTelemetryTimeseriesDaily, telemetryBucketFromDailyRow),
+		windowQuery(q.GetTelemetryTimeseriesHourly, telemetryBucketFromHourlyRow),
+	)(ctx, window)
 }
 
-// GetTelemetrySummaryAll aggregates across every installation for the admin dashboard.
-func (r *TelemetryRepo) GetTelemetrySummaryAll(ctx context.Context, from, to time.Time) (proxy.TelemetrySummary, error) {
+func (r *TelemetryRepo) GetTelemetrySummaryAll(ctx context.Context, from, to time.Time) (turnrecord.TelemetrySummary, error) {
 	q := dbbudget.Queries(r.tx)
 	row, err := q.GetTelemetrySummaryAll(ctx, sqlc.GetTelemetrySummaryAllParams{
 		FromTime: pgtype.Timestamptz{Time: from, Valid: true},
 		ToTime:   pgtype.Timestamptz{Time: to, Valid: true},
 	})
 	if err != nil {
-		return proxy.TelemetrySummary{}, err
+		return turnrecord.TelemetrySummary{}, err
 	}
-	return proxy.TelemetrySummary{
+	return turnrecord.TelemetrySummary{
 		RequestCount:          row.RequestCount,
 		TotalTokens:           row.TotalTokens,
 		TotalRequestedCostUSD: microsToUSD(row.TotalRequestedCostUsd),
@@ -569,8 +293,7 @@ func dashboardInstallationFilter(installationID string) (pgtype.UUID, error) {
 	return pgtype.UUID{Bytes: id, Valid: true}, nil
 }
 
-// Empty installationID reads every installation.
-func (r *TelemetryRepo) GetTelemetryDashboardFacts(ctx context.Context, installationID string, from, to time.Time, granularity string) ([]proxy.TelemetryDashboardFact, error) {
+func (r *TelemetryRepo) GetTelemetryDashboardFacts(ctx context.Context, installationID string, from, to time.Time, granularity string) ([]turnrecord.TelemetryDashboardFact, error) {
 	installation, err := dashboardInstallationFilter(installationID)
 	if err != nil {
 		return nil, err
@@ -584,25 +307,24 @@ func (r *TelemetryRepo) GetTelemetryDashboardFacts(ctx context.Context, installa
 	if err != nil {
 		return nil, err
 	}
-	return mapRows(rows, func(row sqlc.GetTelemetryDashboardFactsRow) proxy.TelemetryDashboardFact {
-		return proxy.TelemetryDashboardFact{
-			Bucket:              row.Bucket.Time,
-			DecisionModel:       row.DecisionModel,
-			SubscriptionServed:  row.SubscriptionServed,
-			DecisionType:        row.DecisionType,
-			AutomaticAlias:      row.AutomaticAlias,
-			RequestCount:        row.RequestCount,
-			InputTokens:         row.InputTokens,
-			OutputTokens:        row.OutputTokens,
-			CacheCreationTokens: row.CacheCreationTokens,
-			CacheReadTokens:     row.CacheReadTokens,
-			ActualCostUSD:       microsToUSD(row.ActualCostUsd),
+	return mapRows(rows, func(row sqlc.GetTelemetryDashboardFactsRow) turnrecord.TelemetryDashboardFact {
+		return turnrecord.TelemetryDashboardFact{
+			Bucket:                 row.Bucket.Time,
+			DecisionModel:          row.DecisionModel,
+			SubscriptionServed:     row.SubscriptionServed,
+			DecisionType:           row.DecisionType,
+			ComparisonRoutingModel: row.ComparisonRoutingModel,
+			RequestCount:           row.RequestCount,
+			InputTokens:            row.InputTokens,
+			OutputTokens:           row.OutputTokens,
+			CacheCreationTokens:    row.CacheCreationTokens,
+			CacheReadTokens:        row.CacheReadTokens,
+			ActualCostUSD:          microsToUSD(row.ActualCostUsd),
 		}
 	}), nil
 }
 
-// Granularity "total" returns one bucket for the whole window.
-func (r *TelemetryRepo) GetTelemetryDashboardActiveUsers(ctx context.Context, installationID string, from, to time.Time, granularity string) ([]proxy.TelemetryActiveUsers, error) {
+func (r *TelemetryRepo) GetTelemetryDashboardActiveUsers(ctx context.Context, installationID string, from, to time.Time, granularity string) ([]turnrecord.TelemetryActiveUsers, error) {
 	installation, err := dashboardInstallationFilter(installationID)
 	if err != nil {
 		return nil, err
@@ -616,13 +338,12 @@ func (r *TelemetryRepo) GetTelemetryDashboardActiveUsers(ctx context.Context, in
 	if err != nil {
 		return nil, err
 	}
-	return mapRows(rows, func(row sqlc.GetTelemetryDashboardActiveUsersRow) proxy.TelemetryActiveUsers {
-		return proxy.TelemetryActiveUsers{Bucket: row.Bucket.Time, Linked: row.Linked, UserCount: row.UserCount}
+	return mapRows(rows, func(row sqlc.GetTelemetryDashboardActiveUsersRow) turnrecord.TelemetryActiveUsers {
+		return turnrecord.TelemetryActiveUsers{Bucket: row.Bucket.Time, Linked: row.Linked, UserCount: row.UserCount}
 	}), nil
 }
 
-// Deleted roster users are excluded; the date window does not apply.
-func (r *TelemetryRepo) GetTelemetryDashboardPeople(ctx context.Context, installationID string) ([]proxy.TelemetryPerson, error) {
+func (r *TelemetryRepo) GetTelemetryDashboardPeople(ctx context.Context, installationID string) ([]turnrecord.TelemetryPerson, error) {
 	installation, err := dashboardInstallationFilter(installationID)
 	if err != nil {
 		return nil, err
@@ -631,8 +352,8 @@ func (r *TelemetryRepo) GetTelemetryDashboardPeople(ctx context.Context, install
 	if err != nil {
 		return nil, err
 	}
-	return mapRows(rows, func(row sqlc.GetTelemetryDashboardPeopleRow) proxy.TelemetryPerson {
-		person := proxy.TelemetryPerson{ID: row.PersonID, Linked: row.Linked, DisplayName: row.DisplayName, Email: row.Email}
+	return mapRows(rows, func(row sqlc.GetTelemetryDashboardPeopleRow) turnrecord.TelemetryPerson {
+		person := turnrecord.TelemetryPerson{ID: row.PersonID, Linked: row.Linked, DisplayName: row.DisplayName, Email: row.Email}
 		if row.LastRequestAt.Valid {
 			last := row.LastRequestAt.Time
 			person.LastRequestAt = &last
@@ -641,8 +362,7 @@ func (r *TelemetryRepo) GetTelemetryDashboardPeople(ctx context.Context, install
 	}), nil
 }
 
-// Readings come only from turns after readingsSince, so an idle seat has none.
-func (r *TelemetryRepo) GetTelemetrySubscriptionPoolSeats(ctx context.Context, installationID string, servedSince, readingsSince time.Time) ([]proxy.TelemetrySubscriptionSeat, error) {
+func (r *TelemetryRepo) GetTelemetrySubscriptionPoolSeats(ctx context.Context, installationID string, servedSince, readingsSince time.Time) ([]turnrecord.TelemetrySubscriptionSeat, error) {
 	installation, err := dashboardInstallationFilter(installationID)
 	if err != nil {
 		return nil, err
@@ -655,9 +375,9 @@ func (r *TelemetryRepo) GetTelemetrySubscriptionPoolSeats(ctx context.Context, i
 	if err != nil {
 		return nil, err
 	}
-	seats := make([]proxy.TelemetrySubscriptionSeat, 0, len(rows))
+	seats := make([]turnrecord.TelemetrySubscriptionSeat, 0, len(rows))
 	for _, row := range rows {
-		seat := proxy.TelemetrySubscriptionSeat{
+		seat := turnrecord.TelemetrySubscriptionSeat{
 			ID:               row.ID.String(),
 			Provider:         row.Provider,
 			DisplayName:      row.DisplayName,
@@ -701,170 +421,115 @@ func limitHeaders(raw []byte) (map[string]string, error) {
 	return headers, nil
 }
 
-// GetTelemetryTimeseriesAll is the admin-only counterpart to GetTelemetryTimeseries.
-func (r *TelemetryRepo) GetTelemetryTimeseriesAll(ctx context.Context, from, to time.Time, granularity string) ([]proxy.TelemetryBucket, error) {
+func (r *TelemetryRepo) GetTelemetryTimeseriesAll(ctx context.Context, from, to time.Time, granularity string) ([]turnrecord.TelemetryBucket, error) {
 	q := dbbudget.Queries(r.tx)
-	fromTs := pgtype.Timestamptz{Time: from, Valid: true}
-	toTs := pgtype.Timestamptz{Time: to, Valid: true}
-
-	return selectTimeseriesGranularity(granularity,
-		func() ([]proxy.TelemetryBucket, error) {
-			rows, err := q.GetTelemetryTimeseriesWeeklyAll(ctx, sqlc.GetTelemetryTimeseriesWeeklyAllParams{
-				FromTime: fromTs,
-				ToTime:   toTs,
-			})
-			if err != nil {
-				return nil, err
-			}
-			return mapRows(rows, telemetryBucketFromWeeklyAllRow), nil
-		},
-		func() ([]proxy.TelemetryBucket, error) {
-			rows, err := q.GetTelemetryTimeseriesDailyAll(ctx, sqlc.GetTelemetryTimeseriesDailyAllParams{
-				FromTime: fromTs,
-				ToTime:   toTs,
-			})
-			if err != nil {
-				return nil, err
-			}
-			return mapRows(rows, telemetryBucketFromDailyAllRow), nil
-		},
-		func() ([]proxy.TelemetryBucket, error) {
-			rows, err := q.GetTelemetryTimeseriesHourlyAll(ctx, sqlc.GetTelemetryTimeseriesHourlyAllParams{
-				FromTime: fromTs,
-				ToTime:   toTs,
-			})
-			if err != nil {
-				return nil, err
-			}
-			return mapRows(rows, telemetryBucketFromHourlyAllRow), nil
-		},
-	)
+	return pickGranularity(granularity,
+		windowAllQuery(q.GetTelemetryTimeseriesWeeklyAll, telemetryBucketFromWeeklyAllRow),
+		windowAllQuery(q.GetTelemetryTimeseriesDailyAll, telemetryBucketFromDailyAllRow),
+		windowAllQuery(q.GetTelemetryTimeseriesHourlyAll, telemetryBucketFromHourlyAllRow),
+	)(ctx, newTelemetryWindowAll(from, to))
 }
 
-// GetTelemetryModelBreakdown returns per-bucket totals grouped by decision
-// model for one installation, powering the per-model usage and spend charts.
-func (r *TelemetryRepo) GetTelemetryModelBreakdown(ctx context.Context, installationID string, from, to time.Time, granularity string) ([]proxy.TelemetryModelBucket, error) {
-	id, err := uuid.Parse(installationID)
+func (r *TelemetryRepo) GetTelemetryModelBreakdown(ctx context.Context, installationID string, from, to time.Time, granularity string) ([]turnrecord.TelemetryModelBucket, error) {
+	window, err := newTelemetryWindow(installationID, from, to)
 	if err != nil {
 		return nil, err
 	}
 	q := dbbudget.Queries(r.tx)
-	fromTs := pgtype.Timestamptz{Time: from, Valid: true}
-	toTs := pgtype.Timestamptz{Time: to, Valid: true}
-
-	return selectModelBreakdownGranularity(granularity,
-		func() ([]proxy.TelemetryModelBucket, error) {
-			rows, err := q.GetTelemetryModelBreakdownWeekly(ctx, sqlc.GetTelemetryModelBreakdownWeeklyParams{
-				InstallationID: id,
-				FromTime:       fromTs,
-				ToTime:         toTs,
-			})
-			if err != nil {
-				return nil, err
-			}
-			return mapRows(rows, modelBucketFromWeeklyRow), nil
-		},
-		func() ([]proxy.TelemetryModelBucket, error) {
-			rows, err := q.GetTelemetryModelBreakdownDaily(ctx, sqlc.GetTelemetryModelBreakdownDailyParams{
-				InstallationID: id,
-				FromTime:       fromTs,
-				ToTime:         toTs,
-			})
-			if err != nil {
-				return nil, err
-			}
-			return mapRows(rows, modelBucketFromDailyRow), nil
-		},
-		func() ([]proxy.TelemetryModelBucket, error) {
-			rows, err := q.GetTelemetryModelBreakdownHourly(ctx, sqlc.GetTelemetryModelBreakdownHourlyParams{
-				InstallationID: id,
-				FromTime:       fromTs,
-				ToTime:         toTs,
-			})
-			if err != nil {
-				return nil, err
-			}
-			return mapRows(rows, modelBucketFromHourlyRow), nil
-		},
-	)
+	return pickGranularity(granularity,
+		windowQuery(q.GetTelemetryModelBreakdownWeekly, modelBucketFromWeeklyRow),
+		windowQuery(q.GetTelemetryModelBreakdownDaily, modelBucketFromDailyRow),
+		windowQuery(q.GetTelemetryModelBreakdownHourly, modelBucketFromHourlyRow),
+	)(ctx, window)
 }
 
-// GetTelemetryModelBreakdownAll is the admin-only counterpart to
-// GetTelemetryModelBreakdown, spanning every installation.
-func (r *TelemetryRepo) GetTelemetryModelBreakdownAll(ctx context.Context, from, to time.Time, granularity string) ([]proxy.TelemetryModelBucket, error) {
+func (r *TelemetryRepo) GetTelemetryModelBreakdownAll(ctx context.Context, from, to time.Time, granularity string) ([]turnrecord.TelemetryModelBucket, error) {
 	q := dbbudget.Queries(r.tx)
-	fromTs := pgtype.Timestamptz{Time: from, Valid: true}
-	toTs := pgtype.Timestamptz{Time: to, Valid: true}
-
-	return selectModelBreakdownGranularity(granularity,
-		func() ([]proxy.TelemetryModelBucket, error) {
-			rows, err := q.GetTelemetryModelBreakdownWeeklyAll(ctx, sqlc.GetTelemetryModelBreakdownWeeklyAllParams{
-				FromTime: fromTs,
-				ToTime:   toTs,
-			})
-			if err != nil {
-				return nil, err
-			}
-			return mapRows(rows, modelBucketFromWeeklyAllRow), nil
-		},
-		func() ([]proxy.TelemetryModelBucket, error) {
-			rows, err := q.GetTelemetryModelBreakdownDailyAll(ctx, sqlc.GetTelemetryModelBreakdownDailyAllParams{
-				FromTime: fromTs,
-				ToTime:   toTs,
-			})
-			if err != nil {
-				return nil, err
-			}
-			return mapRows(rows, modelBucketFromDailyAllRow), nil
-		},
-		func() ([]proxy.TelemetryModelBucket, error) {
-			rows, err := q.GetTelemetryModelBreakdownHourlyAll(ctx, sqlc.GetTelemetryModelBreakdownHourlyAllParams{
-				FromTime: fromTs,
-				ToTime:   toTs,
-			})
-			if err != nil {
-				return nil, err
-			}
-			return mapRows(rows, modelBucketFromHourlyAllRow), nil
-		},
-	)
+	return pickGranularity(granularity,
+		windowAllQuery(q.GetTelemetryModelBreakdownWeeklyAll, modelBucketFromWeeklyAllRow),
+		windowAllQuery(q.GetTelemetryModelBreakdownDailyAll, modelBucketFromDailyAllRow),
+		windowAllQuery(q.GetTelemetryModelBreakdownHourlyAll, modelBucketFromHourlyAllRow),
+	)(ctx, newTelemetryWindowAll(from, to))
 }
 
-// selectModelBreakdownGranularity dispatches to the query closure matching
-// granularity, defaulting to hourly — the model-breakdown counterpart of
-// selectTimeseriesGranularity.
-func selectModelBreakdownGranularity(
-	granularity string,
-	weekly, daily, hourly func() ([]proxy.TelemetryModelBucket, error),
-) ([]proxy.TelemetryModelBucket, error) {
-	switch granularity {
-	case "week":
-		return weekly()
-	case "day":
-		return daily()
-	default:
-		return hourly()
+type telemetryWindow struct {
+	InstallationID uuid.UUID
+	FromTime       pgtype.Timestamptz
+	ToTime         pgtype.Timestamptz
+}
+
+func newTelemetryWindow(installationID string, from, to time.Time) (telemetryWindow, error) {
+	id, err := uuid.Parse(installationID)
+	if err != nil {
+		return telemetryWindow{}, err
+	}
+	return telemetryWindow{
+		InstallationID: id,
+		FromTime:       pgtype.Timestamptz{Time: from, Valid: true},
+		ToTime:         pgtype.Timestamptz{Time: to, Valid: true},
+	}, nil
+}
+
+type telemetryWindowAll struct {
+	FromTime pgtype.Timestamptz
+	ToTime   pgtype.Timestamptz
+}
+
+func newTelemetryWindowAll(from, to time.Time) telemetryWindowAll {
+	return telemetryWindowAll{
+		FromTime: pgtype.Timestamptz{Time: from, Valid: true},
+		ToTime:   pgtype.Timestamptz{Time: to, Valid: true},
 	}
 }
 
-// selectTimeseriesGranularity dispatches to the query closure matching
-// granularity, defaulting to hourly — the shared switch behind both
-// GetTelemetryTimeseries and GetTelemetryTimeseriesAll.
-func selectTimeseriesGranularity(
-	granularity string,
-	weekly, daily, hourly func() ([]proxy.TelemetryBucket, error),
-) ([]proxy.TelemetryBucket, error) {
-	switch granularity {
-	case "week":
-		return weekly()
-	case "day":
-		return daily()
-	default:
-		return hourly()
+type windowParams interface {
+	~struct {
+		InstallationID uuid.UUID
+		FromTime       pgtype.Timestamptz
+		ToTime         pgtype.Timestamptz
 	}
 }
 
-// mapRows converts a slice of SQLC rows to a slice of domain values via convert.
+type windowAllParams interface {
+	~struct {
+		FromTime pgtype.Timestamptz
+		ToTime   pgtype.Timestamptz
+	}
+}
+
+type windowQueryFunc[W, T any] func(context.Context, W) ([]T, error)
+
+func windowQuery[P windowParams, R, T any](query func(context.Context, P) ([]R, error), convert func(R) T) windowQueryFunc[telemetryWindow, T] {
+	return func(ctx context.Context, w telemetryWindow) ([]T, error) {
+		rows, err := query(ctx, P(w))
+		if err != nil {
+			return nil, err
+		}
+		return mapRows(rows, convert), nil
+	}
+}
+
+func windowAllQuery[P windowAllParams, R, T any](query func(context.Context, P) ([]R, error), convert func(R) T) windowQueryFunc[telemetryWindowAll, T] {
+	return func(ctx context.Context, w telemetryWindowAll) ([]T, error) {
+		rows, err := query(ctx, P(w))
+		if err != nil {
+			return nil, err
+		}
+		return mapRows(rows, convert), nil
+	}
+}
+
+func pickGranularity[F any](granularity string, weekly, daily, hourly F) F {
+	switch granularity {
+	case "week":
+		return weekly
+	case "day":
+		return daily
+	default:
+		return hourly
+	}
+}
+
 func mapRows[T, U any](rows []T, convert func(T) U) []U {
 	out := make([]U, 0, len(rows))
 	for _, row := range rows {
@@ -873,56 +538,55 @@ func mapRows[T, U any](rows []T, convert func(T) U) []U {
 	return out
 }
 
-func telemetryBucketFromWeeklyRow(row sqlc.GetTelemetryTimeseriesWeeklyRow) proxy.TelemetryBucket {
-	return proxy.TelemetryBucket{
+func telemetryBucketFromWeeklyRow(row sqlc.GetTelemetryTimeseriesWeeklyRow) turnrecord.TelemetryBucket {
+	return turnrecord.TelemetryBucket{
 		Bucket:           row.Bucket.Time,
 		RequestedCostUSD: microsToUSD(row.RequestedCostUsd),
 		ActualCostUSD:    microsToUSD(row.ActualCostUsd),
 	}
 }
 
-func telemetryBucketFromDailyRow(row sqlc.GetTelemetryTimeseriesDailyRow) proxy.TelemetryBucket {
-	return proxy.TelemetryBucket{
+func telemetryBucketFromDailyRow(row sqlc.GetTelemetryTimeseriesDailyRow) turnrecord.TelemetryBucket {
+	return turnrecord.TelemetryBucket{
 		Bucket:           row.Bucket.Time,
 		RequestedCostUSD: microsToUSD(row.RequestedCostUsd),
 		ActualCostUSD:    microsToUSD(row.ActualCostUsd),
 	}
 }
 
-func telemetryBucketFromHourlyRow(row sqlc.GetTelemetryTimeseriesHourlyRow) proxy.TelemetryBucket {
-	return proxy.TelemetryBucket{
+func telemetryBucketFromHourlyRow(row sqlc.GetTelemetryTimeseriesHourlyRow) turnrecord.TelemetryBucket {
+	return turnrecord.TelemetryBucket{
 		Bucket:           row.Bucket.Time,
 		RequestedCostUSD: microsToUSD(row.RequestedCostUsd),
 		ActualCostUSD:    microsToUSD(row.ActualCostUsd),
 	}
 }
 
-func telemetryBucketFromWeeklyAllRow(row sqlc.GetTelemetryTimeseriesWeeklyAllRow) proxy.TelemetryBucket {
-	return proxy.TelemetryBucket{
+func telemetryBucketFromWeeklyAllRow(row sqlc.GetTelemetryTimeseriesWeeklyAllRow) turnrecord.TelemetryBucket {
+	return turnrecord.TelemetryBucket{
 		Bucket:           row.Bucket.Time,
 		RequestedCostUSD: microsToUSD(row.RequestedCostUsd),
 		ActualCostUSD:    microsToUSD(row.ActualCostUsd),
 	}
 }
 
-func telemetryBucketFromDailyAllRow(row sqlc.GetTelemetryTimeseriesDailyAllRow) proxy.TelemetryBucket {
-	return proxy.TelemetryBucket{
+func telemetryBucketFromDailyAllRow(row sqlc.GetTelemetryTimeseriesDailyAllRow) turnrecord.TelemetryBucket {
+	return turnrecord.TelemetryBucket{
 		Bucket:           row.Bucket.Time,
 		RequestedCostUSD: microsToUSD(row.RequestedCostUsd),
 		ActualCostUSD:    microsToUSD(row.ActualCostUsd),
 	}
 }
 
-func telemetryBucketFromHourlyAllRow(row sqlc.GetTelemetryTimeseriesHourlyAllRow) proxy.TelemetryBucket {
-	return proxy.TelemetryBucket{
+func telemetryBucketFromHourlyAllRow(row sqlc.GetTelemetryTimeseriesHourlyAllRow) turnrecord.TelemetryBucket {
+	return turnrecord.TelemetryBucket{
 		Bucket:           row.Bucket.Time,
 		RequestedCostUSD: microsToUSD(row.RequestedCostUsd),
 		ActualCostUSD:    microsToUSD(row.ActualCostUsd),
 	}
 }
 
-// GetTelemetryRows returns individual telemetry rows for an installation in [from, to) for the drill-down modal.
-func (r *TelemetryRepo) GetTelemetryRows(ctx context.Context, installationID string, from, to time.Time, limit int32) ([]proxy.TelemetryRow, error) {
+func (r *TelemetryRepo) GetTelemetryRows(ctx context.Context, installationID string, from, to time.Time, limit int32) ([]turnrecord.TelemetryRow, error) {
 	id, err := uuid.Parse(installationID)
 	if err != nil {
 		return nil, err
@@ -941,8 +605,7 @@ func (r *TelemetryRepo) GetTelemetryRows(ctx context.Context, installationID str
 	return out, nil
 }
 
-// GetTelemetryRowsAll is the admin-only counterpart to GetTelemetryRows.
-func (r *TelemetryRepo) GetTelemetryRowsAll(ctx context.Context, from, to time.Time, limit int32) ([]proxy.TelemetryRow, error) {
+func (r *TelemetryRepo) GetTelemetryRowsAll(ctx context.Context, from, to time.Time, limit int32) ([]turnrecord.TelemetryRow, error) {
 	q := dbbudget.Queries(r.tx)
 	rows, err := q.GetTelemetryRowsAll(ctx, sqlc.GetTelemetryRowsAllParams{
 		FromTime: pgtype.Timestamptz{Time: from, Valid: true},
@@ -956,45 +619,6 @@ func (r *TelemetryRepo) GetTelemetryRowsAll(ctx context.Context, from, to time.T
 	return out, nil
 }
 
-// GetSessionCost aggregates committed cost for one session. installation_id is the authorization
-// boundary — a foreign session id matches nothing and returns not-found, not another tenant's cost.
-func (r *TelemetryRepo) GetSessionCost(ctx context.Context, installationID, sessionID string) (proxy.SessionCost, error) {
-	id, err := uuid.Parse(installationID)
-	if err != nil {
-		return proxy.SessionCost{}, err
-	}
-	q := dbbudget.Queries(r.tx)
-	row, err := q.GetSessionCost(ctx, sqlc.GetSessionCostParams{
-		InstallationID: id,
-		SessionID:      sessionID,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return proxy.SessionCost{}, proxy.ErrSessionCostNotFound
-	}
-	if err != nil {
-		return proxy.SessionCost{}, err
-	}
-	// Non-null WHERE predicate means session_id is never NULL here; SQLC types it as *string because the column is nullable.
-	if row.SessionID == nil {
-		return proxy.SessionCost{}, proxy.ErrSessionCostNotFound
-	}
-	return proxy.SessionCost{
-		SessionID:              *row.SessionID,
-		RequestCount:           row.RequestCount,
-		ActualCostUSDMicros:    row.ActualInputCostUsd + row.ActualOutputCostUsd,
-		RequestedCostUSDMicros: row.RequestedInputCostUsd + row.RequestedOutputCostUsd,
-		InputTokens:            row.InputTokens,
-		OutputTokens:           row.OutputTokens,
-		CacheCreationTokens:    row.CacheCreationTokens,
-		CacheReadTokens:        row.CacheReadTokens,
-		LastRecordedAt:         row.LastRecordedAt.Time,
-		ContextSnapshot:        proxy.ParseContextSnapshot(row.ContextSnapshot),
-		BlindExperiment:        row.BlindExperiment,
-	}, nil
-}
-
-// telemetryRowFromRow centralizes SQLC -> domain conversion. The {all, per-installation}
-// queries emit isomorphic but distinctly named row types, so we accept individual fields.
 func telemetryRowFromRow(
 	ts time.Time,
 	requestID string,
@@ -1015,7 +639,7 @@ func telemetryRowFromRow(
 	clientApp *string,
 	turnType string,
 	userEmail *string,
-) proxy.TelemetryRow {
+) turnrecord.TelemetryRow {
 	deref := func(s *string) string {
 		if s == nil {
 			return ""
@@ -1035,7 +659,7 @@ func telemetryRowFromRow(
 		}
 		return *i
 	}
-	return proxy.TelemetryRow{
+	return turnrecord.TelemetryRow{
 		Timestamp:           ts,
 		RequestID:           requestID,
 		RequestedModel:      deref(requestedModel),
@@ -1058,7 +682,7 @@ func telemetryRowFromRow(
 	}
 }
 
-func telemetryRowFromRowsRow(row sqlc.GetTelemetryRowsRow) proxy.TelemetryRow {
+func telemetryRowFromRowsRow(row sqlc.GetTelemetryRowsRow) turnrecord.TelemetryRow {
 	return telemetryRowFromRow(
 		row.Timestamp.Time,
 		row.RequestID,
@@ -1082,7 +706,7 @@ func telemetryRowFromRowsRow(row sqlc.GetTelemetryRowsRow) proxy.TelemetryRow {
 	)
 }
 
-func telemetryRowFromRowsAllRow(row sqlc.GetTelemetryRowsAllRow) proxy.TelemetryRow {
+func telemetryRowFromRowsAllRow(row sqlc.GetTelemetryRowsAllRow) turnrecord.TelemetryRow {
 	return telemetryRowFromRow(
 		row.Timestamp.Time,
 		row.RequestID,
@@ -1106,8 +730,8 @@ func telemetryRowFromRowsAllRow(row sqlc.GetTelemetryRowsAllRow) proxy.Telemetry
 	)
 }
 
-func modelBucketFromWeeklyRow(row sqlc.GetTelemetryModelBreakdownWeeklyRow) proxy.TelemetryModelBucket {
-	return proxy.TelemetryModelBucket{
+func modelBucketFromWeeklyRow(row sqlc.GetTelemetryModelBreakdownWeeklyRow) turnrecord.TelemetryModelBucket {
+	return turnrecord.TelemetryModelBucket{
 		Bucket:        row.Bucket.Time,
 		DecisionModel: row.DecisionModel,
 		RequestCount:  row.RequestCount,
@@ -1116,8 +740,8 @@ func modelBucketFromWeeklyRow(row sqlc.GetTelemetryModelBreakdownWeeklyRow) prox
 	}
 }
 
-func modelBucketFromDailyRow(row sqlc.GetTelemetryModelBreakdownDailyRow) proxy.TelemetryModelBucket {
-	return proxy.TelemetryModelBucket{
+func modelBucketFromDailyRow(row sqlc.GetTelemetryModelBreakdownDailyRow) turnrecord.TelemetryModelBucket {
+	return turnrecord.TelemetryModelBucket{
 		Bucket:        row.Bucket.Time,
 		DecisionModel: row.DecisionModel,
 		RequestCount:  row.RequestCount,
@@ -1126,8 +750,8 @@ func modelBucketFromDailyRow(row sqlc.GetTelemetryModelBreakdownDailyRow) proxy.
 	}
 }
 
-func modelBucketFromHourlyRow(row sqlc.GetTelemetryModelBreakdownHourlyRow) proxy.TelemetryModelBucket {
-	return proxy.TelemetryModelBucket{
+func modelBucketFromHourlyRow(row sqlc.GetTelemetryModelBreakdownHourlyRow) turnrecord.TelemetryModelBucket {
+	return turnrecord.TelemetryModelBucket{
 		Bucket:        row.Bucket.Time,
 		DecisionModel: row.DecisionModel,
 		RequestCount:  row.RequestCount,
@@ -1136,8 +760,8 @@ func modelBucketFromHourlyRow(row sqlc.GetTelemetryModelBreakdownHourlyRow) prox
 	}
 }
 
-func modelBucketFromWeeklyAllRow(row sqlc.GetTelemetryModelBreakdownWeeklyAllRow) proxy.TelemetryModelBucket {
-	return proxy.TelemetryModelBucket{
+func modelBucketFromWeeklyAllRow(row sqlc.GetTelemetryModelBreakdownWeeklyAllRow) turnrecord.TelemetryModelBucket {
+	return turnrecord.TelemetryModelBucket{
 		Bucket:        row.Bucket.Time,
 		DecisionModel: row.DecisionModel,
 		RequestCount:  row.RequestCount,
@@ -1146,8 +770,8 @@ func modelBucketFromWeeklyAllRow(row sqlc.GetTelemetryModelBreakdownWeeklyAllRow
 	}
 }
 
-func modelBucketFromDailyAllRow(row sqlc.GetTelemetryModelBreakdownDailyAllRow) proxy.TelemetryModelBucket {
-	return proxy.TelemetryModelBucket{
+func modelBucketFromDailyAllRow(row sqlc.GetTelemetryModelBreakdownDailyAllRow) turnrecord.TelemetryModelBucket {
+	return turnrecord.TelemetryModelBucket{
 		Bucket:        row.Bucket.Time,
 		DecisionModel: row.DecisionModel,
 		RequestCount:  row.RequestCount,
@@ -1156,8 +780,8 @@ func modelBucketFromDailyAllRow(row sqlc.GetTelemetryModelBreakdownDailyAllRow) 
 	}
 }
 
-func modelBucketFromHourlyAllRow(row sqlc.GetTelemetryModelBreakdownHourlyAllRow) proxy.TelemetryModelBucket {
-	return proxy.TelemetryModelBucket{
+func modelBucketFromHourlyAllRow(row sqlc.GetTelemetryModelBreakdownHourlyAllRow) turnrecord.TelemetryModelBucket {
+	return turnrecord.TelemetryModelBucket{
 		Bucket:        row.Bucket.Time,
 		DecisionModel: row.DecisionModel,
 		RequestCount:  row.RequestCount,
@@ -1166,10 +790,7 @@ func modelBucketFromHourlyAllRow(row sqlc.GetTelemetryModelBreakdownHourlyAllRow
 	}
 }
 
-// GetTelemetryBySessionSequence returns the N-th main_loop telemetry row for
-// (installationID, sessionKey, role): seq > 0 = ASC 1-based, seq < 0 = DESC 1-based.
-// Returns pgx.ErrNoRows when fewer than |seq| rows exist.
-func (r *TelemetryRepo) GetTelemetryBySessionSequence(ctx context.Context, installationID uuid.UUID, sessionKey []byte, role string, seq int) (proxy.TelemetryTurnResult, error) {
+func (r *TelemetryRepo) GetTelemetryBySessionSequence(ctx context.Context, installationID uuid.UUID, sessionKey []byte, role string, seq int) (turnrecord.TelemetryTurnResult, error) {
 	q := dbbudget.Queries(r.tx)
 	if seq > 0 {
 		row, err := q.GetTelemetryBySessionAsc(ctx, sqlc.GetTelemetryBySessionAscParams{
@@ -1179,9 +800,9 @@ func (r *TelemetryRepo) GetTelemetryBySessionSequence(ctx context.Context, insta
 			TurnOffset:     int32(seq - 1),
 		})
 		if err != nil {
-			return proxy.TelemetryTurnResult{}, err
+			return turnrecord.TelemetryTurnResult{}, err
 		}
-		return proxy.TelemetryTurnResult{
+		return turnrecord.TelemetryTurnResult{
 			RequestID:        row.RequestID,
 			DecisionModel:    derefString(row.DecisionModel),
 			DecisionProvider: derefString(row.DecisionProvider),
@@ -1197,9 +818,9 @@ func (r *TelemetryRepo) GetTelemetryBySessionSequence(ctx context.Context, insta
 		TurnOffset:     int32(-seq - 1),
 	})
 	if err != nil {
-		return proxy.TelemetryTurnResult{}, err
+		return turnrecord.TelemetryTurnResult{}, err
 	}
-	return proxy.TelemetryTurnResult{
+	return turnrecord.TelemetryTurnResult{
 		RequestID:        row.RequestID,
 		DecisionModel:    derefString(row.DecisionModel),
 		DecisionProvider: derefString(row.DecisionProvider),
@@ -1209,7 +830,7 @@ func (r *TelemetryRepo) GetTelemetryBySessionSequence(ctx context.Context, insta
 	}, nil
 }
 
-func (r *TelemetryRepo) GetTelemetryDashboardDrillDown(ctx context.Context, installationID string, from, to time.Time) ([]proxy.TelemetryDrillDownRow, error) {
+func (r *TelemetryRepo) GetTelemetryDashboardDrillDown(ctx context.Context, installationID string, from, to time.Time) ([]turnrecord.TelemetryDrillDownRow, error) {
 	installation, err := dashboardInstallationFilter(installationID)
 	if err != nil {
 		return nil, err
@@ -1222,20 +843,20 @@ func (r *TelemetryRepo) GetTelemetryDashboardDrillDown(ctx context.Context, inst
 	if err != nil {
 		return nil, err
 	}
-	return mapRows(rows, func(row sqlc.GetTelemetryDashboardDrillDownRow) proxy.TelemetryDrillDownRow {
-		return proxy.TelemetryDrillDownRow{
-			TelemetryDashboardFact: proxy.TelemetryDashboardFact{
-				Bucket:              row.StartedAt.Time,
-				DecisionModel:       row.DecisionModel,
-				SubscriptionServed:  row.SubscriptionServed,
-				DecisionType:        row.DecisionType,
-				AutomaticAlias:      row.AutomaticAlias,
-				RequestCount:        row.RequestCount,
-				InputTokens:         row.InputTokens,
-				OutputTokens:        row.OutputTokens,
-				CacheCreationTokens: row.CacheCreationTokens,
-				CacheReadTokens:     row.CacheReadTokens,
-				ActualCostUSD:       microsToUSD(row.ActualCostUsd),
+	return mapRows(rows, func(row sqlc.GetTelemetryDashboardDrillDownRow) turnrecord.TelemetryDrillDownRow {
+		return turnrecord.TelemetryDrillDownRow{
+			TelemetryDashboardFact: turnrecord.TelemetryDashboardFact{
+				Bucket:                 row.StartedAt.Time,
+				DecisionModel:          row.DecisionModel,
+				SubscriptionServed:     row.SubscriptionServed,
+				DecisionType:           row.DecisionType,
+				ComparisonRoutingModel: row.ComparisonRoutingModel,
+				RequestCount:           row.RequestCount,
+				InputTokens:            row.InputTokens,
+				OutputTokens:           row.OutputTokens,
+				CacheCreationTokens:    row.CacheCreationTokens,
+				CacheReadTokens:        row.CacheReadTokens,
+				ActualCostUSD:          microsToUSD(row.ActualCostUsd),
 			},
 			PersonID:       row.PersonID,
 			Linked:         row.Linked,
@@ -1251,8 +872,7 @@ func (r *TelemetryRepo) GetTelemetryDashboardDrillDown(ctx context.Context, inst
 	}), nil
 }
 
-// Unlinked traffic is keyed by its API key, matching the drill-down.
-func (r *TelemetryRepo) GetTelemetryDashboardIndividualFacts(ctx context.Context, installationID string, from, to time.Time, granularity string) ([]proxy.TelemetryIndividualFact, error) {
+func (r *TelemetryRepo) GetTelemetryDashboardIndividualFacts(ctx context.Context, installationID string, from, to time.Time, granularity string) ([]turnrecord.TelemetryIndividualFact, error) {
 	installation, err := dashboardInstallationFilter(installationID)
 	if err != nil {
 		return nil, err
@@ -1266,20 +886,20 @@ func (r *TelemetryRepo) GetTelemetryDashboardIndividualFacts(ctx context.Context
 	if err != nil {
 		return nil, err
 	}
-	return mapRows(rows, func(row sqlc.GetTelemetryDashboardIndividualFactsRow) proxy.TelemetryIndividualFact {
-		return proxy.TelemetryIndividualFact{
-			TelemetryDashboardFact: proxy.TelemetryDashboardFact{
-				Bucket:              row.Bucket.Time,
-				DecisionModel:       row.DecisionModel,
-				SubscriptionServed:  row.SubscriptionServed,
-				DecisionType:        row.DecisionType,
-				AutomaticAlias:      row.AutomaticAlias,
-				RequestCount:        row.RequestCount,
-				InputTokens:         row.InputTokens,
-				OutputTokens:        row.OutputTokens,
-				CacheCreationTokens: row.CacheCreationTokens,
-				CacheReadTokens:     row.CacheReadTokens,
-				ActualCostUSD:       microsToUSD(row.ActualCostUsd),
+	return mapRows(rows, func(row sqlc.GetTelemetryDashboardIndividualFactsRow) turnrecord.TelemetryIndividualFact {
+		return turnrecord.TelemetryIndividualFact{
+			TelemetryDashboardFact: turnrecord.TelemetryDashboardFact{
+				Bucket:                 row.Bucket.Time,
+				DecisionModel:          row.DecisionModel,
+				SubscriptionServed:     row.SubscriptionServed,
+				DecisionType:           row.DecisionType,
+				ComparisonRoutingModel: row.ComparisonRoutingModel,
+				RequestCount:           row.RequestCount,
+				InputTokens:            row.InputTokens,
+				OutputTokens:           row.OutputTokens,
+				CacheCreationTokens:    row.CacheCreationTokens,
+				CacheReadTokens:        row.CacheReadTokens,
+				ActualCostUSD:          microsToUSD(row.ActualCostUsd),
 			},
 			PersonID:    row.PersonID,
 			Linked:      row.Linked,

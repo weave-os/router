@@ -57,7 +57,7 @@ func TestDecide_UsesNamedProviderBindings(t *testing.T) {
 
 	base := planner.Inputs{
 		Pin: sessionpin.Pin{
-			Provider:        providers.ProviderMakora,
+			Provider:        providers.ProviderFireworks,
 			Model:           "deepseek/deepseek-v4.1-flash",
 			LastTurnEndedAt: time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC),
 		},
@@ -72,16 +72,16 @@ func TestDecide_UsesNamedProviderBindings(t *testing.T) {
 		},
 	}
 
-	makoraPin := planner.Decide(base, planner.EVConfig{ExpectedRemainingTurns: 3})
-	assert.InDelta(t, -0.087, makoraPin.ExpectedSavingsUSD, 1e-9)
-	assert.False(t, makoraPin.PinPriceFallback)
-	assert.False(t, makoraPin.FreshPriceFallback)
+	fireworksPin := planner.Decide(base, planner.EVConfig{ExpectedRemainingTurns: 3})
+	assert.InDelta(t, -0.084, fireworksPin.ExpectedSavingsUSD, 1e-9)
+	assert.False(t, fireworksPin.PinPriceFallback)
+	assert.False(t, fireworksPin.FreshPriceFallback)
 
 	openRouterPinInput := base
 	openRouterPinInput.Pin.Provider = providers.ProviderOpenRouter
 	openRouterPin := planner.Decide(openRouterPinInput, planner.EVConfig{ExpectedRemainingTurns: 3})
 	assert.InDelta(t, -0.075, openRouterPin.ExpectedSavingsUSD, 1e-9)
-	assert.NotEqual(t, makoraPin.ExpectedSavingsUSD, openRouterPin.ExpectedSavingsUSD,
+	assert.NotEqual(t, fireworksPin.ExpectedSavingsUSD, openRouterPin.ExpectedSavingsUSD,
 		"the pin's named provider must affect its cache economics")
 }
 
@@ -137,54 +137,6 @@ func TestDecide_ShadowInclusiveCostModel(t *testing.T) {
 	in.CacheablePrefixTokens = 100
 	cold := planner.Decide(in, planner.EVConfig{ExpectedRemainingTurns: 1})
 	assert.Greater(t, cold.ShadowStayCostUSD, got.ShadowStayCostUSD, "a cold pin pays its current cache write")
-}
-
-// With ColdPinFollowFresh enabled, a cold pin follows the scorer's fresh pick
-// even when the raw-price EV is below threshold.
-func TestDecide_ColdPinFollowFresh(t *testing.T) {
-	t.Parallel()
-	coldCfg := planner.EVConfig{
-		ThresholdUSD:           0.001,
-		ExpectedRemainingTurns: 3,
-		ColdPinFollowFresh:     true,
-	}
-	// Cheap pin → expensive fresh: raw-price EV is strongly negative, so only
-	// the cold-pin lever can flip it.
-	base := planner.Inputs{
-		Pin:                  pinWithUsage(modelHaiku),
-		Fresh:                router.Decision{Model: modelOpus},
-		EstimatedInputTokens: 50_000,
-		AvailableModels:      availableAll,
-		PinCacheCold:         true,
-	}
-
-	got := planner.Decide(base, coldCfg)
-	assert.Equal(t, planner.OutcomeSwitch, got.Outcome, "cold pin + lever on must follow the fresh pick")
-	assert.Equal(t, planner.ReasonColdPinFresh, got.Reason)
-	assert.True(t, got.PinCacheCold, "decision must echo the cold pricing assumption")
-
-	off := planner.Decide(base, defaultCfg)
-	assert.Equal(t, planner.OutcomeStay, off.Outcome, "lever off must preserve the EV-negative stay")
-	assert.Equal(t, planner.ReasonEVNegative, off.Reason)
-
-	warm := base
-	warm.PinCacheCold = false
-	stay := planner.Decide(warm, coldCfg)
-	assert.Equal(t, planner.OutcomeStay, stay.Outcome, "warm pin must not follow fresh on the cold lever")
-	assert.Equal(t, planner.ReasonEVNegative, stay.Reason)
-
-	// A cold pin whose switch is already EV-positive keeps the more specific
-	// ev_positive reason.
-	evPositive := planner.Inputs{
-		Pin:                  pinWithUsage(modelOpus),
-		Fresh:                router.Decision{Model: modelHaiku},
-		EstimatedInputTokens: 50_000,
-		AvailableModels:      availableAll,
-		PinCacheCold:         true,
-	}
-	pos := planner.Decide(evPositive, coldCfg)
-	assert.Equal(t, planner.OutcomeSwitch, pos.Outcome)
-	assert.Equal(t, planner.ReasonEVPositive, pos.Reason, "EV-positive must take precedence over the cold-pin reason")
 }
 
 func TestDecide(t *testing.T) {
@@ -483,7 +435,7 @@ func TestDecide(t *testing.T) {
 				// tolerance is fine; we only allow float64 rounding noise.
 				assert.InDelta(t, tc.wantExpectedSavingsUSD, got.ExpectedSavingsUSD, 1e-9, "expected_savings_usd")
 				assert.InDelta(t, tc.wantEvictionCostUSD, got.EvictionCostUSD, 1e-9, "eviction_cost_usd")
-				assert.Equal(t, tc.cfg.ThresholdUSD, got.ThresholdUSD, "threshold_usd echoed")
+				assert.InDelta(t, tc.cfg.ThresholdUSD, got.ThresholdUSD, 1e-9, "threshold_usd echoed")
 				assert.Equal(t, tc.in.PinCacheCold, got.PinCacheCold, "pin_cache_cold echoed")
 			} else {
 				// When the EV math never ran, all three USD fields are

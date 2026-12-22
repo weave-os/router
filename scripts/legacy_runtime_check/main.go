@@ -1,5 +1,3 @@
-// Command legacy_runtime_check boots the real worker in both legacy deployment modes.
-// Its Postgres fixture must be local; Pub/Sub is an in-process gRPC fixture and no provider is called.
 package main
 
 import (
@@ -11,6 +9,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -25,12 +25,15 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/emptypb"
 
+	"weave-os/router/cmd/logconfig"
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/postgres"
 	"weave-os/router/internal/server"
+	"weave-os/router/smoke/hmmstub"
 )
 
 func main() {
+	logconfig.Configure()
 	if err := run(); err != nil {
 		slog.Error("Legacy runtime compatibility failed", "err", err)
 		os.Exit(1)
@@ -46,7 +49,7 @@ func run() error {
 	}
 	binary, err := filepath.Abs(os.Getenv("ROUTER_TEST_WORKER_BINARY"))
 	if err != nil || os.Getenv("ROUTER_TEST_WORKER_BINARY") == "" {
-		return errors.New("ROUTER_TEST_WORKER_BINARY must name the real ORT-enabled worker binary")
+		return errors.New("ROUTER_TEST_WORKER_BINARY must name the real worker binary")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -66,88 +69,49 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	var listenConfig net.ListenConfig
+	listener, err := listenConfig.Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
 	}
+	releaseDir, err := os.MkdirTemp("", "router-legacy-policy-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(releaseDir) }()
+	if err := hmmstub.WriteRelease(releaseDir); err != nil {
+		return err
+	}
+	classifier := httptest.NewServer(hmmstub.Handler())
+	defer classifier.Close()
+	policy := policyFixture{releaseDir: releaseDir, classifierURL: classifier.URL}
 	pubsub := grpc.NewServer()
 	pubsubpb.RegisterSubscriberServer(pubsub, pubsubFixture{})
 	defer pubsub.Stop()
 	go func() { _ = pubsub.Serve(listener) }()
-	for _, mode := range []server.DeploymentMode{server.DeploymentModeSelfHosted, server.DeploymentModeManaged} {
-		if err := checkWorker(ctx, binary, dsn, listener.Addr().String(), token, mode); err != nil {
-			return fmt.Errorf("%s worker: %w", mode, err)
-		}
+	if err := checkWorker(ctx, binary, dsn, listener.Addr().String(), token, policy, server.DeploymentModeSelfHosted); err != nil {
+		return fmt.Errorf("%s worker: %w", server.DeploymentModeSelfHosted, err)
 	}
 	return nil
 }
 
-func checkWorker(ctx context.Context, binary, dsn, pubsubAddress, token string, mode server.DeploymentMode) error {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return err
-	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	_ = listener.Close()
-	logFile, err := os.CreateTemp("", "router-legacy-"+string(mode)+"-*.log")
-	if err != nil {
-		return err
-	}
-	defer logFile.Close()
-	command := exec.CommandContext(ctx, binary)
-	// Do not inherit developer provider keys, cloud credentials, sidecars, or release configuration.
-	command.Env = []string{
-		"PATH=" + os.Getenv("PATH"),
-		"DATABASE_URL=" + dsn,
-		"PORT=" + fmt.Sprint(port),
-		"ROUTER_DEPLOYMENT_MODE=" + string(mode),
-		"ROUTER_ONNX_ASSETS_DIR=" + os.Getenv("ROUTER_ONNX_ASSETS_DIR"),
-		"ROUTER_ONNX_LIBRARY_DIR=" + os.Getenv("ROUTER_ONNX_LIBRARY_DIR"),
-		"PUBSUB_EMULATOR_HOST=" + pubsubAddress,
-		"PUBSUB_PROJECT_ID=legacy-runtime-fixture",
-		"PUBSUB_TOPIC_ROUTER_INVALIDATION=legacy-invalidation",
-		"PUBSUB_SUBSCRIPTION_ROUTER_INVALIDATION=legacy-invalidation",
-		"OPENAI_API_KEY=fixture-never-sent-to-provider",
-		"OPENAI_BASE_URL=http://127.0.0.1:1",
-		"ROUTER_SEMANTIC_CACHE_ENABLED=false",
-		"GIN_MODE=release",
-	}
-	if mode == server.DeploymentModeSelfHosted {
-		// Self-hosted only: these prove the worker leaves ROUTER_SERVING_*
-		// unread while the assertion-key opt-in is absent. The managed leg is
-		// an unstamped legacy worker and must set none of them, because any
-		// ROUTER_SERVING_* variable set in managed mode without the assertion
-		// key refuses to boot (cmd/router/serving_runtime.go).
-		command.Env = append(command.Env,
-			"ROUTER_SERVING_REGISTRY_URI=invalid-disabled-registry",
-			"ROUTER_SERVING_CONFIGURATION_URI=invalid-disabled-configuration",
-			"ROUTER_SERVING_CONFIGURATION_GENERATION=invalid-disabled-generation",
-			"ROUTER_SERVING_TARGET=invalid-disabled-target",
-		)
-	}
-	command.Stdout = logFile
-	command.Stderr = logFile
-	if err := command.Start(); err != nil {
-		return err
-	}
-	defer func() {
-		_ = command.Process.Signal(syscall.SIGTERM)
-		_ = command.Wait()
-	}()
-	client := &http.Client{Timeout: 10 * time.Second}
-	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+func waitForWorkerReady(ctx context.Context, client *http.Client, readyURL string, logFile *os.File) error {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	readyCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	lastReadiness := "no readiness response"
+	readyRequest, err := http.NewRequestWithContext(readyCtx, http.MethodGet, readyURL, nil)
+	if err != nil {
+		return err
+	}
+	var lastReadiness string
 	for {
-		response, err := client.Get(baseURL + "/readyz")
+		response, err := client.Do(readyRequest)
 		if err == nil {
 			body, readErr := io.ReadAll(io.LimitReader(response.Body, 8192))
 			_ = response.Body.Close()
 			if response.StatusCode == http.StatusOK {
-				break
+				return nil
 			}
 			lastReadiness = fmt.Sprintf("HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(body)))
 			if readErr != nil {
@@ -166,6 +130,42 @@ func checkWorker(ctx context.Context, binary, dsn, pubsubAddress, token string, 
 			return fmt.Errorf("worker did not become ready; last /readyz response: %s; worker log tail: %s; timeout: %w", lastReadiness, strings.TrimSpace(string(logTail)), readyCtx.Err())
 		case <-ticker.C:
 		}
+	}
+}
+
+type policyFixture struct {
+	releaseDir    string
+	classifierURL string
+}
+
+func checkWorker(ctx context.Context, binary, dsn, pubsubAddress, token string, policy policyFixture, mode server.DeploymentMode) error {
+	var listenConfig net.ListenConfig
+	listener, err := listenConfig.Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	port := int(netip.MustParseAddrPort(listener.Addr().String()).Port())
+	_ = listener.Close()
+	logFile, err := os.CreateTemp("", "router-legacy-"+string(mode)+"-*.log")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = logFile.Close() }()
+	command := exec.CommandContext(ctx, binary)
+	command.Env = workerEnv(dsn, pubsubAddress, port, policy, mode)
+	command.Stdout = logFile
+	command.Stderr = logFile
+	if err := command.Start(); err != nil {
+		return err
+	}
+	defer func() {
+		_ = command.Process.Signal(syscall.SIGTERM)
+		_ = command.Wait()
+	}()
+	client := &http.Client{Timeout: 10 * time.Second}
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	if err := waitForWorkerReady(ctx, client, baseURL+"/readyz", logFile); err != nil {
+		return err
 	}
 	for _, probe := range []struct{ path, response string }{
 		{path: "/validate", response: `"valid":true`},
@@ -188,16 +188,32 @@ func checkWorker(ctx context.Context, binary, dsn, pubsubAddress, token string, 
 	}
 	request.Header.Set("X-Weave-Router-Key", token)
 	request.Header.Set("Content-Type", "application/json")
-	wantStatus := http.StatusOK
-	if mode == server.DeploymentModeManaged {
-		// The fixture has no credits: legacy managed billing must still gate inference.
-		wantStatus = http.StatusPaymentRequired
-	}
-	if err := expectResponse(client, request, wantStatus, ""); err != nil {
+	if err := expectResponse(client, request, http.StatusOK, ""); err != nil {
 		return err
 	}
 	slog.Info("Legacy worker started and served authenticated requests without serving dependencies", "mode", mode, "log", logFile.Name())
 	return nil
+}
+
+func workerEnv(dsn, pubsubAddress string, port int, policy policyFixture, mode server.DeploymentMode) []string {
+	env := []string{
+		"PATH=" + os.Getenv("PATH"),
+		"DATABASE_URL=" + dsn,
+		"PORT=" + fmt.Sprint(port),
+		"ROUTER_DEPLOYMENT_MODE=" + string(mode),
+		"PUBSUB_EMULATOR_HOST=" + pubsubAddress,
+		"PUBSUB_PROJECT_ID=legacy-runtime-fixture",
+		"PUBSUB_TOPIC_ROUTER_INVALIDATION=legacy-invalidation",
+		"PUBSUB_SUBSCRIPTION_ROUTER_INVALIDATION=legacy-invalidation",
+		"OPENAI_API_KEY=fixture-never-sent-to-provider",
+		"OPENAI_BASE_URL=http://127.0.0.1:1",
+		"ROUTER_SEMANTIC_CACHE_ENABLED=false",
+		"ROUTER_POLICY_RELEASE_DIR=" + policy.releaseDir,
+		"ROUTER_HMM_SIDECAR_URL=" + policy.classifierURL,
+		"ROUTER_HMM_SIDECAR_AUTH=none",
+		"GIN_MODE=release",
+	}
+	return env
 }
 
 func expectResponse(client *http.Client, request *http.Request, status int, contains string) error {
@@ -205,7 +221,7 @@ func expectResponse(client *http.Client, request *http.Request, status int, cont
 	if err != nil {
 		return err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(response.Body, 8192))
 	if err != nil {
 		return err

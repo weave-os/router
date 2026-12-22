@@ -16,8 +16,14 @@ let baseUrl;
 const server = http.createServer((request, response) => {
   const keyIsAccepted = request.headers["x-weave-router-key"] !== "rk_rejected";
   const routerIsDown = request.url.startsWith("/down/");
-  const route = request.url.replace(/^\/down/, "");
-  response.writeHead((route === "/health" && !routerIsDown) || (route === "/validate" && keyIsAccepted) ? 200 : 404);
+  const hideWeaveAuto = request.url.startsWith("/hide-weave-auto/");
+  const route = request.url.replace(/^\/(down|hide-weave-auto)/, "");
+  if (route === "/validate" && !keyIsAccepted) response.writeHead(401);
+  else if (route === "/v1/display-settings") {
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ hide_weave_auto: hideWeaveAuto }));
+    return;
+  } else response.writeHead((route === "/health" && !routerIsDown) || route === "/validate" ? 200 : 404);
   response.end("{}");
 });
 
@@ -78,18 +84,24 @@ test("the native installer writes each client's config and keeps existing settin
   assert.equal(claude.modelPicker.options[0].model, "weave-auto[1m]");
   assert.deepEqual(claude.attribution, { commit: "original commit", custom: "keep" });
   const codexConfig = fs.readFileSync(path.join(temporaryHome, ".codex", "config.toml"), "utf8");
-  assert.match(codexConfig, /model = "gpt-4.1"/);
+  assert.match(codexConfig, /model = "weave-auto"/);
   assert.match(codexConfig, /model_provider = "weave"/);
   assert.equal(TOML.parse(codexConfig).model_providers.weave.model_catalog_url, `${baseUrl}/v1/codex/models`);
+  assert.equal(TOML.parse(codexConfig).model_providers.weave.http_headers["X-Weave-Model-Passthrough"], "1");
   assert.equal(TOML.parse(codexConfig).model_providers.weave.http_headers["X-Weave-Codex-Model-Catalog"], "1");
   assert.equal(TOML.parse(codexConfig).profiles.work.model_provider, "openai");
   await runInstaller("--codex", "--non-interactive", "--base-url", baseUrl, "--email", "user@example.com");
   const reinstalledCodex = TOML.parse(fs.readFileSync(codexConfigPath, "utf8"));
-  assert.equal(reinstalledCodex.model, "gpt-4.1");
+  assert.equal(reinstalledCodex.model, "weave-auto");
   assert.equal(reinstalledCodex.profiles.work.instructions, "[not_a_table]\nkeep this text\n");
   assert.equal(reinstalledCodex.model_providers.weave.http_headers["X-Weave-User-Email"], "user@example.com");
   assert.equal(JSON.parse(fs.readFileSync(path.join(temporaryHome, ".config", "opencode", "opencode.json"), "utf8")).model, "weave/auto");
-  assert.equal(JSON.parse(fs.readFileSync(path.join(temporaryHome, ".pi", "agent", "models.json"), "utf8")).providers.weave.baseUrl, baseUrl);
+  const piModels = JSON.parse(fs.readFileSync(path.join(temporaryHome, ".pi", "agent", "models.json"), "utf8"));
+  assert.equal(piModels.providers.weave.baseUrl, baseUrl);
+  assert.deepEqual(piModels.providers.weave.models.map((model) => [model.id, model.name]), [["auto", "Weave Router"]]);
+  const piSettings = JSON.parse(fs.readFileSync(path.join(temporaryHome, ".pi", "agent", "settings.json"), "utf8"));
+  assert.equal(piSettings.defaultProvider, "weave");
+  assert.equal(piSettings.defaultModel, "auto");
 });
 
 test("native uninstall removes the managed Claude routing variables", async () => {
@@ -105,6 +117,24 @@ test("native uninstall removes the managed Claude routing variables", async () =
   assert.equal(claude.custom, true);
   assert.equal(claude.model, undefined);
   assert.equal(claude.modelPicker, undefined);
+});
+
+test("Codex moves a pre-passthrough model to Weave Auto once, then keeps the user's pick through reinstall and uninstall", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "weave-router-codex-model-"));
+  try {
+    const configPath = path.join(home, ".codex", "config.toml");
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(configPath, 'model = "gpt-6-astra"\n');
+    await runInstallerAt(home, ["--codex", "--non-interactive", "--base-url", baseUrl]);
+    assert.equal(TOML.parse(fs.readFileSync(configPath, "utf8")).model, "weave-auto");
+    fs.writeFileSync(configPath, fs.readFileSync(configPath, "utf8").replace('model = "weave-auto"', 'model = "gpt-6.3-astra"'));
+    await runInstallerAt(home, ["--codex", "--non-interactive", "--base-url", baseUrl]);
+    assert.equal(TOML.parse(fs.readFileSync(configPath, "utf8")).model, "gpt-6.3-astra");
+    await runInstallerAt(home, ["--uninstall", "--codex"]);
+    assert.equal(TOML.parse(fs.readFileSync(configPath, "utf8")).model, "gpt-6.3-astra");
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("Claude moves a pre-passthrough model to Weave Auto once, then keeps the user's pick", async () => {
@@ -190,7 +220,7 @@ test("native Copilot install adds weave/auto beside existing providers and unins
 
 test("uninstalling an absent target does not create configuration files", async () => {
   const emptyHome = path.join(temporaryHome, "empty");
-  for (const target of ["claude", "codex", "opencode", "pi", "copilot"]) await runInstallerAt(emptyHome, ["--uninstall", `--${target}`]);
+  for (const target of ["claude", "codex", "opencode", "pi", "copilot", "antigravity"]) await runInstallerAt(emptyHome, ["--uninstall", `--${target}`]);
   assert.equal(fs.existsSync(emptyHome), false);
 });
 
@@ -361,14 +391,74 @@ test("project setup handles large Git indexes without listing unrelated paths", 
   assert.equal(TOML.parse(fs.readFileSync(path.join(project, ".codex", "config.toml"), "utf8")).model_provider, "weave");
 });
 
-test("a Claude upgrade from older install state saves and restores a newly managed variable", async () => {
-  const home = path.join(temporaryHome, "claude-state-upgrade");
+test("a Claude upgrade drops the legacy auto-mode server opt-out", async () => {
+  const home = path.join(temporaryHome, "claude-auto-mode-upgrade");
+  const settingsPath = path.join(home, ".claude", "settings.json");
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  fs.writeFileSync(settingsPath, JSON.stringify({ env: { CLAUDE_CODE_AUTO_MODE_SERVER: "0" } }));
+  fs.writeFileSync(path.join(home, ".claude", ".weave-router-state.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: { exists: false }, ENABLE_TOOL_SEARCH: { exists: false }, CLAUDE_CODE_AUTO_MODE_SERVER: { exists: false } } }));
+  await runInstallerAt(home, ["--claude", "--non-interactive", "--base-url", baseUrl]);
+  assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, undefined);
+});
+
+test("a Claude upgrade drops an untracked opt-out beside the router key", async () => {
+  const home = path.join(temporaryHome, "claude-auto-mode-untracked");
+  const settingsPath = path.join(home, ".claude", "settings.json");
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  fs.writeFileSync(settingsPath, JSON.stringify({ env: { ANTHROPIC_CUSTOM_HEADERS: "X-Weave-Router-Key: old-key", CLAUDE_CODE_AUTO_MODE_SERVER: "0" } }));
+  await runInstallerAt(home, ["--claude", "--non-interactive", "--base-url", baseUrl]);
+  assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, undefined);
+});
+
+test("a Claude install and uninstall keep the user's own auto-mode opt-out", async () => {
+  const home = path.join(temporaryHome, "claude-auto-mode-own-opt-out");
+  const settingsPath = path.join(home, ".claude", "settings.json");
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  fs.writeFileSync(settingsPath, JSON.stringify({ env: { CLAUDE_CODE_AUTO_MODE_SERVER: "0" } }));
+  await runInstallerAt(home, ["--claude", "--non-interactive", "--base-url", baseUrl]);
+  assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
+  await runInstallerAt(home, ["--claude", "--non-interactive", "--base-url", baseUrl]);
+  assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
+  await runInstallerAt(home, ["--claude", "--uninstall"]);
+  assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
+});
+
+test("a Claude project upgrade drops a shell install's opt-out from settings.local.json", async () => {
+  const project = path.join(temporaryHome, "claude-auto-mode-project");
+  const localConfig = path.join(project, ".claude", "settings.local.json");
+  fs.mkdirSync(path.dirname(localConfig), { recursive: true });
+  await runFile("git", ["init", "-q", project]);
+  fs.writeFileSync(localConfig, JSON.stringify({ env: { ANTHROPIC_CUSTOM_HEADERS: "X-Weave-Router-Key: old-key", CLAUDE_CODE_AUTO_MODE_SERVER: "0" } }));
+  await runInstallerAt(project, ["--claude", "--scope", "project", "--non-interactive", "--base-url", baseUrl], { cwd: project, envOverrides: { PATH: "" } });
+  assert.equal(JSON.parse(fs.readFileSync(localConfig, "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, undefined);
+});
+
+test("a Claude upgrade keeps a user's original opt-out restored from install state", async () => {
+  const home = path.join(temporaryHome, "claude-auto-mode-tracked-own");
+  const settingsPath = path.join(home, ".claude", "settings.json");
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  fs.writeFileSync(settingsPath, JSON.stringify({ env: { ANTHROPIC_BASE_URL: baseUrl, ANTHROPIC_CUSTOM_HEADERS: "X-Weave-Router-Key: old-key", CLAUDE_CODE_AUTO_MODE_SERVER: "0" } }));
+  fs.writeFileSync(path.join(home, ".claude", ".weave-router-state.json"), JSON.stringify({ installedBaseUrl: baseUrl, env: { ANTHROPIC_BASE_URL: { exists: false }, ENABLE_TOOL_SEARCH: { exists: false }, CLAUDE_CODE_AUTO_MODE_SERVER: { exists: true, value: "0" } } }));
+  await runInstallerAt(home, ["--claude", "--non-interactive", "--base-url", baseUrl]);
+  assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
+});
+
+test("a Claude uninstall of a shell install drops its untracked opt-out", async () => {
+  const home = path.join(temporaryHome, "claude-auto-mode-shell-uninstall");
+  const settingsPath = path.join(home, ".claude", "settings.json");
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  fs.writeFileSync(settingsPath, JSON.stringify({ env: { ANTHROPIC_BASE_URL: baseUrl, ANTHROPIC_CUSTOM_HEADERS: "X-Weave-Router-Key: old-key", CLAUDE_CODE_AUTO_MODE_SERVER: "0" } }));
+  await runInstallerAt(home, ["--claude", "--uninstall"]);
+  assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).env?.CLAUDE_CODE_AUTO_MODE_SERVER, undefined);
+});
+
+test("a Claude install keeps the user's own auto-mode server setting", async () => {
+  const home = path.join(temporaryHome, "claude-auto-mode-user");
   const settingsPath = path.join(home, ".claude", "settings.json");
   fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
   fs.writeFileSync(settingsPath, JSON.stringify({ env: { CLAUDE_CODE_AUTO_MODE_SERVER: "1" } }));
-  fs.writeFileSync(path.join(home, ".claude", ".weave-router-state.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: { exists: false }, ENABLE_TOOL_SEARCH: { exists: false } } }));
   await runInstallerAt(home, ["--claude", "--non-interactive", "--base-url", baseUrl]);
-  assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, "0");
+  assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, "1");
   await runInstallerAt(home, ["--claude", "--uninstall"]);
   assert.equal(JSON.parse(fs.readFileSync(settingsPath, "utf8")).env.CLAUDE_CODE_AUTO_MODE_SERVER, "1");
 });
@@ -395,7 +485,7 @@ test("the return URL opens only after the router and key both verify", { skip: p
   }
   const returnUrl = "https://app.example.test/continue?selection=enterprise&harness=claude_code";
   const env = { PATH: `${fakeBin}${path.delimiter}${process.env.PATH}` };
-  await runInstallerAt(home, ["--claude", "--non-interactive", "--base-url", baseUrl, "--return-url", returnUrl], { envOverrides: { ...env, WEAVE_ROUTER_KEY: "rk_rejected" } });
+  await assert.rejects(runInstallerAt(home, ["--claude", "--non-interactive", "--base-url", baseUrl, "--return-url", returnUrl], { envOverrides: { ...env, WEAVE_ROUTER_KEY: "rk_rejected" } }));
   await runInstallerAt(home, ["--claude", "--non-interactive", "--base-url", `${baseUrl}/down`, "--return-url", returnUrl], { envOverrides: env });
   assert.equal(fs.existsSync(openLog), false);
   await runInstallerAt(home, ["--claude", "--non-interactive", "--base-url", baseUrl, "--return-url", returnUrl], { envOverrides: env });
@@ -405,8 +495,216 @@ test("the return URL opens only after the router and key both verify", { skip: p
   assert.equal(fs.readFileSync(openLog, "utf8"), `${returnUrl}\n`);
 });
 
+test("a non-interactive install exits 3 when the router rejects the key, and 0 when it cannot be checked", async () => {
+  const home = path.join(temporaryHome, "rejected-key");
+  const install = ["--claude", "--non-interactive", "--base-url"];
+  await assert.rejects(runInstallerAt(home, [...install, baseUrl], { envOverrides: { WEAVE_ROUTER_KEY: "rk_rejected" } }), { code: 3 });
+  assert.ok(fs.existsSync(path.join(home, ".claude", "settings.json")));
+  await runInstallerAt(home, [...install, "http://127.0.0.1:9"]);
+});
+
 test("native installer rejects a non-http return URL and a return URL on uninstall", async () => {
   await assert.rejects(runInstaller("--claude", "--non-interactive", "--base-url", baseUrl, "--return-url", "javascript:alert(1)"), (error) => error.stderr.includes("http:// or https://"));
   await assert.rejects(runInstaller("--claude", "--uninstall", "--return-url", "https://app.example.test"), (error) => error.stderr.includes("only for install"));
   await assert.rejects(runInstallerAt(path.join(temporaryHome, "env-return-url"), ["--claude", "--non-interactive", "--base-url", baseUrl], { envOverrides: { WEAVE_ROUTER_RETURN_URL: "file:///C:/Windows" } }), (error) => error.stderr.includes("WEAVE_ROUTER_RETURN_URL must be an http:// or https://"));
+});
+
+test("native Codex install preserves named model and omits weave-auto when hide_weave_auto is true", async () => {
+  const home = path.join(temporaryHome, "codex-hide-weave-auto");
+  const codexConfigPath = path.join(home, ".codex", "config.toml");
+  fs.mkdirSync(path.dirname(codexConfigPath), { recursive: true });
+  fs.writeFileSync(codexConfigPath, 'model = "gpt-6-astra"\nmodel_provider = "openai"\n');
+
+  await runInstallerAt(home, ["--codex", "--non-interactive", "--base-url", `${baseUrl}/hide-weave-auto`]);
+  let parsed = TOML.parse(fs.readFileSync(codexConfigPath, "utf8"));
+  assert.equal(parsed.model_provider, "weave");
+  assert.equal(parsed.model, "gpt-6-astra");
+
+  fs.writeFileSync(codexConfigPath, 'model = "weave-auto"\nmodel_provider = "weave"\n');
+  await runInstallerAt(home, ["--codex", "--non-interactive", "--base-url", `${baseUrl}/hide-weave-auto`]);
+  parsed = TOML.parse(fs.readFileSync(codexConfigPath, "utf8"));
+  assert.equal(parsed.model_provider, "weave");
+  assert.equal(Object.hasOwn(parsed, "model"), false);
+
+  const reinstallHome = path.join(temporaryHome, "codex-hide-restore");
+  const reinstallConfig = path.join(reinstallHome, ".codex", "config.toml");
+  fs.mkdirSync(path.dirname(reinstallConfig), { recursive: true });
+  fs.writeFileSync(reinstallConfig, 'model = "gpt-6-astra"\nmodel_provider = "openai"\n');
+  await runInstallerAt(reinstallHome, ["--codex", "--non-interactive", "--base-url", baseUrl]);
+  await runInstallerAt(reinstallHome, ["--codex", "--non-interactive", "--base-url", `${baseUrl}/hide-weave-auto`]);
+  await runInstallerAt(reinstallHome, ["--uninstall", "--codex"]);
+  parsed = TOML.parse(fs.readFileSync(reinstallConfig, "utf8"));
+  assert.equal(parsed.model, "gpt-6-astra");
+});
+
+test("native Antigravity install writes agy.cmd and router_key, reuses/rotates keys, protects user files, and uninstalls cleanly", async () => {
+  const home = path.join(temporaryHome, "antigravity-home");
+  const cliSettings = path.join(home, ".gemini", "antigravity-cli", "settings.json");
+  fs.mkdirSync(path.dirname(cliSettings), { recursive: true });
+  fs.writeFileSync(cliSettings, JSON.stringify({ theme: "dark" }));
+
+  const installOutput = await runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
+    envOverrides: { WEAVE_ROUTER_KEY: "rk_antigravity_one" },
+  });
+  const launcher = path.join(home, ".weave", "bin", "agy.cmd");
+  const keyFile = path.join(home, ".weave", "antigravity", "router_key");
+  const sessionSettings = path.join(home, ".weave", "antigravity", "settings.json");
+
+  assert.match(installOutput, /first on your PATH/);
+  assert.equal(fs.existsSync(launcher), true);
+  assert.equal(fs.readFileSync(keyFile, "utf8").trim(), "rk_antigravity_one");
+  assert.deepEqual(JSON.parse(fs.readFileSync(sessionSettings, "utf8")), { modelProvider: "gemini" });
+  assert.deepEqual(JSON.parse(fs.readFileSync(cliSettings, "utf8")), { theme: "dark" });
+
+  const launcherText = fs.readFileSync(launcher, "utf8");
+  assert.match(launcherText, /# Weave Router Antigravity launcher\./);
+  assert.match(launcherText, new RegExp(`ENDPOINT=${baseUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/antigravity`));
+  assert.doesNotMatch(launcherText, /rk_antigravity_one/);
+  assert.equal(launcherText.includes("\r\n"), true);
+
+  await runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
+    envOverrides: { WEAVE_ROUTER_KEY: "" },
+  });
+  assert.equal(fs.readFileSync(keyFile, "utf8").trim(), "rk_antigravity_one");
+
+  await runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
+    envOverrides: { WEAVE_ROUTER_KEY: "rk_antigravity_two" },
+  });
+  assert.equal(fs.readFileSync(keyFile, "utf8").trim(), "rk_antigravity_two");
+
+  await assert.rejects(
+    runInstallerAt(home, ["--antigravity", "--scope", "project", "--non-interactive", "--base-url", baseUrl]),
+    (error) => error.stderr.includes("user scope only"),
+  );
+  await assert.rejects(
+    runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", "file:///C:/Windows"]),
+    (error) => error.stderr.includes("http:// or https://"),
+  );
+  await assert.rejects(
+    runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", `${baseUrl}/bad&cmd`]),
+    (error) => error.stderr.includes("unsupported in Windows batch launchers"),
+  );
+
+  fs.writeFileSync(sessionSettings, JSON.stringify({ modelProvider: "gemini", custom: true }));
+  await assert.rejects(
+    runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
+      envOverrides: { WEAVE_ROUTER_KEY: "rk_antigravity_settings_guard" },
+    }),
+    (error) => error.stderr.includes("user-owned"),
+  );
+  assert.equal(fs.readFileSync(keyFile, "utf8").trim(), "rk_antigravity_two");
+  await runInstallerAt(home, ["--uninstall", "--antigravity"]);
+  assert.equal(fs.existsSync(sessionSettings), true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(sessionSettings, "utf8")), { modelProvider: "gemini", custom: true });
+  fs.rmSync(sessionSettings, { force: true });
+
+  await runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
+    envOverrides: { WEAVE_ROUTER_KEY: "rk_antigravity_two" },
+  });
+  fs.writeFileSync(launcher, "@echo off\r\necho mine\r\n");
+  await assert.rejects(
+    runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
+      envOverrides: { WEAVE_ROUTER_KEY: "rk_antigravity_three" },
+    }),
+    (error) => error.stderr.includes("user-owned"),
+  );
+  assert.equal(fs.readFileSync(keyFile, "utf8").trim(), "rk_antigravity_two");
+  assert.match(fs.readFileSync(launcher, "utf8"), /echo mine/);
+
+  await runInstallerAt(home, ["--uninstall", "--antigravity"]);
+  assert.equal(fs.existsSync(launcher), true);
+  assert.equal(fs.existsSync(keyFile), false);
+  assert.equal(fs.existsSync(sessionSettings), false);
+
+  fs.rmSync(launcher, { force: true });
+  await runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
+    envOverrides: { WEAVE_ROUTER_KEY: "rk_antigravity_clean" },
+  });
+  fs.writeFileSync(path.join(home, ".weave", "bin", "agy"), "#!/usr/bin/env bash\n# Weave Router Antigravity launcher.\n");
+  await runInstallerAt(home, ["--uninstall", "--antigravity"]);
+  assert.equal(fs.existsSync(launcher), false);
+  assert.equal(fs.existsSync(path.join(home, ".weave", "bin", "agy")), false);
+  assert.equal(fs.existsSync(keyFile), false);
+  assert.equal(fs.existsSync(sessionSettings), false);
+  assert.equal(fs.existsSync(path.join(home, ".weave")), false);
+});
+
+test("native Antigravity agy.cmd launcher routes to the real agy on PATH and reads rotated keys", { skip: process.platform !== "win32" && "agy.cmd executes via cmd.exe on Windows" }, async () => {
+  const home = path.join(temporaryHome, "antigravity-exec");
+  const fakeAgyDir = path.join(home, "real-agy-bin");
+  const extraWeaveDir = path.join(home, "other-weave-bin");
+  fs.mkdirSync(fakeAgyDir, { recursive: true });
+  fs.mkdirSync(extraWeaveDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(fakeAgyDir, "agy.cmd"),
+    [
+      "@echo off",
+      "echo key=%GEMINI_API_KEY%",
+      "echo base=%GOOGLE_GEMINI_BASE_URL%",
+      "echo args=%*",
+      "",
+    ].join("\r\n"),
+  );
+  fs.writeFileSync(
+    path.join(extraWeaveDir, "agy.cmd"),
+    "@echo off\r\nrem # Weave Router Antigravity launcher.\r\necho wrong-launcher\r\n",
+  );
+
+  await runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
+    envOverrides: { WEAVE_ROUTER_KEY: "rk_exec_one" },
+  });
+  const weaveBin = path.join(home, ".weave", "bin");
+  const launcher = path.join(weaveBin, "agy.cmd");
+  const settingsFile = path.join(home, ".weave", "antigravity", "settings.json");
+  const systemRoot = process.env.SystemRoot || "C:\\Windows";
+  const system32 = path.join(systemRoot, "System32");
+
+  const firstRun = await runFile(path.join(system32, "cmd.exe"), ["/d", "/c", launcher, "--print", "hi"], {
+    env: {
+      SystemRoot: systemRoot,
+      PATHEXT: ".COM;.EXE;.BAT;.CMD",
+      PATH: [weaveBin, extraWeaveDir, fakeAgyDir, system32].join(path.delimiter),
+    },
+  });
+  const firstLines = firstRun.stdout.trim().split(/\r?\n/);
+  assert.equal(firstLines[0], "key=rk_exec_one");
+  assert.equal(firstLines[1], `base=${baseUrl}/antigravity`);
+  assert.equal(firstLines[2], `args=--settings "${settingsFile}" --print hi`);
+
+  const decoyCwd = path.join(home, "untrusted-repo");
+  fs.mkdirSync(decoyCwd, { recursive: true });
+  fs.writeFileSync(path.join(decoyCwd, "agy.cmd"), "@echo off\r\necho wrong-cwd-launcher\r\n");
+  const cwdRun = await runFile(path.join(system32, "cmd.exe"), ["/d", "/c", launcher], {
+    cwd: decoyCwd,
+    env: {
+      SystemRoot: systemRoot,
+      PATHEXT: ".COM;.EXE;.BAT;.CMD",
+      PATH: [weaveBin, fakeAgyDir, system32].join(path.delimiter),
+    },
+  });
+  assert.equal(cwdRun.stdout.trim().split(/\r?\n/)[0], "key=rk_exec_one");
+  assert.doesNotMatch(cwdRun.stdout, /wrong-cwd-launcher/);
+
+  await runInstallerAt(home, ["--antigravity", "--non-interactive", "--base-url", baseUrl], {
+    envOverrides: { WEAVE_ROUTER_KEY: "rk_exec_two" },
+  });
+  const secondRun = await runFile(path.join(system32, "cmd.exe"), ["/d", "/c", launcher], {
+    env: {
+      SystemRoot: systemRoot,
+      PATHEXT: ".COM;.EXE;.BAT;.CMD",
+      PATH: [weaveBin, fakeAgyDir, system32].join(path.delimiter),
+    },
+  });
+  assert.equal(secondRun.stdout.trim().split(/\r?\n/)[0], "key=rk_exec_two");
+
+  await assert.rejects(
+    runFile(path.join(system32, "cmd.exe"), ["/d", "/c", launcher], {
+      env: {
+        SystemRoot: systemRoot,
+        PATHEXT: ".COM;.EXE;.BAT;.CMD",
+        PATH: [weaveBin, system32].join(path.delimiter),
+      },
+    }),
+    (error) => error.code === 127 && error.stderr.includes("not on PATH"),
+  );
 });

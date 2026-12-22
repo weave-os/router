@@ -8,7 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"weave-os/router/internal/auth"
 	"weave-os/router/internal/billing"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/ingress"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/subscriptions"
 	"weave-os/router/internal/subscriptions/entitlement"
 
@@ -24,17 +28,17 @@ func TestSubscriptionOnlyWarningsForReason(t *testing.T) {
 		ctx  context.Context
 		want string
 	}{
-		"not subscription-only": {context.Background(), ""},
+		"not subscription-only": {testHarnessCtx(), ""},
 		"credits depleted": {
-			billing.WithSubscriptionOnly(context.Background(), billing.SubscriptionOnlyCreditsDepleted),
-			subscriptionOnlyWarningMarker,
+			billing.WithSubscriptionOnly(testHarnessCtx(), billing.SubscriptionOnlyCreditsDepleted),
+			"",
 		},
 		"spend cap reached": {
-			billing.WithSubscriptionOnly(context.Background(), billing.SubscriptionOnlySpendCapReached),
+			billing.WithSubscriptionOnly(testHarnessCtx(), billing.SubscriptionOnlySpendCapReached),
 			subscriptionSpendCapWarningMarker,
 		},
 		"linked first": {
-			billing.WithSubscriptionOnly(context.Background(), billing.SubscriptionOnlyLinkedFirst),
+			billing.WithSubscriptionOnly(testHarnessCtx(), billing.SubscriptionOnlyLinkedFirst),
 			"",
 		},
 	} {
@@ -54,16 +58,16 @@ func TestSpendCapWarningDoesNotClaimDepletedCredits(t *testing.T) {
 
 func TestSubscriptionOnlyUnavailableNamesTheGate(t *testing.T) {
 	capCtx := billing.WithSubscriptionOnly(context.Background(), billing.SubscriptionOnlySpendCapReached)
-	assert.Equal(t, ErrSpendCapSubscriptionUnavailable, subscriptionOnlyUnavailable(capCtx))
-	assert.ErrorIs(t, subscriptionOnlyUnavailable(capCtx), ErrCreditsExhaustedSubscriptionUnavailable,
+	assert.Equal(t, credentials.ErrSpendCapSubscriptionUnavailable, credentials.SubscriptionOnlyUnavailable(capCtx))
+	require.ErrorIs(t, credentials.SubscriptionOnlyUnavailable(capCtx), credentials.ErrCreditsExhaustedSubscriptionUnavailable,
 		"refusal checks match the credits sentinel, so the cap variant must wrap it")
 
 	depletedCtx := billing.WithSubscriptionOnly(context.Background(), billing.SubscriptionOnlyCreditsDepleted)
-	assert.Equal(t, ErrCreditsExhaustedSubscriptionUnavailable, subscriptionOnlyUnavailable(depletedCtx))
+	assert.Equal(t, credentials.ErrCreditsExhaustedSubscriptionUnavailable, credentials.SubscriptionOnlyUnavailable(depletedCtx))
 }
 
 func TestSubscriptionOnlyWarningShowsOncePerConversation(t *testing.T) {
-	capCtx := billing.WithSubscriptionOnly(context.Background(), billing.SubscriptionOnlySpendCapReached)
+	capCtx := billing.WithSubscriptionOnly(testHarnessCtx(), billing.SubscriptionOnlySpendCapReached)
 	fresh := withSubscriptionOnlyWarningEcho(capCtx, []byte(`{"messages":[{"role":"user","content":"hi"}]}`))
 	assert.Equal(t, subscriptionSpendCapWarningMarker, routerNoticeForRequest(fresh, http.Header{}, subscriptions.ProviderClaude, "model", "").Text)
 
@@ -72,10 +76,6 @@ func TestSubscriptionOnlyWarningShowsOncePerConversation(t *testing.T) {
 	shown := withSubscriptionOnlyWarningEcho(capCtx, shownBody)
 	assert.Empty(t, routerNoticeForRequest(shown, http.Header{}, subscriptions.ProviderClaude, "model", "").Text,
 		"a warning the conversation already shows must not repeat")
-
-	depleted := billing.WithSubscriptionOnly(shown, billing.SubscriptionOnlyCreditsDepleted)
-	assert.Equal(t, subscriptionOnlyWarningMarker, routerNoticeForRequest(depleted, http.Header{}, subscriptions.ProviderClaude, "model", "").Text,
-		"a changed reason is new information and must show")
 
 	delegated := withSubscriptionOnlyWarningEcho(shown, []byte(`{"messages":[{"role":"user","content":"stripped"}]}`))
 	assert.Empty(t, routerNoticeForRequest(delegated, http.Header{}, subscriptions.ProviderClaude, "model", "").Text,
@@ -96,22 +96,50 @@ func TestSubscriptionOnlyUnavailableNamesTheSpentAllowanceWindow(t *testing.T) {
 		ResetsAt: time.Date(2026, 3, 14, 12, 0, 0, 0, time.UTC),
 	})
 
-	depleted := subscriptionOnlyUnavailable(billing.WithSubscriptionOnly(spent, billing.SubscriptionOnlyCreditsDepleted))
-	assert.ErrorIs(t, depleted, ErrCreditsExhaustedSubscriptionUnavailable, "refusal checks match the credits sentinel")
-	cls, ok := ClassifyDispatchError(errors.Join(depleted, ErrSubscriptionPoolExhausted))
+	depleted := credentials.SubscriptionOnlyUnavailable(billing.WithSubscriptionOnly(spent, billing.SubscriptionOnlyCreditsDepleted))
+	require.ErrorIs(t, depleted, credentials.ErrCreditsExhaustedSubscriptionUnavailable, "refusal checks match the credits sentinel")
+	cls, ok := ClassifyDispatchError(errors.Join(depleted, credentials.ErrSubscriptionPoolExhausted))
 	require.True(t, ok)
-	assert.Equal(t, DispatchErrorCreditsExhausted, cls.Kind)
+	assert.Equal(t, ingress.DispatchErrorCreditsExhausted, cls.Kind)
 	assert.Equal(t, http.StatusPaymentRequired, cls.Status)
 	assert.Contains(t, cls.Message, "Boost plan's six-hour allowance is used up")
 	assert.Contains(t, cls.Message, "12:00 UTC on Mar 14")
 	assert.Contains(t, cls.Message, topUpURL)
 	assert.NotContains(t, cls.Message, "credits are exhausted")
 
-	capped := subscriptionOnlyUnavailable(billing.WithSubscriptionOnly(spent, billing.SubscriptionOnlySpendCapReached))
-	assert.ErrorIs(t, capped, ErrSpendCapSubscriptionUnavailable)
+	capped := credentials.SubscriptionOnlyUnavailable(billing.WithSubscriptionOnly(spent, billing.SubscriptionOnlySpendCapReached))
+	require.ErrorIs(t, capped, credentials.ErrSpendCapSubscriptionUnavailable)
 	cls, ok = ClassifyDispatchError(capped)
 	require.True(t, ok)
-	assert.Equal(t, DispatchErrorSpendCapReached, cls.Kind)
+	assert.Equal(t, ingress.DispatchErrorSpendCapReached, cls.Kind)
 	assert.Contains(t, cls.Message, "spend cap")
 	assert.NotContains(t, cls.Message, topUpURL)
+}
+
+func spendCapOnCustomerKey() context.Context {
+	ctx := billing.WithSubscriptionOnly(testHarnessCtx(), billing.SubscriptionOnlySpendCapReached)
+	return context.WithValue(ctx, requestcontext.CredentialsContextKey{}, &requestcontext.Credentials{APIKey: []byte("synthetic-key"), Source: requestcontext.SourceBYOK})
+}
+
+func TestSpendCapKeyWarningShowsOncePerConversation(t *testing.T) {
+	const model = "claude-haiku-4-5"
+	fresh := withSubscriptionOnlyWarningEcho(spendCapOnCustomerKey(), []byte(`{"messages":[{"role":"user","content":"hi"}]}`))
+	assert.Equal(t, subscriptionSpendCapKeyWarningMarker, routerNoticeForRequest(fresh, http.Header{}, subscriptions.ProviderClaude, model, "").Text)
+
+	shownBody := []byte(`{"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"text","text":` +
+		jsonString(subscriptionSpendCapKeyWarningMarker+"hello") + `}]},{"role":"user","content":"again"}]}`)
+	shown := withSubscriptionOnlyWarningEcho(spendCapOnCustomerKey(), shownBody)
+	assert.Empty(t, routerNoticeForRequest(shown, http.Header{}, subscriptions.ProviderClaude, model, "").Text,
+		"a key warning the conversation already shows must not repeat")
+}
+
+func TestSpendCapWarningNamesTheLinkedPlanItWillLease(t *testing.T) {
+	ctx := context.WithValue(spendCapOnCustomerKey(), credentials.ManagedSubscriptionProvidersContextKey{},
+		map[auth.SubscriptionProvider]struct{}{auth.SubscriptionProvider(subscriptions.ProviderClaude): {}})
+	assert.Equal(t, subscriptionSpendCapWarningMarker,
+		routerNoticeForRequest(ctx, http.Header{}, subscriptions.ProviderClaude, "claude-haiku-4-5", "").Text,
+		"a plan_first key yields to the linked plan the dispatcher leases")
+	assert.Equal(t, subscriptionSpendCapKeyWarningMarker,
+		routerNoticeForRequest(ctx, http.Header{}, subscriptions.ProviderClaude, "gpt-5.6-sol", "").Text,
+		"the linked Claude plan cannot serve another provider's model")
 }

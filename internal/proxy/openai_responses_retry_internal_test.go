@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 
 	"github.com/stretchr/testify/assert"
@@ -75,17 +77,17 @@ func (c *responsesRetryClient) Passthrough(context.Context, providers.PreparedRe
 // to chat/completions is the 400 this migration exists to remove.
 func TestProxyOpenAIChatCompletion_SameBindingRetryStaysOnResponses(t *testing.T) {
 	client := &responsesRetryClient{}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		staticRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-5.6-luna", Reason: "test"}},
-		map[string]providers.Client{providers.ProviderOpenAI: client},
-		nil, false, nil, nil, false, providers.ProviderOpenAI, "gpt-5.6-sol", nil,
-	)
-	svc.retrySleep = noopSleep
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: client}),
+		nil, nil, false, providers.ProviderOpenAI, "gpt-5.6-sol", nil))
+
+	svc.engine.SetRetrySleep(noopSleep)
 
 	body := `{"model":"auto","stream":false,"max_tokens":256,"messages":[{"role":"user","content":"read main.go"}],"tools":[{"type":"function","function":{"name":"read_file","parameters":{"type":"object"}}}],"reasoning_effort":"medium"}`
 	rec := httptest.NewRecorder()
 	require.NoError(t, svc.ProxyOpenAIChatCompletion(context.Background(), []byte(body), rec,
-		httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))))
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(body))))
 
 	assert.Equal(t, []providers.Endpoint{providers.EndpointResponses, providers.EndpointResponses}, client.endpoints)
 	assert.NotContains(t, rec.Body.String(), "overloaded", "the failed pre-commit attempt must not reach the client")
@@ -119,23 +121,23 @@ func TestProxyMessages_SiblingFailoverOntoOpenAIUsesResponses(t *testing.T) {
 			CandidateProviders: map[string]string{"gpt-5.6-luna": providers.ProviderOpenAI},
 		},
 	}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		staticRouter{decision: decision},
-		map[string]providers.Client{
+		dispatch.NewClients(map[string]providers.Client{
 			providers.ProviderAnthropic: failing,
 			providers.ProviderOpenAI:    rescue,
-		},
-		nil, false, nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil,
-	).WithDeploymentKeyedProviders(map[string]struct{}{
-		providers.ProviderAnthropic: {},
-		providers.ProviderOpenAI:    {},
-	})
-	svc.retrySleep = noopSleep
+		}),
+		nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
+		WithDeploymentKeyedProviders(map[string]struct{}{
+			providers.ProviderAnthropic: {},
+			providers.ProviderOpenAI:    {},
+		})
+	svc.engine.SetRetrySleep(noopSleep)
 
 	body := `{"model":"claude-opus-5","max_tokens":1024,"stream":true,"messages":[{"role":"user","content":"read main.go"}],"tools":[{"name":"read_file","input_schema":{"type":"object","properties":{"path":{"type":"string"}}}}],"thinking":{"type":"adaptive"}}`
 	rec := httptest.NewRecorder()
 	require.NoError(t, svc.ProxyMessages(context.Background(), []byte(body), rec,
-		httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))))
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(body))))
 
 	assert.Positive(t, failing.calls, "the routed Anthropic binding must be tried first")
 	require.Len(t, rescue.endpoints, 2, "the rescue retries in place on its own binding")
@@ -186,48 +188,48 @@ func (c *emptyThenOKResponsesClient) Passthrough(context.Context, providers.Prep
 
 func TestProxyOpenAIResponses_RetriesNativeEmptyCompletion(t *testing.T) {
 	client := &emptyThenOKResponsesClient{}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		staticRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-5.6-luna", Reason: "test"}},
-		map[string]providers.Client{providers.ProviderOpenAI: client},
-		nil, false, nil, nil, false, providers.ProviderOpenAI, "gpt-5.6-sol", nil,
-	)
-	svc.retrySleep = noopSleep
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: client}),
+		nil, nil, false, providers.ProviderOpenAI, "gpt-5.6-sol", nil))
+
+	svc.engine.SetRetrySleep(noopSleep)
 	body := "{\"model\":\"gpt-5.6-luna\",\"input\":\"hi\"}"
 	rec := httptest.NewRecorder()
 	require.NoError(t, svc.ProxyOpenAIResponses(context.Background(), []byte(body), rec,
-		httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))))
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader(body))))
 	assert.Equal(t, 2, client.calls)
 	assert.Contains(t, rec.Body.String(), "resp_ok")
 }
 
 func TestProxyOpenAIResponses_RetriesNativeStreamingEmptyCompletion(t *testing.T) {
 	client := &emptyThenOKResponsesClient{streaming: true}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		staticRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-5.6-luna", Reason: "test"}},
-		map[string]providers.Client{providers.ProviderOpenAI: client},
-		nil, false, nil, nil, false, providers.ProviderOpenAI, "gpt-5.6-sol", nil,
-	)
-	svc.retrySleep = noopSleep
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: client}),
+		nil, nil, false, providers.ProviderOpenAI, "gpt-5.6-sol", nil))
+
+	svc.engine.SetRetrySleep(noopSleep)
 	body := "{\"model\":\"gpt-5.6-luna\",\"stream\":true,\"input\":\"hi\"}"
 	rec := httptest.NewRecorder()
 	require.NoError(t, svc.ProxyOpenAIResponses(context.Background(), []byte(body), rec,
-		httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))))
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader(body))))
 	assert.Equal(t, 2, client.calls)
 	assert.Contains(t, rec.Body.String(), "ok")
 }
 
 func TestProxyOpenAIChatCompletion_RetriesNonStreamingEmptyCompletion(t *testing.T) {
 	client := &emptyThenOKResponsesClient{streaming: true}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		staticRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: "gpt-5.6-luna", Reason: "test"}},
-		map[string]providers.Client{providers.ProviderOpenAI: client},
-		nil, false, nil, nil, false, providers.ProviderOpenAI, "gpt-5.6-sol", nil,
-	)
-	svc.retrySleep = noopSleep
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: client}),
+		nil, nil, false, providers.ProviderOpenAI, "gpt-5.6-sol", nil))
+
+	svc.engine.SetRetrySleep(noopSleep)
 	body := "{\"model\":\"auto\",\"stream\":false,\"max_tokens\":256,\"messages\":[{\"role\":\"user\",\"content\":\"read main.go\"}],\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"parameters\":{\"type\":\"object\"}}}],\"reasoning_effort\":\"medium\"}"
 	rec := httptest.NewRecorder()
 	require.NoError(t, svc.ProxyOpenAIChatCompletion(context.Background(), []byte(body), rec,
-		httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))))
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(body))))
 	assert.Equal(t, 2, client.calls)
 	assert.Contains(t, rec.Body.String(), "ok")
 }
@@ -262,15 +264,15 @@ func TestProxyOpenAIResponses_RetriesTranslatedStreamingEmptyCompletion(t *testi
 	client := &emptyThenOKChatCompletionsClient{beforeProxy: func() {
 		assert.Contains(t, rec.Body.String(), "event: response.created\n", "the client must see the prelude before provider dispatch, even without a notice")
 	}}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		staticRouter{decision: router.Decision{Provider: providers.ProviderXAI, Model: servedModel, Reason: "test"}},
-		map[string]providers.Client{providers.ProviderXAI: client},
-		nil, false, nil, nil, false, providers.ProviderXAI, servedModel, nil,
-	)
-	svc.retrySleep = noopSleep
-	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: ClientAppCodex})
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderXAI: client}),
+		nil, nil, false, providers.ProviderXAI, servedModel, nil))
+
+	svc.engine.SetRetrySleep(noopSleep)
+	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppCodex})
 	body := "{\"model\":\"gpt-6-astra\",\"stream\":true,\"input\":\"Continue the task.\"}"
-	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader(body))
 	req.Header.Set("X-Weave-Routing-Marker", "off")
 	require.NoError(t, svc.ProxyOpenAIResponses(ctx, []byte(body), rec, req))
 	assert.Equal(t, 2, client.calls)

@@ -9,6 +9,7 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
 
 	"github.com/gin-gonic/gin"
@@ -23,6 +24,7 @@ func (g stubAllowedModelsGate) ResolveAllowedModelsHeader(ctx context.Context) b
 }
 
 func runAllowedModelsMiddleware(t *testing.T, installation *auth.Installation, header string) (int, proxy.RequestAllowedModels, bool) {
+	t.Helper()
 	return runAllowedModelsMiddlewareWithDefault(t, installation, header, false)
 }
 
@@ -37,16 +39,18 @@ func runAllowedModelsMiddlewareWithDefault(t *testing.T, installation *auth.Inst
 		}
 		c.Next()
 	})
-	engine.Use(middleware.WithAllowedModelsOverride(stubAllowedModelsGate(deploymentDefault)))
+	engine.Use(middleware.WithAllowedModelsOverride(stubAllowedModelsGate(deploymentDefault), func(raw string, installationAllowed []string, routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) (any, error) {
+		return proxy.ParseAllowedModelsHeader(raw, installationAllowed, routeDecisionAliases, gatewayModelAliases)
+	}))
 	var observed proxy.RequestAllowedModels
 	var ok bool
 	engine.POST("/v1/messages", func(c *gin.Context) {
-		observed, ok = c.Request.Context().Value(proxy.RequestAllowedModelsContextKey{}).(proxy.RequestAllowedModels)
+		observed, ok = c.Request.Context().Value(requestcontext.RequestAllowedModelsContextKey{}).(proxy.RequestAllowedModels)
 		c.Status(http.StatusOK)
 	})
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
 	if header != "" {
-		req.Header.Set(proxy.AllowedModelsHeader, header)
+		req.Header.Set(requestcontext.AllowedModelsHeader, header)
 	}
 	rec := httptest.NewRecorder()
 	engine.ServeHTTP(rec, req)
@@ -66,7 +70,7 @@ func TestAllowedModelsOverride_UnauthorizedIsForbidden(t *testing.T) {
 }
 
 func TestAllowedModelsOverride_PolicyHeadersAuthorize(t *testing.T) {
-	status, got, ok := runAllowedModelsMiddleware(t, &auth.Installation{PolicyHeaderOverridesEnabled: true}, "gpt-5-6-sol,terra")
+	status, got, ok := runAllowedModelsMiddleware(t, &auth.Installation{PolicyHeaderOverridesEnabled: true}, "gpt-5-6-sol,gpt-5-6-terra")
 	require.Equal(t, http.StatusOK, status)
 	require.True(t, ok)
 	assert.Equal(t, []string{"gpt-5.6-sol", "gpt-5.6-terra"}, got.Effective)
@@ -82,7 +86,7 @@ func TestAllowedModelsOverride_OrgFlagAuthorizes(t *testing.T) {
 
 func TestAllowedModelsOverride_IntersectsInstallationAllowlist(t *testing.T) {
 	installation := &auth.Installation{PolicyHeaderOverridesEnabled: true, AllowedModels: []string{"gpt-5.6-sol"}}
-	status, got, ok := runAllowedModelsMiddleware(t, installation, "gpt-5-6-sol,terra")
+	status, got, ok := runAllowedModelsMiddleware(t, installation, "gpt-5-6-sol,gpt-5-6-terra")
 	require.Equal(t, http.StatusOK, status)
 	require.True(t, ok)
 	assert.Equal(t, []string{"gpt-5.6-sol", "gpt-5.6-terra"}, got.Requested)
@@ -91,7 +95,7 @@ func TestAllowedModelsOverride_IntersectsInstallationAllowlist(t *testing.T) {
 
 func TestAllowedModelsOverride_EmptyIntersectionIsBadRequest(t *testing.T) {
 	installation := &auth.Installation{PolicyHeaderOverridesEnabled: true, AllowedModels: []string{"gpt-5.6-sol"}}
-	status, _, ok := runAllowedModelsMiddleware(t, installation, "terra")
+	status, _, ok := runAllowedModelsMiddleware(t, installation, "gpt-5-6-terra")
 	assert.Equal(t, http.StatusBadRequest, status)
 	assert.False(t, ok)
 }
@@ -100,6 +104,18 @@ func TestAllowedModelsOverride_UnknownModelIsBadRequest(t *testing.T) {
 	status, _, ok := runAllowedModelsMiddleware(t, &auth.Installation{PolicyHeaderOverridesEnabled: true}, "gpt-5-6-sol,nope")
 	assert.Equal(t, http.StatusBadRequest, status)
 	assert.False(t, ok)
+}
+
+func TestAllowedModelsOverride_TranslatesRouteDecisionAliases(t *testing.T) {
+	installation := &auth.Installation{
+		PolicyHeaderOverridesEnabled: true,
+		AllowedModels:                []string{"gpt-5.6-sol", "gpt-5.6-terra"},
+		RouteDecisionModelAliases:    map[string]string{"gpt-5.6-sol": "gateway-sol", "gpt-5.6-terra": "gateway-terra"},
+	}
+	status, got, ok := runAllowedModelsMiddleware(t, installation, "gateway-sol,gateway-terra")
+	require.Equal(t, http.StatusOK, status)
+	require.True(t, ok)
+	assert.Equal(t, []string{"gpt-5.6-sol", "gpt-5.6-terra"}, got.Effective)
 }
 
 func TestAllowedModelsOverride_DeploymentDefaultAuthorizes(t *testing.T) {

@@ -8,7 +8,6 @@ import (
 	"slices"
 	"time"
 
-	"weave-os/router/internal/config"
 	"weave-os/router/internal/policyclient"
 	"weave-os/router/internal/policyregistry"
 	"weave-os/router/internal/router"
@@ -83,9 +82,6 @@ func hmmPolicySnapshotBuilder(
 		if capabilities.SchemaVersion != policy.SchemaVersionV4 {
 			return nil, fmt.Errorf("classifier capabilities schema %q is not %q", capabilities.SchemaVersion, policy.SchemaVersionV4)
 		}
-		// The sidecar reports these false because the v4 classifier never sees
-		// preferences or a quality/price bias; the strategy still honors both
-		// because Go's arm selector applies them after classification.
 		capabilities.HonorsQualityPriceBias = true
 		capabilities.HonorsPreferredModels = true
 		capabilities.SupportsRoutingDistribution = true
@@ -96,7 +92,7 @@ func hmmPolicySnapshotBuilder(
 			artifactID, artifactSHA := expectedClassifier.ArtifactID, expectedClassifier.PackageSHA256
 			if router.IsBetaStrategy(strategy) {
 				variant, found := expectedClassifier.Variants[strategy]
-				if !found && !(strategy == router.StrategyHMMBeta && candidate.HeadSnapshot.Head.Lane == policyregistry.LaneBeta) {
+				if !found && (strategy != router.StrategyHMMBeta || candidate.HeadSnapshot.Head.Lane != policyregistry.LaneBeta) {
 					continue
 				}
 				if found {
@@ -160,27 +156,7 @@ func buildHMMPolicyRoutersV5(
 	if err != nil {
 		return nil, err
 	}
-	var client *policyclient.Client
-	integrationURL := config.GetOr("ROUTER_HMM_INTEGRATION_URL", "")
-	if integrationURL == "" {
-		client = classifierClient
-	} else {
-		integrationOptions := []policyclient.Option{policyclient.WithAttemptTimeout(attemptTimeout)}
-		if taskResolver != nil {
-			integrationOptions = append(integrationOptions, policyclient.WithTaskDomain(taskResolver))
-		}
-		integrationClient, integrationErr := buildHMMPolicyClientWithGoogleIDTokenFactory(
-			integrationURL, authMode, timeout, policyclient.NewGoogleIDToken,
-			integrationOptions...,
-		)
-		if integrationErr != nil {
-			return nil, integrationErr
-		}
-		client, err = policyclient.NewWithClassifierService(integrationClient, classifierClient)
-		if err != nil {
-			return nil, err
-		}
-	}
+	client := classifierClient
 	release := candidate.ClassifierReleaseV5
 	capabilities, err := client.CapabilitiesForClassifierRelease(
 		ctx, candidate.ClassifierSelectionID, candidate.ClassifierReleaseID,

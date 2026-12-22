@@ -42,12 +42,9 @@ func TestSessionAffinity_FireworksSetsHeaderNotBody(t *testing.T) {
 	assert.False(t, hasBody, "Fireworks must not carry the OpenAI prompt_cache_key body field")
 }
 
-// Makora and Together are serverless OpenAI-compat upstreams that were missing
-// from the old literal affinity list, so their turns paid a cold-replica
-// prefill. Keying the header off the OpenAI-compat family gives them replica
-// stickiness with no per-provider edit.
-func TestSessionAffinity_MakoraAndTogetherSetHeader(t *testing.T) {
-	for _, provider := range []string{providers.ProviderMakora, providers.ProviderTogether} {
+// OpenAI-compatible upstreams use the affinity header for replica stickiness.
+func TestSessionAffinity_DeepInfraAndTogetherSetHeader(t *testing.T) {
+	for _, provider := range []string{providers.ProviderDeepInfra, providers.ProviderTogether} {
 		t.Run(provider, func(t *testing.T) {
 			env, err := translate.ParseAnthropic(anthropicSrc())
 			require.NoError(t, err)
@@ -304,6 +301,7 @@ func TestSessionAffinity_OpenAIFallsBackToStablePrefixKey(t *testing.T) {
 	src := []byte(`{"model":"claude-opus-4-7","system":"you are a helpful assistant","tools":[{"name":"read","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"hi"}],"max_tokens":256}`)
 
 	prepare := func(t *testing.T) string {
+		t.Helper()
 		env, err := translate.ParseAnthropic(src)
 		require.NoError(t, err)
 		out, err := env.PrepareOpenAI(nil, translate.EmitOptions{
@@ -326,6 +324,7 @@ func TestSessionAffinity_OpenAIFallsBackToStablePrefixKey(t *testing.T) {
 // fallback key, so unrelated conversations don't share one cache bucket.
 func TestSessionAffinity_OpenAIFallbackKeyVariesByPrefix(t *testing.T) {
 	keyFor := func(t *testing.T, system string) string {
+		t.Helper()
 		src := []byte(`{"model":"claude-opus-4-7","system":` + system + `,"messages":[{"role":"user","content":"hi"}],"max_tokens":256}`)
 		env, err := translate.ParseAnthropic(src)
 		require.NoError(t, err)

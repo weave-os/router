@@ -4,57 +4,48 @@ import (
 	"context"
 	"net/http"
 
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/providers"
-	"weave-os/router/internal/subscriptions"
+	"weave-os/router/internal/requestcontext"
 )
 
-type claudeSubscriptionPlanKey struct{}
-
-// WithClaudeSubscriptionPlanReader sets the provider identity source. A nil
-// reader leaves plans unverified and cannot identify any account as Enterprise.
-func (s *Service) WithClaudeSubscriptionPlanReader(reader providers.SubscriptionPlanReader) *Service {
-	s.claudePlans = nil
-	if reader != nil {
-		s.claudePlans = subscriptions.NewPlanResolver(reader, s.clockNow)
-	}
-	return s
-}
-
 func (s *Service) withClaudeSubscriptionProfile(ctx context.Context, headers http.Header) context.Context {
-	if s.claudePlans == nil || subscriptionRoutingDisabledForRequest(ctx) || subscriptionFundingOutOfPlayForRequest(ctx) || anthropicBYOKConfigured(ctx) {
+	if s.credentials.ClaudePlans == nil || credentials.SubscriptionRoutingDisabledForRequest(ctx) || credentials.SubscriptionFundingOutOfPlayForRequest(ctx) || credentials.AnthropicBYOKFirst(ctx) {
 		return ctx
 	}
 	var token []byte
-	creds := CredentialsFromContext(ctx)
-	if creds != nil && (!creds.OAuth || creds.Source != credSourceSubscription) {
+	creds := credentials.CredentialsFromContext(ctx)
+	if creds != nil && (!creds.OAuth || creds.Source != requestcontext.SourceSubscription) {
 		return ctx
 	}
 	if creds != nil {
 		token = creds.APIKey
 	} else {
-		_, presented := presentSubscriptionTokens(ctx, headers)
+		_, presented := credentials.PresentSubscriptionTokens(ctx, headers)
 		token = []byte(presented)
 	}
 	if len(token) == 0 {
 		return ctx
 	}
-	plan := s.claudePlans.Resolve(ctx, token) // Resolver returns Unknown and logs lookup failures.
-	ctx = context.WithValue(ctx, claudeSubscriptionPlanKey{}, plan)
+	var plan providers.SubscriptionPlan
+	if creds != nil {
+		plan = s.credentials.ClaudePlans.ResolveSeat(ctx, creds.SubscriptionAccountID, token)
+	} else {
+		plan = s.credentials.ClaudePlans.Resolve(ctx, token)
+	}
+	if s.credentials.UsageObserver != nil {
+		plan = credentials.ClaudePlanFromUsage(plan, s.credentials.UsageObserver, token)
+	}
+	ctx = context.WithValue(ctx, credentials.ClaudeSubscriptionPlanKey{}, plan)
 	if creds != nil {
 		verified := *creds
 		verified.SubscriptionPlan = plan
-		ctx = context.WithValue(ctx, CredentialsContextKey{}, &verified)
+		ctx = context.WithValue(ctx, requestcontext.CredentialsContextKey{}, &verified)
 	}
 	return ctx
 }
 
-func claudeSubscriptionPlan(ctx context.Context) providers.SubscriptionPlan {
-	if creds := CredentialsFromContext(ctx); creds != nil && creds.OAuth && creds.Source == credSourceSubscription && creds.SubscriptionPlan != "" {
-		return creds.SubscriptionPlan
-	}
-	if state, _ := ctx.Value(ManagedSubscriptionUsageContextKey{}).(*ManagedSubscriptionUsage); state != nil && state.ClaudeSubscriptionPlan != "" {
-		return state.ClaudeSubscriptionPlan
-	}
-	plan, _ := ctx.Value(claudeSubscriptionPlanKey{}).(providers.SubscriptionPlan)
-	return plan
+func resolveBypassCredentialsForTelemetry(s *Service, ctx context.Context, provider, model string, headers http.Header) (context.Context, context.Context) {
+	ctx = s.resolveCredentials(ctx, provider, model, headers)
+	return ctx, s.withClaudeSubscriptionProfile(ctx, nil)
 }

@@ -28,6 +28,14 @@ func (subscriptionBudgetOwners) GetCredentialSubject(context.Context, string, st
 	return &auth.CredentialSubject{ID: "subject", ProjectionComplete: true, AccessEnabled: true}, nil
 }
 
+func (subscriptionBudgetOwners) GetSubscriberForEmail(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
+func (subscriptionBudgetOwners) GetEmailForSubject(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
 type subscriptionBudgetAccounts struct {
 	auth.SubscriptionAccountRepository
 }
@@ -52,8 +60,8 @@ func TestRegisteredSubscriptionRouteAllowsProviderExchangeBudget(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	svc := auth.NewService(nil, subscriptionBudgetKeys{}, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now).WithSubscriptionAccounts(subscriptionBudgetAccounts{}).WithCredentialSubjectLookup(subscriptionBudgetOwners{}).WithCodexEnrollmentVerifier(subscriptionBudgetVerifier{})
 	engine := gin.New()
-	server.Register(engine, svc, nil, nil, nil, server.DeploymentModeManaged, nil, nil, nil, nil)
-	request := httptest.NewRequest(http.MethodPost, "/v1/subscriptions/accounts", strings.NewReader(`{"provider":"codex","external_account_id":"workspace","refresh_token":"synthetic-refresh"}`))
+	server.Register(engine, svc, server.Services{}, nil, server.DeploymentModeManaged, nil, nil, nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/subscriptions/accounts", strings.NewReader(`{"provider":"codex","external_account_id":"workspace","refresh_token":"synthetic-refresh"}`))
 	request.Header.Set("Authorization", "Bearer rk_synthetic")
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()

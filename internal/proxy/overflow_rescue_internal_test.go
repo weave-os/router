@@ -12,7 +12,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/policy"
@@ -47,14 +51,14 @@ var gatewayOverflowIngresses = map[string]struct {
 func gatewayOverflowFixture(anthropicErr, openAIErr error) (*Service, context.Context, *gatewayCompactionClient, *gatewayCompactionClient) {
 	_, ctx, anthropicGateway, openAIGateway := gatewayCompactionFixture(anthropicErr)
 	openAIGateway.failWith = openAIErr
-	routed := NewService(staticRouter{decision: router.Decision{
+	routed := withHMMPorts(NewService(staticRouter{decision: router.Decision{
 		Provider: providers.ProviderAnthropicGateway,
 		Model:    gatewayCompactionOpusModel,
 		Reason:   "test",
-	}}, map[string]providers.Client{
+	}}, dispatch.NewClients(map[string]providers.Client{
 		providers.ProviderAnthropicGateway: anthropicGateway,
 		providers.ProviderOpenAIGateway:    openAIGateway,
-	}, nil, false, nil, &rolePinStore{}, false, providers.ProviderAnthropic, policy.PrecompactionDefaultModel, nil).
+	}), nil, &rolePinStore{}, false, providers.ProviderAnthropic, policy.PrecompactionDefaultModel, nil)).
 		WithRetrySleep(func(context.Context, time.Duration) error { return nil })
 	return routed, ctx, anthropicGateway, openAIGateway
 }
@@ -69,12 +73,12 @@ func TestGatewayOverflowOnOrdinaryTurnRescuesAcrossGateways(t *testing.T) {
 			body := []byte(ingress.body)
 			rec := httptest.NewRecorder()
 
-			err := ingress.proxy(svc)(ctx, body, rec, httptest.NewRequest(http.MethodPost, "/v1/x", bytes.NewReader(body)))
+			err := ingress.proxy(svc)(ctx, body, rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/x", bytes.NewReader(body)))
 
 			require.NoError(t, err)
 			assert.Equal(t, []string{gatewayCompactionOpusModel}, anthropicGateway.models, "same-gateway peers share the window that rejected it")
 			assert.Equal(t, []string{catalog.ModelGPT6Luna}, openAIGateway.models)
-			assert.Equal(t, catalog.ModelGPT6Luna, rec.Header().Get(HeaderRouterModel))
+			assert.Equal(t, catalog.ModelGPT6Luna, rec.Header().Get(requestcontext.HeaderRouterModel))
 			assert.Contains(t, rec.Body.String(), "summary")
 			assert.NotContains(t, rec.Body.String(), "prompt is too long")
 		})
@@ -88,19 +92,19 @@ func TestGatewayOverflowEverywhereOnOrdinaryTurnStillAsksToCompact(t *testing.T)
 		Status: http.StatusBadRequest,
 		Body:   []byte(`{"error":{"message":"Your input exceeds the context window of this model.","type":"invalid_request_error","code":"context_length_exceeded"}}`),
 	}
-	for name, ingress := range gatewayOverflowIngresses {
+	for name, surface := range gatewayOverflowIngresses {
 		t.Run(name, func(t *testing.T) {
 			svc, ctx, _, openAIGateway := gatewayOverflowFixture(cortexPromptTooLong(), lunaOverflow)
-			body := []byte(ingress.body)
+			body := []byte(surface.body)
 			rec := httptest.NewRecorder()
 
-			err := ingress.proxy(svc)(ctx, body, rec, httptest.NewRequest(http.MethodPost, "/v1/x", bytes.NewReader(body)))
+			err := surface.proxy(svc)(ctx, body, rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/x", bytes.NewReader(body)))
 
 			require.Error(t, err)
 			assert.Equal(t, []string{catalog.ModelGPT6Luna}, openAIGateway.models)
 			class, ok := ClassifyDispatchError(err)
 			require.True(t, ok)
-			assert.Equal(t, DispatchErrorContextWindowExceeded, class.Kind)
+			assert.Equal(t, ingress.DispatchErrorContextWindowExceeded, class.Kind)
 		})
 	}
 }
@@ -118,7 +122,7 @@ func TestGatewayNonOverflowRejectionOnOrdinaryTurnIsNotRescuedAcrossGateways(t *
 			body := []byte(ingress.body)
 			rec := httptest.NewRecorder()
 
-			err := ingress.proxy(svc)(ctx, body, rec, httptest.NewRequest(http.MethodPost, "/v1/x", bytes.NewReader(body)))
+			err := ingress.proxy(svc)(ctx, body, rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/x", bytes.NewReader(body)))
 
 			require.Error(t, err)
 			assert.NotEmpty(t, anthropicGateway.models)
@@ -132,14 +136,13 @@ func TestOverflowRescueDecisionsSkipRescuerPastItsWindow(t *testing.T) {
 	svc, ctx, _, _ := gatewayOverflowFixture(nil, nil)
 	failed := router.Decision{Provider: providers.ProviderAnthropicGateway, Model: gatewayCompactionOpusModel}
 
-	fits := svc.overflowRescueDecisions(ctx, failed, "main_loop", 1000, 0, contextWindowOutputReserve)
+	fits := svc.overflowRescueDecisions(ctx, failed, 1000, 0, contextWindowOutputReserve)
 	require.Len(t, fits, 1)
 	assert.Equal(t, catalog.ModelGPT6Luna, fits[0].Model)
 	assert.Equal(t, providers.ProviderOpenAIGateway, fits[0].Provider)
 
 	lunaWindow := catalog.ContextWindowForBinding(catalog.ModelGPT6Luna, providers.ProviderOpenAIGateway)
-	assert.Empty(t, svc.overflowRescueDecisions(ctx, failed, "main_loop", lunaWindow, 0, contextWindowOutputReserve))
-	assert.Empty(t, svc.overflowRescueDecisions(ctx, failed, "compaction", 1000, 0, contextWindowOutputReserve), "compaction has its own rescue list")
+	assert.Empty(t, svc.overflowRescueDecisions(ctx, failed, lunaWindow, 0, contextWindowOutputReserve))
 }
 
 // Readmitting a cooling model must not widen the rescue past the
@@ -147,15 +150,15 @@ func TestOverflowRescueDecisionsSkipRescuerPastItsWindow(t *testing.T) {
 func TestOverflowRescueDecisionsKeepReadmissionInsideTheRescuers(t *testing.T) {
 	const mini = "gpt-4.1-mini"
 	svc, ctx, _, _ := gatewayOverflowFixture(nil, nil)
-	ctx = context.WithValue(ctx, InstallationAllowedModelsContextKey{}, []string{catalog.ModelGPT6Luna, gatewayCompactionOpusModel, mini})
-	ctx = context.WithValue(ctx, ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
+	ctx = context.WithValue(ctx, requestcontext.InstallationAllowedModelsContextKey{}, []string{catalog.ModelGPT6Luna, gatewayCompactionOpusModel, mini})
+	ctx = context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
 		gatewayKey(providers.ProviderAnthropicGateway, "https://gateway.example.com/anthropic", gatewayCompactionOpusModel, policy.PrecompactionDefaultModel),
 		gatewayKey(providers.ProviderOpenAIGateway, "https://gateway.example.com/openai", catalog.ModelGPT6Luna, mini),
 	})
 	ctx = context.WithValue(ctx, SessionCooldownModelsContextKey{}, map[string]time.Time{mini: time.Now().Add(time.Hour)})
 	failed := router.Decision{Provider: providers.ProviderAnthropicGateway, Model: gatewayCompactionOpusModel}
 
-	decisions := svc.overflowRescueDecisions(ctx, failed, "main_loop", 1000, 0, contextWindowOutputReserve)
+	decisions := svc.overflowRescueDecisions(ctx, failed, 1000, 0, contextWindowOutputReserve)
 
 	models := make([]string, 0, len(decisions))
 	for _, d := range decisions {

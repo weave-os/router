@@ -13,8 +13,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/translate"
 )
@@ -85,22 +88,22 @@ func rescuableDecision(reason string, withSibling bool) router.Decision {
 }
 
 func newRescuedFailureTurnService(store sessionpin.Store, decision router.Decision, primary, sibling providers.Client, flagOn bool) *Service {
-	return NewService(
+	return withHMMPorts(NewService(
 		staticRouter{decision: decision},
-		map[string]providers.Client{
+		dispatch.NewClients(map[string]providers.Client{
 			providers.ProviderAnthropic: primary,
 			providers.ProviderOpenAI:    sibling,
-		},
-		nil, false, nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil,
-	).WithDeploymentKeyedProviders(map[string]struct{}{
-		providers.ProviderAnthropic: {},
-		providers.ProviderOpenAI:    {},
-	}).WithRetrySleep(func(context.Context, time.Duration) error { return nil }).WithRescuedFailureArmDemotion(flagOn)
+		}),
+		nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
+		WithDeploymentKeyedProviders(map[string]struct{}{
+			providers.ProviderAnthropic: {},
+			providers.ProviderOpenAI:    {},
+		}).WithRetrySleep(func(context.Context, time.Duration) error { return nil }).WithRescuedFailureArmDemotion(flagOn)
 }
 
 func rescuedFailureCtx() context.Context {
-	ctx := context.WithValue(context.Background(), APIKeyIDContextKey{}, "key-1")
-	return context.WithValue(ctx, InstallationIDContextKey{}, uuid.New().String())
+	ctx := context.WithValue(context.Background(), requestcontext.APIKeyIDContextKey{}, "key-1")
+	return context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, uuid.New().String())
 }
 
 // assertRescuedFailureStrikes checks that exactly the primary was struck, on
@@ -112,7 +115,7 @@ func assertRescuedFailureStrikes(t *testing.T, demotions []demotionCall, wantDem
 		return
 	}
 	require.Len(t, demotions, 2, "the strike must land on the pin row and its HMM history row")
-	assert.Equal(t, hmmHistoryRole(demotions[0].role), demotions[1].role)
+	assert.Equal(t, hmm.HistoryRole(demotions[0].role), demotions[1].role)
 	if wantDemotionReason == "" {
 		wantDemotionReason = sessionpin.DemotionReasonRescuedFailure
 	}
@@ -169,7 +172,7 @@ func TestProxyMessages_RescuedPrimaryDemotion(t *testing.T) {
 
 			rec := httptest.NewRecorder()
 			body := anthropicMessagesBody()
-			err := svc.ProxyMessages(rescuedFailureCtx(), body, rec, httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(string(body))))
+			err := svc.ProxyMessages(rescuedFailureCtx(), body, rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(string(body))))
 
 			if tc.wantTurnErr {
 				require.Error(t, err)
@@ -198,7 +201,7 @@ func TestProxyMessages_UnrescuedIdleFailureDemotesPrimary(t *testing.T) {
 			primary := &failingClient{err: providers.ErrUpstreamIdleTimeout}
 			svc := newRescuedFailureTurnService(store, rescuableDecision("hmm:authoritative model="+rescuedPrimaryModel, false), primary, &servingClient{}, true)
 			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodPost, ingress.path, strings.NewReader(string(ingress.body)))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, ingress.path, strings.NewReader(string(ingress.body)))
 			var err error
 			if ingress.openAI {
 				err = svc.ProxyOpenAIChatCompletion(rescuedFailureCtx(), ingress.body, rec, req)
@@ -222,22 +225,22 @@ func TestProxyMessages_BaselineRetryKeepsStallDemotionOnPrimary(t *testing.T) {
 	store := &demotionStubPinStore{}
 	primary := &failingClient{err: providers.ErrUpstreamIdleTimeout}
 	baseline := &failingClient{err: providers.ErrUpstreamIdleTimeout}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		staticRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: primaryModel, Reason: "test"}},
-		map[string]providers.Client{
+		dispatch.NewClients(map[string]providers.Client{
 			providers.ProviderAnthropic: baseline,
 			providers.ProviderOpenAI:    primary,
-		},
-		nil, false, nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil,
-	).WithDeploymentKeyedProviders(map[string]struct{}{
-		providers.ProviderAnthropic: {},
-		providers.ProviderOpenAI:    {},
-	}).WithRescuedFailureArmDemotion(true)
+		}),
+		nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
+		WithDeploymentKeyedProviders(map[string]struct{}{
+			providers.ProviderAnthropic: {},
+			providers.ProviderOpenAI:    {},
+		}).WithRescuedFailureArmDemotion(true)
 
 	body := anthropicMessagesBody()
 	rec := httptest.NewRecorder()
 	err := svc.ProxyMessages(rescuedFailureCtx(), body, rec,
-		httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(string(body))))
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(string(body))))
 
 	require.ErrorIs(t, err, providers.ErrUpstreamIdleTimeout)
 	assert.Positive(t, primary.calls)
@@ -260,7 +263,7 @@ func TestProxyOpenAIChatCompletion_RescuedPrimaryDemotion(t *testing.T) {
 
 			rec := httptest.NewRecorder()
 			body := openaiChatBody()
-			err := svc.ProxyOpenAIChatCompletion(rescuedFailureCtx(), body, rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(string(body))))
+			err := svc.ProxyOpenAIChatCompletion(rescuedFailureCtx(), body, rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(string(body))))
 
 			if tc.wantTurnErr {
 				require.Error(t, err)

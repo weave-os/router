@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/observability/otel"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/sessionpin"
 
@@ -96,8 +98,9 @@ func newEmbedTestService(t *testing.T, collector *bypassSpanCollector, rt router
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = emitter.Shutdown(context.Background()) })
-	return NewService(rt, map[string]providers.Client{providers.ProviderAnthropic: embedTestProvider{}, providers.ProviderGoogle: embedTestProvider{}}, emitter, false, nil, pins, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	return withHMMPorts(NewService(rt, dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: embedTestProvider{}, providers.ProviderGoogle: embedTestProvider{}}), emitter, pins, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+
 }
 
 // decisionSpanEmbed drives one Anthropic turn and returns the exported
@@ -105,10 +108,10 @@ func newEmbedTestService(t *testing.T, collector *bypassSpanCollector, rt router
 func decisionSpanEmbed(t *testing.T, svc *Service, collector *bypassSpanCollector) *tracev1.Span {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	require.NoError(t, svc.ProxyMessages(context.Background(), embedTurnBody(), rec, httpReq))
 
-	em := svc.emitter.(*otel.Emitter)
+	em := mustAs[*otel.Emitter](t, svc.turnTelemetry.emitter)
 	require.NoError(t, em.Shutdown(context.Background()))
 
 	collector.mu.Lock()
@@ -241,11 +244,11 @@ func TestDecisionSpan_SidecarTimings_OnlySelectMsSet(t *testing.T) {
 // TestPinDecision_NeverRehydratesMetadata guards against stale sidecar-timing
 // replay: pins must rehydrate with Metadata nil.
 func TestPinDecision_NeverRehydratesMetadata(t *testing.T) {
-	dec := pinDecision(sessionpin.Pin{
+	dec := sessionpin.Pin{
 		Provider: providers.ProviderAnthropic,
 		Model:    "claude-haiku-4-5",
 		Reason:   "compaction",
-	})
+	}.Decision()
 	assert.Nil(t, dec.Metadata, "pins must never carry routing metadata — rehydrating it would replay stale sidecar timings")
 }
 
@@ -254,15 +257,15 @@ func TestDecisionSpan_RolloutIDFromClientIdentity(t *testing.T) {
 	svc := newEmbedTestService(t, collector, &embedTestRouter{}, nil)
 
 	rec := httptest.NewRecorder()
-	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))
+	httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
 	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{
-		ClientApp: ClientAppCodex,
+		ClientApp: requestcontext.ClientAppCodex,
 		Eval:      true,
 		RolloutID: "rollout-example-001",
 	})
 	require.NoError(t, svc.ProxyMessages(ctx, embedTurnBody(), rec, httpReq))
 
-	em := svc.emitter.(*otel.Emitter)
+	em := mustAs[*otel.Emitter](t, svc.turnTelemetry.emitter)
 	require.NoError(t, em.Shutdown(context.Background()))
 
 	collector.mu.Lock()
@@ -270,7 +273,7 @@ func TestDecisionSpan_RolloutIDFromClientIdentity(t *testing.T) {
 	spans := collector.byName["router.decision"]
 	require.Len(t, spans, 1)
 	assert.Equal(t, "rollout-example-001", spanStr(t, spans[0], "rollout_id"))
-	assert.Equal(t, EvalClientAppPrefix+ClientAppCodex, spanStr(t, spans[0], "client.app"))
+	assert.Equal(t, requestcontext.EvalClientAppPrefix+requestcontext.ClientAppCodex, spanStr(t, spans[0], "client.app"))
 }
 
 func TestDecisionAndUpstreamSpansCarryCallerRoutingState(t *testing.T) {
@@ -340,9 +343,9 @@ func TestDecisionAndUpstreamSpansCarryCallerRoutingState(t *testing.T) {
 				collector := newBypassSpanCollector(t)
 				svc := newEmbedTestService(t, collector, &embedTestRouter{provider: ingress.provider, model: ingress.model}, nil)
 				rec := httptest.NewRecorder()
-				httpReq := httptest.NewRequest(http.MethodPost, ingress.path, strings.NewReader(""))
+				httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, ingress.path, strings.NewReader(""))
 				require.NoError(t, ingress.call(svc, tc.ctx, ingress.body, rec, httpReq))
-				require.NoError(t, svc.emitter.(*otel.Emitter).Shutdown(context.Background()))
+				require.NoError(t, mustAs[*otel.Emitter](t, svc.turnTelemetry.emitter).Shutdown(context.Background()))
 
 				collector.mu.Lock()
 				defer collector.mu.Unlock()

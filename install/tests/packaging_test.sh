@@ -32,7 +32,7 @@ check() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1" "$2" "$3"; fi; }
 
 printf 'packaging\n'
 
-node --test "$npm_dir/windows.test.js"
+node --test "$npm_dir/windows.test.js" "$npm_dir/vscode.test.js" "$npm_dir/copilot-app.test.js"
 
 tarball="$(cd "$npm_dir" && npm pack --pack-destination "$work" 2>/dev/null | tail -1)"
 [ -f "$work/$tarball" ] || { echo "npm pack produced no tarball" >&2; exit 1; }
@@ -43,7 +43,7 @@ root="$pkg/package"
 
 # The registry itself must ship: install.sh sources it at runtime, so a tarball
 # without it is an installer that cannot resolve a single directive.
-for asset in registry.sh directives.tsv install.sh uninstall.sh cc-statusline.sh codex-status.sh bin.js windows.js; do
+for asset in registry.sh directives.tsv install.sh uninstall.sh cc-statusline.sh codex-status.sh bin.js windows.js vscode.js copilot-app.js; do
   if [ -f "$root/$asset" ]; then ok "the tarball ships $asset"; else no "the tarball ships $asset" "present" "missing"; fi
 done
 
@@ -130,9 +130,15 @@ chmod +x "$home/bin/opencode"
 entrypoint_output="$(HOME="$home" PATH="$home/bin:$PATH" NO_COLOR=1 \
   node "$root/bin.js" 2>&1)"
 check "the canonical no-argument entrypoint opens the hosted start page" \
-  "https://router.weaveos.com/start" "$(cat "$browser_log" 2>/dev/null || true)"
+  "https://app.weaveos.com/start" "$(cat "$browser_log" 2>/dev/null || true)"
 check "the no-argument entrypoint says which page it opened" "yes" \
-  "$(grep -Fq 'opening https://router.weaveos.com/start' <<<"$entrypoint_output" && echo yes || echo no)"
+  "$(grep -Fq 'opening https://app.weaveos.com/start' <<<"$entrypoint_output" && echo yes || echo no)"
+
+WEAVE_ROUTER_URL="" NODE_PATH="$npm_dir/node_modules" \
+  node "$root/bin.js" --copilot --vscode --profile-dir "$work/vscode-profile" >/dev/null
+check "the packed entrypoint installs the VS Code Custom Endpoint model" \
+  "https://router.weaveos.com/v1/messages" \
+  "$(jq -r '.[0].models[0].url' "$work/vscode-profile/chatLanguageModels.json")"
 
 # Drive bin.js exactly as `npx @weave-os/router` does. A tarball missing any
 # runtime asset fails here even though every string assertion above passed.
@@ -141,7 +147,7 @@ HOME="$home" PATH="$home/bin:$PATH" WEAVE_ROUTER_KEY="rk_test_key" NO_COLOR=1 \
 
 installed="$(cd "$home/.codex/skills" 2>/dev/null && ls -d */ 2>/dev/null | tr -d '/' | grep -vx build | sort | tr '\n' ' ' | sed 's/ $//')"
 check "the packed entrypoint installs every Codex skill" \
-  "disable-routing fm force-model force-parent rf router-feedback router-models router-off router-on router-session router-status ufm unforce-model" "$installed"
+  "disable-routing fm force-model force-parent list-models rf router-feedback router-help router-off router-on router-session router-status ufm unforce-model" "$installed"
 
 mkdir -p "$work/packed-opencode/.weave"
 printf '%s\n' 'export default legacyPlugin' >"$work/packed-opencode/.weave/opencode-weave.ts"
@@ -159,6 +165,48 @@ HOME="$home" PATH="$home/bin:$PATH" WEAVE_ROUTER_KEY="rk_test_key" NO_COLOR=1 \
 installed="$(cd "$home/.claude/commands" 2>/dev/null && ls *.md 2>/dev/null | sed 's/\.md$//' | sort | tr '\n' ' ' | sed 's/ $//')"
 check "the packed entrypoint installs every Claude command" \
   "$(weave_registry_names claude | sort | tr '\n' ' ' | sed 's/ $//')" "$installed"
+
+# Exercise the rendered project-scope commands with offline npm and router stubs.
+# npm checks its cwd before adding package executables to PATH. The router stub
+# records the cwd and arguments it receives after that boundary.
+session_dir="$work/Claude project"
+mkdir -p "$session_dir" "$work/router-bin"
+git -C "$session_dir" init -q
+(
+  cd "$session_dir"
+  HOME="$home" PATH="$home/bin:$PATH" WEAVE_ROUTER_KEY="rk_test_key" NO_COLOR=1 \
+    node "$root/bin.js" --claude --scope project --quiet --base-url http://127.0.0.1:9 >/dev/null 2>&1 || true
+)
+cat >"$home/bin/npx" <<'NPX'
+#!/usr/bin/env bash
+set -eu
+if [[ "$PWD" != "$HOME" || "$#" -lt 8 || "$1" != --prefix || "$2" != "$HOME" ||
+  "$3" != --ignore-scripts || "$4" != --package || "$5" != @weave-os/router@latest ||
+  "$6" != -y || "$7" != -- ]]; then
+  printf 'unexpected npm cwd or arguments: %s | %s\n' "$PWD" "$*"
+  exit 1
+fi
+shift 7
+PATH="$ROUTER_TEST_BIN:$PATH" exec "$@"
+NPX
+cat >"$work/router-bin/weave-router" <<'ROUTER'
+#!/usr/bin/env bash
+printf '%s\n' "$PWD" "$*"
+ROUTER
+chmod +x "$home/bin/npx" "$work/router-bin/weave-router"
+for wrapper in router-on router-off router-status; do
+  verb="${wrapper#router-}"
+  command_file="$session_dir/.claude/commands/$wrapper.md"
+  command="$(awk -F '`' '/`.*npx / {print $2; exit}' "$command_file")"
+  if output="$(cd "$session_dir" && HOME="$home" PATH="$home/bin:$PATH" \
+    ROUTER_TEST_BIN="$work/router-bin" bash -c "$command")"; then
+    :
+  else
+    output=""
+  fi
+  check "the installed project /$wrapper isolates npm and preserves project scope" \
+    "$(cd "$session_dir" && printf '%s\n' "$PWD" "$verb --claude --scope project")" "$output"
+done
 
 HOME="$home" PATH="$home/bin:$PATH" WEAVE_ROUTER_KEY="rk_test_key" NO_COLOR=1 \
   node "$root/bin.js" --pi --scope user --quiet --base-url http://127.0.0.1:9 >/dev/null 2>&1 || true

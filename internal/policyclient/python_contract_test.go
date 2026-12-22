@@ -29,7 +29,7 @@ func TestBundledPythonAcceptsGoClassificationEvidence(t *testing.T) {
 			messages[i] = router.ConversationMessage{Role: "assistant", Text: strings.Repeat("context", 500)}
 		}
 		messages[position] = router.ConversationMessage{Role: "user", Text: "Inspect the synthetic regression"}
-		body, err := marshalRouteRequest(policy.Query{Strategy: router.StrategyHMM, SchemaVersion: policy.SchemaVersionV3, ConversationMessages: messages})
+		body, err := marshalRouteRequest(policy.Query{Strategy: router.StrategyHMM, SchemaVersion: policy.SchemaVersionV4, ConversationMessages: messages})
 		require.NoError(t, err)
 		requests = append(requests, body)
 	}
@@ -46,7 +46,7 @@ for payload in payloads:
     assert users and "Inspect the synthetic regression" in users[-1], users
     assert "[missing prompt text]" not in users[-1]
 print(len(payloads))`
-	command := exec.Command(python, "-c", program)
+	command := exec.CommandContext(t.Context(), python, "-c", program)
 	command.Env = append(os.Environ(), "PYTHONPATH="+filepath.Join("..", "..", "sidecars", "hmm"))
 	command.Stdin = bytes.NewReader(wire)
 	output, err := command.CombinedOutput()

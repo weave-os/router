@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/requestcontext"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,7 +24,7 @@ func TestBlindPassthrough_CodexPlanThrottleRollsOverOnSameModel(t *testing.T) {
 
 	body := `{"model":"` + codexCoveredModel + `","stream":true,"messages":[{"role":"user","content":"read main.go"}]}`
 	rec := httptest.NewRecorder()
-	require.Error(t, svc.ProxyOpenAIChatCompletion(ctx, []byte(body), rec, codexSubHTTPRequest("/v1/chat/completions", body)), "the fake upstream throttles every attempt")
+	require.Error(t, svc.ProxyOpenAIChatCompletion(ctx, []byte(body), rec, codexSubHTTPRequest(t.Context(), "/v1/chat/completions", body)), "the fake upstream throttles every attempt")
 
 	require.GreaterOrEqual(t, len(client.oauthPerCall), 2, "a spent plan must roll over to credits in either arm")
 	assert.True(t, client.oauthPerCall[0])
@@ -39,11 +40,11 @@ func TestBlindPassthrough_CodexResponsesPlanThrottleRollsOverOnSameModel(t *test
 		AssignmentSource:    auth.BlindExperimentAssignmentAutomatic,
 		CanonicalSubjectKey: "account-1",
 	})
-	ctx = context.WithValue(ctx, ClientIdentityContextKey{}, ClientIdentity{ClientApp: ClientAppCodex})
+	ctx = context.WithValue(ctx, ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppCodex})
 
 	body := `{"model":"` + codexCoveredModel + `","stream":true,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"read main.go"}]}]}`
 	rec := httptest.NewRecorder()
-	require.Error(t, svc.ProxyOpenAIResponses(ctx, []byte(body), rec, codexSubHTTPRequest("/v1/responses", body)), "the fake upstream throttles every attempt")
+	require.Error(t, svc.ProxyOpenAIResponses(ctx, []byte(body), rec, codexSubHTTPRequest(t.Context(), "/v1/responses", body)), "the fake upstream throttles every attempt")
 
 	require.GreaterOrEqual(t, len(client.oauthPerCall), 2, "a spent plan must roll over to credits in either arm")
 	assert.True(t, client.oauthPerCall[0])

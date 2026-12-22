@@ -27,6 +27,13 @@ case "$method $url" in
     printf '{}' >"$out"
     printf '%s' "${VALIDATE_STATUS:-200}"
     ;;
+  'GET https://router.example.test/validate/funding/messages')
+    case "${FUNDING_STATUS:-200}" in
+      402) printf '{"error":"insufficient_credits","message":"Your organization'"'"'s prepaid credits are depleted.","providers_url":"https://dashboard.example.test/providers"}' >"$out" ;;
+      *) printf '{"servable":true}' >"$out" ;;
+    esac
+    printf '%s' "${FUNDING_STATUS:-200}"
+    ;;
   'GET https://proxy.example.test/validate')
     printf '{}' >"$out"
     printf '401'
@@ -72,6 +79,15 @@ run_status() {
   fi
 }
 
+funding_root="$work/funding"
+mkdir -p "$funding_root/.claude"
+printf '%s\n' '{"env":{"ANTHROPIC_BASE_URL":"https://router.example.test","ANTHROPIC_CUSTOM_HEADERS":"X-Weave-Router-Key: rk_synthetic_status_1234"}}' >"$funding_root/.claude/settings.json"
+funding_output="$(FUNDING_STATUS=402 run_status "$funding_root" user)"
+assert_contains "unfunded key is not reported ready" "$funding_output" 'accepted, but requests will be refused'
+assert_contains "unfunded key shows the router's refusal" "$funding_output" "prepaid credits are depleted"
+assert_contains "unfunded key links to Providers" "$funding_output" 'https://dashboard.example.test/providers'
+assert_not_contains "unfunded key is not reported servable" "$funding_output" 'requests can be served'
+
 for scope in user project; do
   config_root="$work/$scope"
   mkdir -p "$config_root/.claude"
@@ -91,7 +107,8 @@ JSON
   assert_contains "$scope parked install reports off" "$status_output" 'Claude Code  off'
   assert_not_contains "$scope parked install does not report active routing" "$status_output" 'Claude Code  on'
   assert_contains "$scope status can authenticate while off" "$status_output" 'accepted'
-  assert_contains "$scope status separates authentication from inference" "$status_output" 'inference not checked'
+  assert_contains "$scope status dry-runs the funding gate" "$status_output" 'requests can be served (dry run, nothing sent)'
+  assert_not_contains "$scope status no longer stops at authentication" "$status_output" 'inference not checked'
   assert_contains "$scope status identifies settings being inspected" "$status_output" "$config_root/.claude"
   assert_contains "$scope status explains running-session limitation" "$status_output" 'Restart Claude Code'
   after="$(find "$config_root/.claude" -type f -exec cksum {} \; | sort)"
@@ -198,5 +215,43 @@ assert_contains 'empty install reports no router' "$status_output" 'Router   not
 assert_contains 'empty install lists Claude with its install command' "$status_output" 'Claude Code  not set up'
 assert_contains 'empty install lists Codex with its install command' "$status_output" 'Codex        not set up'
 assert_contains 'empty install status exits 0' "$status_rc" '0'
+
+# The read-only modes (status, accounts, login, beta status) never write
+# client config, so with no `claude` on PATH they must not print the
+# install-time "settings.json will be written" warning — nothing is written.
+# Strip any PATH entry that provides a claude binary so the case holds on
+# machines where Claude Code is installed, too.
+no_claude_path=""
+while IFS= read -r path_dir; do
+  [ -x "$path_dir/claude" ] || no_claude_path="${no_claude_path:+$no_claude_path:}$path_dir"
+done <<EOF
+$(printf '%s' "$PATH" | tr ':' '\n')
+EOF
+# Stripping a shared bin directory can also drop jq, which the installer
+# bootstraps before the warning; the curl stub cannot complete that
+# download, so the cases below would fail in bootstrap instead of checking
+# the warning. Keep jq reachable through the test bin dir, which survives
+# the strip because it provides no claude binary.
+if ! PATH="$no_claude_path" command -v jq >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  ln -s "$(command -v jq)" "$work/bin/jq"
+fi
+status_output="$(PATH="$no_claude_path" run_status "$empty_root" user)"
+assert_not_contains 'status without claude does not claim config will be written' "$status_output" 'will be written'
+# accounts and login likewise only read the client config (to find the
+# router), and beta status only reports the active channel: none of them
+# writes settings.json, so none may print the install-time warning either.
+accounts_output="$(PATH="$no_claude_path" bash "$installer" accounts --claude --dir "$empty_root" --quiet --non-interactive 2>&1)" || true
+assert_not_contains 'accounts without claude does not claim config will be written' "$accounts_output" 'will be written'
+login_output="$(PATH="$no_claude_path" bash "$installer" login claude --dir "$empty_root" --quiet --non-interactive 2>&1)" || true
+assert_not_contains 'login without claude does not claim config will be written' "$login_output" 'will be written'
+beta_status_output="$(PATH="$no_claude_path" bash "$installer" beta status --dir "$empty_root" --quiet --non-interactive 2>&1)" || true
+assert_not_contains 'beta status without claude does not claim config will be written' "$beta_status_output" 'will be written'
+# The toggle verbs do write config, so the same absence still warns there.
+toggle_output="$(PATH="$no_claude_path" bash "$installer" off --claude --dir "$empty_root" --quiet --non-interactive 2>&1)" || true
+assert_contains 'off without claude still warns config will be written' "$toggle_output" 'will be written'
+# beta on rewrites the base URL in settings.json, so it keeps the warning too.
+beta_on_output="$(PATH="$no_claude_path" bash "$installer" beta on --dir "$empty_root" --quiet --non-interactive 2>&1)" || true
+assert_contains 'beta on without claude still warns config will be written' "$beta_on_output" 'will be written'
+
 printf '\nFailures: %s\n' "$failures"
 [ "$failures" -eq 0 ]

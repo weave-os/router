@@ -9,144 +9,55 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
-	"weave-os/router/internal/observability/otel"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/telemetry"
+	"weave-os/router/internal/telemetry/capture"
 	"weave-os/router/internal/translate"
 
 	"github.com/tidwall/gjson"
-	commonv1 "go.opentelemetry.io/proto/otlp/common/v1"
 )
 
-// ContentCaptureMode controls how much request/response content the router
-// emits over OTLP as high-fidelity `router.call` log records.
-type ContentCaptureMode int
-
-const (
-	// CaptureOff emits no `router.call` log records. Permanent upstream 4xx
-	// failures emit a separate diagnostic event with the bounded upstream error body.
-	// Default for self-hosted / OSS.
-	CaptureOff ContentCaptureMode = iota
-	// CaptureHashed emits log records with metadata + SHA-256 content hashes
-	// but no raw text — dedup/cache analysis without exposing prompts.
-	CaptureHashed
-	// CaptureFull emits log records with full raw request/response bodies
-	// (after the redaction hook). Default for Weave-managed deploys.
-	CaptureFull
-)
-
-// InstallationCaptureModeContextKey carries the installation capture ceiling
-// (ContentCaptureMode); absent when no override is set.
-type InstallationCaptureModeContextKey struct{}
-
-// effectiveCaptureMode returns the stricter of the deployment-wide setting and
-// the per-installation override (minimum wins, so a tenant can only tighten).
-func (s *Service) effectiveCaptureMode(ctx context.Context) ContentCaptureMode {
-	override, ok := ctx.Value(InstallationCaptureModeContextKey{}).(ContentCaptureMode)
+func (s *Service) effectiveCaptureMode(ctx context.Context) capture.Mode {
+	override, ok := ctx.Value(requestcontext.InstallationCaptureModeContextKey{}).(capture.Mode)
 	if !ok {
 		return s.captureMode
 	}
-	return StricterCaptureMode(s.captureMode, override)
+	return capture.StricterMode(s.captureMode, override)
 }
 
-// StricterCaptureMode returns the less permissive of two capture modes.
-func StricterCaptureMode(a, b ContentCaptureMode) ContentCaptureMode {
-	if b < a {
-		return b
-	}
-	return a
-}
-
-// CaptureMode reports the deployment-wide capture setting, before any
-// per-installation override.
-func (s *Service) CaptureMode() ContentCaptureMode { return s.captureMode }
-
-// ContentKind tells the redaction hook whether it is scrubbing a request or a
-// response body, so callers can apply asymmetric policies.
-type ContentKind int
-
-const (
-	// ContentKindRequest marks an inbound request body.
-	ContentKindRequest ContentKind = iota
-	// ContentKindResponse marks an outbound response body.
-	ContentKindResponse
-)
-
-// Redactor scrubs sensitive content before it enters the OTLP export queue.
-// A nil redactor passes content through unchanged.
-type Redactor func(content string, kind ContentKind) string
-
-// ParseCaptureMode maps a config string to a ContentCaptureMode. Unknown or
-// empty values fall back to CaptureOff (the safe default).
-func ParseCaptureMode(raw string) ContentCaptureMode {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "full":
-		return CaptureFull
-	case "hashed":
-		return CaptureHashed
-	default:
-		return CaptureOff
-	}
-}
-
-func (m ContentCaptureMode) String() string {
-	switch m {
-	case CaptureFull:
-		return "full"
-	case CaptureHashed:
-		return "hashed"
-	default:
-		return "off"
-	}
-}
-
-// maybeCaptureResponse wraps w with a content-capturing writer when capture is
-// enabled, mirroring the exact bytes sent to the client (nil when off).
-//
-// ResponsesWriter translates and emits an eager prelude to its inner writer, so
-// wrapping it externally would miss the prelude and capture pre-translation
-// bytes; instead we splice the capture writer at its true client boundary.
-func (s *Service) maybeCaptureResponse(ctx context.Context, w http.ResponseWriter) (http.ResponseWriter, *captureWriter) {
-	if s.effectiveCaptureMode(ctx) == CaptureOff {
+func (s *Service) maybeCaptureResponse(ctx context.Context, w http.ResponseWriter) (http.ResponseWriter, *capture.Writer) {
+	if s.effectiveCaptureMode(ctx) == capture.Off {
 		return w, nil
 	}
 	if rw, ok := w.(*translate.ResponsesWriter); ok {
-		var cw *captureWriter
+		var cw *capture.Writer
 		rw.WrapInner(func(inner http.ResponseWriter) http.ResponseWriter {
-			cw = newCaptureWriter(inner, s.captureMaxBytes)
+			cw = capture.NewWriter(inner, s.captureMaxBytes)
 			return cw
 		})
 		return w, cw
 	}
-	cw := newCaptureWriter(w, s.captureMaxBytes)
+	cw := capture.NewWriter(w, s.captureMaxBytes)
 	return cw, cw
 }
 
-// capturedResponse extracts the buffered response body. truncated is true when
-// the body exceeded the capture cap (the buffer is then dropped).
-func capturedResponse(c *captureWriter) (body []byte, truncated bool) {
+func capturedResponse(c *capture.Writer) (body []byte, truncated bool) {
 	if c == nil {
 		return nil, false
 	}
-	b, _, ok := c.captured()
+	b, _, ok := c.Captured()
 	if !ok {
 		return nil, true
 	}
 	return b, false
 }
 
-// deferredCallLog lets a wrapping handler run call-log emission after the
-// response body is fully written, since /v1/responses' ResponsesWriter only
-// calls Finalize after ProxyOpenAIChatCompletion returns (reading the
-// captured body earlier would yield empty/partial content).
 type deferredCallLog struct {
-	escalation func(error)
-	fn         func()
-	// requestBody overrides the captured request body: ProxyOpenAIResponses
-	// sets it to the client's original Responses JSON so io.request_body
-	// matches, instead of the translated Chat Completions payload.
+	escalation  func(error)
+	fn          func()
 	requestBody []byte
 }
 
@@ -162,24 +73,20 @@ func deferredCallLogFrom(ctx context.Context) *deferredCallLog {
 	return h
 }
 
-// run invokes the deferred emit if one was registered. Safe on nil receiver
-// and when no emit was stored (e.g. the request errored before any call).
 func (d *deferredCallLog) run() {
 	if d != nil && d.fn != nil {
 		d.fn()
 	}
 }
 
-// zdrLogField blanks content-bearing log values when the effective capture
-// mode is off, keeping stdout logs content-free for zero-retention installs.
 func (s *Service) zdrLogField(ctx context.Context, v string) string {
-	if s.effectiveCaptureMode(ctx) == CaptureOff {
+	if s.effectiveCaptureMode(ctx) == capture.Off {
 		return ""
 	}
 	return v
 }
 
-func (s *Service) redact(content []byte, kind ContentKind) string {
+func (s *Service) redact(content []byte, kind capture.ContentKind) string {
 	if s.redactor == nil {
 		return string(content)
 	}
@@ -191,41 +98,37 @@ func sha256Hex(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// recordCallLog emits a high-fidelity `router.call` OTLP log record for one
-// upstream call, reusing the upstream span's attributes as the metadata base
-// and appending content attributes per capture mode. Under CaptureOff, only
-// permanent upstream 4xx failures emit a metadata-only alert event. base is cloned
-// before appending so the span's attributes aren't mutated.
-func (s *Service) recordCallLog(ctx context.Context, base []*commonv1.KeyValue, routeMs int64, proxyErr error, reqBody, respBody []byte, respTruncated bool) {
+func (s *Service) recordCallLog(ctx context.Context, base []telemetry.Attr, routeMs int64, proxyErr error, reqBody, respBody []byte, respTruncated bool) {
 	mode := s.effectiveCaptureMode(ctx)
-	if mode == CaptureOff {
+	if mode == capture.Off {
 		s.recordPermanentError(ctx, base, proxyErr, len(reqBody))
 		return
 	}
 
-	content := otel.NewAttrBuilder(7).
+	content := telemetry.NewAttrBuilder(7).
 		Int64("latency.route_ms", routeMs).
 		Int64("io.request_bytes", int64(len(reqBody))).
 		Int64("io.response_bytes", int64(len(respBody))).
 		Bool("io.truncated", respTruncated)
 
 	switch mode {
-	case CaptureFull:
-		content.String("io.request_body", s.redact(reqBody, ContentKindRequest)).
-			String("io.response_body", s.redact(respBody, ContentKindResponse))
-	case CaptureHashed:
+	case capture.Full:
+		content.String("io.request_body", s.redact(reqBody, capture.ContentKindRequest)).
+			String("io.response_body", s.redact(respBody, capture.ContentKindResponse))
+	case capture.Hashed:
 		content.String("io.request_sha256", sha256Hex(reqBody)).
 			String("io.response_sha256", sha256Hex(respBody))
+	case capture.Off:
 	}
 
 	attrs := append(slices.Clone(base), content.Build()...)
-	sev := otel.SeverityInfo
+	sev := telemetry.SeverityInfo
 	if proxyErr != nil {
-		sev = otel.SeverityError
+		sev = telemetry.SeverityError
 	}
-	otel.RecordLog(ctx, otel.LogRecord{
+	telemetry.RecordLog(ctx, telemetry.LogRecord{
 		Name:     "router.call",
-		Time:     time.Now(),
+		Time:     s.clock.Now(),
 		Severity: sev,
 		Attrs:    attrs,
 	})
@@ -289,8 +192,7 @@ const (
 	upstreamCorrelationHeaderRequest            upstreamCorrelationHeader = "Request-Id"
 )
 
-// recordPermanentError includes a bounded provider error response for diagnosis.
-func (s *Service) recordPermanentError(ctx context.Context, base []*commonv1.KeyValue, proxyErr error, requestBytes int) {
+func (s *Service) recordPermanentError(ctx context.Context, base []telemetry.Attr, proxyErr error, requestBytes int) {
 	if proxyErr == nil {
 		return
 	}
@@ -305,7 +207,7 @@ func (s *Service) recordPermanentError(ctx context.Context, base []*commonv1.Key
 		return
 	}
 
-	attrs := make([]*commonv1.KeyValue, 0, 20)
+	attrs := make([]telemetry.Attr, 0, 20)
 	responsesSurface := false
 	for _, attr := range base {
 		switch attr.Key {
@@ -317,15 +219,15 @@ func (s *Service) recordPermanentError(ctx context.Context, base []*commonv1.Key
 		}
 	}
 	attrs = append(attrs, permanentErrorDiagnosticAttrs(proxyErr, requestBytes, s.redactor, responsesSurface)...)
-	otel.RecordLog(ctx, otel.LogRecord{
-		Name: permanentErrorEventName, Time: time.Now(),
-		Severity: otel.SeverityError, Attrs: attrs,
+	telemetry.RecordLog(ctx, telemetry.LogRecord{
+		Name: permanentErrorEventName, Time: s.clock.Now(),
+		Severity: telemetry.SeverityError, Attrs: attrs,
 	})
 }
 
-func permanentErrorDiagnosticAttrs(proxyErr error, requestBytes int, redact Redactor, responsesSurface ...bool) []*commonv1.KeyValue {
+func permanentErrorDiagnosticAttrs(proxyErr error, requestBytes int, redact capture.Redactor, responsesSurface ...bool) []telemetry.Attr {
 	isResponsesSurface := len(responsesSurface) > 0 && responsesSurface[0]
-	attrs := otel.NewAttrBuilder(8).
+	attrs := telemetry.NewAttrBuilder(8).
 		String("upstream.error_class", string(classifyPermanentError(proxyErr, isResponsesSurface))).
 		String("request.size_bucket", string(requestSizeBucketFor(requestBytes)))
 
@@ -352,10 +254,10 @@ func permanentErrorDiagnosticAttrs(proxyErr error, requestBytes int, redact Reda
 	return attrs.Build()
 }
 
-func boundedErrorResponse(body []byte, redact Redactor) (string, bool) {
+func boundedErrorResponse(body []byte, redact capture.Redactor) (string, bool) {
 	errorResponse := string(body)
 	if redact != nil {
-		errorResponse = redact(errorResponse, ContentKindResponse)
+		errorResponse = redact(errorResponse, capture.ContentKindResponse)
 	}
 	errorResponse = strings.ToValidUTF8(errorResponse, "�")
 	if len(errorResponse) <= maxLoggedErrorResponseBytes {
@@ -478,7 +380,8 @@ func safeUpstreamRequestID(headers http.Header) string {
 			continue
 		}
 		for _, char := range requestID {
-			if !((char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || (char >= '0' && char <= '9') || strings.ContainsRune("-_.:/", char)) {
+			allowed := (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || (char >= '0' && char <= '9') || strings.ContainsRune("-_.:/", char)
+			if !allowed {
 				requestID = ""
 				break
 			}

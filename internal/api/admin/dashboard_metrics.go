@@ -4,11 +4,13 @@ import (
 	"cmp"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
-	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/policy"
+	"weave-os/router/internal/telemetry/turnrecord"
 
 	"github.com/gin-gonic/gin"
 )
@@ -33,8 +35,7 @@ const (
 	dashboardGroupModel        dashboardMetricGroup = "model"
 	dashboardGroupRoutingState dashboardMetricGroup = "routing_state"
 	dashboardGroupUserLink     dashboardMetricGroup = "user_link"
-	// dashboardGroupPerson only narrows drill-downs, to one Individuals row.
-	dashboardGroupPerson dashboardMetricGroup = "person"
+	dashboardGroupPerson       dashboardMetricGroup = "person"
 )
 
 type dashboardDecisionType string
@@ -44,7 +45,6 @@ const (
 	dashboardDecisionRouterPick  dashboardDecisionType = "router_pick"
 )
 
-// Group labels match the hosted dashboard so shared cards read both hosts alike.
 const (
 	costTypeActual          = "Actual cost"
 	costTypeComparison      = "Expensive model cost"
@@ -56,7 +56,6 @@ const (
 	userLinkUnlinked        = "unlinked"
 )
 
-// totalGranularity collapses the window into one value per group.
 const totalGranularity = "total"
 
 type dashboardPoint struct {
@@ -70,17 +69,23 @@ type dashboardSeriesResponse struct {
 }
 
 type dashboardReportSummaryResponse struct {
-	RequestCount      int64   `json:"request_count"`
-	TotalTokens       int64   `json:"total_tokens"`
-	TotalCostUSD      float64 `json:"total_cost_usd"`
+	RequestCount      int64                        `json:"request_count"`
+	TotalTokens       int64                        `json:"total_tokens"`
+	TotalCostUSD      float64                      `json:"total_cost_usd"`
+	ComparisonModel   string                       `json:"comparison_model"`
+	ComparisonModels  []dashboardComparisonSavings `json:"comparison_models"`
+	ComparisonCostUSD float64                      `json:"comparison_cost_usd"`
+	SavingsUSD        float64                      `json:"savings_usd"`
+	LastRequestAt     *string                      `json:"last_request_at"`
+}
+
+type dashboardComparisonSavings struct {
 	ComparisonModel   string  `json:"comparison_model"`
 	ComparisonCostUSD float64 `json:"comparison_cost_usd"`
 	SavingsUSD        float64 `json:"savings_usd"`
-	LastRequestAt     *string `json:"last_request_at"`
 }
 
-// The billing filter does not apply to active users; unknown granularity falls back to day.
-func MetricsSeriesHandler(proxySvc *proxy.Service) gin.HandlerFunc {
+func MetricsSeriesHandler(queries turnrecord.Queries) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		metric := dashboardMetricType(c.Query("type"))
 		group := dashboardMetricGroup(c.Query("group"))
@@ -111,14 +116,14 @@ func MetricsSeriesHandler(proxySvc *proxy.Service) gin.HandlerFunc {
 			if collapseBuckets {
 				activeUsersGranularity = totalGranularity
 			}
-			users, err := proxySvc.MetricsActiveUsers(ctx, installationID, from, to, activeUsersGranularity)
+			users, err := queries.MetricsActiveUsers(ctx, installationID, from, to, activeUsersGranularity)
 			if err != nil {
 				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch active users."})
 				return
 			}
 			points = activeUserPoints(users, group, collapseBuckets)
 		} else {
-			facts, err := proxySvc.MetricsDashboardFacts(ctx, installationID, from, to, granularity)
+			facts, err := queries.MetricsDashboardFacts(ctx, installationID, from, to, granularity)
 			if err != nil {
 				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch metric series."})
 				return
@@ -129,8 +134,7 @@ func MetricsSeriesHandler(proxySvc *proxy.Service) gin.HandlerFunc {
 	}
 }
 
-// Sums the routed or passthrough facts for the stat cards; the window is read at hour granularity.
-func MetricsReportSummaryHandler(proxySvc *proxy.Service) gin.HandlerFunc {
+func MetricsReportSummaryHandler(queries turnrecord.Queries) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		from, to := parseTimeWindow(c)
 		installationID, ok := dashboardScope(c)
@@ -142,7 +146,7 @@ func MetricsReportSummaryHandler(proxySvc *proxy.Service) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Unsupported routing_state."})
 			return
 		}
-		facts, err := proxySvc.MetricsDashboardFacts(c.Request.Context(), installationID, from, to, "hour")
+		facts, err := queries.MetricsDashboardFacts(c.Request.Context(), installationID, from, to, "hour")
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch summary."})
 			return
@@ -163,15 +167,13 @@ type dashboardPeopleResponse struct {
 	People []dashboardPerson `json:"people"`
 }
 
-// MetricsPeopleHandler serves the adoption and inactive cards: everyone who
-// can route, independent of the date filter.
-func MetricsPeopleHandler(proxySvc *proxy.Service) gin.HandlerFunc {
+func MetricsPeopleHandler(queries turnrecord.Queries) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		installationID, ok := dashboardScope(c)
 		if !ok {
 			return
 		}
-		people, err := proxySvc.MetricsPeople(c.Request.Context(), installationID)
+		people, err := queries.MetricsPeople(c.Request.Context(), installationID)
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch people."})
 			return
@@ -204,23 +206,25 @@ func validDashboardSeries(metric dashboardMetricType, group dashboardMetricGroup
 		switch group {
 		case dashboardGroupNone, dashboardGroupModel, dashboardGroupBilling, dashboardGroupDecisionType, dashboardGroupRoutingState:
 			return true
+		case dashboardGroupCostType, dashboardGroupUserLink, dashboardGroupPerson:
+			return false
 		}
 	}
 	return false
 }
 
-// factsInGroup keeps the facts whose group label is label; "" keeps every fact.
-func factsInGroup(facts []proxy.TelemetryDashboardFact, group dashboardMetricGroup, label string) []proxy.TelemetryDashboardFact {
+func factsInGroup(facts []turnrecord.TelemetryDashboardFact, group dashboardMetricGroup, label string) []turnrecord.TelemetryDashboardFact {
 	if label == "" {
 		return facts
 	}
-	return slices.DeleteFunc(facts, func(fact proxy.TelemetryDashboardFact) bool {
+	return slices.DeleteFunc(facts, func(fact turnrecord.TelemetryDashboardFact) bool {
 		return *factGroup(fact, group) != label
 	})
 }
 
-func reportSummary(facts []proxy.TelemetryDashboardFact) dashboardReportSummaryResponse {
-	summary := dashboardReportSummaryResponse{ComparisonModel: policy.SavingsComparisonModelLabel}
+func reportSummary(facts []turnrecord.TelemetryDashboardFact) dashboardReportSummaryResponse {
+	var summary dashboardReportSummaryResponse
+	summary.ComparisonModel, summary.ComparisonModels = comparisonSavings(facts)
 	var last time.Time
 	for _, fact := range facts {
 		summary.RequestCount += fact.RequestCount
@@ -238,45 +242,74 @@ func reportSummary(facts []proxy.TelemetryDashboardFact) dashboardReportSummaryR
 	return summary
 }
 
-// billedCost is zero for subscription turns: they carry no marginal spend.
-func billedCost(fact proxy.TelemetryDashboardFact) float64 {
+func billedCost(fact turnrecord.TelemetryDashboardFact) float64 {
 	if fact.SubscriptionServed {
 		return 0
 	}
 	return fact.ActualCostUSD
 }
 
-// comparisonCost reprices Router-picked API turns at the comparison model; other
-// API turns keep their recorded cost, so only the Router's own choices save.
-func comparisonCost(fact proxy.TelemetryDashboardFact) float64 {
+func comparisonCost(fact turnrecord.TelemetryDashboardFact) float64 {
 	if fact.SubscriptionServed {
 		return 0
 	}
-	if dashboardDecisionType(fact.DecisionType) != dashboardDecisionRouterPick || fact.AutomaticAlias {
+	if dashboardDecisionType(fact.DecisionType) != dashboardDecisionRouterPick {
 		return fact.ActualCostUSD
 	}
-	if cost, ok := catalogCost(policy.SavingsComparisonModel, fact); ok {
+	modelID, _ := policy.SavingsComparisonFor(router.RoutingModel(fact.ComparisonRoutingModel))
+	if cost, ok := catalogCost(modelID, fact); ok {
 		return cost
 	}
 	return fact.ActualCostUSD
 }
 
-// listPriceCost prices every turn, subscription or not, at its served model's list price.
-func listPriceCost(fact proxy.TelemetryDashboardFact) float64 {
+func comparisonSavings(facts []turnrecord.TelemetryDashboardFact) (label string, breakdown []dashboardComparisonSavings) {
+	byLabel := map[string]*dashboardComparisonSavings{}
+	for _, fact := range facts {
+		_, factLabel := policy.SavingsComparisonFor(router.RoutingModel(fact.ComparisonRoutingModel))
+		savings, ok := byLabel[factLabel]
+		if !ok {
+			savings = &dashboardComparisonSavings{ComparisonModel: factLabel}
+			byLabel[factLabel] = savings
+		}
+		comparison := comparisonCost(fact)
+		savings.ComparisonCostUSD += comparison
+		savings.SavingsUSD += comparison - billedCost(fact)
+	}
+	breakdown = make([]dashboardComparisonSavings, 0, len(byLabel))
+	for _, savings := range byLabel {
+		breakdown = append(breakdown, *savings)
+	}
+	slices.SortFunc(breakdown, func(a, b dashboardComparisonSavings) int {
+		return cmp.Compare(a.ComparisonModel, b.ComparisonModel)
+	})
+	switch len(breakdown) {
+	case 0:
+		return policy.SavingsComparisonModelLabel, breakdown
+	case 1:
+		return breakdown[0].ComparisonModel, breakdown
+	}
+	labels := make([]string, 0, len(breakdown))
+	for _, savings := range breakdown {
+		labels = append(labels, savings.ComparisonModel)
+	}
+	return "mixed (" + strings.Join(labels, " / ") + ")", breakdown
+}
+
+func listPriceCost(fact turnrecord.TelemetryDashboardFact) float64 {
 	if cost, ok := catalogCost(fact.DecisionModel, fact); ok {
 		return cost
 	}
 	return fact.ActualCostUSD
 }
 
-func catalogCost(modelID string, fact proxy.TelemetryDashboardFact) (float64, bool) {
+func catalogCost(modelID string, fact turnrecord.TelemetryDashboardFact) (float64, bool) {
 	model, ok := catalog.ByID(modelID)
 	if !ok || len(model.Providers) == 0 {
 		return 0, false
 	}
 	binding := model.Providers[0]
 	provider := string(binding.Provider)
-	// Facts are bucket sums, so a per-request long-context threshold does not apply.
 	price := binding.Price
 	price.LongContext = nil
 	input, cacheCreation, cacheRead := int(fact.InputTokens), int(fact.CacheCreationTokens), int(fact.CacheReadTokens)
@@ -285,7 +318,7 @@ func catalogCost(modelID string, fact proxy.TelemetryDashboardFact) (float64, bo
 	return inputCost + catalog.EffectiveOutputCost(prompt, int(fact.OutputTokens), price, catalog.UsageModifiers{}), true
 }
 
-func factGroup(fact proxy.TelemetryDashboardFact, group dashboardMetricGroup) *string {
+func factGroup(fact turnrecord.TelemetryDashboardFact, group dashboardMetricGroup) *string {
 	var label string
 	switch group {
 	case dashboardGroupModel:
@@ -308,7 +341,7 @@ func factGroup(fact proxy.TelemetryDashboardFact, group dashboardMetricGroup) *s
 	return &label
 }
 
-func factValue(fact proxy.TelemetryDashboardFact, metric dashboardMetricType) float64 {
+func factValue(fact turnrecord.TelemetryDashboardFact, metric dashboardMetricType) float64 {
 	switch metric {
 	case dashboardMetricModelUsage:
 		return float64(fact.RequestCount)
@@ -319,7 +352,7 @@ func factValue(fact proxy.TelemetryDashboardFact, metric dashboardMetricType) fl
 	}
 }
 
-func factPoints(facts []proxy.TelemetryDashboardFact, metric dashboardMetricType, group dashboardMetricGroup, collapseBuckets bool) []dashboardPoint {
+func factPoints(facts []turnrecord.TelemetryDashboardFact, metric dashboardMetricType, group dashboardMetricGroup, collapseBuckets bool) []dashboardPoint {
 	accumulator := newPointAccumulator(collapseBuckets)
 	for _, fact := range facts {
 		if metric == dashboardMetricCost && group == dashboardGroupCostType {
@@ -333,7 +366,7 @@ func factPoints(facts []proxy.TelemetryDashboardFact, metric dashboardMetricType
 	return accumulator.points()
 }
 
-func activeUserPoints(users []proxy.TelemetryActiveUsers, group dashboardMetricGroup, collapseBuckets bool) []dashboardPoint {
+func activeUserPoints(users []turnrecord.TelemetryActiveUsers, group dashboardMetricGroup, collapseBuckets bool) []dashboardPoint {
 	accumulator := newPointAccumulator(collapseBuckets)
 	for _, row := range users {
 		var label *string

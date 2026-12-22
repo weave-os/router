@@ -3,7 +3,6 @@ package auth_test
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"net/http"
 	"testing"
 
@@ -24,6 +23,16 @@ func TestRoutingTokenPrecedence(t *testing.T) {
 	headers.Set("Authorization", "Bearer ")
 	assert.Equal(t, "fallback", auth.RoutingTokenFromHeaders(headers))
 	headers.Set("Authorization", "Basic other")
+	assert.Equal(t, "fallback", auth.RoutingTokenFromHeaders(headers))
+}
+
+// Gemini-native clients (Antigravity CLI, google-genai SDKs) can only send
+// their configured API key in x-goog-api-key.
+func TestRoutingTokenFallsBackToGoogleAPIKeyHeader(t *testing.T) {
+	headers := make(http.Header)
+	headers.Set("x-goog-api-key", " google ")
+	assert.Equal(t, "google", auth.RoutingTokenFromHeaders(headers))
+	headers.Set("x-api-key", "fallback")
 	assert.Equal(t, "fallback", auth.RoutingTokenFromHeaders(headers))
 }
 
@@ -54,7 +63,7 @@ func TestGatewayCredentialVerificationDoesNotLoadSecretsOrCaches(t *testing.T) {
 			svc := auth.RoutingCredentialVerifier{Keys: gatewayCredentialRepo{key: key, failure: test.failure}}
 			installation, credential, err := svc.VerifyRoutingCredential(context.Background(), "rk_test")
 			if test.want != nil {
-				require.True(t, errors.Is(err, test.want))
+				require.ErrorIs(t, err, test.want)
 				return
 			}
 			require.NoError(t, err)

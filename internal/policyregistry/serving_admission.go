@@ -8,13 +8,8 @@ import (
 	"weave-os/router/internal/requestcontext"
 )
 
-// ConversationDigestLen preserves the existing conversation-preference digest width.
 const ConversationDigestLen = 16
 
-// ServingConversationDigest preserves legacy beta preference key bytes for shared credentials.
-// Personal credentials supply the stable subject identity instead of the rotating key ID.
-// No ID means no persisted binding. Direct admission supplies
-// requestcontext.ConversationFingerprint for clients that send no session ID.
 func ServingConversationDigest(credentialIdentity, clientSessionID string) ([ConversationDigestLen]byte, bool) {
 	var digest [ConversationDigestLen]byte
 	if credentialIdentity == "" || clientSessionID == "" {
@@ -23,7 +18,6 @@ func ServingConversationDigest(credentialIdentity, clientSessionID string) ([Con
 	return requestcontext.ConversationKey(credentialIdentity, clientSessionID, requestcontext.LegacyBetaConversationKey, digest), true
 }
 
-// AdmissionScope is the authenticated storage key for a conversation, not a thread-model pin.
 type AdmissionScope struct {
 	InstallationID     string                      `json:"installation_id"`
 	CredentialIdentity string                      `json:"credential_identity"`
@@ -31,9 +25,6 @@ type AdmissionScope struct {
 	Persistent         bool                        `json:"persistent"`
 }
 
-// AdmissionTimings collects the authoritative-read durations of a single admission.
-// It is measurement output only: a nil pointer disables recording and no field is ever
-// read by a decision.
 type AdmissionTimings struct {
 	StateRead         time.Duration
 	SelectionSetRead  time.Duration
@@ -55,34 +46,28 @@ func (t *AdmissionTimings) recordSelectionSetRead(elapsed time.Duration) {
 	t.SelectionSetReads++
 }
 
-// SerializedAdmission is held under primary-database identity and conversation locks.
 type SerializedAdmission struct {
+	benchmark  *BenchmarkPin
 	Projection AdmissionProjection
 	Previous   *SessionReleaseBinding
 	Clock      func(context.Context) (time.Time, error)
 	Timings    *AdmissionTimings
 }
 
-// AdmissionDecision performs the authoritative GCS read before the DB transaction commits.
 type AdmissionDecision func(context.Context, SerializedAdmission) (SessionReleaseBinding, error)
 
-// ServingAdmissionStore serializes authentication projections and binding decisions together.
 type ServingAdmissionStore interface {
 	Admit(context.Context, string, string, string, AdmissionDecision) (AdmissionScope, SessionReleaseBinding, error)
 }
 
-// RequestAttributionStore preserves the exact tuple behind the existing request-ID
-// joins in telemetry, inference attempts, billing and feedback. It is not a head.
 type RequestAttributionStore interface {
 	RecordServingRequest(context.Context, string, ServingAssertion) error
 }
 
-// ServingAdmission resolves exact manifests; it cannot fail over to another target or a lane default.
 type ServingAdmission struct {
 	Store ServingStore
 }
 
-// Decide is called inside the primary transaction, after identity/session locks are acquired.
 func (a ServingAdmission) Decide(ctx context.Context, admission SerializedAdmission) (SessionReleaseBinding, error) {
 	if a.Store == nil || admission.Clock == nil {
 		return SessionReleaseBinding{}, errors.New("serving admission registry and database clock are required")
@@ -96,8 +81,12 @@ func (a ServingAdmission) Decide(ctx context.Context, admission SerializedAdmiss
 	if err := snapshot.State.Validate(a.Store.RootURI(), admission.Projection.Target); err != nil {
 		return SessionReleaseBinding{}, err
 	}
-	activationIDs := []string{snapshot.State.CurrentActivationID}
-	if admission.Previous != nil && admission.Previous.Target == admission.Projection.Target && admission.Previous.ActivationID != snapshot.State.CurrentActivationID {
+	activationID := snapshot.State.CurrentActivationID
+	if admission.benchmark != nil {
+		activationID = admission.benchmark.Activation.ID
+	}
+	activationIDs := []string{activationID}
+	if admission.Previous != nil && admission.Previous.Target == admission.Projection.Target && admission.Previous.ActivationID != activationID {
 		activationIDs = append(activationIDs, admission.Previous.ActivationID)
 	}
 	sets := make(map[string]SelectionSetView, len(activationIDs))
@@ -117,11 +106,13 @@ func (a ServingAdmission) Decide(ctx context.Context, admission SerializedAdmiss
 		}
 		sets[activation.SelectionSet.SHA256] = set
 	}
-	// Sample after the authoritative read so an activation during GCS I/O cannot
-	// appear to come from the future merely because transaction setup started earlier.
 	now, err := admission.Clock(ctx)
 	if err != nil {
 		return SessionReleaseBinding{}, err
 	}
-	return SelectSessionRelease(admission.Previous, admission.Projection, snapshot, sets, a.Store.RootURI(), now)
+	activation := snapshot.State.Activations[activationID]
+	if admission.benchmark != nil && (activation.benchmarkUnavailable(now) || activation.SelectionSet != admission.benchmark.Activation.SelectionSet) {
+		return SessionReleaseBinding{}, errors.New("benchmark activation unavailable")
+	}
+	return selectSessionRelease(admission.Previous, admission.Projection, snapshot, sets, a.Store.RootURI(), now, activation)
 }

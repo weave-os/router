@@ -10,6 +10,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
+	"weave-os/router/internal/router/policy"
 )
 
 type fakeDecider struct {
@@ -71,7 +72,7 @@ func TestRouterMapsSidecarRosterModelBackToCatalogDecision(t *testing.T) {
 	assert.Equal(t, "display marker", decision.Metadata.DisplayMarker)
 	assert.Equal(t, "route-1", decision.Metadata.RouteID)
 	assert.Equal(t, "hmm", decision.Metadata.Strategy)
-	assert.Equal(t, float32(0.9), decision.Metadata.Propensity)
+	assert.InDelta(t, float32(0.9), decision.Metadata.Propensity, 1e-9)
 	assert.Equal(t, "standard|open", decision.Metadata.PolicyRouteKey)
 	assert.Equal(t, "hmm-prod", decision.Metadata.PolicyArtifactID)
 	assert.Equal(t, "sha256:abc", decision.Metadata.PolicyArtifactSHA256)
@@ -94,8 +95,8 @@ func TestRouterMapsSidecarRosterModelBackToCatalogDecision(t *testing.T) {
 	assert.Equal(t, "moonshotai/kimi-k2.7-code", candidate.RosterID)
 	assert.Equal(t, "moonshotai/kimi-k2.7", candidate.CatalogID)
 	assert.Equal(t, providers.ProviderFireworks, candidate.Provider)
-	assert.Equal(t, 0.95, candidate.InputUSDPer1M)
-	assert.Equal(t, 4.0, candidate.OutputUSDPer1M)
+	assert.InDelta(t, 0.95, candidate.InputUSDPer1M, 1e-9)
+	assert.InDelta(t, 4.0, candidate.OutputUSDPer1M, 1e-9)
 	assert.InDelta(t, 0.0000095, candidate.EstimatedCostUSD, 1e-12)
 	assert.Equal(t, 262144, candidate.Capabilities.ContextWindow)
 	assert.Equal(t, "high", candidate.Capabilities.Tier)
@@ -161,7 +162,7 @@ func TestRouterFailsClosedOnReturnedProviderMismatch(t *testing.T) {
 
 func TestRouterDoesNotOfferOpenRouterFallbackCandidates(t *testing.T) {
 	decider := &fakeDecider{res: Result{Model: "minimax/minimax-m3"}}
-	r := New(
+	r := NewForStrategy(router.StrategyHMM,
 		decider,
 		map[string]struct{}{providers.ProviderOpenRouter: {}},
 	)
@@ -172,8 +173,8 @@ func TestRouterDoesNotOfferOpenRouterFallbackCandidates(t *testing.T) {
 
 	_, err := r.Route(context.Background(), router.Request{PromptText: "hello"})
 
-	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrHMMUnavailable)
+	require.ErrorIs(t, err, policy.ErrNoRoutableModels)
+	require.NotErrorIs(t, err, ErrHMMUnavailable)
 	assert.Zero(t, decider.calls)
 }
 
@@ -185,11 +186,11 @@ func TestCatalogRoutingTargetsResolveCurrentHMMRosterArmsToProviders(t *testing.
 		providers.ProviderOpenRouter: {},
 		providers.ProviderFireworks:  {},
 		providers.ProviderBedrock:    {},
-		providers.ProviderMakora:     {},
+		providers.ProviderDeepInfra:  {},
 		providers.ProviderTogether:   {},
 		providers.ProviderXAI:        {},
 	}
-	r := New(&fakeDecider{}, available)
+	r := NewForStrategy(router.StrategyHMM, &fakeDecider{}, available)
 
 	candidates := r.resolver.Resolve(router.Request{}).Candidates
 
@@ -245,7 +246,7 @@ func TestRosterIDForMapsBareMuseSparkToMetaRosterSlug(t *testing.T) {
 	assert.Equal(t, "meta/muse-spark-1.3", rosterIDFor(muse))
 	assert.Equal(t, "muse-spark-1.3", CatalogIDForRoster("meta/muse-spark-1.3"))
 
-	got := DeployedModelsForRosterIDs([]string{"meta/muse-spark-1.3", "meta/muse-spark-1.3:xhigh"})
+	got := DeployedEntriesSkippingUnknownArms([]string{"meta/muse-spark-1.3", "meta/muse-spark-1.3:xhigh"})
 	require.Len(t, got, 1)
 	assert.Equal(t, "muse-spark-1.3", got[0].Model)
 	assert.Equal(t, providers.ProviderMeta, got[0].Provider)
@@ -256,7 +257,7 @@ func TestRouterOffersAndSelectsTerraWithoutLegacyDeployedSet(t *testing.T) {
 		Model:    "openai/gpt-5.6-terra",
 		Provider: providers.ProviderOpenAI,
 	}}
-	r := New(decider, map[string]struct{}{providers.ProviderOpenAI: {}})
+	r := NewForStrategy(router.StrategyHMM, decider, map[string]struct{}{providers.ProviderOpenAI: {}})
 
 	decision, err := r.Route(context.Background(), router.Request{PromptText: "solve this"})
 
@@ -274,7 +275,7 @@ func TestRouterOffersAndSelectsHMMOnlyGPT56ProTargets(t *testing.T) {
 				Model:    rosterID,
 				Provider: providers.ProviderOpenAI,
 			}}
-			r := New(decider, map[string]struct{}{providers.ProviderOpenAI: {}})
+			r := NewForStrategy(router.StrategyHMM, decider, map[string]struct{}{providers.ProviderOpenAI: {}})
 
 			decision, err := r.Route(context.Background(), router.Request{PromptText: "solve this"})
 
@@ -287,7 +288,7 @@ func TestRouterOffersAndSelectsHMMOnlyGPT56ProTargets(t *testing.T) {
 }
 
 func TestRouterDoesNotOfferTerraWithoutRegisteredOpenAIProvider(t *testing.T) {
-	r := New(&fakeDecider{}, map[string]struct{}{providers.ProviderAnthropic: {}})
+	r := NewForStrategy(router.StrategyHMM, &fakeDecider{}, map[string]struct{}{providers.ProviderAnthropic: {}})
 
 	candidates := r.resolver.Resolve(router.Request{}).Candidates
 

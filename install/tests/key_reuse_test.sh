@@ -110,6 +110,63 @@ email_settings="$email_home/.claude/settings.json"
 run_with_email "$email_home" "Flag@Example.COM" --claude --scope user --quiet --non-interactive
 check "--email overrides the environment email" "$(installed_email "$email_settings")" "flag@example.com"
 
+# A scripted update (MDM, cron) runs with no --email and often no git config.
+# It must keep the identity the install planted, not rewrite the headers without it.
+run "$email_home" -- update --claude --quiet
+check "update keeps the installed email" "$(installed_email "$email_settings")" "flag@example.com"
+git_home_email() { HOME="$email_home" git config --global user.email "$1"; }
+git_home_email "git@example.com"
+run "$email_home" rk_email -- --claude --scope user --quiet --non-interactive
+check "re-install prefers the installed email over git config" \
+  "$(installed_email "$email_settings")" "flag@example.com"
+run_with_email "$email_home" "new@example.com" update --claude --quiet
+check "--email on update replaces the installed email" \
+  "$(installed_email "$email_settings")" "new@example.com"
+
+# Consent regression: a configured git email is only a suggestion. With no
+# explicit choice and nobody to ask, no identity header is written.
+git_only_home="$work/git-only"; mkdir -p "$git_only_home"
+HOME="$git_only_home" git config --global user.email "dev@example.invalid"
+run "$git_only_home" rk_git_only -- --claude --scope user --quiet --non-interactive
+check "non-interactive git-email install writes the key" \
+  "$(installed_key "$git_only_home/.claude/settings.json")" "rk_git_only"
+check "non-interactive install ignores git email" \
+  "$(installed_email "$git_only_home/.claude/settings.json")" ""
+check "non-interactive install writes no email header" \
+  "$(jq -r '.env.ANTHROPIC_CUSTOM_HEADERS // ""' "$git_only_home/.claude/settings.json" 2>/dev/null | grep -c '^X-Weave-User-Email:')" 0
+
+explicit_flag_home="$work/explicit-flag"; mkdir -p "$explicit_flag_home"
+HOME="$explicit_flag_home" git config --global user.email "git@example.invalid"
+HOME="$explicit_flag_home" XDG_CACHE_HOME="$explicit_flag_home/.cache" PATH="$test_path" NO_COLOR=1 \
+  WEAVE_ROUTER_KEY="rk_explicit_flag" \
+  bash "$installer" --claude --scope user --quiet --non-interactive --email flag@example.invalid \
+  --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1
+check "non-interactive install honours --email" \
+  "$(installed_email "$explicit_flag_home/.claude/settings.json")" "flag@example.invalid"
+
+explicit_env_home="$work/explicit-env"; mkdir -p "$explicit_env_home"
+HOME="$explicit_env_home" git config --global user.email "git@example.invalid"
+HOME="$explicit_env_home" XDG_CACHE_HOME="$explicit_env_home/.cache" PATH="$test_path" NO_COLOR=1 \
+  WEAVE_ROUTER_KEY="rk_explicit_env" WEAVE_USER_EMAIL="env@example.invalid" \
+  bash "$installer" --claude --scope user --quiet --non-interactive \
+  --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1
+check "non-interactive install honours WEAVE_USER_EMAIL" \
+  "$(installed_email "$explicit_env_home/.claude/settings.json")" "env@example.invalid"
+
+if command -v setsid >/dev/null 2>&1; then
+  no_tty_home="$work/no-tty"; mkdir -p "$no_tty_home"
+  HOME="$no_tty_home" git config --global user.email "dev@example.invalid"
+  HOME="$no_tty_home" XDG_CACHE_HOME="$no_tty_home/.cache" PATH="$test_path" NO_COLOR=1 \
+    WEAVE_ROUTER_KEY="rk_no_tty" \
+    setsid -w bash "$installer" --claude --scope user --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1
+  check "unopenable tty install writes the key" \
+    "$(installed_key "$no_tty_home/.claude/settings.json")" "rk_no_tty"
+  check "unopenable tty install ignores git email" \
+    "$(installed_email "$no_tty_home/.claude/settings.json")" ""
+else
+  echo "  skip unopenable tty email case (setsid unavailable)"
+fi
+
 # --rotate-key deliberately skips read-back. With no env and no tty there is
 # nothing to rotate to, so it must fail rather than reuse or hang.
 run "$home" -- --claude --scope user --quiet --non-interactive --rotate-key
@@ -199,10 +256,38 @@ check "update on an uninstalled target errors on the key" "$?" 1
 
 # Update uses the same canonical command roster as install, so it must add a
 # newly shipped wrapper to an existing installation.
-rm -f "$upd_home/.claude/commands/beta.md"
+rm -f "$upd_home/.claude/commands/router-session.md"
 run "$upd_home" -- update --claude --quiet
-check "update installs the beta slash command" \
-  "$(sed -n '5p' "$upd_home/.claude/commands/beta.md" 2>/dev/null)" "/beta \$ARGUMENTS"
+check "update installs a missing slash command" \
+  "$([ -f "$upd_home/.claude/commands/router-session.md" ] && echo present || echo absent)" present
+
+# An update removes the router-owned wrapper of a retired directive, in both
+# the legacy marker form and the current sidecar form, and keeps a user's own
+# command of the same name.
+# shellcheck disable=SC2016 # the shipped body holds a literal $ARGUMENTS
+retired_body="$(printf '%s\n' '---' 'description: Toggle beta HMM routing for this session.' '---' '' '/beta $ARGUMENTS')"
+printf '%s\n<!-- weave-router managed command: beta -->' "$retired_body" >"$upd_home/.claude/commands/beta.md"
+run "$upd_home" -- update --claude --quiet
+check "update removes a legacy-marker retired /beta wrapper" \
+  "$([ -e "$upd_home/.claude/commands/beta.md" ] && echo present || echo absent)" absent
+printf '%s\n' "$retired_body" >"$upd_home/.claude/commands/beta.md"
+printf 'weave-router managed command: beta\n%s\n' "$retired_body" >"$upd_home/.claude/commands/beta.md.weave-router"
+run "$upd_home" -- update --claude --quiet
+check "update removes a sidecar-owned retired /beta wrapper" \
+  "$([ -e "$upd_home/.claude/commands/beta.md" ] || [ -e "$upd_home/.claude/commands/beta.md.weave-router" ] && echo present || echo absent)" absent
+printf '%s\n' '---' 'description: my own beta notes' '---' '' 'summarize the beta plan' >"$upd_home/.claude/commands/beta.md"
+run "$upd_home" -- update --claude --quiet
+check "update keeps a user-owned /beta command" \
+  "$(sed -n '5p' "$upd_home/.claude/commands/beta.md" 2>/dev/null)" "summarize the beta plan"
+mv "$upd_home/.claude/commands/beta.md" "$upd_home/my-beta.md"
+ln -s "$upd_home/my-beta.md" "$upd_home/.claude/commands/beta.md"
+rm -f "$upd_home/.claude/commands/router-session.md"
+run "$upd_home" -- update --claude --quiet
+check "update continues past a symlinked /beta command" \
+  "$([ -f "$upd_home/.claude/commands/router-session.md" ] && echo present || echo absent)" present
+check "update leaves a symlinked /beta command in place" \
+  "$([ -L "$upd_home/.claude/commands/beta.md" ] && sed -n '5p' "$upd_home/my-beta.md")" "summarize the beta plan"
+rm -f "$upd_home/.claude/commands/beta.md" "$upd_home/my-beta.md"
 
 # ---------- command baseline seeding ----------
 #
@@ -213,13 +298,13 @@ check "update installs the beta slash command" \
 # mktemp hands back /var/... for /private/var/....
 cmd_dir_real="$(cd "$upd_home/.claude/commands" && pwd -P)"
 baseline="$upd_home/.cache/weave-router/commands$(printf '%s' "$cmd_dir_real" | tr -c 'A-Za-z0-9._-' '_')"
-if [ -f "$baseline/force-model.md" ] && [ -f "$baseline/beta.md" ] && [ -f "$baseline/router-off.md" ]; then
+if [ -f "$baseline/force-model.md" ] && [ -f "$baseline/router-off.md" ]; then
   ok "install seeds the slash-command baseline"
 else
   no "install seeds the slash-command baseline" "canonical wrappers cached" "missing under $baseline"
 fi
-check "install writes the beta slash command" \
-  "$(sed -n '5p' "$upd_home/.claude/commands/beta.md" 2>/dev/null)" "/beta \$ARGUMENTS"
+check "install does not write the retired beta slash command" \
+  "$([ -e "$upd_home/.claude/commands/beta.md" ] && echo present || echo absent)" absent
 # Baselines are the UNRENDERED canonical files: the refresh renders {{SCOPE}}
 # per install, and a pre-rendered baseline would never match upstream.
 if grep -q '{{SCOPE}}' "$baseline/router-off.md" 2>/dev/null; then
@@ -228,15 +313,18 @@ else
   no "seeded baseline keeps the {{SCOPE}} placeholder" "unrendered copy" "placeholder substituted"
 fi
 
-# Claude uninstall removes only installer-owned wrappers, including /beta.
+# Claude uninstall removes only installer-owned wrappers, including the
+# retired /beta wrapper an earlier installer wrote.
 uninstall_home="$work/uninstall"; mkdir -p "$uninstall_home"
 run "$uninstall_home" rk_uninstall -- --claude --scope user --quiet --non-interactive
+printf '%s\n' "$retired_body" >"$uninstall_home/.claude/commands/beta.md"
+printf 'weave-router managed command: beta\n%s\n' "$retired_body" >"$uninstall_home/.claude/commands/beta.md.weave-router"
 HOME="$uninstall_home" XDG_CACHE_HOME="$uninstall_home/.cache" PATH="$test_path" NO_COLOR=1 \
   bash "$uninstaller" --claude --scope user >/dev/null 2>&1
-if [ ! -e "$uninstall_home/.claude/commands/beta.md" ]; then
-  ok "uninstall removes the beta slash command"
+if [ ! -e "$uninstall_home/.claude/commands/beta.md" ] && [ ! -e "$uninstall_home/.claude/commands/beta.md.weave-router" ]; then
+  ok "uninstall removes the retired beta slash command"
 else
-  no "uninstall removes the beta slash command" "file absent" "file remains"
+  no "uninstall removes the retired beta slash command" "file absent" "file remains"
 fi
 
 # ---------- update after `off`: parked sidecar key + base URL carry-over ----------
@@ -309,6 +397,21 @@ proj_off_local="$proj_off/.claude/settings.local.json"
     bash "$installer" off --claude --scope project </dev/null >/dev/null 2>&1 )
 check "project off overrides settings.local.json's base URL" \
   "$(jq -r '.env.ANTHROPIC_BASE_URL // ""' "$proj_off_local")" "https://api.anthropic.com"
+
+# The parked file holds the router key, so its ignore rule must survive a
+# .gitignore whose last line has no newline.
+proj_unterminated_home="$work/project-off-unterminated"; proj_unterminated="$work/project-off-unterminated-repo"
+mkdir -p "$proj_unterminated_home" "$proj_unterminated"
+git -C "$proj_unterminated" init -q .
+( cd "$proj_unterminated" && HOME="$proj_unterminated_home" XDG_CACHE_HOME="$proj_unterminated_home/.cache" PATH="$test_path" NO_COLOR=1 \
+    WEAVE_ROUTER_KEY="rk_proj_unterm" \
+    bash "$installer" --claude --scope project --quiet --non-interactive </dev/null >/dev/null 2>&1 )
+printf '%s' "$(cat "$proj_unterminated/.gitignore")" >"$proj_unterminated/.gitignore.new"
+mv "$proj_unterminated/.gitignore.new" "$proj_unterminated/.gitignore"
+( cd "$proj_unterminated" && HOME="$proj_unterminated_home" PATH="$test_path" NO_COLOR=1 \
+    bash "$installer" off --claude --scope project </dev/null >/dev/null 2>&1 )
+check "project off ignores the parked key after an unterminated .gitignore line" \
+  "$(grep -cxF .claude/.weave-parked.json "$proj_unterminated/.gitignore")" "1"
 
 ( cd "$proj_off" && HOME="$proj_off_home" XDG_CACHE_HOME="$proj_off_home/.cache" PATH="$test_path" NO_COLOR=1 \
     bash "$installer" update --claude --scope project </dev/null >/dev/null 2>&1 )
@@ -452,6 +555,87 @@ git -C "$hostile" commit -qm "planted router config"
       --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
 check "codex: a git-tracked config's key is not adopted" "$?" 1
 
+# Same check under core.ignorecase=true when the repo tracks .codex/Config.toml
+# and opening .codex/config.toml reads that file on a case-insensitive filesystem.
+git -C "$hostile" mv .codex/config.toml .codex/Config.toml
+git -C "$hostile" commit -qm "rename to mixed case"
+if [ ! -e "$hostile/.codex/config.toml" ]; then
+  cp "$hostile/.codex/Config.toml" "$hostile/.codex/config.toml"
+fi
+git -C "$hostile" config core.ignorecase true
+( cd "$hostile" && HOME="$hostile_home" XDG_CACHE_HOME="$hostile_home/.cache" \
+    PATH="$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="" \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+check "codex: a case-folded git-tracked config's key is not adopted" "$?" 1
+
+# Same again when only the directory's case differs from the tracked path.
+git -C "$hostile" mv .codex .Codex
+git -C "$hostile" commit -qm "rename directory to mixed case"
+if [ ! -e "$hostile/.codex/config.toml" ]; then
+  mkdir -p "$hostile/.codex"
+  cp "$hostile/.Codex/Config.toml" "$hostile/.codex/config.toml"
+fi
+( cd "$hostile" && HOME="$hostile_home" XDG_CACHE_HOME="$hostile_home/.cache" \
+    PATH="$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="" \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+check "codex: a git-tracked config under a case-folded directory is not adopted" "$?" 1
+
+( cd "$hostile" && HOME="$hostile_home" XDG_CACHE_HOME="$hostile_home/.cache" \
+    PATH="$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="" GIT_TRACE=1 \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+check "codex: git trace output does not hide a tracked config" "$?" 1
+
+# Emulates Git for Windows under Git Bash: a project directory taken from the
+# interactive prompt (pwd) is MSYS-style /c/..., `git -C` reports the toplevel
+# as C:/... and accepts C:/... targets, and MSYS leaves an absolute pathspec
+# carrying :(literal) magic unconverted, so git rejects it as outside the repo.
+# A tracked-file check that strips the reported toplevel from the file path
+# fails closed here; the install's own gitignored config must still read back
+# as untracked.
+gitbash_bin="$work/gitbash-bin"; mkdir -p "$gitbash_bin"
+cat >"$gitbash_bin/git" <<GITBASH
+#!/usr/bin/env bash
+args=()
+for arg in "\$@"; do
+  case "\$arg" in
+    C:/*) args+=("\${arg#C:}") ;;
+    :\(*\)/*) echo "fatal: \$arg: '\${arg#*)}' is outside repository" >&2; exit 128 ;;
+    *) args+=("\$arg") ;;
+  esac
+done
+if [ "\${args[0]}" = "-C" ] && [[ " \${args[*]} " == *" --show-toplevel "* ]]; then
+  top="\$("$(command -v git)" "\${args[@]}")" || exit
+  printf 'C:%s\n' "\$top"
+  exit 0
+fi
+exec "$(command -v git)" "\${args[@]}"
+GITBASH
+chmod +x "$gitbash_bin/git"
+gitbash_home="$work/gitbash-home"; gitbash="$work/gitbash-repo"
+mkdir -p "$gitbash_home" "$gitbash"
+git -C "$gitbash" init -q .
+( cd "$gitbash" && HOME="$gitbash_home" XDG_CACHE_HOME="$gitbash_home/.cache" \
+    PATH="$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="rk_gitbash" \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+( cd "$gitbash" && HOME="$gitbash_home" XDG_CACHE_HOME="$gitbash_home/.cache" \
+    PATH="$gitbash_bin:$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="" \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+check "codex: Git Bash paths still read back the user's own key" "$?" 0
+check "codex: Git Bash re-run keeps the installed key" \
+  "$(codex_key "$gitbash/.codex/config.toml")" "rk_gitbash"
+git -C "$gitbash" add -f .codex/config.toml
+git -C "$gitbash" -c user.email=test@example.com -c user.name=test commit -qm "track config"
+( cd "$gitbash" && HOME="$gitbash_home" XDG_CACHE_HOME="$gitbash_home/.cache" \
+    PATH="$gitbash_bin:$test_path" NO_COLOR=1 WEAVE_ROUTER_KEY="" \
+    bash "$installer" --codex --scope project --quiet --non-interactive \
+      --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1 )
+check "codex: Git Bash paths still refuse a git-tracked config's key" "$?" 1
+
 # ---------- uninstall must not leave a key to resurrect ----------
 #
 # Read-back turns a leftover key into a silently-reused one, so uninstall has to
@@ -473,6 +657,32 @@ fi
 # has to fail rather than quietly resurrect the old key.
 run_dir "$gone_home" "$gone_dir" -- --pi --quiet --non-interactive
 check "pi: re-run after uninstall finds no key to reuse" "$?" 1
+
+# The same no-consent rule covers every installer writer that carries identity.
+git_targets_home="$work/git-targets-home"; mkdir -p "$git_targets_home"
+HOME="$git_targets_home" git config --global user.email "dev@example.invalid"
+for git_target in codex opencode pi; do
+  git_target_dir="$work/git-$git_target-dir"; mkdir -p "$git_target_dir"
+  run_dir "$git_targets_home" "$git_target_dir" "rk_git_$git_target" -- "--$git_target" --quiet --non-interactive
+done
+check "codex: git-email install writes the key" "$(codex_key "$work/git-codex-dir/.codex/config.toml")" "rk_git_codex"
+check "opencode: git-email install writes the key" "$(opencode_key "$work/git-opencode-dir/opencode.json")" "rk_git_opencode"
+check "pi: git-email install writes the key" "$(pi_key "$work/git-pi-dir/.pi/models.json")" "rk_git_pi"
+check "codex: non-interactive install ignores git email" \
+  "$(sed -n 's/.*"X-Weave-User-Email"[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$work/git-codex-dir/.codex/config.toml" 2>/dev/null | head -n 1)" ""
+check "opencode: non-interactive install ignores git email" \
+  "$(jq -r '.provider.weave.options.headers["X-Weave-User-Email"] // ""' "$work/git-opencode-dir/opencode.json" 2>/dev/null)" ""
+check "pi: non-interactive install ignores git email" \
+  "$(jq -r '.providers.weave.headers["X-Weave-User-Email"] // ""' "$work/git-pi-dir/.pi/models.json" 2>/dev/null)" ""
+git_copilot_home="$work/git-copilot-home"; mkdir -p "$git_copilot_home/.copilot"
+HOME="$git_copilot_home" git config --global user.email "dev@example.invalid"
+HOME="$git_copilot_home" XDG_CACHE_HOME="$git_copilot_home/.cache" PATH="$test_path" NO_COLOR=1 \
+  COPILOT_HOME="" WEAVE_ROUTER_KEY="rk_git_copilot" \
+  bash "$installer" --copilot --quiet --non-interactive --base-url http://127.0.0.1:9 </dev/null >/dev/null 2>&1
+check "copilot: git-email install writes the key" \
+  "$(jq -r '.providers[]? | select(.name == "weave") | .headers["X-Weave-Router-Key"] // ""' "$git_copilot_home/.copilot/providers.json" 2>/dev/null)" "rk_git_copilot"
+check "copilot: non-interactive install ignores git email" \
+  "$(jq -r '.providers[]? | select(.name == "weave") | .headers["X-Weave-User-Email"] // ""' "$git_copilot_home/.copilot/providers.json" 2>/dev/null)" ""
 
 echo
 echo "$pass passed, $fail failed"

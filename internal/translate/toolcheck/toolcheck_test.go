@@ -2,6 +2,7 @@ package toolcheck
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -139,9 +140,31 @@ func TestCheck_RepairsTruncatedJSON(t *testing.T) {
 	assert.JSONEq(t, `{"file_path":"/a.go","limit":20}`, got.Args)
 }
 
+func TestCheck_RepairsTruncationAfterBackslash(t *testing.T) {
+	// Cut right after the backslash of a JSON-escaped Windows path: the
+	// dangling escape must be dropped instead of discarding the whole call.
+	v := compileRead(t)
+	got := v.Check("Read", `{"file_path":"C:\`)
+	assert.False(t, got.OK)
+	require.NotNil(t, got.Issue)
+	assert.Equal(t, BucketInvalidJSON, got.Issue.Bucket)
+	assert.True(t, got.Issue.Repaired)
+	assert.JSONEq(t, `{"file_path":"C:"}`, got.Args)
+}
+
 func TestCheck_RepairsDanglingKey(t *testing.T) {
 	v := compileRead(t)
 	got := v.Check("Read", `{"file_path":"/a.go","pages":`)
+	assert.False(t, got.OK)
+	require.NotNil(t, got.Issue)
+	assert.Equal(t, BucketInvalidJSON, got.Issue.Bucket)
+	assert.True(t, got.Issue.Repaired)
+	assert.JSONEq(t, `{"file_path":"/a.go"}`, got.Args)
+}
+
+func TestCheck_RepairsTruncationInsideNestedContainer(t *testing.T) {
+	v := compileRead(t)
+	got := v.Check("Read", `{"file_path":"/a.go","pages":[`)
 	assert.False(t, got.OK)
 	require.NotNil(t, got.Issue)
 	assert.Equal(t, BucketInvalidJSON, got.Issue.Bucket)
@@ -232,6 +255,23 @@ func TestCheck_RefusesLossyCoercion(t *testing.T) {
 	assert.Equal(t, BucketSchemaMismatch, got.Issue.Bucket)
 	assert.False(t, got.Issue.Repaired)
 	assert.JSONEq(t, `{"file_path":"/a.go","limit":"20 pages"}`, got.Args)
+}
+
+func TestCheck_RefusesNonFiniteNumberCoercion(t *testing.T) {
+	// strconv.ParseFloat accepts "NaN" and "Inf", but JSON has no literal for
+	// either: the string stays a string and the call goes out unrepaired.
+	v := Compile([]byte(`[{"name":"Fetch","input_schema":{"type":"object","properties":{"limit":{"type":"number"}},"required":["limit"]}}]`))
+	require.NotNil(t, v)
+	for _, s := range []string{"NaN", "Inf", "-Infinity"} {
+		t.Run(s, func(t *testing.T) {
+			in := `{"limit":"` + s + `"}`
+			got := v.Check("Fetch", in)
+			require.NotNil(t, got.Issue)
+			assert.Equal(t, BucketSchemaMismatch, got.Issue.Bucket)
+			assert.False(t, got.Issue.Repaired)
+			assert.Equal(t, in, got.Args)
+		})
+	}
 }
 
 func TestCheck_CoercesStringToBool(t *testing.T) {
@@ -354,4 +394,28 @@ func countRepairAction(actions []string, want string) int {
 		}
 	}
 	return count
+}
+
+func TestCompile_OversizedSchemaIsUncheckable(t *testing.T) {
+	description := strings.Repeat("x", maxSchemaBytes)
+	tools := `[{"name":"Big","input_schema":{"type":"object","description":"` + description + `",` +
+		`"properties":{"n":{"type":"integer"}},"additionalProperties":false}}]`
+	v := Compile([]byte(tools))
+	require.NotNil(t, v)
+	require.True(t, v.KnownTool("Big"))
+
+	got := v.Check("Big", `{"n":"not a number","extra":1}`)
+	assert.True(t, got.OK, "a schema over maxSchemaBytes is not validated")
+	assert.JSONEq(t, `{"n":"not a number","extra":1}`, got.Args)
+}
+
+func TestCheck_OversizedMalformedArgsAreNotRepaired(t *testing.T) {
+	v := compileRead(t)
+	truncated := `{"file_path":"` + strings.Repeat("a", maxArgsBytes)
+	got := v.Check("Read", truncated)
+	assert.False(t, got.OK)
+	require.NotNil(t, got.Issue)
+	assert.Equal(t, BucketInvalidJSON, got.Issue.Bucket)
+	assert.False(t, got.Issue.Repaired)
+	assert.Equal(t, `{}`, got.Args)
 }

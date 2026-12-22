@@ -14,18 +14,20 @@ import (
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/billing"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/subscriptions"
-	"weave-os/router/internal/translate"
 )
 
 func claudeOpusPinnedDecision() router.Decision {
 	return router.Decision{
 		Provider: providers.ProviderAnthropic,
 		Model:    "claude-opus-5",
-		Reason:   translate.ReasonLoopEscalation,
+		Reason:   "hmm_policy",
 		Metadata: &router.RoutingMetadata{
 			CandidateModels:    []string{"claude-opus-5", "gpt-5.6-luna"},
 			CandidateProviders: map[string]string{"gpt-5.6-luna": providers.ProviderOpenAI},
@@ -45,14 +47,14 @@ func TestProxyOpenAIChatCompletion_SubscriptionPoolExhaustionRescuesSibling(t *t
 	leaser := &scriptedSubscriptionLeaser{}
 	rescue := &responsesRetryClient{}
 	store := &evictionStubPinStore{}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		staticRouter{decision: claudeOpusPinnedDecision()},
-		map[string]providers.Client{
+		dispatch.NewClients(map[string]providers.Client{
 			providers.ProviderAnthropic: &fakeClient{name: providers.ProviderAnthropic},
 			providers.ProviderOpenAI:    rescue,
-		},
-		nil, false, nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil,
-	).WithManagedSubscriptions(leaser).
+		}),
+		nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
+		WithManagedSubscriptions(leaser).
 		WithDeploymentKeyedProviders(map[string]struct{}{
 			providers.ProviderAnthropic: {},
 			providers.ProviderOpenAI:    {},
@@ -60,10 +62,10 @@ func TestProxyOpenAIChatCompletion_SubscriptionPoolExhaustionRescuesSibling(t *t
 
 	installationID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
 	ctx := context.WithValue(managedSubscriptionContext(auth.SubscriptionProviderClaude),
-		InstallationIDContextKey{}, installationID.String())
+		requestcontext.InstallationIDContextKey{}, installationID.String())
 	rec := httptest.NewRecorder()
 	body := []byte(`{"model":"auto","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(string(body)))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(string(body)))
 
 	err := svc.ProxyOpenAIChatCompletion(ctx, body, rec, req)
 
@@ -75,65 +77,65 @@ func TestProxyOpenAIChatCompletion_SubscriptionPoolExhaustionRescuesSibling(t *t
 func TestProxyOpenAIChatCompletion_SubscriptionOnlyKeepsPoolUnavailability(t *testing.T) {
 	leaser := &scriptedSubscriptionLeaser{}
 	rescue := &responsesRetryClient{}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		staticRouter{decision: claudeOpusPinnedDecision()},
-		map[string]providers.Client{
+		dispatch.NewClients(map[string]providers.Client{
 			providers.ProviderAnthropic: &fakeClient{name: providers.ProviderAnthropic},
 			providers.ProviderOpenAI:    rescue,
-		},
-		nil, false, nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil,
-	).WithManagedSubscriptions(leaser).
+		}),
+		nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
+		WithManagedSubscriptions(leaser).
 		WithDeploymentKeyedProviders(map[string]struct{}{
 			providers.ProviderAnthropic: {},
 			providers.ProviderOpenAI:    {},
 		})
 
 	ctx := billing.WithSubscriptionOnly(managedSubscriptionContext(auth.SubscriptionProviderClaude), billing.SubscriptionOnlyCreditsDepleted)
-	ctx = context.WithValue(ctx, InstallationIDContextKey{}, "33333333-3333-3333-3333-333333333333")
+	ctx = context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, "33333333-3333-3333-3333-333333333333")
 	rec := httptest.NewRecorder()
 	body := openaiChatBody()
 
-	err := svc.ProxyOpenAIChatCompletion(ctx, body, rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(string(body))))
+	err := svc.ProxyOpenAIChatCompletion(ctx, body, rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(string(body))))
 
-	require.ErrorIs(t, err, ErrSubscriptionPoolExhausted)
+	require.ErrorIs(t, err, credentials.ErrSubscriptionPoolExhausted)
 	assert.Empty(t, rescue.endpoints, "subscription-only must not spend a paid sibling")
 }
 
 func TestProxyMessages_SubscriptionPoolExhaustionRescuesSibling(t *testing.T) {
 	leaser := &scriptedSubscriptionLeaser{}
 	rescue := &responsesRetryClient{}
-	svc := NewService(
+	svc := withHMMPorts(NewService(
 		staticRouter{decision: claudeOpusPinnedDecision()},
-		map[string]providers.Client{
+		dispatch.NewClients(map[string]providers.Client{
 			providers.ProviderAnthropic: &fakeClient{name: providers.ProviderAnthropic},
 			providers.ProviderOpenAI:    rescue,
-		},
-		nil, false, nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil,
-	).WithManagedSubscriptions(leaser).
+		}),
+		nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
+		WithManagedSubscriptions(leaser).
 		WithDeploymentKeyedProviders(map[string]struct{}{
 			providers.ProviderAnthropic: {},
 			providers.ProviderOpenAI:    {},
 		})
 
 	ctx := context.WithValue(managedSubscriptionContext(auth.SubscriptionProviderClaude),
-		InstallationIDContextKey{}, "33333333-3333-3333-3333-333333333333")
+		requestcontext.InstallationIDContextKey{}, "33333333-3333-3333-3333-333333333333")
 	rec := httptest.NewRecorder()
 	body := []byte(`{"model":"auto","max_tokens":1024,"stream":true,"messages":[{"role":"user","content":"read main.go"}],"tools":[{"name":"read_file","input_schema":{"type":"object","properties":{"path":{"type":"string"}}}}]}`)
 
-	err := svc.ProxyMessages(ctx, body, rec, httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(string(body))))
+	err := svc.ProxyMessages(ctx, body, rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(string(body))))
 
 	require.NoError(t, err)
 	require.NotEmpty(t, rescue.endpoints)
 	assert.Contains(t, rec.Body.String(), "served after retry")
 }
 
-func TestMaybeExpireSubscriptionArmPin_StickyLoopEscalation(t *testing.T) {
+func TestMaybeExpireSubscriptionArmPin_StickyRouterPin(t *testing.T) {
 	store := &evictionStubPinStore{}
 	svc := newEvictionTestService(store)
 	installationID := uuid.New()
 	sessionKey := nonZeroSessionKey()
 
-	svc.maybeExpireSubscriptionArmPin(context.Background(), ErrSubscriptionPoolExhausted, translate.ReasonLoopEscalation, installationID, sessionKey, sessionpin.DefaultRole)
+	svc.maybeExpireSubscriptionArmPin(context.Background(), router.StrategyFromContext(context.Background()), credentials.ErrSubscriptionPoolExhausted, "hmm_policy", installationID, sessionKey, sessionpin.DefaultRole)
 
 	require.Len(t, store.upserts, 1)
 	assert.Equal(t, pinEvictionReasonSubscriptionPool, store.upserts[0].Reason)
@@ -169,18 +171,18 @@ func TestProxyEndpoints_CachedManagedModelDenialEvictsAutomaticPin(t *testing.T)
 			}
 			upstream := &fakeClient{name: providers.ProviderAnthropic}
 			store := &evictionStubPinStore{}
-			svc := NewService(
+			svc := withHMMPorts(NewService(
 				staticRouter{decision: claudeOpusPinnedDecision()},
-				map[string]providers.Client{providers.ProviderAnthropic: upstream},
-				nil, false, nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil,
-			).WithManagedSubscriptions(leaser)
-			svc.subscriptionModels.denyManaged("account:opaque-claude", "opaque-claude", providers.ProviderAnthropic, "claude-opus-5", time.Now().Add(time.Minute))
+				dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: upstream}),
+				nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
+				WithManagedSubscriptions(leaser)
+			svc.credentials.SubscriptionModels.DenyManaged("account:opaque-claude", "opaque-claude", providers.ProviderAnthropic, "claude-opus-5", time.Now().Add(time.Minute))
 
 			installationID := uuid.MustParse("33333333-3333-3333-3333-333333333333")
 			ctx := billing.WithSubscriptionOnly(managedSubscriptionContext(auth.SubscriptionProviderClaude), billing.SubscriptionOnlyCreditsDepleted)
-			ctx = context.WithValue(ctx, InstallationIDContextKey{}, installationID.String())
+			ctx = context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, installationID.String())
 			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(string(tc.body)))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader(string(tc.body)))
 
 			err := tc.run(svc, ctx, tc.body, rec, req)
 

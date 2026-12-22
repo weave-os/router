@@ -11,10 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
-	"github.com/google/uuid"
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/observability"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 )
 
 const (
@@ -26,18 +27,11 @@ const (
 	defaultTokenLifetime  = time.Hour
 	maxTokenResponseBytes = 1 << 20
 
-	// RefreshHTTPTimeout bounds one provider token exchange. It must stay below
-	// the cross-replica refresh lease TTL so a live holder always finishes or
-	// fails before its lease could be taken over.
 	RefreshHTTPTimeout = 15 * time.Second
 
-	// tokenUserAgent identifies the router on provider token endpoints. Both
-	// issuers rate-limit generic client user agents, so refresh must not rely on
-	// the transport default.
 	tokenUserAgent = "weave-router/1.0"
 )
 
-// RefreshedToken is the provider response needed to serve a subscription turn.
 type RefreshedToken struct {
 	AccessToken  string
 	RefreshToken string
@@ -46,10 +40,6 @@ type RefreshedToken struct {
 	ExpiresAt    time.Time
 }
 
-// ClaudeExternalAccountID returns the stable identity used to deduplicate a
-// Claude account within one organization. Claude account UUIDs can belong to
-// multiple organizations, and each organization has its own subscription
-// entitlement and refresh credential.
 func ClaudeExternalAccountID(accountUUID, organizationUUID string) string {
 	account, accountErr := uuid.Parse(accountUUID)
 	organization, organizationErr := uuid.Parse(organizationUUID)
@@ -59,22 +49,19 @@ func ClaudeExternalAccountID(accountUUID, organizationUUID string) string {
 	return account.String() + ":" + organization.String()
 }
 
-// TokenRefresher exchanges provider refresh tokens for short-lived access tokens.
 type TokenRefresher interface {
 	Refresh(context.Context, Provider, string) (RefreshedToken, error)
 }
 
-// OAuthClient refreshes Claude and Codex subscription credentials.
 type OAuthClient struct {
 	httpClient         *http.Client
 	codexTokenURL      string
 	claudeTokenURL     string
 	claudeAuthorizeURL string
+	claudeProfileURL   string
 	now                func() time.Time
 }
 
-// NewOAuthClient constructs the provider token client. Empty URLs select the
-// public provider endpoints; explicit URLs support self-hosted tests.
 func NewOAuthClient(httpClient *http.Client, codexTokenURL, claudeTokenURL string, now func() time.Time) *OAuthClient {
 	if httpClient == nil {
 		httpClient = http.DefaultClient
@@ -89,47 +76,74 @@ func NewOAuthClient(httpClient *http.Client, codexTokenURL, claudeTokenURL strin
 	if now == nil {
 		now = time.Now
 	}
-	return &OAuthClient{httpClient: httpClient, codexTokenURL: codexTokenURL, claudeTokenURL: claudeTokenURL, claudeAuthorizeURL: DefaultClaudeAuthorizeURL, now: now}
+	return &OAuthClient{httpClient: httpClient, codexTokenURL: codexTokenURL, claudeTokenURL: claudeTokenURL, claudeAuthorizeURL: DefaultClaudeAuthorizeURL, claudeProfileURL: DefaultClaudeProfileURL, now: now}
 }
 
-// OAuthRefreshError classifies provider token failures without retaining a
-// response body that could contain credential material.
 type OAuthRefreshError struct {
-	Provider Provider
-	Status   int
-	Code     string
+	Provider  Provider
+	Status    int
+	Code      string
+	ErrorType string
+	RequestID string
 }
 
 func (e *OAuthRefreshError) Error() string {
+	message := fmt.Sprintf("%s subscription token refresh failed with status %d", e.Provider, e.Status)
 	if e.Code != "" {
-		return fmt.Sprintf("%s subscription token refresh failed with status %d (%s)", e.Provider, e.Status, e.Code)
+		message += " (" + e.Code + ")"
 	}
-	return fmt.Sprintf("%s subscription token refresh failed with status %d", e.Provider, e.Status)
+	if e.RequestID != "" {
+		message += " [provider request " + e.RequestID + "]"
+	}
+	return message
 }
 
-// oauthErrorCode extracts only the machine-readable error code from a token
-// endpoint rejection; descriptions may echo request details and are dropped.
-func oauthErrorCode(body []byte) string {
+func oauthErrorDetails(body []byte) (code, errorType string) {
 	var envelope struct {
 		Error json.RawMessage `json:"error"`
 	}
-	if json.Unmarshal(body, &envelope) != nil || len(envelope.Error) == 0 {
-		return ""
+	if json.Unmarshal(body, &envelope) != nil {
+		return "", ""
 	}
-	var code string
-	if json.Unmarshal(envelope.Error, &code) == nil {
-		return sanitizeOAuthErrorCode(code)
+	var plain string
+	if json.Unmarshal(envelope.Error, &plain) == nil {
+		return sanitizeOAuthErrorCode(plain), ""
 	}
-	var typed struct {
+	var nested struct {
+		Code string `json:"code"`
 		Type string `json:"type"`
 	}
-	if json.Unmarshal(envelope.Error, &typed) == nil {
-		return sanitizeOAuthErrorCode(typed.Type)
+	if json.Unmarshal(envelope.Error, &nested) != nil {
+		return "", ""
+	}
+	errorType = sanitizeOAuthErrorCode(nested.Type)
+	code = sanitizeOAuthErrorCode(nested.Code)
+	if code == "" {
+		code = errorType
+	}
+	return code, errorType
+}
+
+func oauthProviderRequestID(headers http.Header) string {
+	for _, header := range []string{"x-request-id", "request-id"} {
+		value := headers.Get(header)
+		if value == "" || len(value) > 128 {
+			continue
+		}
+		valid := true
+		for _, char := range value {
+			if (char < 'a' || char > 'z') && (char < 'A' || char > 'Z') && (char < '0' || char > '9') && char != '_' && char != '-' && char != '.' {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			return value
+		}
 	}
 	return ""
 }
 
-// Terminal reports whether retrying the same refresh token is unsafe or futile.
 func (e *OAuthRefreshError) Terminal() bool {
 	return e.Status == http.StatusBadRequest || e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden
 }
@@ -168,7 +182,7 @@ func (c *OAuthClient) refreshCodex(ctx context.Context, refreshToken string) (Re
 		IDToken      string `json:"id_token"`
 		ExpiresIn    int64  `json:"expires_in"`
 	}
-	if err := c.doTokenRequest(req, ProviderCodex, &response); err != nil {
+	if err := c.doTokenRequest(req, ProviderCodex, &response, refreshToken); err != nil {
 		return RefreshedToken{}, err
 	}
 	if response.RefreshToken == "" {
@@ -179,9 +193,9 @@ func (c *OAuthClient) refreshCodex(ctx context.Context, refreshToken string) (Re
 		accountID = accountIDFromJWT(response.AccessToken)
 	}
 	token, err := c.validatedToken(ProviderCodex, response.AccessToken, response.RefreshToken, accountID, response.ExpiresIn)
-	token.UserID = userIDFromJWT(response.IDToken)
+	token.UserID = CodexUserIDFromJWT(response.IDToken)
 	if token.UserID == "" {
-		token.UserID = userIDFromJWT(response.AccessToken)
+		token.UserID = CodexUserIDFromJWT(response.AccessToken)
 	}
 	return token, err
 }
@@ -212,7 +226,7 @@ func (c *OAuthClient) refreshClaude(ctx context.Context, refreshToken string) (R
 			UUID string `json:"uuid"`
 		} `json:"organization"`
 	}
-	if err := c.doTokenRequest(req, ProviderClaude, &response); err != nil {
+	if err := c.doTokenRequest(req, ProviderClaude, &response, refreshToken); err != nil {
 		return RefreshedToken{}, err
 	}
 	if response.RefreshToken == "" {
@@ -222,17 +236,33 @@ func (c *OAuthClient) refreshClaude(ctx context.Context, refreshToken string) (R
 		ClaudeExternalAccountID(response.Account.UUID, response.Organization.UUID), response.ExpiresIn)
 }
 
-func (c *OAuthClient) doTokenRequest(req *http.Request, provider Provider, response any) error {
+func (c *OAuthClient) doTokenRequest(req *http.Request, provider Provider, response any, credentials ...string) error {
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxTokenResponseBytes))
-		return &OAuthRefreshError{Provider: provider, Status: resp.StatusCode, Code: oauthErrorCode(body)}
+		code, errorType := oauthErrorDetails(body)
+		rejection := &OAuthRefreshError{Provider: provider, Status: resp.StatusCode,
+			Code: omitOAuthCredentialEcho(code, credentials), ErrorType: omitOAuthCredentialEcho(errorType, credentials),
+			RequestID: omitOAuthCredentialEcho(oauthProviderRequestID(resp.Header), credentials)}
+		if rejection.Code == "" {
+			rejection.Code = rejection.ErrorType
+		}
+		return rejection
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, maxTokenResponseBytes)).Decode(response)
+}
+
+func omitOAuthCredentialEcho(identifier string, credentials []string) string {
+	for _, credential := range credentials {
+		if credential != "" && strings.Contains(strings.ToLower(identifier), strings.ToLower(credential)) {
+			return ""
+		}
+	}
+	return identifier
 }
 
 func (c *OAuthClient) validatedToken(provider Provider, accessToken, refreshToken, accountID string, expiresIn int64) (RefreshedToken, error) {
@@ -279,20 +309,18 @@ func accountIDFromJWT(token string) string {
 	return ""
 }
 
-// VerifyCodexEnrollment derives identity from the provider HTTPS token exchange,
-// never from enrollment labels or client-supplied JWT claims.
 func (c *OAuthClient) VerifyCodexEnrollment(ctx context.Context, workspaceID string, refreshToken []byte) (auth.VerifiedCodexEnrollment, error) {
 	token, err := c.Refresh(ctx, ProviderCodex, string(refreshToken))
 	if err != nil {
 		return auth.VerifiedCodexEnrollment{}, err
 	}
 	if token.AccountID != workspaceID || token.UserID == "" {
-		return auth.VerifiedCodexEnrollment{}, fmt.Errorf("Codex enrollment did not verify the workspace and provider user")
+		return auth.VerifiedCodexEnrollment{}, fmt.Errorf("codex enrollment did not verify the workspace and provider user")
 	}
 	return auth.VerifiedCodexEnrollment{ProviderUserID: token.UserID, RefreshToken: []byte(token.RefreshToken)}, nil
 }
 
-func userIDFromJWT(token string) string {
+func CodexUserIDFromJWT(token string) string {
 	claims := jwt.MapClaims{}
 	if _, _, err := new(jwt.Parser).ParseUnverified(token, claims); err != nil {
 		return ""

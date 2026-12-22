@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	"weave-os/router/internal/api/admin"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/server/middleware"
@@ -27,21 +29,21 @@ func inferencePoliciesEngine(t *testing.T) *gin.Engine {
 	plans, err := policy.NewPlanResolver(policy.DefaultRegistry(), policy.NewResolver(
 		catalog.RoutingTargetSet(available), available, func(model catalog.Model) string { return model.ID }, policy.ProviderPolicy{}))
 	require.NoError(t, err)
-	proxySvc := upstreamModelsProxyService(map[string]providers.Client{
+	proxySvc := proxy.WithDeps(upstreamModelsProxyService(map[string]providers.Client{
 		providers.ProviderAnthropic: &modelListingClient{},
 		providers.ProviderOpenAI:    &modelListingClient{},
-	}).WithInferencePlans(plans).WithInferenceDeployment(policy.DeploymentPolicyConfig{
+	}), proxy.Deps{Dispatch: &dispatch.Config{Plans: plans, Deployment: policy.DeploymentPolicyConfig{
 		AvailableProviders: available,
 		TargetOverrides: []policy.PurposeTargetOverride{{
 			Purpose: policy.PurposeSubAgentDispatch,
 			Target:  policy.TargetOverride{Source: policy.OverrideSourceDeployment, CatalogID: "claude-haiku-4-5", Provider: providers.ProviderAnthropic},
 		}},
-	})
+	}}})
 	engine := gin.New()
 	group := engine.Group("/internal/v1", middleware.WithInternalServiceAuth(inspectionToken))
-	group.GET("/inference-policies", admin.InternalInferencePoliciesHandler(proxySvc))
-	group.GET("/inference-policies/deployment", admin.InternalInferenceDeploymentHandler(proxySvc))
-	group.POST("/inference-policies/resolve", admin.InternalInferenceResolveHandler(proxySvc))
+	group.GET("/inference-policies", admin.InternalInferencePoliciesHandler(proxy.DispatchEngine(proxySvc)))
+	group.GET("/inference-policies/deployment", admin.InternalInferenceDeploymentHandler(proxy.DispatchEngine(proxySvc)))
+	group.POST("/inference-policies/resolve", admin.InternalInferenceResolveHandler(proxy.DispatchEngine(proxySvc)))
 	return engine
 }
 
@@ -53,7 +55,7 @@ func inspectionRequest(t *testing.T, method, path string, body any) *http.Reques
 		payload, err = json.Marshal(body)
 		require.NoError(t, err)
 	}
-	req := httptest.NewRequest(method, path, bytes.NewReader(payload))
+	req := httptest.NewRequestWithContext(t.Context(), method, path, bytes.NewReader(payload))
 	req.Header.Set("X-Weave-Internal-Token", inspectionToken)
 	return req
 }
@@ -62,11 +64,11 @@ func TestInternalInferencePolicies_RequireServiceToken(t *testing.T) {
 	engine := inferencePoliciesEngine(t)
 	for _, path := range []string{"/internal/v1/inference-policies", "/internal/v1/inference-policies/deployment"} {
 		rec := httptest.NewRecorder()
-		engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
 		assert.Equal(t, http.StatusUnauthorized, rec.Code, path)
 	}
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/internal/v1/inference-policies/resolve", bytes.NewReader([]byte(`{"purpose":"handover_summary"}`))))
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/internal/v1/inference-policies/resolve", bytes.NewReader([]byte(`{"purpose":"handover_summary"}`))))
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 }
 

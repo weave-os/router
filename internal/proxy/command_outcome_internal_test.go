@@ -10,10 +10,16 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/router"
+	"weave-os/router/internal/routingpolicy"
+
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/translate"
@@ -35,15 +41,15 @@ func TestCommandOutcomesAcrossSurfaces(t *testing.T) {
 		for _, streaming := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%v/stream=%t", surface, streaming), func(t *testing.T) {
 				store := newForceModelMapStore()
-				svc := NewService(nil, nil, nil, false, nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil).
+				svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
 					WithDeploymentKeyedProviders(keyed(providers.ProviderAnthropic))
-				app := ClientAppClaudeCode
+				app := requestcontext.ClientAppClaudeCode
 				if surface != translate.FormatAnthropic {
-					app = ClientAppCodex
+					app = requestcontext.ClientAppCodex
 				}
 				ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: app, SessionID: "synthetic-session"})
-				ctx = context.WithValue(ctx, InstallationIDContextKey{}, uuid.NewString())
-				ctx = context.WithValue(ctx, APIKeyIDContextKey{}, "synthetic-key")
+				ctx = context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, uuid.NewString())
+				ctx = context.WithValue(ctx, requestcontext.APIKeyIDContextKey{}, "synthetic-key")
 				seen := map[string]bool{}
 				for _, command := range []struct {
 					text        string
@@ -55,7 +61,8 @@ func TestCommandOutcomesAcrossSurfaces(t *testing.T) {
 					{"/fm opus:high", translate.CommandForceModel, translate.PinApplied, translate.CommandAccepted, false},
 					{"/force-parent opus:high", translate.CommandForceModel, translate.PinApplied, translate.CommandAccepted, false},
 					{"/router-session", translate.CommandRouterSession, translate.PinUnchanged, translate.CommandAccepted, false},
-					{"/router-models", translate.CommandRouterModels, translate.PinUnchanged, translate.CommandAccepted, false},
+					{"/router-help", translate.CommandRouterHelp, translate.PinUnchanged, translate.CommandAccepted, false},
+					{"/list-models", translate.CommandListModels, translate.PinUnchanged, translate.CommandAccepted, false},
 					{"/rf+", translate.CommandRouterFeedback, translate.PinUnchanged, translate.CommandAccepted, false},
 					{"/fm synthetic-unknown", translate.CommandForceModel, translate.PinUnchanged, translate.CommandRejected, false},
 					{"/fm opus", translate.CommandForceModel, translate.PinUnchanged, translate.CommandRejected, true},
@@ -71,10 +78,10 @@ func TestCommandOutcomesAcrossSurfaces(t *testing.T) {
 					encoded, err := json.Marshal(body)
 					require.NoError(t, err)
 					rec := httptest.NewRecorder()
-					req := httptest.NewRequest(http.MethodPost, "/", nil)
+					req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 					requestContext := ctx
 					if command.excluded {
-						requestContext = context.WithValue(ctx, InstallationExcludedModelsContextKey{}, []string{"claude-opus-5-5"})
+						requestContext = context.WithValue(ctx, requestcontext.InstallationExcludedModelsContextKey{}, []string{"claude-opus-5-6"})
 					}
 					switch surface {
 					case translate.FormatAnthropic:
@@ -83,6 +90,8 @@ func TestCommandOutcomesAcrossSurfaces(t *testing.T) {
 						err = svc.ProxyOpenAIChatCompletion(requestContext, encoded, rec, req)
 					case translate.FormatOpenAIResponses:
 						err = svc.ProxyOpenAIResponses(requestContext, encoded, rec, req)
+					case translate.FormatGemini:
+						t.Fatalf("unexpected surface %v", surface)
 					}
 					require.NoError(t, err)
 					outcome := readCommandOutcome(t, rec)
@@ -92,7 +101,7 @@ func TestCommandOutcomesAcrossSurfaces(t *testing.T) {
 					assert.False(t, seen[outcome.ID])
 					seen[outcome.ID] = true
 					if outcome.Pin.Transition == translate.PinApplied {
-						assert.Equal(t, "claude-opus-5-5", outcome.Pin.Model)
+						assert.Equal(t, "claude-opus-5-6", outcome.Pin.Model)
 						assert.Equal(t, providers.ProviderAnthropic, outcome.Pin.Provider)
 						assert.Equal(t, "high", outcome.Pin.Effort)
 					}
@@ -113,9 +122,9 @@ func TestCommandOutcomesAcrossSurfaces(t *testing.T) {
 							continue
 						}
 						if command.transition == translate.PinCleared {
-							assert.Equal(t, userUnforcedReason, pin.Reason)
+							assert.Equal(t, routingpolicy.ReasonUserUnforced, pin.Reason)
 						} else {
-							assert.Equal(t, "claude-opus-5-5", pin.Model)
+							assert.Equal(t, "claude-opus-5-6", pin.Model)
 						}
 					}
 				}
@@ -139,33 +148,15 @@ func (*failedCommandStore) Upsert(context.Context, sessionpin.Pin) error {
 
 func TestCommandOutcomeRequiresPersistence(t *testing.T) {
 	store := &failedCommandStore{newForceModelMapStore()}
-	svc := NewService(nil, nil, nil, false, nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil).
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
 		WithDeploymentKeyedProviders(keyed(providers.ProviderAnthropic))
 	env := forceCommandEnv(t)
 	for _, command := range []translate.ForceModelResult{{Model: "opus"}, {Clear: true}} {
 		rec := httptest.NewRecorder()
-		err := svc.handleForceModelCommand(context.Background(), rec, env, command, uuid.New(), [sessionpin.SessionKeyLen]byte{1}, [sessionpin.SessionKeyLen]byte{2}, 1)
+		err := (forceModelCommands{s: svc}).handle(context.Background(), rec, env, command, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: [sessionpin.SessionKeyLen]byte{1}}, [sessionpin.SessionKeyLen]byte{2}, 1)
 		require.Error(t, err)
 		assert.Empty(t, rec.Header().Get(translate.RouterCommandHeader))
 		assert.Empty(t, rec.Body.String())
-	}
-}
-
-func TestLoopStopsPreserveHistoricalForcePin(t *testing.T) {
-	svc := NewService(nil, nil, nil, false, nil, newForceModelMapStore(), false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)
-	env := forceCommandEnv(t)
-	for _, repetition := range []bool{false, true} {
-		rec := httptest.NewRecorder()
-		var err error
-		if repetition {
-			err = svc.handleTextRepetitionBreak(context.Background(), rec, env, 3, "synthetic", uuid.New(), [sessionpin.SessionKeyLen]byte{1}, "maximum", "synthetic-model", providers.ProviderAnthropic, 1)
-		} else {
-			err = svc.handleNoProgressBreak(context.Background(), rec, env, 3, uuid.New(), [sessionpin.SessionKeyLen]byte{1}, "maximum", "synthetic-model", providers.ProviderAnthropic, 1, translate.ReasonUserForceModel)
-		}
-		require.NoError(t, err)
-		outcome := readCommandOutcome(t, rec)
-		assert.Equal(t, translate.CommandLoopStop, outcome.Command)
-		assert.Equal(t, translate.PinUnchanged, outcome.Pin.Transition)
 	}
 }
 
@@ -175,25 +166,25 @@ func (*commandWriteFailure) Write([]byte) (int, error) { return 0, errors.New("s
 
 func TestAcknowledgmentWriteFailureDoesNotUndoPin(t *testing.T) {
 	store := newForceModelMapStore()
-	svc := NewService(nil, nil, nil, false, nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil).
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
 		WithDeploymentKeyedProviders(keyed(providers.ProviderAnthropic))
 	key := [sessionpin.SessionKeyLen]byte{2}
-	err := svc.handleForceModelCommand(context.Background(), &commandWriteFailure{httptest.NewRecorder()}, forceCommandEnv(t), translate.ForceModelResult{Model: "opus"}, uuid.New(), [sessionpin.SessionKeyLen]byte{1}, key, 1)
+	err := (forceModelCommands{s: svc}).handle(context.Background(), &commandWriteFailure{httptest.NewRecorder()}, forceCommandEnv(t), translate.ForceModelResult{Model: "opus"}, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: [sessionpin.SessionKeyLen]byte{1}}, key, 1)
 	require.Error(t, err)
 	pin, found, err := store.Get(context.Background(), key, forceModelSessionRole)
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, "claude-opus-5-5", pin.Model)
+	assert.Equal(t, "claude-opus-5-6", pin.Model)
 }
 
 func TestHeaderPersistenceFailureRetainsSameActionForce(t *testing.T) {
 	store := &failedCommandStore{newForceModelMapStore()}
-	svc := NewService(nil, nil, nil, false, nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil).
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
 		WithDeploymentKeyedProviders(keyed(providers.ProviderAnthropic))
-	request := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
-	request.Header.Set(ForceModelHeader, "opus:high")
-	_, model, err := svc.applyForceModelHeader(context.Background(), request, uuid.New(), [sessionpin.SessionKeyLen]byte{1})
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
+	request.Header.Set(requestcontext.ForceModelHeader, "opus:high")
+	_, model, err := svc.applyForceModelHeader(context.Background(), "", request, uuid.New(), [sessionpin.SessionKeyLen]byte{1})
 	require.NoError(t, err)
-	assert.Equal(t, "claude-opus-5-5:high", model)
+	assert.Equal(t, "claude-opus-5-6:high", model)
 	assert.Empty(t, store.pins)
 }

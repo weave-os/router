@@ -6,14 +6,21 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"weave-os/router/internal/routingpolicy"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
-	"weave-os/router/internal/router/cluster"
+	"weave-os/router/internal/router/eligibility"
+	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/router/turntype"
+	"weave-os/router/internal/telemetry/capture"
+	"weave-os/router/internal/telemetry/turnrecord"
 	"weave-os/router/internal/translate"
 
 	"github.com/google/uuid"
@@ -44,17 +51,18 @@ func (spy *blindExperimentRouterSpy) Route(context.Context, router.Request) (rou
 func TestCallerModelPassthroughSkipsAutomaticPinsAndScorer(t *testing.T) {
 	routerSpy := &blindExperimentRouterSpy{err: errors.New("scorer must not run")}
 	pins := newStubPinStore()
-	service := NewService(routerSpy, nil, nil, false, nil, pins, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	service := withHMMPorts(NewService(routerSpy, dispatch.NewClients(nil), nil, pins, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+
 	envelope, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"hello"}]}`))
 	require.NoError(t, err)
 
 	loopResult, err := service.runTurnLoop(
 		blindExperimentContext(auth.BlindExperimentArmPassthrough),
 		envelope,
-		envelope.RoutingFeatures(false),
-		"api-key",
-		uuid.New(),
+		envelope.RoutingFeatures(), testTurnRequest(
+			blindExperimentContext(auth.BlindExperimentArmPassthrough), "api-key", uuid.New()),
+
 		"",
 		http.Header{},
 		router.Request{
@@ -62,8 +70,7 @@ func TestCallerModelPassthroughSkipsAutomaticPinsAndScorer(t *testing.T) {
 			EnabledProviders: map[string]struct{}{
 				providers.ProviderAnthropic: {},
 			},
-		},
-	)
+		})
 
 	require.NoError(t, err)
 	assert.Equal(t, 0, routerSpy.routeCalls)
@@ -82,21 +89,21 @@ func TestCallerModelPassthroughSkipsAutomaticPinsAndScorer(t *testing.T) {
 
 func TestCallerModelPassthroughLeavesAutomaticSessionHistoryUntouched(t *testing.T) {
 	pins := newStubPinStore()
-	service := NewService(nil, nil, nil, false, nil, pins, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, pins, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+
 	envelope, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"hello"}]}`))
 	require.NoError(t, err)
 
 	loopResult, err := service.runTurnLoop(
 		blindExperimentContext(auth.BlindExperimentArmPassthrough),
 		envelope,
-		envelope.RoutingFeatures(false),
-		"api-key",
-		uuid.New(),
+		envelope.RoutingFeatures(), testTurnRequest(
+			blindExperimentContext(auth.BlindExperimentArmPassthrough), "api-key", uuid.New()),
+
 		"",
 		http.Header{},
-		router.Request{RequestedModel: "claude-sonnet-4-6"},
-	)
+		router.Request{RequestedModel: "claude-sonnet-4-6"})
 
 	require.NoError(t, err)
 	assert.Equal(t, [sessionpin.SessionKeyLen]byte{}, loopResult.SessionKey)
@@ -112,8 +119,8 @@ func TestCallerModelPassthroughLeavesAutomaticSessionHistoryUntouched(t *testing
 }
 
 func TestCallerModelPassthroughUsesGatewayAlias(t *testing.T) {
-	service := NewService(nil, nil, nil, false, nil, nil, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
 
 	decision, passthrough, err := service.blindExperimentPassthroughDecision(
 		blindExperimentContext(auth.BlindExperimentArmPassthrough),
@@ -141,8 +148,8 @@ func TestCallerModelPassthroughUsesGatewayAlias(t *testing.T) {
 }
 
 func TestCallerModelPassthroughRejectsUnknownModelWithoutBlamingProviderKeys(t *testing.T) {
-	service := NewService(nil, nil, nil, false, nil, nil, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
 
 	_, _, err := service.blindExperimentPassthroughDecision(
 		blindExperimentContext(auth.BlindExperimentArmPassthrough),
@@ -156,13 +163,13 @@ func TestCallerModelPassthroughRejectsUnknownModelWithoutBlamingProviderKeys(t *
 	require.ErrorAs(t, err, &unknown)
 	assert.Equal(t, "auto", unknown.Model)
 	assert.False(t, unknown.RoutingPolicyPassthrough, "the blind-experiment arm is not the org routing policy")
-	assert.NotErrorIs(t, err, cluster.ErrNoEligibleProvider,
+	assert.NotErrorIs(t, err, router.ErrNoEligibleProvider,
 		"a routing placeholder must not surface as the missing-provider-keys error")
 }
 
 func TestCallerModelPassthroughResolvesDatedAlias(t *testing.T) {
-	service := NewService(nil, nil, nil, false, nil, nil, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
 
 	decision, _, err := service.blindExperimentPassthroughDecision(
 		blindExperimentContext(auth.BlindExperimentArmPassthrough),
@@ -177,11 +184,29 @@ func TestCallerModelPassthroughResolvesDatedAlias(t *testing.T) {
 	assert.Equal(t, "claude-haiku-4-5-20251001", decision.Model)
 }
 
+func TestCallerModelPassthroughServesARetiredModelOnItsSuccessor(t *testing.T) {
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+
+	decision, _, err := service.blindExperimentPassthroughDecision(
+		blindExperimentContext(auth.BlindExperimentArmPassthrough),
+		router.Request{
+			RequestedModel:   "claude-fable-5-1",
+			EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}},
+		},
+	)
+
+	require.NoError(t, err)
+	assert.Equal(t, providers.ProviderAnthropic, decision.Provider)
+	assert.Equal(t, "claude-fable-5-2", decision.Model)
+}
+
 func TestCallerModelPassthroughServesWeaveAutoOnTheClientDefault(t *testing.T) {
-	service := NewService(nil, nil, nil, false, nil, nil, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+
 	enabled := map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenAI: {}}
-	for clientApp, want := range map[string]string{ClientAppClaudeCode: "claude-opus-5-5", ClientAppCodex: "gpt-6.1-sol"} {
+	for clientApp, want := range map[string]string{requestcontext.ClientAppClaudeCode: "claude-opus-5-5", requestcontext.ClientAppCodex: "gpt-6.1-sol"} {
 		ctx := context.WithValue(blindExperimentContext(auth.BlindExperimentArmPassthrough),
 			ClientIdentityContextKey{}, ClientIdentity{ClientApp: clientApp})
 
@@ -195,29 +220,31 @@ func TestCallerModelPassthroughServesWeaveAutoOnTheClientDefault(t *testing.T) {
 
 func TestCallerModelPassthroughHonorsExcludedModels(t *testing.T) {
 	routerSpy := &blindExperimentRouterSpy{err: errors.New("scorer must not run")}
-	service := NewService(routerSpy, nil, nil, false, nil, nil, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	service := withHMMPorts(NewService(routerSpy, dispatch.NewClients(nil), nil, nil, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+
 	envelope, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"hello"}]}`))
 	require.NoError(t, err)
 
 	_, err = service.runTurnLoop(
 		blindExperimentContext(auth.BlindExperimentArmPassthrough),
 		envelope,
-		envelope.RoutingFeatures(false),
-		"api-key",
-		uuid.New(),
+		envelope.RoutingFeatures(), testTurnRequest(
+			blindExperimentContext(auth.BlindExperimentArmPassthrough), "api-key", uuid.New()),
+
 		"",
 		http.Header{},
 		router.Request{
 			RequestedModel: "claude-sonnet-4-6",
-			ExcludedModels: map[string]struct{}{
-				"claude-sonnet-4-6": {},
+			Candidates: router.Candidates{
+				ExcludedModels: map[string]struct{}{
+					"claude-sonnet-4-6": {},
+				},
 			},
-		},
-	)
+		})
 
 	require.Error(t, err)
-	assert.ErrorIs(t, err, cluster.ErrNoEligibleProvider)
+	require.ErrorIs(t, err, router.ErrNoEligibleProvider)
 	assert.Zero(t, routerSpy.routeCalls, "an excluded requested model must fail directly instead of falling through to automatic routing")
 }
 
@@ -231,28 +258,26 @@ func blindExperimentUtilityTurnBodies() []struct {
 	}{
 		{turntype.Probe, `{"model":"claude-opus-4-8","max_tokens":1,"messages":[{"role":"user","content":"quota"}]}`},
 		{turntype.TitleGen, `{"model":"claude-opus-4-8","max_tokens":1024,"output_config":{"format":{"type":"json_schema","schema":{"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}}},"messages":[{"role":"user","content":"title"}]}`},
-		{turntype.Compaction, `{"model":"claude-opus-4-8","max_tokens":1024,"system":"Your task is to create a detailed summary","messages":[{"role":"user","content":"summary"}]}`},
 		{turntype.SubAgentDispatch, `{"model":"claude-opus-4-8","max_tokens":1024,"metadata":{"user_id":"subagent:Explore"},"messages":[{"role":"user","content":"list go files"}]}`},
 	}
 }
 
-func runBlindExperimentUtilityTurn(t *testing.T, ctx context.Context, body string) turnLoopResult {
+func runBlindExperimentUtilityTurn(t *testing.T, ctx context.Context, body string) routingpolicy.TurnRoute {
 	t.Helper()
 	routerSpy := &blindExperimentRouterSpy{err: errors.New("scorer must not run")}
-	service := NewService(routerSpy, nil, nil, false, nil, newStubPinStore(), false,
-		providers.ProviderGoogle, experimentUtilityHardPinModel, nil).
+	service := withHMMPorts(NewService(routerSpy, dispatch.NewClients(nil), nil, newStubPinStore(), false,
+		providers.ProviderGoogle, experimentUtilityHardPinModel, nil)).
 		WithExplicitUtilityHardPin(true).
-		WithCompactionHardPin(true).
 		WithSubAgentOverride(providers.ProviderGoogle, experimentSubAgentOverrideModel)
 	envelope, err := translate.ParseAnthropic([]byte(body))
 	require.NoError(t, err)
-	features := envelope.RoutingFeatures(false)
+	features := envelope.RoutingFeatures()
 	loopResult, err := service.runTurnLoop(
 		ctx,
 		envelope,
-		features,
-		"api-key",
-		uuid.New(),
+		features, testTurnRequest(
+			ctx, "api-key", uuid.New()),
+
 		"",
 		http.Header{},
 		router.Request{
@@ -261,8 +286,8 @@ func runBlindExperimentUtilityTurn(t *testing.T, ctx context.Context, body strin
 				providers.ProviderAnthropic: {},
 				providers.ProviderGoogle:    {},
 			},
-		},
-	)
+		})
+
 	require.NoError(t, err)
 	assert.Zero(t, routerSpy.routeCalls)
 	return loopResult
@@ -338,25 +363,25 @@ const experimentSubAgentOverrideModel = "gemini-3-flash-preview"
 
 func TestBlindExperimentPassthroughYieldsUtilityTurnToForceModel(t *testing.T) {
 	routerSpy := &blindExperimentRouterSpy{err: errors.New("scorer must not run")}
-	service := NewService(routerSpy, nil, nil, false, nil, newStubPinStore(), false,
-		providers.ProviderGoogle, "gemini-3.1-flash-lite-preview", nil)
+	service := withHMMPorts(NewService(routerSpy, dispatch.NewClients(nil), nil, newStubPinStore(), false,
+		providers.ProviderGoogle, "gemini-3.1-flash-lite-preview", nil))
+
 	envelope, err := translate.ParseAnthropic([]byte(`{"model":"claude-opus-4-8","max_tokens":1,"messages":[{"role":"user","content":"quota"}]}`))
 	require.NoError(t, err)
 
 	loopResult, err := service.runTurnLoop(
 		blindExperimentContext(auth.BlindExperimentArmPassthrough),
 		envelope,
-		envelope.RoutingFeatures(false),
-		"api-key",
-		uuid.New(),
+		envelope.RoutingFeatures(), testTurnRequest(
+			blindExperimentContext(auth.BlindExperimentArmPassthrough), "api-key", uuid.New()),
+
 		"",
 		http.Header{},
 		router.Request{
 			RequestedModel:   "claude-opus-4-8",
 			ForceModel:       "claude-sonnet-4-6",
 			EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}},
-		},
-	)
+		})
 
 	require.NoError(t, err)
 	require.Equal(t, turntype.Probe, loopResult.TurnType)
@@ -371,21 +396,21 @@ func TestBlindExperimentRouterOnUsesScorer(t *testing.T) {
 		Model:    "claude-haiku-4-5",
 		Reason:   "cluster:test",
 	}}
-	service := NewService(routerSpy, nil, nil, false, nil, nil, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	service := withHMMPorts(NewService(routerSpy, dispatch.NewClients(nil), nil, nil, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+
 	envelope, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"hello"}]}`))
 	require.NoError(t, err)
 
 	loopResult, err := service.runTurnLoop(
 		blindExperimentContext(auth.BlindExperimentArmRouterOn),
 		envelope,
-		envelope.RoutingFeatures(false),
-		"api-key",
-		uuid.New(),
+		envelope.RoutingFeatures(), testTurnRequest(
+			blindExperimentContext(auth.BlindExperimentArmRouterOn), "api-key", uuid.New()),
+
 		"",
 		http.Header{},
-		router.Request{RequestedModel: "claude-sonnet-4-6"},
-	)
+		router.Request{RequestedModel: "claude-sonnet-4-6"})
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, routerSpy.routeCalls)
@@ -394,20 +419,21 @@ func TestBlindExperimentRouterOnUsesScorer(t *testing.T) {
 }
 
 func TestApplyBlindExperimentTelemetry(t *testing.T) {
-	telemetry := InsertTelemetryParams{TrainingAllowed: true}
+	telemetry := turnrecord.InsertTelemetryParams{TrainingAllowed: true}
 	applyBlindExperimentTelemetry(blindExperimentContext(auth.BlindExperimentArmPassthrough), &telemetry, nil)
 
 	assert.Equal(t, auth.BlindExperimentArmPassthrough, telemetry.BlindExperimentArm)
 	assert.Equal(t, auth.BlindExperimentAssignmentAutomatic, telemetry.BlindExperimentAssignmentSource)
 	assert.Equal(t, "account-1", telemetry.BlindExperimentSubjectKey)
+	assert.Empty(t, telemetry.BlindExperimentSessionKey)
 	assert.False(t, telemetry.TrainingAllowed)
 
-	observation := buildObservationContext(
-		context.WithValue(blindExperimentContext(auth.BlindExperimentArmPassthrough), PolicyTrainingAllowedContextKey{}, true),
+	observation := buildObservationContext(hmm.ServingPorts(),
+		context.WithValue(blindExperimentContext(auth.BlindExperimentArmPassthrough), requestcontext.PolicyTrainingAllowedContextKey{}, true), router.StrategyFromContext(context.WithValue(blindExperimentContext(auth.BlindExperimentArmPassthrough), requestcontext.PolicyTrainingAllowedContextKey{}, true)),
 		router.Decision{},
 		router.Decision{},
-		CaptureOff,
-	)
+		capture.Off)
+
 	assert.False(t, observation.TrainingAllowed)
 }
 
@@ -417,8 +443,8 @@ func TestCohortTelemetrySeparatesScheduledIntendedAndApplied(t *testing.T) {
 		CohortGroupID: 3, CohortPhaseIndex: 2, CohortRevision: 4,
 		AssignmentSource: auth.BlindExperimentAssignmentManual, CanonicalSubjectKey: "account-1"}
 	ctx := context.WithValue(context.Background(), auth.BlindExperimentContextKey{}, state)
-	params := InsertTelemetryParams{}
-	applyBlindExperimentTelemetry(ctx, &params, &turnLoopResult{
+	params := turnrecord.InsertTelemetryParams{}
+	applyBlindExperimentTelemetry(ctx, &params, &routingpolicy.TurnRoute{
 		Decision: router.Decision{Model: "claude-sonnet-4-6"}, CallerModelPassthrough: true})
 	assert.Equal(t, auth.BlindExperimentArmRouterOn, params.CohortScheduledArm)
 	assert.Equal(t, auth.BlindExperimentArmPassthrough, params.BlindExperimentArm)
@@ -427,8 +453,8 @@ func TestCohortTelemetrySeparatesScheduledIntendedAndApplied(t *testing.T) {
 
 	state.Arm = auth.BlindExperimentArmRouterOn
 	ctx = context.WithValue(context.Background(), auth.BlindExperimentContextKey{}, state)
-	params = InsertTelemetryParams{}
-	applyBlindExperimentTelemetry(ctx, &params, &turnLoopResult{Decision: router.Decision{Model: "claude-sonnet-4-6"}, HardPinned: true})
+	params = turnrecord.InsertTelemetryParams{}
+	applyBlindExperimentTelemetry(ctx, &params, &routingpolicy.TurnRoute{Decision: router.Decision{Model: "claude-sonnet-4-6"}, HardPinned: true})
 	require.NotNil(t, params.CohortTreatmentApplied)
 	assert.False(t, *params.CohortTreatmentApplied)
 	assert.Equal(t, auth.CohortBypassHardPin, params.CohortBypassReason)
@@ -437,7 +463,7 @@ func TestCohortTelemetrySeparatesScheduledIntendedAndApplied(t *testing.T) {
 func TestCohortTelemetryRecordsUnassignedIdentityWithoutRoutingTreatment(t *testing.T) {
 	state := auth.BlindExperimentState{Enabled: true, CohortExperimentID: uuid.NewString()}
 	ctx := context.WithValue(context.Background(), auth.BlindExperimentContextKey{}, state)
-	params := InsertTelemetryParams{}
+	params := turnrecord.InsertTelemetryParams{}
 	applyBlindExperimentTelemetry(ctx, &params, nil)
 	assert.Equal(t, state.CohortExperimentID, params.CohortExperimentID)
 	assert.Nil(t, params.CohortTreatmentApplied)
@@ -451,22 +477,44 @@ func TestCohortTelemetryExplainsBypassedTreatment(t *testing.T) {
 	ctx := context.WithValue(context.Background(), auth.BlindExperimentContextKey{}, state)
 	for _, testCase := range []struct {
 		name   string
-		routed *turnLoopResult
+		routed *routingpolicy.TurnRoute
 		reason auth.CohortBypassReason
 	}{
-		{name: "force model", routed: &turnLoopResult{Decision: router.Decision{Model: "model", Reason: translate.ReasonUserForceModel}}, reason: auth.CohortBypassForceModel},
-		{name: "hard pin", routed: &turnLoopResult{HardPinned: true, Decision: router.Decision{Model: "model"}}, reason: auth.CohortBypassHardPin},
-		{name: "usage bypass", routed: &turnLoopResult{UsageBypass: true, Decision: router.Decision{Model: "model"}}, reason: auth.CohortBypassUsageBypass},
+		{name: "force model", routed: &routingpolicy.TurnRoute{Decision: router.Decision{Model: "model", Reason: translate.ReasonUserForceModel}}, reason: auth.CohortBypassForceModel},
+		{name: "hard pin", routed: &routingpolicy.TurnRoute{HardPinned: true, Decision: router.Decision{Model: "model"}}, reason: auth.CohortBypassHardPin},
+		{name: "usage bypass", routed: &routingpolicy.TurnRoute{UsageBypass: true, Decision: router.Decision{Model: "model"}}, reason: auth.CohortBypassUsageBypass},
 		{name: "not dispatched", routed: nil, reason: auth.CohortBypassNotDispatched},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			params := InsertTelemetryParams{}
+			params := turnrecord.InsertTelemetryParams{}
 			applyBlindExperimentTelemetry(ctx, &params, testCase.routed)
 			require.NotNil(t, params.CohortTreatmentApplied)
 			assert.False(t, *params.CohortTreatmentApplied)
 			assert.Equal(t, testCase.reason, params.CohortBypassReason)
 		})
 	}
+}
+
+func TestApplyBlindExperimentTelemetryRecordsSessionDraw(t *testing.T) {
+	ctx := context.WithValue(context.Background(), auth.BlindExperimentContextKey{}, auth.BlindExperimentState{
+		Active: true, Arm: auth.BlindExperimentArmRouterOn, AssignmentSource: auth.BlindExperimentAssignmentAutomatic,
+		CanonicalSubjectKey: "account-1", Mode: auth.BlindExperimentModeSession, SessionSubjectKey: "session:abc",
+	})
+	telemetry := turnrecord.InsertTelemetryParams{}
+	applyBlindExperimentTelemetry(ctx, &telemetry, nil)
+	assert.Equal(t, auth.BlindExperimentModeSession, telemetry.BlindExperimentMode)
+	assert.Equal(t, "session:abc", telemetry.BlindExperimentSessionKey)
+}
+
+func TestApplyBlindExperimentTelemetryLabelsSessionModeWithoutSessionAsUser(t *testing.T) {
+	ctx := context.WithValue(context.Background(), auth.BlindExperimentContextKey{}, auth.BlindExperimentState{
+		Active: true, Arm: auth.BlindExperimentArmRouterOn, AssignmentSource: auth.BlindExperimentAssignmentAutomatic,
+		CanonicalSubjectKey: "account-1", Mode: auth.BlindExperimentModeSession,
+	})
+	telemetry := turnrecord.InsertTelemetryParams{}
+	applyBlindExperimentTelemetry(ctx, &telemetry, nil)
+	assert.Equal(t, auth.BlindExperimentModeUser, telemetry.BlindExperimentMode)
+	assert.Empty(t, telemetry.BlindExperimentSessionKey)
 }
 
 func TestBlindPassthroughUnknownModelServesClientBaseline(t *testing.T) {
@@ -477,11 +525,11 @@ func TestBlindPassthroughUnknownModelServesClientBaseline(t *testing.T) {
 		provider  string
 		want      string
 	}{
-		{name: "claude code retired id", client: ClientAppClaudeCode, requested: "claude-retired-9", provider: providers.ProviderAnthropic, want: "claude-opus-5-5"},
-		{name: "codex retired id", client: ClientAppCodex, requested: "gpt-retired-1", provider: providers.ProviderOpenAI, want: "gpt-6.1-sol"},
+		{name: "claude code retired id", client: requestcontext.ClientAppClaudeCode, requested: "claude-retired-9", provider: providers.ProviderAnthropic, want: "claude-opus-5-5"},
+		{name: "codex retired id", client: requestcontext.ClientAppCodex, requested: "gpt-retired-1", provider: providers.ProviderOpenAI, want: "gpt-6.1-sol"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			service := NewService(nil, nil, nil, false, nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+			service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil))
 			ctx := context.WithValue(blindExperimentContext(auth.BlindExperimentArmPassthrough), ClientIdentityContextKey{}, ClientIdentity{ClientApp: tc.client})
 
 			decision, handled, err := service.blindExperimentPassthroughDecision(ctx, router.Request{
@@ -502,12 +550,12 @@ func TestBlindPassthroughUnknownModelBaselineHonoursExclusions(t *testing.T) {
 		name string
 		req  router.Request
 	}{
-		{name: "excluded", req: router.Request{ExcludedModels: map[string]struct{}{"claude-opus-5-5": {}}}},
-		{name: "safety excluded", req: router.Request{SafetyExcludedModels: map[string]struct{}{"claude-opus-5-5": {}}}},
+		{name: "excluded", req: router.Request{Candidates: router.Candidates{ExcludedModels: map[string]struct{}{"claude-opus-5-5": {}}}}},
+		{name: "safety excluded", req: router.Request{Candidates: router.Candidates{SafetyExcludedModels: map[string]struct{}{"claude-opus-5-5": {}}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			service := NewService(nil, nil, nil, false, nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)
-			ctx := context.WithValue(blindExperimentContext(auth.BlindExperimentArmPassthrough), ClientIdentityContextKey{}, ClientIdentity{ClientApp: ClientAppClaudeCode})
+			service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+			ctx := context.WithValue(blindExperimentContext(auth.BlindExperimentArmPassthrough), ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppClaudeCode})
 			req := tc.req
 			req.RequestedModel = "claude-retired-9"
 			req.EnabledProviders = map[string]struct{}{providers.ProviderAnthropic: {}}
@@ -517,8 +565,8 @@ func TestBlindPassthroughUnknownModelBaselineHonoursExclusions(t *testing.T) {
 			require.Error(t, err, "the swapped-in baseline must not bypass the installation's model restrictions")
 			assert.Empty(t, decision.Model)
 			var unknown *PassthroughModelUnknownError
-			assert.False(t, errors.As(err, &unknown), "the error must be the one router_on gives for an ineligible model")
-			assert.True(t, errors.Is(err, cluster.ErrNoEligibleProvider) || errors.Is(err, cluster.ErrAllowlistEmptiesPool))
+			assert.NotErrorAs(t, err, &unknown, "the error must be the one router_on gives for an ineligible model")
+			assert.True(t, errors.Is(err, router.ErrNoEligibleProvider) || errors.Is(err, router.ErrAllowlistEmptiesPool))
 		})
 	}
 }
@@ -534,25 +582,25 @@ func TestBlindExperimentTelemetryNamesWhatDecidedTheModel(t *testing.T) {
 		policy      bool
 		requested   string
 		served      string
-		routed      *turnLoopResult
+		routed      *routingpolicy.TurnRoute
 		source      auth.BlindExperimentModelSource
 		applied     bool
 		baseline    string
 		changed     bool
 	}{
-		{name: "router_on routed", arm: auth.BlindExperimentArmRouterOn, requested: "weave-auto", routed: &turnLoopResult{Decision: decision}, source: auth.BlindExperimentModelSourceRouter, applied: true, baseline: "claude-opus-5-5", changed: true},
-		{name: "router_on routed keeps requested", arm: auth.BlindExperimentArmRouterOn, requested: "claude-sonnet-4-6", routed: &turnLoopResult{Decision: decision}, source: auth.BlindExperimentModelSourceRouter, applied: true, baseline: "claude-sonnet-4-6"},
-		{name: "router_on retry served another model", arm: auth.BlindExperimentArmRouterOn, requested: "claude-sonnet-4-6", served: "claude-opus-5-5", routed: &turnLoopResult{Decision: decision}, source: auth.BlindExperimentModelSourceRouter, applied: true, baseline: "claude-sonnet-4-6", changed: true},
-		{name: "router_on named client pick", arm: auth.BlindExperimentArmRouterOn, clientModel: true, requested: "claude-sonnet-4-6", routed: &turnLoopResult{Decision: decision, CallerModelPassthrough: true}, source: auth.BlindExperimentModelSourceClientModelPassthrough, baseline: "claude-sonnet-4-6"},
-		{name: "passthrough arm", arm: auth.BlindExperimentArmPassthrough, requested: "weave-auto", routed: &turnLoopResult{Decision: router.Decision{Model: "claude-opus-5-5"}, CallerModelPassthrough: true}, source: auth.BlindExperimentModelSourceExperimentPassthrough, applied: true, baseline: "claude-opus-5-5"},
-		{name: "passthrough arm retired id", arm: auth.BlindExperimentArmPassthrough, requested: "claude-retired-9", routed: &turnLoopResult{Decision: router.Decision{Model: "claude-opus-5-5"}, CallerModelPassthrough: true}, source: auth.BlindExperimentModelSourceExperimentPassthrough, applied: true, baseline: "claude-opus-5-5"},
-		{name: "passthrough arm named client pick", arm: auth.BlindExperimentArmPassthrough, clientModel: true, requested: "claude-sonnet-4-6", routed: &turnLoopResult{Decision: decision, CallerModelPassthrough: true}, source: auth.BlindExperimentModelSourceClientModelPassthrough, baseline: "claude-sonnet-4-6"},
-		{name: "routing policy passthrough", arm: auth.BlindExperimentArmRouterOn, policy: true, requested: "claude-sonnet-4-6", routed: &turnLoopResult{Decision: decision, CallerModelPassthrough: true}, source: auth.BlindExperimentModelSourceRoutingPolicyPassthrough, baseline: "claude-sonnet-4-6"},
-		{name: "hard pin", arm: auth.BlindExperimentArmPassthrough, cohort: true, requested: "claude-opus-5-5", routed: &turnLoopResult{Decision: decision, HardPinned: true}, source: auth.BlindExperimentModelSourceHardPin, baseline: "claude-opus-5-5", changed: true},
-		{name: "force model", arm: auth.BlindExperimentArmRouterOn, requested: "weave-auto", routed: &turnLoopResult{Decision: router.Decision{Model: "claude-sonnet-4-6", Reason: translate.ReasonUserForceModel}}, source: auth.BlindExperimentModelSourceForceModel, baseline: "claude-opus-5-5", changed: true},
-		{name: "usage bypass", arm: auth.BlindExperimentArmRouterOn, requested: "claude-sonnet-4-6", routed: &turnLoopResult{Decision: decision, UsageBypass: true}, source: auth.BlindExperimentModelSourceUsageBypass, baseline: "claude-sonnet-4-6"},
+		{name: "router_on routed", arm: auth.BlindExperimentArmRouterOn, requested: "weave-auto", routed: &routingpolicy.TurnRoute{Decision: decision}, source: auth.BlindExperimentModelSourceRouter, applied: true, baseline: "claude-opus-5-5", changed: true},
+		{name: "router_on routed keeps requested", arm: auth.BlindExperimentArmRouterOn, requested: "claude-sonnet-4-6", routed: &routingpolicy.TurnRoute{Decision: decision}, source: auth.BlindExperimentModelSourceRouter, applied: true, baseline: "claude-sonnet-4-6"},
+		{name: "router_on retry served another model", arm: auth.BlindExperimentArmRouterOn, requested: "claude-sonnet-4-6", served: "claude-opus-5-5", routed: &routingpolicy.TurnRoute{Decision: decision}, source: auth.BlindExperimentModelSourceRouter, applied: true, baseline: "claude-sonnet-4-6", changed: true},
+		{name: "router_on routes a named client pick", arm: auth.BlindExperimentArmRouterOn, clientModel: true, requested: "claude-sonnet-4-6", routed: &routingpolicy.TurnRoute{Decision: decision}, source: auth.BlindExperimentModelSourceRouter, applied: true, baseline: "claude-sonnet-4-6"},
+		{name: "passthrough arm", arm: auth.BlindExperimentArmPassthrough, requested: "weave-auto", routed: &routingpolicy.TurnRoute{Decision: router.Decision{Model: "claude-opus-5-5"}, CallerModelPassthrough: true}, source: auth.BlindExperimentModelSourceExperimentPassthrough, applied: true, baseline: "claude-opus-5-5"},
+		{name: "passthrough arm retired id", arm: auth.BlindExperimentArmPassthrough, requested: "claude-retired-9", routed: &routingpolicy.TurnRoute{Decision: router.Decision{Model: "claude-opus-5-5"}, CallerModelPassthrough: true}, source: auth.BlindExperimentModelSourceExperimentPassthrough, applied: true, baseline: "claude-opus-5-5"},
+		{name: "passthrough arm named client pick", arm: auth.BlindExperimentArmPassthrough, clientModel: true, requested: "claude-sonnet-4-6", routed: &routingpolicy.TurnRoute{Decision: decision, CallerModelPassthrough: true}, source: auth.BlindExperimentModelSourceClientModelPassthrough, baseline: "claude-sonnet-4-6"},
+		{name: "routing policy passthrough", arm: auth.BlindExperimentArmRouterOn, policy: true, requested: "claude-sonnet-4-6", routed: &routingpolicy.TurnRoute{Decision: decision, CallerModelPassthrough: true}, source: auth.BlindExperimentModelSourceRoutingPolicyPassthrough, baseline: "claude-sonnet-4-6"},
+		{name: "hard pin", arm: auth.BlindExperimentArmPassthrough, cohort: true, requested: "claude-opus-5-5", routed: &routingpolicy.TurnRoute{Decision: decision, HardPinned: true}, source: auth.BlindExperimentModelSourceHardPin, baseline: "claude-opus-5-5", changed: true},
+		{name: "force model", arm: auth.BlindExperimentArmRouterOn, requested: "weave-auto", routed: &routingpolicy.TurnRoute{Decision: router.Decision{Model: "claude-sonnet-4-6", Reason: translate.ReasonUserForceModel}}, source: auth.BlindExperimentModelSourceForceModel, baseline: "claude-opus-5-5", changed: true},
+		{name: "usage bypass", arm: auth.BlindExperimentArmRouterOn, requested: "claude-sonnet-4-6", routed: &routingpolicy.TurnRoute{Decision: decision, UsageBypass: true}, source: auth.BlindExperimentModelSourceUsageBypass, baseline: "claude-sonnet-4-6"},
 		{name: "not dispatched", arm: auth.BlindExperimentArmRouterOn, requested: "weave-auto", source: auth.BlindExperimentModelSourceNotDispatched, baseline: "claude-opus-5-5"},
-		{name: "alias from a client without a default", arm: auth.BlindExperimentArmRouterOn, client: "unknown-client", requested: "weave-auto", routed: &turnLoopResult{Decision: decision}, source: auth.BlindExperimentModelSourceRouter, applied: true},
+		{name: "alias from a client without a default", arm: auth.BlindExperimentArmRouterOn, client: "unknown-client", requested: "weave-auto", routed: &routingpolicy.TurnRoute{Decision: decision}, source: auth.BlindExperimentModelSourceRouter, applied: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			state := auth.BlindExperimentState{Active: true, Enabled: true, Arm: tc.arm,
@@ -560,7 +608,7 @@ func TestBlindExperimentTelemetryNamesWhatDecidedTheModel(t *testing.T) {
 			if tc.cohort {
 				state.CohortExperimentID, state.CohortGroupID, state.ScheduledArm = uuid.NewString(), 1, tc.arm
 			}
-			client := ClientAppClaudeCode
+			client := requestcontext.ClientAppClaudeCode
 			if tc.client != "" {
 				client = tc.client
 			}
@@ -572,7 +620,7 @@ func TestBlindExperimentTelemetryNamesWhatDecidedTheModel(t *testing.T) {
 			if tc.policy {
 				ctx = auth.WithRoutingPolicy(ctx, auth.RoutingPolicy{Mode: auth.RoutingPolicyPassthrough})
 			}
-			params := InsertTelemetryParams{RequestedModel: tc.requested, DecisionModel: tc.served}
+			params := turnrecord.InsertTelemetryParams{RequestedModel: tc.requested, DecisionModel: tc.served}
 			if tc.routed != nil && tc.served == "" {
 				params.DecisionModel = tc.routed.Decision.Model
 			}
@@ -590,6 +638,260 @@ func TestBlindExperimentTelemetryNamesWhatDecidedTheModel(t *testing.T) {
 			}
 			require.NotNil(t, params.BlindExperimentModelChanged)
 			assert.Equal(t, tc.changed, *params.BlindExperimentModelChanged)
+		})
+	}
+}
+
+func blindExperimentControlContext(controlModel, clientApp string) context.Context {
+	ctx := context.WithValue(context.Background(), auth.BlindExperimentContextKey{}, auth.BlindExperimentState{
+		Active:              true,
+		Arm:                 auth.BlindExperimentArmPassthrough,
+		AssignmentSource:    auth.BlindExperimentAssignmentAutomatic,
+		CanonicalSubjectKey: "account-1",
+		Mode:                auth.BlindExperimentModeSession,
+		ControlModel:        controlModel,
+	})
+	return context.WithValue(ctx, ClientIdentityContextKey{}, ClientIdentity{ClientApp: clientApp})
+}
+
+func TestBlindPassthroughServesConfiguredControlModelForUndetectedClient(t *testing.T) {
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+	enabled := map[string]struct{}{providers.ProviderAnthropic: {}}
+
+	_, _, err := service.blindExperimentPassthroughDecision(blindExperimentControlContext("", ""),
+		router.Request{RequestedModel: "weave-auto", EnabledProviders: enabled})
+	require.Error(t, err, "an undetected client has no baseline without a configured control model")
+
+	decision, handled, err := service.blindExperimentPassthroughDecision(blindExperimentControlContext("claude-opus-5-5", ""),
+		router.Request{RequestedModel: "weave-auto", EnabledProviders: enabled})
+
+	require.NoError(t, err)
+	assert.True(t, handled)
+	assert.Equal(t, "claude-opus-5-5", decision.Model)
+	assert.Equal(t, blindExperimentPublicDecisionReason, decision.Reason)
+}
+
+func TestBlindPassthroughControlModelServesRoutingRequests(t *testing.T) {
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+	enabled := map[string]struct{}{providers.ProviderAnthropic: {}}
+	for _, requested := range []string{string(router.ModelAutomatic), router.ModelAutomaticDisplayName} {
+		decision, _, err := service.blindExperimentPassthroughDecision(
+			blindExperimentControlContext("claude-haiku-4-5", requestcontext.ClientAppClaudeCode),
+			router.Request{RequestedModel: requested, EnabledProviders: enabled})
+
+		require.NoError(t, err, requested)
+		assert.Equal(t, "claude-haiku-4-5", decision.Model, "routing request %q serves the control model", requested)
+	}
+}
+
+func TestBlindPassthroughControlModelKeepsAnUnknownModelsExplicitError(t *testing.T) {
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+	enabled := map[string]struct{}{providers.ProviderAnthropic: {}}
+
+	_, _, err := service.blindExperimentPassthroughDecision(
+		blindExperimentControlContext("claude-haiku-4-5", ""),
+		router.Request{RequestedModel: "in-house-model", EnabledProviders: enabled})
+
+	var unknown *PassthroughModelUnknownError
+	require.ErrorAs(t, err, &unknown, "a caller who names a model the catalog does not own gets the explicit error, never a silent swap to the control model")
+}
+
+func TestPassthroughDecisionUnknownModelIsNotSilentlyRouted(t *testing.T) {
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil))
+	ctx := auth.WithClientModelPassthrough(context.Background())
+
+	_, _, passthrough, err := service.passthroughDecision(ctx, router.Request{
+		RequestedModel:   "no-such-model-123",
+		EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}},
+	})
+
+	var unknown *PassthroughModelUnknownError
+	require.ErrorAs(t, err, &unknown, "unknown model name must surface a 400, not silently route to another model")
+	assert.True(t, passthrough, "must stay on the passthrough path so the error reaches dispatch_error.go")
+}
+
+func TestBlindPassthroughControlModelKeepsTheEfficientAliasBaseline(t *testing.T) {
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+	enabled := map[string]struct{}{providers.ProviderAnthropic: {}}
+
+	decision, _, err := service.blindExperimentPassthroughDecision(
+		blindExperimentControlContext("claude-opus-5-5", requestcontext.ClientAppClaudeCode),
+		router.Request{RequestedModel: string(router.ModelAutoEfficient), EnabledProviders: enabled})
+
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-5-5", decision.Model, "a caller who asks for the cost-saving alias is never moved to an experiment control model")
+}
+
+func TestBlindPassthroughControlModelKeepsAnExplicitStrategyModel(t *testing.T) {
+	for _, requested := range []router.RoutingModel{router.ModelHMM, router.ModelQwen, router.ModelDecision} {
+		assert.False(t, controlModelApplies(string(requested)), "%s keeps its own behaviour, never the control model", requested)
+	}
+	assert.True(t, controlModelApplies(string(router.ModelAutomatic)))
+	assert.True(t, controlModelApplies(router.ModelAutomaticDisplayName))
+	assert.False(t, controlModelApplies(string(router.ModelAutoEfficient)))
+
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+	decision, _, err := service.blindExperimentPassthroughDecision(
+		blindExperimentControlContext("claude-haiku-4-5", ""),
+		router.Request{RequestedModel: string(router.ModelHMM), EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}}})
+	var unknown *PassthroughModelUnknownError
+	require.ErrorAs(t, err, &unknown, "an explicit weave-hmm request keeps its own passthrough behaviour instead of being served the control model")
+	assert.Empty(t, decision.Model)
+}
+
+func TestBlindPassthroughControlModelRespectsTheCallersProductEligibility(t *testing.T) {
+	const closedSourceControl = "claude-haiku-4-5"
+	require.False(t, catalog.PermittedBy(eligibility.MaxOpenSourceOnly, closedSourceControl), "fixture: the control model must be closed-source")
+	ctx := blindExperimentControlContext(closedSourceControl, "")
+
+	require.False(t, controlModelServed(ctx, router.Request{RequestedModel: string(router.ModelAutomatic), ProductEligibility: eligibility.MaxOpenSourceOnly}),
+		"an open-source-only caller is never served a closed-source control model")
+	require.True(t, controlModelServed(ctx, router.Request{RequestedModel: string(router.ModelAutomatic), ProductEligibility: eligibility.Unrestricted()}),
+		"an unrestricted caller still gets the control model")
+}
+
+func controlModelServed(ctx context.Context, req router.Request) bool {
+	return passthroughServedModel(ctx, req) == blindExperimentControlModel(ctx)
+}
+
+func TestBlindPassthroughControlModelKeepsAnExplicitCatalogModel(t *testing.T) {
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+	enabled := map[string]struct{}{providers.ProviderAnthropic: {}}
+
+	decision, _, err := service.blindExperimentPassthroughDecision(
+		blindExperimentControlContext("claude-haiku-4-5", requestcontext.ClientAppClaudeCode),
+		router.Request{RequestedModel: "claude-sonnet-4-6", EnabledProviders: enabled})
+
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-4-6", decision.Model, "an explicit catalog model is served as the caller named it, never swapped for the control model")
+}
+
+func TestBlindPassthroughControlModelKeepsTheCallersGatewayModel(t *testing.T) {
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+
+	decision, _, err := service.blindExperimentPassthroughDecision(blindExperimentControlContext("claude-opus-5-5", ""),
+		router.Request{
+			RequestedModel:   "claude-sonnet-4-6",
+			EnabledProviders: map[string]struct{}{providers.ProviderAnthropicGateway: {}},
+			GatewayProviders: map[string]struct{}{providers.ProviderAnthropicGateway: {}},
+			CustomBindings:   map[string][]string{"claude-sonnet-4-6": {providers.ProviderAnthropicGateway}, "claude-opus-5-5": {providers.ProviderAnthropicGateway}},
+		})
+
+	require.NoError(t, err)
+	assert.Equal(t, providers.ProviderAnthropicGateway, decision.Provider)
+	assert.Equal(t, "claude-sonnet-4-6", decision.Model, "the caller's own gateway key never pays for a control model it did not request")
+}
+
+func TestBlindPassthroughControlModelKeepsTheCallersBYOKModel(t *testing.T) {
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+	ctx := context.WithValue(blindExperimentControlContext("claude-opus-5-5", ""), credentials.ExternalAPIKeysContextKey{},
+		[]*auth.ExternalAPIKey{{Provider: providers.ProviderAnthropic, Plaintext: []byte("caller-key")}})
+
+	decision, _, err := service.blindExperimentPassthroughDecision(ctx,
+		router.Request{RequestedModel: "claude-sonnet-4-6", EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}}})
+
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-4-6", decision.Model, "a BYOK request keeps the caller's requested model")
+}
+
+func TestBlindPassthroughControlModelKeepsTheCallersSubscriptionModel(t *testing.T) {
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+	ctx := blindExperimentControlContext("claude-haiku-4-5", requestcontext.ClientAppClaudeCode)
+	request := router.Request{
+		RequestedModel:        "weave-auto",
+		EnabledProviders:      map[string]struct{}{providers.ProviderAnthropic: {}},
+		SubscriptionProviders: map[string]struct{}{providers.ProviderAnthropic: {}},
+	}
+
+	decision, _, err := service.blindExperimentPassthroughDecision(ctx, request)
+
+	require.NoError(t, err)
+	assert.Equal(t, "claude-opus-5-5", decision.Model, "a caller paying with its own subscription gets the detected client baseline, never the control model")
+
+	request.SubscriptionProviders = nil
+	decision, _, err = service.blindExperimentPassthroughDecision(ctx, request)
+	require.NoError(t, err)
+	assert.Equal(t, "claude-haiku-4-5", decision.Model, "without caller-paid funding the control model serves")
+}
+
+func TestBlindPassthroughControlModelHonoursExclusions(t *testing.T) {
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+
+	_, _, err := service.blindExperimentPassthroughDecision(blindExperimentControlContext("claude-opus-5-5", ""),
+		router.Request{
+			RequestedModel:   "weave-auto",
+			EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}},
+			Candidates:       router.Candidates{ExcludedModels: map[string]struct{}{"claude-opus-5-5": {}}},
+		})
+
+	require.ErrorIs(t, err, router.ErrNoEligibleProvider)
+}
+
+func TestBlindExperimentTelemetryReportsControlModelAsBaseline(t *testing.T) {
+	ctx := blindExperimentControlContext("claude-opus-5-5", "")
+	outcome := blindExperimentOutcomeFor(ctx, auth.BlindExperimentState{Arm: auth.BlindExperimentArmPassthrough}, &routingpolicy.TurnRoute{
+		Decision:               router.Decision{Model: "claude-opus-5-5"},
+		CallerModelPassthrough: true,
+	}, "weave-auto", "claude-opus-5-5")
+
+	assert.Equal(t, "claude-opus-5-5", outcome.baselineModel)
+	require.NotNil(t, outcome.modelChanged)
+	assert.False(t, *outcome.modelChanged)
+}
+
+func TestBlindExperimentTelemetryReportsControlModelOnlyWhereItApplied(t *testing.T) {
+	const control = "claude-haiku-4-5"
+	ctx := blindExperimentControlContext(control, requestcontext.ClientAppClaudeCode)
+	controlArmTurn := &routingpolicy.TurnRoute{Decision: router.Decision{Model: control}, CallerModelPassthrough: true}
+	for _, tc := range []struct {
+		name      string
+		ctx       context.Context
+		routed    *routingpolicy.TurnRoute
+		requested string
+		want      string
+	}{
+		{name: "control arm served a routing request", ctx: ctx, routed: controlArmTurn, requested: "weave-auto", want: control},
+		{name: "efficient alias keeps its comparison baseline", ctx: ctx, routed: controlArmTurn, requested: string(router.ModelAutoEfficient), want: "claude-sonnet-5-5"},
+		{name: "explicit catalog model keeps its own baseline", ctx: ctx, routed: &routingpolicy.TurnRoute{Decision: router.Decision{Model: "claude-sonnet-4-6"}, CallerModelPassthrough: true}, requested: "claude-sonnet-4-6", want: "claude-sonnet-4-6"},
+		{name: "router-served turn", ctx: ctx, routed: &routingpolicy.TurnRoute{Decision: router.Decision{Model: control}}, requested: "weave-auto", want: "claude-opus-5-5"},
+		{name: "client model passthrough", ctx: auth.WithClientModelPassthrough(ctx), routed: controlArmTurn, requested: "weave-auto", want: "claude-opus-5-5"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outcome := blindExperimentOutcomeFor(tc.ctx, auth.BlindExperimentState{Arm: auth.BlindExperimentArmPassthrough}, tc.routed, tc.requested, tc.routed.Decision.Model)
+			assert.Equal(t, tc.want, outcome.baselineModel)
+		})
+	}
+}
+
+func TestBlindPassthroughControlModelIsUnchangedByUpstreamGatewayMode(t *testing.T) {
+	service := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+	enabled := map[string]struct{}{providers.ProviderAnthropic: {}}
+	gatewayKey := []*auth.ExternalAPIKey{{Provider: providers.ProviderAnthropic, Plaintext: []byte("gateway-key"), BaseURL: "https://gateway.example.test"}}
+	cases := map[string]struct {
+		withKey bool
+		want    string
+	}{
+		"routed on deployment credentials serves the control model": {want: "claude-haiku-4-5"},
+		"routed on the gateway's own key keeps the client baseline": {withKey: true, want: "claude-opus-5-5"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			base := blindExperimentControlContext("claude-haiku-4-5", requestcontext.ClientAppClaudeCode)
+			if tc.withKey {
+				base = context.WithValue(base, credentials.ExternalAPIKeysContextKey{}, gatewayKey)
+			}
+			gateway := requestcontext.WithUpstreamGateway(base, requestcontext.UpstreamGatewaySession{}, http.Header{})
+			request := router.Request{RequestedModel: string(router.ModelAutomatic), EnabledProviders: enabled}
+
+			plain, plainHandled, plainErr := service.blindExperimentPassthroughDecision(base, request)
+			viaGateway, gatewayHandled, gatewayErr := service.blindExperimentPassthroughDecision(gateway, request)
+
+			require.NoError(t, plainErr)
+			require.NoError(t, gatewayErr)
+			assert.True(t, plainHandled)
+			assert.True(t, gatewayHandled)
+			assert.Equal(t, tc.want, viaGateway.Model)
+			assert.Equal(t, plain, viaGateway, "gateway mode must not change which model the control arm serves")
 		})
 	}
 }

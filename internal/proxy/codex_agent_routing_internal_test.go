@@ -13,15 +13,18 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/escalation"
 	"weave-os/router/internal/router/hmm"
-	"weave-os/router/internal/router/hmm/rosterdata"
 	"weave-os/router/internal/router/hmm/selection"
 	"weave-os/router/internal/router/policy"
+	"weave-os/router/internal/router/rosterdata"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/translate"
 )
 
@@ -62,7 +65,7 @@ func codexRoutingEnvelope(t *testing.T, agentPath string, toolResult bool) (cont
 	require.NoError(t, err)
 	env, err := translate.ParseOpenAI(converted.Body)
 	require.NoError(t, err)
-	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: ClientAppCodex, SessionID: "synthetic-codex-conversation"})
+	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppCodex, SessionID: "synthetic-codex-conversation"})
 	ctx = context.WithValue(ctx, nativeResponsesBodyContextKey{}, body)
 	return router.WithStrategy(ctx, router.StrategyHMM), env
 }
@@ -111,21 +114,22 @@ func TestCodexAgentRoutingIsolation(t *testing.T) {
 	}
 	classification := &codexRoutingClassification{}
 	capabilities := policy.Capabilities{SchemaVersion: policy.SchemaVersionV4, AuthoritativePerTurnSelection: true}
-	routing := hmm.New(classification, map[string]struct{}{providers.ProviderOpenAI: {}})
+	routing := hmm.NewForStrategy(router.StrategyHMM, classification, map[string]struct{}{providers.ProviderOpenAI: {}})
 	routing.WithCapabilities(capabilities).WithArmSelector(selection.Selector(roster))
 	store := &codexRoutingPinStore{stubPinStore: newStubPinStore(), pins: make(map[codexRoutingPinKey]sessionpin.Pin)}
 	upstream := &codexTitleProvider{}
-	svc := NewService(nil, map[string]providers.Client{providers.ProviderOpenAI: upstream}, nil, false, nil, store, false, providers.ProviderOpenAI, codexRoutingLuna.String(), nil).
-		WithOpenAIResponsesBroad(true).
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: upstream}), nil, store, false, providers.ProviderOpenAI, codexRoutingLuna.String(), nil)).
+		WithIngress(responsesBroadFormats(true)).
 		WithPolicyStrategy(policy.StrategySpec{Strategy: router.StrategyHMM, Router: routing, Capabilities: capabilities}).
-		WithAuthoritativeUpgradeSlidingThreshold(true).
-		WithAuthoritativeDowngradeGate(true).
-		WithHMMDowngradeHysteresisTurns(2)
+		EditHMMConfig(func(c *hmm.Config) {
+			c.DowngradeGate = true
+			c.DowngradeHysteresisTurns = 2
+		})
 	installationID := uuid.New()
 	rootCtx, root := codexRoutingEnvelope(t, "/root", true)
 	childCtx, child := codexRoutingEnvelope(t, "/root/reviewer", true)
-	rootCtx = context.WithValue(context.WithValue(rootCtx, InstallationIDContextKey{}, installationID.String()), APIKeyIDContextKey{}, "synthetic-api-key")
-	childCtx = context.WithValue(context.WithValue(childCtx, InstallationIDContextKey{}, installationID.String()), APIKeyIDContextKey{}, "synthetic-api-key")
+	rootCtx = context.WithValue(context.WithValue(rootCtx, requestcontext.InstallationIDContextKey{}, installationID.String()), requestcontext.APIKeyIDContextKey{}, "synthetic-api-key")
+	childCtx = context.WithValue(context.WithValue(childCtx, requestcontext.InstallationIDContextKey{}, installationID.String()), requestcontext.APIKeyIDContextKey{}, "synthetic-api-key")
 
 	turns := []struct {
 		child      bool
@@ -149,9 +153,9 @@ func TestCodexAgentRoutingIsolation(t *testing.T) {
 		}
 		probabilities[string(group)] = turn.confidence
 		classification.prediction = policy.Result{SchemaVersion: policy.SchemaVersionV4, RouteID: "synthetic-route", ClassOrder: classOrder, PredictedLabel: string(group), ClassProbabilities: probabilities}
-		body := ctx.Value(nativeResponsesBodyContextKey{}).([]byte)
+		body := mustAs[[]byte](t, ctx.Value(nativeResponsesBodyContextKey{}))
 		recorder := httptest.NewRecorder()
-		require.NoError(t, svc.ProxyOpenAIResponses(ctx, body, recorder, httptest.NewRequest(http.MethodPost, "/v1/responses", nil)))
+		require.NoError(t, svc.ProxyOpenAIResponses(ctx, body, recorder, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil)))
 		require.Len(t, upstream.models, len(parentModels)+len(childModels)+1)
 		model := upstream.models[len(upstream.models)-1]
 		if turn.child {
@@ -168,7 +172,7 @@ func TestCodexAgentRoutingIsolation(t *testing.T) {
 	parentKey := deriveSessionKeyForRequest(rootCtx, root, "synthetic-api-key")
 	forceKey := deriveForceModelSessionKeyForRequest(rootCtx, root, "synthetic-api-key", parentKey)
 	forced := sessionpin.Pin{SessionKey: forceKey, Role: forceModelSessionRole, Model: codexRoutingSol.String(),
-		Provider: providers.ProviderOpenAI, Reason: translate.ReasonUserForceModel, PinnedUntil: pinNeverExpires, ForcedThreadKey: sessionKeyHex(parentKey)}
+		Provider: providers.ProviderOpenAI, Reason: translate.ReasonUserForceModel, PinnedUntil: routingpolicy.PinNeverExpires, ForcedThreadKey: sessionKeyHex(parentKey)}
 	require.NoError(t, store.Upsert(rootCtx, forced))
 	for _, test := range []struct {
 		ctx  context.Context
@@ -179,15 +183,15 @@ func TestCodexAgentRoutingIsolation(t *testing.T) {
 			classification.prediction.PredictedLabel = string(escalation.Low)
 			classification.prediction.ClassProbabilities = map[string]float64{string(escalation.Low): .8, string(escalation.Medium): .1, string(escalation.High): .06, string(escalation.Maximum): .04}
 		}
-		features := test.env.RoutingFeatures(false)
-		selected, err := svc.runTurnLoop(test.ctx, test.env, features, "synthetic-api-key", installationID, "", http.Header{}, router.Request{RequestedModel: features.Model, HasTools: features.HasTools, ConversationMessages: conversationMessagesForRouting(test.env)})
+		features := test.env.RoutingFeatures()
+		selected, err := svc.runTurnLoop(test.ctx, test.env, features, testTurnRequest(test.ctx, "synthetic-api-key", installationID), "", http.Header{}, router.Request{RequestedModel: features.Model, HasTools: features.HasTools, ConversationMessages: conversationMessagesForRouting(test.env)})
 		require.NoError(t, err)
 		assert.Equal(t, test.want, selected.Decision.Model, "parent-only forcing must not leak to a child")
 	}
 	forced.ForcedThreadKey = ""
 	require.NoError(t, store.Upsert(rootCtx, forced))
-	features := child.RoutingFeatures(false)
-	selected, err := svc.runTurnLoop(childCtx, child, features, "synthetic-api-key", installationID, "", http.Header{}, router.Request{RequestedModel: features.Model, HasTools: features.HasTools, ConversationMessages: conversationMessagesForRouting(child)})
+	features := child.RoutingFeatures()
+	selected, err := svc.runTurnLoop(childCtx, child, features, testTurnRequest(childCtx, "synthetic-api-key", installationID), "", http.Header{}, router.Request{RequestedModel: features.Model, HasTools: features.HasTools, ConversationMessages: conversationMessagesForRouting(child)})
 	require.NoError(t, err)
 	assert.Equal(t, codexRoutingSol.String(), selected.Decision.Model, "conversation-wide forcing must still reach children")
 }
@@ -234,7 +238,7 @@ func TestCodexAgentMessageBoundary(t *testing.T) {
 			requestCtx := context.WithValue(ctx, nativeResponsesBodyContextKey{}, []byte(test.native))
 			key := deriveSessionKeyForRequest(requestCtx, env, "synthetic-api-key")
 			assert.Equal(t, test.child, key != parentKey)
-			nonCodex := context.WithValue(requestCtx, ClientIdentityContextKey{}, ClientIdentity{ClientApp: ClientAppOpencode, SessionID: "synthetic-codex-conversation"})
+			nonCodex := context.WithValue(requestCtx, ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppOpencode, SessionID: "synthetic-codex-conversation"})
 			assert.Equal(t, parentKey, deriveSessionKeyForRequest(nonCodex, env, "synthetic-api-key"))
 		})
 	}

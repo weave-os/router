@@ -11,9 +11,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/hmm"
 )
 
 // pckStrictGatewayProvider rejects any body carrying prompt_cache_key
@@ -47,17 +50,17 @@ func TestService_ProxyOpenAIChatCompletion_GatewayPromptCacheKeyRejectionRetries
 		Model:    "grok-4.6",
 		Reason:   "hmm:test",
 	}}
-	svc := proxy.NewService(fr, map[string]providers.Client{
+	svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(map[string]providers.Client{
 		providers.ProviderOpenAIGateway: gw,
-	}, nil, false, nil, nil, false, providers.ProviderOpenAIGateway, "grok-4.6", nil)
+	}), nil, nil, false, providers.ProviderOpenAIGateway, "grok-4.6", nil), hmm.ServingPorts())
 
-	ctx := context.WithValue(context.Background(), proxy.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
+	ctx := context.WithValue(context.Background(), credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
 		{Provider: providers.ProviderOpenAIGateway, Plaintext: []byte("gw-key"), BaseURL: "https://gw.example.com/v1"},
 	})
 	body := []byte(`{"model":"grok-4.6","messages":[{"role":"system","content":"You are a terse assistant."},{"role":"user","content":"hello"}]}`)
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
 	require.NoError(t, svc.ProxyOpenAIChatCompletion(ctx, body, rec, req))
 
 	require.Len(t, gw.proxyBodies, 2, "strict 400 must trigger exactly one strip-and-retry")
@@ -68,7 +71,7 @@ func TestService_ProxyOpenAIChatCompletion_GatewayPromptCacheKeyRejectionRetries
 
 	// Later turn against the memoized endpoint: single dispatch, no hint.
 	rec2 := httptest.NewRecorder()
-	req2 := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
+	req2 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(""))
 	require.NoError(t, svc.ProxyOpenAIChatCompletion(ctx, body, rec2, req2))
 	require.Len(t, gw.proxyBodies, 3, "memoized endpoint must not pay the 400 again")
 	assert.NotContains(t, string(gw.proxyBodies[2]), `"prompt_cache_key"`)

@@ -50,15 +50,25 @@ function makeCerts() {
 
 function recordingServer(handler) {
   const seen = [];
+  const events = [];
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => { body += chunk; });
     req.on("end", () => {
-      seen.push({ method: req.method, url: req.url, headers: req.headers, body });
+      const record = { method: req.method, url: req.url, headers: req.headers, body };
+      (req.url.endsWith("/v1/client-events") ? events : seen).push(record);
       handler(req, res);
     });
   });
-  return { server, seen };
+  return { server, seen, events };
+}
+
+async function waitFor(condition, what) {
+  for (let i = 0; i < 100; i++) {
+    if (condition()) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error(`${what} did not happen within 2s`);
 }
 
 async function listen(server) {
@@ -109,7 +119,16 @@ test("desktop shim", async (t) => {
 
   let heldStreamClosed;
   const heldStreamClosedPromise = new Promise((resolve) => { heldStreamClosed = resolve; });
+  let rejectEventsFor = new Set();
+  let stallEventsFor = new Set();
   const router = recordingServer((req, res) => {
+    if (req.url.endsWith("/v1/client-events")) {
+      const key = req.headers["x-weave-router-key"];
+      if (stallEventsFor.delete(key)) return;
+      res.writeHead(rejectEventsFor.delete(key) ? 503 : 204);
+      res.end();
+      return;
+    }
     res.writeHead(200, { "content-type": "text/event-stream" });
     res.write("event: message_start\n\n");
     if (req.url.includes("hold")) {
@@ -259,9 +278,146 @@ test("desktop shim", async (t) => {
     server.close();
   });
 
+  await t.test("the first routed answer reports Desktop as connected, once per key", async () => {
+    await waitFor(() => router.events.length >= 1, "connected report");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(router.events.length, 1, "later routed calls reported again");
+    const [event] = router.events;
+    assert.equal(event.method, "POST");
+    assert.equal(event.url, "/prefix/v1/client-events");
+    assert.equal(event.headers["x-weave-router-key"], "rk_desktop_test");
+    assert.deepEqual(JSON.parse(event.body), { action: "connected", harness: "claude_desktop" });
+
+    const restarted = shim.start(shim.loadConfig(configFile));
+    await once(restarted, "listening");
+    t.after(() => restarted.close());
+    await viaProxy(restarted.address().port, ca, { method: "POST", reqPath: "/v1/messages", headers: { "user-agent": CODE_TAB_USER_AGENT }, body: "{}" });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(router.events.length, 1, "a restarted proxy reported the same key again");
+  });
+
+  await t.test("a rejected report is retried and a new key reports again", async () => {
+    const rotatedConfig = path.join(work, "rotated.json");
+    fs.writeFileSync(rotatedConfig, JSON.stringify({ ...JSON.parse(fs.readFileSync(configFile, "utf8")), router_key: "rk_desktop_rotated" }));
+    rejectEventsFor = new Set(["rk_desktop_rotated"]);
+    const rotated = shim.start(shim.loadConfig(rotatedConfig));
+    await once(rotated, "listening");
+    t.after(() => rotated.close());
+    const send = () => viaProxy(rotated.address().port, ca, { method: "POST", reqPath: "/v1/messages", headers: { "user-agent": CODE_TAB_USER_AGENT }, body: "{}" });
+
+    await send();
+    await waitFor(() => router.events.length >= 2, "first report for the new key");
+    assert.equal(fs.existsSync(`${rotatedConfig}.connected`), false, "a rejected report was recorded as sent");
+    await send();
+    await waitFor(() => fs.existsSync(`${rotatedConfig}.connected`), "accepted report");
+    assert.equal(router.events.length, 3);
+    assert.equal(router.events.at(-1).headers["x-weave-router-key"], "rk_desktop_rotated");
+  });
+
+  await t.test("a timed-out report is retried", async () => {
+    const stalledConfig = path.join(work, "stalled.json");
+    fs.writeFileSync(stalledConfig, JSON.stringify({ ...JSON.parse(fs.readFileSync(configFile, "utf8")), router_key: "rk_desktop_stalled", report_timeout_ms: 100 }));
+    stallEventsFor = new Set(["rk_desktop_stalled"]);
+    const stalledShim = shim.start(shim.loadConfig(stalledConfig));
+    await once(stalledShim, "listening");
+    t.after(() => stalledShim.close());
+    const send = () => viaProxy(stalledShim.address().port, ca, { method: "POST", reqPath: "/v1/messages", headers: { "user-agent": CODE_TAB_USER_AGENT }, body: "{}" });
+    const before = router.events.length;
+
+    await send();
+    await waitFor(() => router.events.length > before, "first report");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await send();
+    await waitFor(() => fs.existsSync(`${stalledConfig}.connected`), "report after the timeout");
+    assert.equal(router.events.length, before + 2);
+  });
+
   await t.test("health endpoint answers", async () => {
     const res = await new Promise((resolve) => http.get({ host: "127.0.0.1", port: proxyPort, path: "/health" }, resolve));
     assert.equal(res.statusCode, 200);
     res.resume();
+  });
+
+  await t.test("routed requests omit user identity headers when unset, blank, or invalid for HTTP headers", async () => {
+    const blankConfig = path.join(work, "blank-identity.json");
+    fs.writeFileSync(blankConfig, JSON.stringify({
+      ...JSON.parse(fs.readFileSync(configFile, "utf8")),
+      user_email: "   ",
+      user_name: "田中",
+    }));
+    const blankProxy = shim.start(shim.loadConfig(blankConfig));
+    await once(blankProxy, "listening");
+    t.after(() => blankProxy.close());
+
+    const { res } = await viaProxy(blankProxy.address().port, ca, {
+      method: "POST",
+      reqPath: "/v1/messages",
+      headers: { "user-agent": CODE_TAB_USER_AGENT },
+      body: "{}",
+    });
+    assert.equal(res.statusCode, 200);
+    const req = router.seen.at(-1);
+    assert.equal(req.headers["x-weave-user-email"], undefined);
+    assert.equal(req.headers["x-weave-user-name"], undefined);
+  });
+
+  await t.test("configured user_email and user_name are attached to routed requests without overwriting or leaking to Anthropic", async () => {
+    const idConfig = path.join(work, "identity.json");
+    fs.writeFileSync(idConfig, JSON.stringify({
+      ...JSON.parse(fs.readFileSync(configFile, "utf8")),
+      user_email: "dev@example.com",
+      user_name: "Ada Lovelace",
+    }));
+    const idProxy = shim.start(shim.loadConfig(idConfig));
+    await once(idProxy, "listening");
+    t.after(() => idProxy.close());
+    const idPort = idProxy.address().port;
+
+    await viaProxy(idPort, ca, {
+      method: "POST",
+      reqPath: "/v1/messages",
+      headers: { "user-agent": CODE_TAB_USER_AGENT },
+      body: "{}",
+    });
+    const attached = router.seen.at(-1);
+    assert.equal(attached.headers["x-weave-user-email"], "dev@example.com");
+    assert.equal(attached.headers["x-weave-user-name"], "Ada Lovelace");
+
+    await viaProxy(idPort, ca, {
+      method: "POST",
+      reqPath: "/v1/messages",
+      headers: {
+        "user-agent": COWORK_USER_AGENT,
+        "x-weave-user-email": "override@example.com",
+        "x-weave-user-name": "Grace Hopper",
+      },
+      body: "{}",
+    });
+    const preserved = router.seen.at(-1);
+    assert.equal(preserved.headers["x-weave-user-email"], "override@example.com");
+    assert.equal(preserved.headers["x-weave-user-name"], "Grace Hopper");
+
+    // Non-routed requests to Anthropic never receive configured or inbound identity headers.
+    await viaProxy(idPort, ca, {
+      reqPath: "/api/oauth/profile",
+      headers: {
+        "user-agent": CODE_TAB_USER_AGENT,
+        "x-weave-user-email": "inbound@example.com",
+        "x-weave-user-name": "Inbound Name",
+      },
+    });
+    const anthropicReq = anthropic.seen.at(-1);
+    assert.equal(anthropicReq.headers["x-weave-user-email"], undefined);
+    assert.equal(anthropicReq.headers["x-weave-user-name"], undefined);
+
+    await viaProxy(idPort, ca, {
+      method: "POST",
+      reqPath: "/v1/messages",
+      headers: { "user-agent": "claude-cli/2.1.309 (external, cli)" },
+      body: "{}",
+    });
+    const cliAnthropicReq = anthropic.seen.at(-1);
+    assert.equal(cliAnthropicReq.headers["x-weave-user-email"], undefined);
+    assert.equal(cliAnthropicReq.headers["x-weave-user-name"], undefined);
   });
 });

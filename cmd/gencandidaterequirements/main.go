@@ -1,4 +1,3 @@
-// Command gencandidaterequirements writes the Router candidate requirements declaration.
 package main
 
 import (
@@ -7,10 +6,12 @@ import (
 	"fmt"
 	"os"
 
+	"weave-os/router/cmd/logconfig"
 	"weave-os/router/internal/policyregistry"
 )
 
 func main() {
+	logconfig.Configure()
 	check := flag.Bool("check", false, "fail when the declaration is stale")
 	flag.Parse()
 
@@ -20,7 +21,7 @@ func main() {
 	}
 	path := policyregistry.RouterCandidateRequirementsPath
 	if !*check {
-		if err := os.WriteFile(path, expected, 0o644); err != nil {
+		if err := os.WriteFile(path, expected, 0o600); err != nil {
 			fail(fmt.Errorf("write %s: %w", path, err))
 		}
 		return

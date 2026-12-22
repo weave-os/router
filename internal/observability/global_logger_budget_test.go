@@ -21,7 +21,7 @@ import (
 // Use observability.FromContext(ctx) for request-path sites. Only lower these.
 var globalLoggerBudget = map[string]int{
 	// Composition root: no request exists yet.
-	"cmd/router": 11,
+	"cmd/router": 8,
 
 	// Pure schema-emit / validation helpers with no ctx in scope. Threading a
 	// ctx through these is a wider refactor; they are diagnostics about a
@@ -31,23 +31,20 @@ var globalLoggerBudget = map[string]int{
 
 	// The exporter itself: logging its own transport failures. A ctx here
 	// would be the export's, not the request's.
-	"internal/observability/otel": 8,
+	"internal/observability/otel": 6,
 	"internal/observability/apm":  1,
 
 	// Background Pub/Sub listeners; no inbound request.
 	"internal/pubsub": 4,
 
-	// Fire-and-forget writebacks (SafeGo) + a pure predicate. Documented in
-	// root CLAUDE.md as the off-request-path exception.
-	"internal/proxy": 4,
+	// Fire-and-forget writebacks (SafeGo) + a pure predicate.
+	"internal/proxy": 3,
 	"internal/auth":  2,
 
 	// Allocation failures inside LRU construction and a row-parse fallback:
 	// no ctx parameter at these call sites.
-	"internal/router/cache":         2,
-	"internal/router/banditexplore": 1,
-	"internal/postgres":             1,
-	"internal/billing":              1,
+	"internal/postgres": 1,
+	"internal/billing":  1,
 
 	// Transport construction (cmd/router composition root) has no request ctx;
 	// this log reports h2 budget scaling — a process-level config warning.
@@ -174,12 +171,13 @@ var postBindPrefixes = []string{
 // reservedKeyAllowlist are sites that bind a reserved key deliberately (the
 // binder itself, or a logger with no bound value to collide with).
 var reservedKeyAllowlist = map[string]bool{
-	"internal/observability/logger.go":   true, // Middleware binds them
-	"internal/proxy/session_key.go":      true, // bindRequestLogger binds them
-	"internal/auth/service.go":           true, // SafeGo loggers, off request path
-	"internal/proxy/service.go":          true, // OTel span attrs + telemetry rows
-	"internal/proxy/usage_bypass.go":     true, // OTel span attrs + telemetry rows
-	"internal/api/anthropic/messages.go": true, // pre-Middleware oversize-body log
+	"internal/observability/logger.go":                 true, // Middleware binds them
+	"internal/proxy/session_key.go":                    true, // bindRequestLogger binds them
+	"internal/auth/service.go":                         true, // SafeGo loggers, off request path
+	"internal/proxy/service.go":                        true, // OTel span attrs + telemetry rows
+	"internal/proxy/usage_bypass.go":                   true, // OTel span attrs + telemetry rows
+	"internal/credentials/subscription_only_bypass.go": true, // moved from internal/proxy/service.go
+	"internal/api/anthropic/messages.go":               true, // pre-Middleware oversize-body log
 }
 
 // TestNoReservedLogKeyShadowing fails when a log call passes a key already

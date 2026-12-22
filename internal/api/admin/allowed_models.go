@@ -7,13 +7,10 @@ import (
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/observability"
-	"weave-os/router/internal/proxy"
 
 	"github.com/gin-gonic/gin"
 )
 
-// RoutableModelsSource reports the models this deployment can route;
-// nil skips the intersection guard.
 type RoutableModelsSource interface {
 	RoutableModels() map[string]struct{}
 }
@@ -27,10 +24,7 @@ type updateAllowedModelsRequest struct {
 	Allowed []string `json:"allowed"`
 }
 
-// GetAllowedModelsHandler returns deployed models and the installation's
-// positive allowlist. An empty list means no restriction — every deployed
-// model is routable, subject to the separate exclusion list.
-func GetAllowedModelsHandler(authSvc *auth.Service, _ DeployedModelsSource) gin.HandlerFunc {
+func GetAllowedModelsHandler(authSvc *auth.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		installation, ok := resolveInstallation(c, authSvc)
 		if !ok {
@@ -47,10 +41,7 @@ func GetAllowedModelsHandler(authSvc *auth.Service, _ DeployedModelsSource) gin.
 	}
 }
 
-// UpdateAllowedModelsHandler replaces the installation's positive allowlist.
-// 400 on unknown model IDs, and on an allowlist with no routable member.
-// Unlike the exclusion list there is no env override to contend with.
-func UpdateAllowedModelsHandler(authSvc *auth.Service, _ DeployedModelsSource, routable RoutableModelsSource) gin.HandlerFunc {
+func UpdateAllowedModelsHandler(authSvc *auth.Service, routable RoutableModelsSource) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
 		installation, ok := resolveInstallation(c, authSvc)
@@ -64,14 +55,11 @@ func UpdateAllowedModelsHandler(authSvc *auth.Service, _ DeployedModelsSource, r
 			return
 		}
 
-		// Membership is catalog-wide so force-model can name non-roster rows.
 		allowed := make(map[string]struct{})
 		for _, e := range fullCatalogDTO() {
 			allowed[e.Model] = struct{}{}
 		}
 
-		// A list naming only non-routable rows empties the candidate pool;
-		// require at least one routable survivor.
 		if allowlistLosesRoutability(req.Allowed, allowed, routable) {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
 				"error": "Allowlist selects no model this deployment can route. Add at least one routable model; the rest are reachable only via force-model or passthrough.",
@@ -98,9 +86,6 @@ func UpdateAllowedModelsHandler(authSvc *auth.Service, _ DeployedModelsSource, r
 	}
 }
 
-// allowlistLosesRoutability reports whether saving models would leave
-// the routed candidate pool empty. Returns false (no objection) when
-// the list is empty, any ID is unknown, or the routable universe is nil.
 func allowlistLosesRoutability(models []string, catalogIDs map[string]struct{}, routable RoutableModelsSource) bool {
 	if len(models) == 0 || routable == nil {
 		return false
@@ -119,5 +104,3 @@ func allowlistLosesRoutability(models []string, catalogIDs map[string]struct{}, 
 	}
 	return true
 }
-
-var _ RoutableModelsSource = (*proxy.Service)(nil)

@@ -11,9 +11,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/translate"
 )
 
@@ -21,53 +24,54 @@ import (
 // later turns have no header or command to recover it from.
 func TestForceModelCommand_PersistsEffortOnPin(t *testing.T) {
 	store := &recordingPinStore{}
-	svc := NewService(nil, nil, nil, false, nil, store, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
 
 	env := forceCommandEnv(t)
 	rec := httptest.NewRecorder()
-	require.NoError(t, svc.handleForceModelCommand(context.Background(), rec, env,
-		translate.ForceModelResult{Model: "opus:xhigh"},
-		uuid.New(), DeriveSessionKey(env, "key-1"), DeriveSessionKey(env, "key-1"), 10))
+	require.NoError(t, (forceModelCommands{s: svc}).handle(context.Background(), rec, env,
+		translate.ForceModelResult{Model: "opus:xhigh"}, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: DeriveSessionKey(env, "key-1")},
+
+		DeriveSessionKey(env, "key-1"), 10))
 
 	require.Len(t, store.upserts, 1)
-	assert.Equal(t, "claude-opus-5-5", store.upserts[0].Model)
+	assert.Equal(t, "claude-opus-5-6", store.upserts[0].Model)
 	assert.Equal(t, "xhigh", store.upserts[0].Effort)
-	assert.Contains(t, rec.Body.String(), "claude-opus-5-5:xhigh")
+	assert.Contains(t, rec.Body.String(), "claude-opus-5-6:xhigh")
 }
 
 // The tool-result form of the command dispatches on the same turn through
 // req.ForceModel, so the returned spec must keep the suffix.
 func TestApplyForceModelCommand_ReturnsEffortQualifiedSpec(t *testing.T) {
 	store := &recordingPinStore{}
-	svc := NewService(nil, nil, nil, false, nil, store, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
 
 	env := forceCommandEnv(t)
-	spec, _, err := svc.applyForceModelCommand(context.Background(),
+	spec, _, err := (forceModelCommands{s: svc}).apply(context.Background(), router.StrategyFromContext(context.Background()),
 		translate.ForceModelResult{Model: "opus:xhigh", FromToolResult: true},
 		uuid.New(), DeriveSessionKey(env, "key-1"), DeriveSessionKey(env, "key-1"))
 	require.NoError(t, err)
-	assert.Equal(t, "claude-opus-5-5:xhigh", spec)
+	assert.Equal(t, "claude-opus-5-6:xhigh", spec)
 
 	model, _, known, effort := resolveForceModelWithEffort(spec)
 	require.True(t, known)
-	assert.Equal(t, "claude-opus-5-5", model)
+	assert.Equal(t, "claude-opus-5-6", model)
 	assert.Equal(t, "xhigh", effort)
 }
 
 func TestForceModelHeader_PersistsEffortOnPin(t *testing.T) {
 	store := &recordingPinStore{}
-	svc := NewService(nil, nil, nil, false, nil, store, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
 
 	env := forceCommandEnv(t)
-	req, err := http.NewRequest(http.MethodPost, "/v1/messages", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
 	require.NoError(t, err)
-	req.Header.Set(ForceModelHeader, "opus:high")
+	req.Header.Set(requestcontext.ForceModelHeader, "opus:high")
 
 	_, _, forceErr := svc.applyForceModelHeader(
-		context.Background(), req, uuid.New(), DeriveSessionKey(env, "key-1"))
+		context.Background(), "", req, uuid.New(), DeriveSessionKey(env, "key-1"))
 	require.NoError(t, forceErr)
 
 	require.Len(t, store.upserts, 1)
@@ -85,8 +89,8 @@ func TestRunTurnLoop_ForcedPinRehydratesEffort(t *testing.T) {
 		PinnedUntil: time.Now().Add(time.Hour),
 	}}
 	fr := &tierProbeRouter{available: map[string]struct{}{"claude-haiku-4-5": {}}}
-	svc := NewService(fr, nil, nil, false, nil, store, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	svc := withHMMPorts(NewService(fr, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
 
 	env, err := translate.ParseAnthropic([]byte(`{
 		"model":"claude-opus-4-8",
@@ -94,11 +98,12 @@ func TestRunTurnLoop_ForcedPinRehydratesEffort(t *testing.T) {
 		"messages":[{"role":"user","content":"summarize"}]
 	}`))
 	require.NoError(t, err)
-	feats := env.RoutingFeatures(false)
+	feats := env.RoutingFeatures()
 
-	res, err := svc.runTurnLoop(context.Background(), env, feats, "key-1", uuid.New(), "", nil, router.Request{
+	res, err := svc.runTurnLoop(context.Background(), env, feats, testTurnRequest(context.Background(), "key-1", uuid.New()), "", nil, router.Request{
 		RequestedModel: feats.Model,
 	})
+
 	require.NoError(t, err)
 
 	assert.Equal(t, "claude-opus-4-8", res.Decision.Model)
@@ -113,8 +118,8 @@ func TestRunTurnLoop_ForcedPinRehydratesEffort(t *testing.T) {
 func TestRunTurnLoop_RequestForceModelCarriesEffort(t *testing.T) {
 	store := &forcedPinStore{}
 	fr := &tierProbeRouter{available: map[string]struct{}{"claude-haiku-4-5": {}}}
-	svc := NewService(fr, nil, nil, false, nil, store, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	svc := withHMMPorts(NewService(fr, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
 
 	env, err := translate.ParseAnthropic([]byte(`{
 		"model":"claude-opus-4-8",
@@ -122,15 +127,16 @@ func TestRunTurnLoop_RequestForceModelCarriesEffort(t *testing.T) {
 		"messages":[{"role":"user","content":"summarize"}]
 	}`))
 	require.NoError(t, err)
-	feats := env.RoutingFeatures(false)
+	feats := env.RoutingFeatures()
 
-	res, err := svc.runTurnLoop(context.Background(), env, feats, "key-1", uuid.New(), "", nil, router.Request{
+	res, err := svc.runTurnLoop(context.Background(), env, feats, testTurnRequest(context.Background(), "key-1", uuid.New()), "", nil, router.Request{
 		RequestedModel: feats.Model,
 		ForceModel:     "opus:medium",
 	})
+
 	require.NoError(t, err)
 
-	assert.Equal(t, "claude-opus-5-5", res.Decision.Model)
+	assert.Equal(t, "claude-opus-5-6", res.Decision.Model)
 	assert.Equal(t, "medium", res.Decision.Effort)
 }
 
@@ -138,8 +144,8 @@ func TestRunTurnLoop_RequestForceModelCarriesEffort(t *testing.T) {
 // effort — so the refresh must carry the stored level forward.
 func TestRefreshPin_CarriesEffortForward(t *testing.T) {
 	store := &recordingPinStore{}
-	svc := NewService(nil, nil, nil, false, nil, store, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
 
 	existing := sessionpin.Pin{
 		Provider: providers.ProviderAnthropic,
@@ -147,14 +153,15 @@ func TestRefreshPin_CarriesEffortForward(t *testing.T) {
 		Effort:   "xhigh",
 		Reason:   translate.ReasonUserForceModel,
 	}
-	svc.refreshPin(context.Background(), uuid.New(), [sessionpin.SessionKeyLen]byte{},
+	sessionPins := routingpolicy.NewSessionPins(svc.pinStore, svc.clock.Now, router.StrategyHMMEmbedding)
+	sessionPins.Refresh(context.Background(), uuid.New(), [sessionpin.SessionKeyLen]byte{},
 		existing, "default", router.Decision{
 			Provider: existing.Provider, Model: existing.Model, Reason: existing.Reason,
 		})
 	require.Len(t, store.upserts, 1)
 	assert.Equal(t, "xhigh", store.upserts[0].Effort)
 
-	svc.refreshPin(context.Background(), uuid.New(), [sessionpin.SessionKeyLen]byte{},
+	sessionPins.Refresh(context.Background(), uuid.New(), [sessionpin.SessionKeyLen]byte{},
 		existing, "default", router.Decision{
 			Provider: providers.ProviderAnthropic, Model: "claude-haiku-4-5",
 		})
@@ -164,13 +171,13 @@ func TestRefreshPin_CarriesEffortForward(t *testing.T) {
 }
 
 func TestOrderBandPair_AnchoredHalfKeepsEffort(t *testing.T) {
-	large, small := orderBandPair(sessionpin.Pin{
+	large, small := sessionpin.Pin{
 		Provider:       providers.ProviderAnthropic,
 		Model:          "claude-opus-4-7",
 		Effort:         "high",
 		PairedProvider: providers.ProviderAnthropic,
 		PairedModel:    "claude-haiku-4-5",
-	})
+	}.OrderedBandPair()
 	assert.Equal(t, "claude-opus-4-7", large.Model)
 	assert.Equal(t, "high", large.Effort)
 	assert.Empty(t, small.Effort)
@@ -178,19 +185,20 @@ func TestOrderBandPair_AnchoredHalfKeepsEffort(t *testing.T) {
 
 // An explicit per-request knob still outranks whatever the pin carries.
 func TestResolveEffort_KnobWinsOverDecision(t *testing.T) {
-	svc := NewService(nil, nil, nil, false, nil, nil, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false,
+		providers.ProviderAnthropic, "claude-haiku-4-5", nil))
+
 	decision := router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-4-8", Effort: "xhigh"}
 	caps := router.Lookup(decision.Model)
 
 	ctx := router.WithRoutingKnobs(context.Background(), &router.Overrides{ForceEffort: "low"})
 	knobbed := svc.resolveEffort(ctx, decision, caps, false)
 	assert.Equal(t, "low", knobbed.Selected)
-	assert.Equal(t, effortSourceUser, knobbed.Source)
+	assert.Equal(t, dispatch.EffortSourceUser, knobbed.Source)
 
 	arm := svc.resolveEffort(context.Background(), decision, caps, false)
 	assert.Equal(t, "xhigh", arm.Selected)
-	assert.Equal(t, effortSourceArm, arm.Source)
+	assert.Equal(t, dispatch.EffortSourceArm, arm.Source)
 
 	assert.Empty(t, svc.resolveEffort(context.Background(),
 		router.Decision{Provider: decision.Provider, Model: decision.Model}, caps, false).Selected)

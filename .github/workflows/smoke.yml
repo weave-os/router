@@ -18,6 +18,7 @@ name: Smoke
 # never runs on a fork.
 on:
   pull_request:
+  merge_group:
   schedule:
     # Nightly cassette-refresh: catches Anthropic-side drift the path-gated PR
     # job (replay-only, no key) can't see. Time chosen off any round hour.
@@ -33,8 +34,8 @@ on:
 # Force-pushes to a PR shouldn't stack runs; the nightly schedule gets its own
 # group so a manual dispatch never cancels it (and vice versa).
 concurrency:
-  group: smoke-${{ github.event_name == 'schedule' && 'nightly' || github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: smoke-${{ github.event_name == 'schedule' && 'nightly' || github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -48,7 +49,7 @@ jobs:
       smoke: ${{ steps.select.outputs.smoke }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
@@ -59,8 +60,8 @@ jobs:
         id: select
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             echo "smoke=true" >> "$GITHUB_OUTPUT"
@@ -77,13 +78,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Set up Docker Compose
-        uses: docker/setup-compose-action@v2
+        uses: docker/setup-compose-action@54042514f505b273907334ae2b9cdbb9a0213c1a # v2.4.0
         with:
           version: latest
 
@@ -96,7 +97,7 @@ jobs:
         run: echo "SMOKE_BUILD_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
 
       - name: Build Smoke images with GitHub Actions cache
-        uses: docker/bake-action@v6
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
         with:
           source: .
           files: ./docker-bake.smoke.hcl
@@ -104,19 +105,21 @@ jobs:
             server
             mitmproxy
             seed
+            hmm-stub
           load: true
           set: |
             server.tags=router-server
             mitmproxy.tags=router-mitmproxy
             seed.tags=router-seed
+            hmm-stub.tags=router-hmm-stub
 
       - name: Record Smoke image build time
         run: echo "SMOKE_BUILD_SECONDS=$(( $(date +%s) - SMOKE_BUILD_STARTED_AT ))" >> "$GITHUB_ENV"
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: go.sum
 
       - name: Run smoke suite
@@ -128,12 +131,39 @@ jobs:
           OPENAI_API_KEY: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.proxy_mode != 'replay-only' && secrets.OPENAI_API_KEY || '' }}
           # Layers the server/mitmproxy Docker builds against the GitHub
           # Actions cache (type=gha) via smoke/mitmproxy/docker-compose.ci-cache.yml
-          # — the ONNX/tokenizer downloads, npm build, and Go compile are what
+          # — the npm build and Go compile are what
           # actually make a cold build slow; a warm cache turns an ~8-12 minute
           # build into low single-digit minutes.
           SMOKE_CI_CACHE: "1"
           SMOKE_PREBUILT: "1"
         run: ./scripts/smoke/run.sh
+
+  smoke-gate:
+    name: Smoke
+    needs: [changes, smoke]
+    if: always() && github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify smoke outcome
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          SMOKE_NEEDED: ${{ needs.changes.outputs.smoke }}
+          SMOKE_RESULT: ${{ needs.smoke.result }}
+        run: |
+          printf '%s\n' \
+            "Select smoke validation: $CHANGES_RESULT" \
+            "Smoke needed: $SMOKE_NEEDED" \
+            "Smoke (replay-only): $SMOKE_RESULT"
+          if [ "$CHANGES_RESULT" != success ]; then
+            exit 1
+          fi
+          if [ "$SMOKE_NEEDED" = true ] && [ "$SMOKE_RESULT" != success ]; then
+            exit 1
+          fi
+          if [ "$SMOKE_NEEDED" != true ] && [ "$SMOKE_RESULT" != skipped ]; then
+            exit 1
+          fi
 
   refresh-cassettes:
     name: Refresh cassettes (nightly)
@@ -145,7 +175,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # Push + PR-create as the weave-bot machine user (not the default
           # GITHUB_TOKEN), so the cassette-refresh branch/PR actually triggers
@@ -154,20 +184,24 @@ jobs:
           # auto-merge waits forever. WEAVE_BOT_TOKEN needs push + PRs
           # (classic repo, or a fine-grained PAT with Contents R/W + Pull
           # requests R/W); a Contents-only token 403s on gh pr calls.
+          # persist-credentials: false keeps the PAT out of .git/config for
+          # the build/record steps below; the push step re-supplies it via a
+          # credential helper sourced from GH_TOKEN (see that step).
           token: ${{ secrets.WEAVE_BOT_TOKEN }}
+          persist-credentials: false
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Set up Docker Compose
-        uses: docker/setup-compose-action@v2
+        uses: docker/setup-compose-action@54042514f505b273907334ae2b9cdbb9a0213c1a # v2.4.0
         with:
           version: latest
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.10'
+          go-version: '1.26.12'
           cache-dependency-path: go.sum
 
       - name: Require Anthropic key
@@ -183,7 +217,7 @@ jobs:
         run: echo "SMOKE_BUILD_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
 
       - name: Build Smoke images with GitHub Actions cache
-        uses: docker/bake-action@v6
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
         with:
           source: .
           files: ./docker-bake.smoke.hcl
@@ -191,11 +225,13 @@ jobs:
             server
             mitmproxy
             seed
+            hmm-stub
           load: true
           set: |
             server.tags=router-server
             mitmproxy.tags=router-mitmproxy
             seed.tags=router-seed
+            hmm-stub.tags=router-hmm-stub
 
       - name: Record Smoke image build time
         run: echo "SMOKE_BUILD_SECONDS=$(( $(date +%s) - SMOKE_BUILD_STARTED_AT ))" >> "$GITHUB_ENV"
@@ -242,6 +278,11 @@ jobs:
           # rebuilt here is not necessarily a descendant of it, so a plain
           # push can be rejected. No open PR uses this branch, so overwriting
           # it is safe.
+          # Push with the bot PAT supplied only for this step: checkout runs
+          # with persist-credentials: false, so configure a helper that reads
+          # GH_TOKEN from the environment (nothing secret is written to disk)
+          # and use it for just this push.
+          git config credential.https://github.com.helper '!f() { echo username=x-access-token; echo "password=${GH_TOKEN}"; }; f'
           git push --force --set-upstream origin "$BRANCH"
           gh pr create --repo "$GITHUB_REPOSITORY" \
             --title "chore(smoke): nightly cassette refresh $(date -u +%Y-%m-%d)" \

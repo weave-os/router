@@ -8,9 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/translate"
 
 	"github.com/google/uuid"
@@ -90,17 +93,15 @@ func (s *overloadStubPinStore) Consume(context.Context, [sessionpin.SessionKeyLe
 func (s *overloadStubPinStore) SweepExpired(context.Context) error { return nil }
 
 func newOverloadTestService(store *overloadStubPinStore) *Service {
-	return NewService(
+	return withHMMPorts(NewService(
 		nil,
-		nil,
-		nil,
-		false,
+		dispatch.NewClients(nil),
 		nil,
 		store,
 		false,
 		"anthropic", "claude-haiku-4-5",
-		nil,
-	)
+		nil))
+
 }
 
 // A single exhausted 529 must increment the counter but not disable
@@ -112,14 +113,12 @@ func TestMaybeDisableProviderAfterOverload_FirstStrikeOnlyIncrements(t *testing.
 	overloadErr := &providers.UpstreamErrorResponse{Status: providerOverloadedStatus}
 	svc.maybeDisableProviderAfterOverload(
 		context.Background(),
-		true, // stickyHit
+		true,
 		overloadErr,
 		"anthropic",
-		"cluster:v0.57 model=claude-sonnet-5 provider=anthropic",
-		uuid.New(),
-		nonZeroSessionKey(),
-		sessionpin.DefaultRole, sessionpin.DefaultRole,
-	)
+		"cluster:v0.57 model=claude-sonnet-5 provider=anthropic", routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: nonZeroSessionKey()},
+
+		sessionpin.DefaultRole, sessionpin.DefaultRole)
 
 	assert.Equal(t, 1, store.incrementCalls, "first exhausted 529 must increment exactly once")
 	assert.Equal(t, 0, store.resetCalls, "reset must not fire on a failed turn")
@@ -142,11 +141,9 @@ func TestMaybeDisableProviderAfterOverload_SecondStrikeDisablesAndEvicts(t *test
 		true,
 		overloadErr,
 		"anthropic",
-		"cluster:v0.57 model=claude-sonnet-5 provider=anthropic",
-		installationID,
-		sessionKey,
-		sessionpin.DefaultRole, sessionpin.DefaultRole,
-	)
+		"cluster:v0.57 model=claude-sonnet-5 provider=anthropic", routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: installationID, SessionKey: sessionKey},
+
+		sessionpin.DefaultRole, sessionpin.DefaultRole)
 
 	require.Len(t, store.disabledProviders, 1)
 	assert.Equal(t, "anthropic", store.disabledProviders[0])
@@ -155,7 +152,7 @@ func TestMaybeDisableProviderAfterOverload_SecondStrikeDisablesAndEvicts(t *test
 	assert.Equal(t, sessionpin.DefaultRole, expired.Role)
 	assert.Equal(t, installationID, expired.InstallationID)
 	// Second upsert is the HMM history row.
-	assert.Equal(t, hmmHistoryRole(sessionpin.DefaultRole), store.upserts[1].Role, "must expire the _hmm_history row too")
+	assert.Equal(t, hmm.HistoryRole(sessionpin.DefaultRole), store.upserts[1].Role, "must expire the _hmm_history row too")
 	assert.Empty(t, expired.Provider, "expired pin must clear provider so loadPin discards it")
 	assert.Empty(t, expired.Model, "expired pin must clear model so loadPin discards it")
 	assert.True(t, expired.PinnedUntil.Before(time.Now()),
@@ -173,13 +170,11 @@ func TestMaybeDisableProviderAfterOverload_SuccessResets(t *testing.T) {
 	svc.maybeDisableProviderAfterOverload(
 		context.Background(),
 		true,
-		nil, // success
+		nil,
 		"anthropic",
-		"cluster:v0.57 model=claude-sonnet-5 provider=anthropic",
-		uuid.New(),
-		nonZeroSessionKey(),
-		sessionpin.DefaultRole, sessionpin.DefaultRole,
-	)
+		"cluster:v0.57 model=claude-sonnet-5 provider=anthropic", routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: nonZeroSessionKey()},
+
+		sessionpin.DefaultRole, sessionpin.DefaultRole)
 
 	assert.Equal(t, 1, store.resetCalls, "successful turn on a sticky pin must clear the overload strike counter")
 	assert.Equal(t, 0, store.incrementCalls)
@@ -199,11 +194,9 @@ func TestMaybeDisableProviderAfterOverload_NonOverloadStatusIgnored(t *testing.T
 			true,
 			&providers.UpstreamErrorResponse{Status: status},
 			"anthropic",
-			"cluster:v0.57 model=claude-sonnet-5 provider=anthropic",
-			uuid.New(),
-			nonZeroSessionKey(),
-			sessionpin.DefaultRole, sessionpin.DefaultRole,
-		)
+			"cluster:v0.57 model=claude-sonnet-5 provider=anthropic", routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: nonZeroSessionKey()},
+
+			sessionpin.DefaultRole, sessionpin.DefaultRole)
 
 		assert.Zero(t, store.incrementCalls, "status %d is not a 529 and must not bump the overload counter", status)
 		assert.Empty(t, store.disabledProviders, "status %d must not disable a provider", status)
@@ -223,11 +216,9 @@ func TestMaybeDisableProviderAfterOverload_UserForcedSkipped(t *testing.T) {
 			true,
 			&providers.UpstreamErrorResponse{Status: providerOverloadedStatus},
 			"anthropic",
-			reason,
-			uuid.New(),
-			nonZeroSessionKey(),
-			sessionpin.DefaultRole, sessionpin.DefaultRole,
-		)
+			reason, routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: nonZeroSessionKey()},
+
+			sessionpin.DefaultRole, sessionpin.DefaultRole)
 
 		assert.Zero(t, store.incrementCalls, "user-forced pins (%q) must skip the counter increment", reason)
 		assert.Zero(t, store.resetCalls)
@@ -242,14 +233,12 @@ func TestMaybeDisableProviderAfterOverload_NoStickyHitSkipped(t *testing.T) {
 
 	svc.maybeDisableProviderAfterOverload(
 		context.Background(),
-		false, // !stickyHit
+		false,
 		&providers.UpstreamErrorResponse{Status: providerOverloadedStatus},
 		"anthropic",
-		"cluster:v0.57 model=claude-sonnet-5 provider=anthropic",
-		uuid.New(),
-		nonZeroSessionKey(),
-		sessionpin.DefaultRole, sessionpin.DefaultRole,
-	)
+		"cluster:v0.57 model=claude-sonnet-5 provider=anthropic", routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: nonZeroSessionKey()},
+
+		sessionpin.DefaultRole, sessionpin.DefaultRole)
 
 	assert.Zero(t, store.incrementCalls)
 	assert.Empty(t, store.disabledProviders)
@@ -266,11 +255,9 @@ func TestMaybeDisableProviderAfterOverload_ZeroSessionKeySkipped(t *testing.T) {
 		true,
 		&providers.UpstreamErrorResponse{Status: providerOverloadedStatus},
 		"anthropic",
-		"cluster:v0.57 model=claude-sonnet-5 provider=anthropic",
-		uuid.New(),
-		[sessionpin.SessionKeyLen]byte{}, // zero key
-		sessionpin.DefaultRole, sessionpin.DefaultRole,
-	)
+		"cluster:v0.57 model=claude-sonnet-5 provider=anthropic", routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: [sessionpin.SessionKeyLen]byte{}},
+
+		sessionpin.DefaultRole, sessionpin.DefaultRole)
 
 	assert.Zero(t, store.incrementCalls)
 	assert.Empty(t, store.disabledProviders)
@@ -287,11 +274,9 @@ func TestMaybeDisableProviderAfterOverload_NilInstallationSkipped(t *testing.T) 
 		true,
 		&providers.UpstreamErrorResponse{Status: providerOverloadedStatus},
 		"anthropic",
-		"cluster:v0.57 model=claude-sonnet-5 provider=anthropic",
-		uuid.Nil,
-		nonZeroSessionKey(),
-		sessionpin.DefaultRole, sessionpin.DefaultRole,
-	)
+		"cluster:v0.57 model=claude-sonnet-5 provider=anthropic", routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.Nil, SessionKey: nonZeroSessionKey()},
+
+		sessionpin.DefaultRole, sessionpin.DefaultRole)
 
 	assert.Zero(t, store.incrementCalls)
 	assert.Empty(t, store.disabledProviders)
@@ -308,11 +293,9 @@ func TestMaybeDisableProviderAfterOverload_NonUpstreamErrorIgnored(t *testing.T)
 		true,
 		errors.New("upstream call: dial tcp: connection refused"),
 		"anthropic",
-		"cluster:v0.57 model=claude-sonnet-5 provider=anthropic",
-		uuid.New(),
-		nonZeroSessionKey(),
-		sessionpin.DefaultRole, sessionpin.DefaultRole,
-	)
+		"cluster:v0.57 model=claude-sonnet-5 provider=anthropic", routingpolicy.SessionTarget{Strategy: router.StrategyFromContext(context.Background()), InstallationID: uuid.New(), SessionKey: nonZeroSessionKey()},
+
+		sessionpin.DefaultRole, sessionpin.DefaultRole)
 
 	assert.Zero(t, store.incrementCalls)
 	assert.Empty(t, store.disabledProviders)

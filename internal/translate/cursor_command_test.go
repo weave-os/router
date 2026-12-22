@@ -1,7 +1,6 @@
 package translate_test
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -54,7 +53,7 @@ func TestExtractRouterFeedbackCommand_CursorUserQuery(t *testing.T) {
 	res, found := env.ExtractRouterFeedbackCommand()
 	require.True(t, found)
 	assert.Equal(t, "down", res.Rating)
-	assert.True(t, strings.Contains(res.Feedback, "too slow"), "feedback = %q", res.Feedback)
+	assert.Contains(t, res.Feedback, "too slow", "feedback = %q", res.Feedback)
 }
 
 func cursorUserTurn(query string) map[string]any {
@@ -92,9 +91,9 @@ func TestStripRouterFeedbackArtifacts_CursorHistory(t *testing.T) {
 	assert.Contains(t, string(prep.Body), "continue with the implementation")
 }
 
-func TestStripBetaArtifacts_CursorHistory(t *testing.T) {
+func TestStripRetiredBetaHistory_CursorHistory(t *testing.T) {
 	env := cursorHistoryEnv(t, "/beta", "✦ **Weave Router** → Beta is unavailable for this session.\n\n")
-	assert.Equal(t, 2, env.StripBetaArtifacts())
+	assert.Equal(t, 2, env.StripRetiredBetaHistory())
 	prep, err := env.PrepareOpenAI(nil, translate.EmitOptions{TargetModel: "gpt-4o"})
 	require.NoError(t, err)
 	assert.NotContains(t, string(prep.Body), "/beta")

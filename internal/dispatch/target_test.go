@@ -2,7 +2,6 @@ package dispatch_test
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -18,7 +17,7 @@ import (
 func guardedProxy(t *testing.T, upstream *fakeUpstream, decision router.Decision, body string) error {
 	t.Helper()
 	guarded := dispatch.GuardTarget(upstream, primary)
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
 	return guarded.Proxy(context.Background(), decision, providers.PreparedRequest{Body: []byte(body)}, httptest.NewRecorder(), req)
 }
 
@@ -45,12 +44,31 @@ func TestGuardTarget_RejectsBeforeProviderIO(t *testing.T) {
 		"wire model differs":        {router.Decision{Model: primary.CatalogID, Provider: primary.Provider}, `{"model":"gpt-5.6-luna"}`},
 		"decision model differs":    {router.Decision{Model: "gpt-5.6-luna", Provider: primary.Provider}, `{"model":"kimi-k2.5"}`},
 		"decision provider differs": {router.Decision{Model: primary.CatalogID, Provider: backup.Provider}, `{"model":"kimi-k2.5"}`},
+		"duplicate model key":       {router.Decision{Model: primary.CatalogID, Provider: primary.Provider}, `{"model":"kimi-k2.5","model":"gpt-5.6-luna"}`},
+		"escaped duplicate model":   {router.Decision{Model: primary.CatalogID, Provider: primary.Provider}, `{"model":"kimi-k2.5","\u006dodel":"gpt-5.6-luna"}`},
+		"escaped mismatched model":  {router.Decision{Model: primary.CatalogID, Provider: primary.Provider}, `{"\u006dodel":"gpt-5.6-luna"}`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			upstream := &fakeUpstream{name: primary.Provider}
 			err := guardedProxy(t, upstream, tc.decision, tc.body)
-			require.True(t, errors.Is(err, dispatch.ErrTargetMismatch), "got %v", err)
+			require.ErrorIs(t, err, dispatch.ErrTargetMismatch, "got %v", err)
+			assert.Empty(t, upstream.models, "provider must not be called")
+		})
+	}
+}
+
+func TestGuardTarget_RefusesRoutingModelOnTheWire(t *testing.T) {
+	for _, model := range []string{string(router.ModelAutomatic), router.ModelAutomaticDisplayName, string(router.ModelAutoEfficient), string(router.ModelAutoBeta), "WEAVE-AUTO-BETA", string(router.ModelHMMBeta)} {
+		t.Run(model, func(t *testing.T) {
+			target := primary
+			target.UpstreamID = model
+			upstream := &fakeUpstream{name: target.Provider}
+			guarded := dispatch.GuardTarget(upstream, target)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
+			err := guarded.Proxy(context.Background(), router.Decision{Model: target.CatalogID, Provider: target.Provider},
+				providers.PreparedRequest{Body: []byte(`{"model":"` + model + `"}`)}, httptest.NewRecorder(), req)
+			require.ErrorIs(t, err, dispatch.ErrRoutingModelOnWire, "got %v", err)
 			assert.Empty(t, upstream.models, "provider must not be called")
 		})
 	}

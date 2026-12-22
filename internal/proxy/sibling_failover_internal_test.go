@@ -4,8 +4,13 @@ import (
 	"context"
 	"testing"
 	"time"
+	"weave-os/router/internal/routingpolicy"
+
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/requestcontext"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
@@ -15,9 +20,9 @@ import (
 )
 
 func siblingService(keyed ...string) *Service {
-	s := &Service{deploymentKeyedProviders: map[string]struct{}{}}
+	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), credentials: credentials.Brokerage{KeyedProviders: map[string]struct{}{}}}
 	for _, p := range keyed {
-		s.deploymentKeyedProviders[p] = struct{}{}
+		s.credentials.KeyedProviders[p] = struct{}{}
 	}
 	return s
 }
@@ -31,8 +36,8 @@ func overloadedDecision(md *router.RoutingMetadata) router.Decision {
 }
 
 // firstSibling is the head of the rescue walk: the candidate the turn tries first.
-func firstSibling(s *Service, ctx context.Context, failed router.Decision, est, sigSavings, outputReserve int) (router.Decision, bool) {
-	decisions := s.siblingFailoverDecisions(ctx, failed, est, sigSavings, outputReserve)
+func firstSibling(s *Service, ctx context.Context, failed router.Decision, est, outputReserve int) (router.Decision, bool) {
+	decisions := s.siblingFailoverDecisions(ctx, failed, est, 0, outputReserve)
 	if len(decisions) == 0 {
 		return router.Decision{}, false
 	}
@@ -66,8 +71,8 @@ func TestSiblingFailoverSelectsImageCompatibleBinding(t *testing.T) {
 		{name: "within DeepInfra cap", imageCount: 3, wantProvider: providers.ProviderDeepInfra},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := withRequestImageCount(context.Background(), tc.imageCount)
-			got, ok := firstSibling(s, ctx, failed, 1_000, 0, 0)
+			ctx := requestcontext.WithRequestImageCount(context.Background(), tc.imageCount)
+			got, ok := firstSibling(s, ctx, failed, 1_000, 0)
 			require.True(t, ok)
 			assert.Equal(t, model, got.Model)
 			assert.Equal(t, tc.wantProvider, got.Provider)
@@ -132,9 +137,9 @@ func TestRescueBasisForTurnKeepsHeldPrimaryIdentity(t *testing.T) {
 		SelectedArmID:       "fresh-arm",
 		SelectedRosterArmID: "fresh-arm:high",
 	}
-	turn := turnLoopResult{StickyHit: true, Fresh: router.Decision{Model: "claude-opus-5-5", Metadata: fresh}}
+	turn := routingpolicy.TurnRoute{StickyHit: true, Fresh: router.Decision{Model: "claude-opus-5-5", Metadata: fresh}}
 
-	basis := rescueBasisForTurn(primary, turn)
+	basis := rescueBasisForTurn(primary, rescueTurnOf(turn))
 
 	assert.Equal(t, primary.Model, basis.Model)
 	assert.Equal(t, primary.Provider, basis.Provider)
@@ -143,9 +148,9 @@ func TestRescueBasisForTurnKeepsHeldPrimaryIdentity(t *testing.T) {
 	assert.NotSame(t, fresh, basis.Metadata)
 	assert.Equal(t, []string{"claude-opus-5-5"}, basis.Metadata.RescueModels, "the held pin must retain eligible rescue models")
 	assert.Equal(t, []string{"claude-opus-5-5"}, fresh.RescueModels, "fresh policy metadata must remain unchanged")
-	assert.Nil(t, rescueBasisForTurn(primary, turnLoopResult{Fresh: turn.Fresh}).Metadata)
+	assert.Nil(t, rescueBasisForTurn(primary, rescueTurnOf(routingpolicy.TurnRoute{Fresh: turn.Fresh})).Metadata)
 	turn.HardPinned = true
-	assert.Nil(t, rescueBasisForTurn(primary, turn).Metadata)
+	assert.Nil(t, rescueBasisForTurn(primary, rescueTurnOf(turn)).Metadata)
 }
 
 func TestRescueBasisForHeldPinPreservesTierAndPolicyOrder(t *testing.T) {
@@ -158,12 +163,12 @@ func TestRescueBasisForHeldPinPreservesTierAndPolicyOrder(t *testing.T) {
 		},
 		PairedModel: "claude-haiku-4-5",
 	}
-	turn := turnLoopResult{
+	turn := routingpolicy.TurnRoute{
 		StickyHit: true,
 		Fresh:     router.Decision{Model: "claude-sonnet-5", Metadata: freshMetadata},
 	}
 
-	basis := rescueBasisForTurn(primary, turn)
+	basis := rescueBasisForTurn(primary, rescueTurnOf(turn))
 	service := siblingService(providers.ProviderAnthropic, providers.ProviderOpenAI)
 	decisions := service.siblingFailoverDecisions(context.Background(), basis, 1_000, 0, 0)
 
@@ -186,7 +191,7 @@ func TestSiblingFailoverDecision(t *testing.T) {
 				"claude-sonnet-5":          providers.ProviderAnthropic,
 				"deepseek/deepseek-v4-pro": providers.ProviderFireworks,
 			},
-		}), 1_000, 0, 0)
+		}), 1_000, 0)
 		require.True(t, ok)
 		assert.Equal(t, "deepseek/deepseek-v4-pro", got.Model)
 		assert.Equal(t, providers.ProviderFireworks, got.Provider)
@@ -239,7 +244,7 @@ func TestSiblingFailoverDecision(t *testing.T) {
 				"claude-sonnet-5":          providers.ProviderAnthropic,
 				"deepseek/deepseek-v4-pro": providers.ProviderFireworks,
 			},
-		}), 1_000, 0, 0)
+		}), 1_000, 0)
 		require.True(t, ok)
 		assert.Equal(t, "claude-sonnet-5", got.Model)
 		assert.Equal(t, providers.ProviderAnthropic, got.Provider)
@@ -249,7 +254,7 @@ func TestSiblingFailoverDecision(t *testing.T) {
 		s := siblingService(providers.ProviderAnthropic)
 		got, ok := firstSibling(s, ctx, overloadedDecision(&router.RoutingMetadata{
 			PairedModel: "claude-sonnet-5",
-		}), 1_000, 0, 0)
+		}), 1_000, 0)
 		require.True(t, ok)
 		assert.Equal(t, "claude-sonnet-5", got.Model)
 	})
@@ -263,7 +268,7 @@ func TestSiblingFailoverDecision(t *testing.T) {
 			SelectedUpstreamID:  "claude-opus-5-20260101",
 			BindingIndex:        2,
 		}
-		got, ok := firstSibling(s, ctx, overloadedDecision(md), 1_000, 0, 0)
+		got, ok := firstSibling(s, ctx, overloadedDecision(md), 1_000, 0)
 		require.True(t, ok)
 		assert.Empty(t, got.Metadata.SelectedArmID)
 		assert.Empty(t, got.Metadata.SelectedRosterArmID)
@@ -276,26 +281,26 @@ func TestSiblingFailoverDecision(t *testing.T) {
 		s := siblingService(providers.ProviderAnthropic)
 		_, ok := firstSibling(s, ctx, overloadedDecision(&router.RoutingMetadata{
 			CandidateModels: []string{"claude-sonnet-5"},
-		}), 1_100_000, 0, 0)
+		}), 1_100_000, 0)
 		assert.False(t, ok, "claude-sonnet-5's extended window still can't serve a 1.1M-token turn")
 	})
 
 	t.Run("counts the output reserve against the candidate window", func(t *testing.T) {
 		s := siblingService(providers.ProviderAnthropic)
 		md := &router.RoutingMetadata{CandidateModels: []string{"claude-sonnet-5"}}
-		_, ok := firstSibling(s, ctx, overloadedDecision(md), 990_000, 0, 32_000)
+		_, ok := firstSibling(s, ctx, overloadedDecision(md), 990_000, 32_000)
 		assert.False(t, ok, "990K of history plus a 32K reserve overflows the window")
 
-		_, ok = firstSibling(s, ctx, overloadedDecision(md), 990_000, 0, 4_000)
+		_, ok = firstSibling(s, ctx, overloadedDecision(md), 990_000, 4_000)
 		assert.True(t, ok)
 	})
 
 	t.Run("skips the failed model and installation-excluded candidates", func(t *testing.T) {
 		s := siblingService(providers.ProviderAnthropic)
-		excluded := context.WithValue(ctx, InstallationExcludedModelsContextKey{}, []string{"claude-sonnet-5"})
+		excluded := context.WithValue(ctx, requestcontext.InstallationExcludedModelsContextKey{}, []string{"claude-sonnet-5"})
 		_, ok := firstSibling(s, excluded, overloadedDecision(&router.RoutingMetadata{
 			CandidateModels: []string{"claude-opus-5", "claude-sonnet-5"},
-		}), 1_000, 0, 0)
+		}), 1_000, 0)
 		assert.False(t, ok)
 	})
 
@@ -309,14 +314,14 @@ func TestSiblingFailoverDecision(t *testing.T) {
 			},
 		}
 		demoted := context.WithValue(ctx, SessionDemotedModelsContextKey{}, []string{"deepseek/deepseek-v4-pro"})
-		got, ok := firstSibling(s, demoted, overloadedDecision(md), 1_000, 0, 0)
+		got, ok := firstSibling(s, demoted, overloadedDecision(md), 1_000, 0)
 		require.True(t, ok)
 		assert.Equal(t, "claude-sonnet-5", got.Model, "the demoted arm is skipped even though it ranks first")
 	})
 
 	t.Run("gateway BYOK rescues via a sibling behind a held gateway key", func(t *testing.T) {
-		s := &Service{}
-		gwCtx := context.WithValue(ctx, ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
+		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}
+		gwCtx := context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
 			{
 				Provider:     providers.ProviderOpenAIGateway,
 				Plaintext:    []byte("pat"),
@@ -335,7 +340,7 @@ func TestSiblingFailoverDecision(t *testing.T) {
 				CandidateModels: []string{"grok-4.6", "claude-opus-5"},
 			},
 		}
-		got, ok := firstSibling(s, gwCtx, failed, 1_000, 0, 0)
+		got, ok := firstSibling(s, gwCtx, failed, 1_000, 0)
 		require.True(t, ok)
 		assert.Equal(t, "claude-opus-5", got.Model)
 		assert.Equal(t, providers.ProviderAnthropicGateway, got.Provider)
@@ -344,8 +349,8 @@ func TestSiblingFailoverDecision(t *testing.T) {
 	})
 
 	t.Run("gateway BYOK walks the ranked fallback before other gateway aliases", func(t *testing.T) {
-		s := &Service{}
-		gwCtx := context.WithValue(ctx, ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
+		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}
+		gwCtx := context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
 			{
 				Provider:     providers.ProviderOpenAIGateway,
 				Plaintext:    []byte("pat"),
@@ -371,8 +376,8 @@ func TestSiblingFailoverDecision(t *testing.T) {
 	})
 
 	t.Run("gateway BYOK never rescues onto a provider without a held gateway key", func(t *testing.T) {
-		s := &Service{deploymentKeyedProviders: map[string]struct{}{providers.ProviderAnthropic: {}}}
-		gwCtx := context.WithValue(ctx, ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
+		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts(), credentials: credentials.Brokerage{KeyedProviders: map[string]struct{}{providers.ProviderAnthropic: {}}}}
+		gwCtx := context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
 			{
 				Provider:     providers.ProviderOpenAIGateway,
 				Plaintext:    []byte("pat"),
@@ -388,14 +393,14 @@ func TestSiblingFailoverDecision(t *testing.T) {
 				CandidateModels: []string{"claude-opus-5"},
 			},
 		}
-		_, ok := firstSibling(s, gwCtx, failed, 1_000, 0, 0)
+		_, ok := firstSibling(s, gwCtx, failed, 1_000, 0)
 		assert.False(t, ok)
 		assert.False(t, s.gatewaySiblingAllowed(gwCtx, router.Decision{Provider: providers.ProviderAnthropic}))
 	})
 
 	t.Run("gateway BYOK rescues on the same gateway when it aliases a sibling", func(t *testing.T) {
-		s := &Service{}
-		gwCtx := context.WithValue(ctx, ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
+		s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}
+		gwCtx := context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
 			{
 				Provider:     providers.ProviderOpenAIGateway,
 				Plaintext:    []byte("pat"),
@@ -409,7 +414,7 @@ func TestSiblingFailoverDecision(t *testing.T) {
 				CandidateModels: []string{"gpt-5"},
 			},
 		}
-		got, ok := firstSibling(s, gwCtx, failed, 1_000, 0, 0)
+		got, ok := firstSibling(s, gwCtx, failed, 1_000, 0)
 		require.True(t, ok)
 		assert.Equal(t, "gpt-5", got.Model)
 		assert.Equal(t, providers.ProviderOpenAIGateway, got.Provider)
@@ -417,48 +422,15 @@ func TestSiblingFailoverDecision(t *testing.T) {
 
 	t.Run("no metadata and legacy unkeyed deploys have no candidate", func(t *testing.T) {
 		s := siblingService(providers.ProviderAnthropic)
-		_, ok := firstSibling(s, ctx, overloadedDecision(nil), 1_000, 0, 0)
+		_, ok := firstSibling(s, ctx, overloadedDecision(nil), 1_000, 0)
 		assert.False(t, ok)
 
-		legacy := &Service{}
+		legacy := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}
 		_, ok = firstSibling(legacy, ctx, overloadedDecision(&router.RoutingMetadata{
 			CandidateModels: []string{"claude-sonnet-5"},
-		}), 1_000, 0, 0)
+		}), 1_000, 0)
 		assert.False(t, ok, "an unset keyed-provider set can't prove a candidate is dispatchable")
 	})
-}
-
-func TestSiblingFailover_ClusterScorerExhaustsModelTierBeforeAscending(t *testing.T) {
-	s := siblingService(providers.ProviderAnthropic, providers.ProviderFireworks, providers.ProviderOpenAI)
-	failed := router.Decision{
-		Provider: providers.ProviderAnthropic,
-		Model:    "claude-haiku-4-5",
-		Metadata: &router.RoutingMetadata{
-			ClusterRouterVersion: "v-test",
-			CandidateModels: []string{
-				"claude-haiku-4-5", "gpt-4.1-mini", "gpt-4.1-nano",
-				"claude-sonnet-5", "gpt-5",
-			},
-			CandidateScores: map[string]float32{
-				"claude-haiku-4-5": 0.95, "gpt-4.1-mini": 0.8,
-				"gpt-4.1-nano": 0.9, "claude-sonnet-5": 0.99, "gpt-5": 0.98,
-			},
-			CandidateProviders: map[string]string{
-				"gpt-4.1-mini":    providers.ProviderOpenAI,
-				"gpt-4.1-nano":    providers.ProviderOpenAI,
-				"claude-sonnet-5": providers.ProviderAnthropic,
-				"gpt-5":           providers.ProviderOpenAI,
-			},
-		},
-	}
-
-	got := s.siblingFailoverDecisions(context.Background(), failed, 1_000, 0, 0)
-	assert.Equal(t, []string{"gpt-4.1-nano", "gpt-4.1-mini", "claude-sonnet-5", "gpt-5"}, siblingModels(got))
-	assert.Empty(t, failed.Metadata.RescueModels, "rescue must not mutate the scorer's decision")
-
-	failed.Model = "claude-sonnet-5"
-	got = s.siblingFailoverDecisions(context.Background(), failed, 1_000, 0, 0)
-	assert.Equal(t, []string{"gpt-5"}, siblingModels(got), "a mid-tier failure cannot fall down to low")
 }
 
 func TestSiblingFailover_RosterOrderBeatsProviderPreferenceAndExcludesUnlistedModels(t *testing.T) {
@@ -487,8 +459,8 @@ func TestSiblingFailover_RosterOrderBeatsProviderPreferenceAndExcludesUnlistedMo
 // eligible or cooling candidate left, the session-lifetime demotion is
 // lifted for the walk, and the arm that just failed is never re-served.
 func TestGatewayRescueDecisions_AllArmsStruckOutReadmitsDemotedSibling(t *testing.T) {
-	s := &Service{}
-	ctx := context.WithValue(context.Background(), ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
+	s := &Service{engine: dispatch.NewEngine(nil), strategyServing: hmmPorts()}
+	ctx := context.WithValue(context.Background(), credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
 		{Provider: providers.ProviderOpenAIGateway, Plaintext: []byte("pat"), ModelAliases: map[string]string{catalog.ModelGPT6Luna: catalog.ModelGPT6Luna}},
 		{Provider: providers.ProviderAnthropicGateway, Plaintext: []byte("pat"), ModelAliases: map[string]string{"claude-opus-5-5": "claude-opus-5-5"}},
 	})
@@ -570,14 +542,14 @@ func TestRescueDecisions_StruckOutReadmissionKeepsGlobalExclusion(t *testing.T) 
 func TestNoteRescueReadmission_RecordsStruckOutArm(t *testing.T) {
 	s := siblingService(providers.ProviderAnthropic)
 	ctx := context.WithValue(context.Background(), SessionStrikeReadmitModelsContextKey{}, []string{"claude-sonnet-5"})
-	ctx, turn := withRateLimitTurn(ctx)
+	ctx, turn := dispatch.WithThrottleLedger(ctx)
 	failed := overloadedDecision(&router.RoutingMetadata{})
 
 	s.noteRescueReadmission(ctx, failed, router.Decision{Model: "claude-haiku-4-5"})
-	assert.NotContains(t, turn.completionLogFields(), true)
+	assert.NotContains(t, turn.CompletionLogFields(), true)
 
 	s.noteRescueReadmission(ctx, failed, router.Decision{Model: "claude-sonnet-5"})
-	fields := turn.completionLogFields()
+	fields := turn.CompletionLogFields()
 	assert.Contains(t, fields, "rescue_pool_exhausted")
 	assert.Contains(t, fields, true)
 	assert.Contains(t, fields, []string{"claude-sonnet-5"})
@@ -619,7 +591,7 @@ func TestRescueDecisions_StruckOutReadmissionStaysInScoredPool(t *testing.T) {
 
 	assert.Empty(t, s.siblingFailoverDecisions(ctx, overloadedDecision(md), 1_000, 0, 0))
 
-	md.ScorerRescuePool = struck
+	md.SidecarRescuePool = struck
 	assert.Equal(t, struck, siblingModels(s.siblingFailoverDecisions(ctx, overloadedDecision(md), 1_000, 0, 0)))
 }
 

@@ -9,9 +9,14 @@ import (
 	"testing"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/billing"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/subscriptions"
@@ -66,7 +71,7 @@ func TestAnthropicSubscriptionThirdPartyRefused(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, anthropicSubscriptionThirdPartyRefused(tc.err))
+			assert.Equal(t, tc.want, credentials.AnthropicSubscriptionThirdPartyRefused(tc.err))
 		})
 	}
 }
@@ -80,21 +85,21 @@ func dispatchManagedThirdPartyTurnWithReason(t *testing.T, svc *Service, ctx con
 	t.Helper()
 	recorder := httptest.NewRecorder()
 	buffer := newPreludeBuffer(recorder)
-	_, err := svc.dispatchWithFallback(ctx, failoverInputs{
-		w:               recorder,
-		buf:             buffer,
-		initialDecision: router.Decision{Model: parityAnthropicModel, Provider: providers.ProviderAnthropic, Reason: reason},
-		purpose:         inference.PurposeAnthropicMessages,
-		bindings:        []catalog.ProviderBinding{{Provider: providers.ProviderAnthropic}},
-		attempt: func(ctx context.Context, decision router.Decision, client providers.Client) error {
+	_, err := fallbackFor(svc).Dispatch(ctx, dispatch.FailoverInputs{
+		Writer:          recorder,
+		Prelude:         buffer,
+		InitialDecision: router.Decision{Model: parityAnthropicModel, Provider: providers.ProviderAnthropic, Reason: reason},
+		Purpose:         inference.PurposeAnthropicMessages,
+		Bindings:        []catalog.ProviderBinding{{Provider: providers.ProviderAnthropic}},
+		Attempt: func(ctx context.Context, decision router.Decision, client dispatch.Upstream) error {
 			buffer.Seal()
-			return client.Proxy(ctx, decision, providers.PreparedRequest{}, buffer, httptest.NewRequest(http.MethodPost, "/v1/messages", nil))
+			return client.Proxy(ctx, decision, providers.PreparedRequest{}, buffer, httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", nil))
 		},
 	})
 	return recorder, err
 }
 
-func TestDispatchWithFallbackDoesNotPayForManagedThirdPartyRefusal(t *testing.T) {
+func TestDispatchWithFallbackPaysCreditsForManagedThirdPartyRefusal(t *testing.T) {
 	leaser := &scriptedSubscriptionLeaser{
 		leases:     []subscriptions.Lease{{AccountID: "opaque-a", AccessToken: "token-a"}},
 		repeatLast: true,
@@ -103,16 +108,16 @@ func TestDispatchWithFallbackDoesNotPayForManagedThirdPartyRefusal(t *testing.T)
 	svc := newServiceWithProviders(t, map[string]providers.Client{providers.ProviderAnthropic: upstream}).
 		WithManagedSubscriptions(leaser).
 		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderAnthropic: {}})
-	svc.retrySleep = noopSleep
+	svc.engine.SetRetrySleep(noopSleep)
 
 	for range 2 {
-		recorder, err := dispatchManagedThirdPartyTurn(t, svc, clientAppContext(managedSubscriptionTestContext(), ClientAppOpencode))
-		require.Error(t, err)
-		assert.NotEqual(t, "served", recorder.Body.String())
+		recorder, err := dispatchManagedThirdPartyTurn(t, svc, admittedThirdPartyRefusalContext(false))
+		require.NoError(t, err)
+		assert.Equal(t, "served", recorder.Body.String())
 	}
 
 	assert.Equal(t, 1, upstream.subDispatches, "the refused account is skipped for this client app on later turns")
-	assert.Zero(t, upstream.paidDispatches, "a client-specific refusal does not prove the account quota is exhausted")
+	assert.Equal(t, 2, upstream.paidDispatches, "every turn the seats refuse is served on Weave credits")
 	assert.Empty(t, leaser.disabledIDs, "a third-party refusal must not mark the account as needing reconnect")
 	assert.Empty(t, leaser.cooldownIDs, "a third-party refusal must not cool the account down for every client")
 }
@@ -126,20 +131,20 @@ func TestDispatchWithFallbackKeepsManagedThirdPartyRefusalClientSpecific(t *test
 	svc := newServiceWithProviders(t, map[string]providers.Client{providers.ProviderAnthropic: upstream}).
 		WithManagedSubscriptions(leaser).
 		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderAnthropic: {}})
-	svc.retrySleep = noopSleep
+	svc.engine.SetRetrySleep(noopSleep)
 
-	_, err := dispatchManagedThirdPartyTurn(t, svc, clientAppContext(managedSubscriptionTestContext(), ClientAppOpencode))
+	_, err := dispatchManagedThirdPartyTurn(t, svc, clientAppContext(billing.WithWeaveCreditsDenied(managedSubscriptionTestContext()), requestcontext.ClientAppOpencode))
 	require.Error(t, err)
 	require.Equal(t, 1, upstream.subDispatches)
 
 	upstream.subErr = nil
-	claudeCodeCtx := clientAppContext(managedSubscriptionTestContext(), ClientAppClaudeCode)
+	claudeCodeCtx := clientAppContext(managedSubscriptionTestContext(), requestcontext.ClientAppClaudeCode)
 	recorder, err := dispatchManagedThirdPartyTurn(t, svc, claudeCodeCtx)
 	require.NoError(t, err)
 	assert.Equal(t, "served", recorder.Body.String())
 	assert.Equal(t, 2, upstream.subDispatches, "Claude Code still leases the account OpenCode was refused on")
 	assert.Zero(t, upstream.paidDispatches)
-	assert.True(t, servedOnSubscription(claudeCodeCtx))
+	assert.True(t, credentials.ServedOnSubscription(claudeCodeCtx))
 }
 
 func TestDispatchWithFallbackSurfacesManagedThirdPartyRefusalWithoutFallbackKey(t *testing.T) {
@@ -150,23 +155,23 @@ func TestDispatchWithFallbackSurfacesManagedThirdPartyRefusalWithoutFallbackKey(
 	upstream := &parityUpstream{subErr: thirdPartyRefusalError(), okBody: "served"}
 	svc := newServiceWithProviders(t, map[string]providers.Client{providers.ProviderAnthropic: upstream}).
 		WithManagedSubscriptions(leaser)
-	svc.retrySleep = noopSleep
+	svc.engine.SetRetrySleep(noopSleep)
 
-	_, err := dispatchManagedThirdPartyTurn(t, svc, clientAppContext(managedSubscriptionTestContext(), ClientAppOpencode))
+	_, err := dispatchManagedThirdPartyTurn(t, svc, clientAppContext(managedSubscriptionTestContext(), requestcontext.ClientAppOpencode))
 
 	require.Error(t, err)
 	assert.Equal(t, 1, upstream.subDispatches)
 	assert.Zero(t, upstream.paidDispatches, "no paid credential exists to fail over to")
 }
 
-func TestSubscriptionThirdPartyRefusalDoesNotPayForInboundSubscription(t *testing.T) {
+func TestSubscriptionThirdPartyRefusalDoesNotPayWithCreditsOffForInboundSubscription(t *testing.T) {
 	in := parityAnthropicIngress()
 	for _, stream := range []bool{false, true} {
 		t.Run(boolLit(stream), func(t *testing.T) {
 			upstream := &parityUpstream{subErr: thirdPartyRefusalError(), okBody: in.upstreamOK(stream)}
 			svc := in.parityService(upstream)
 			rec, req, body := in.request(t, stream)
-			require.Error(t, in.call(svc, in.subCtx(), body, rec, req))
+			require.Error(t, in.call(svc, billing.WithWeaveCreditsDenied(in.subCtx()), body, rec, req))
 			assert.NotContains(t, rec.Body.String(), "output_tokens")
 			assert.Equal(t, 1, upstream.subDispatches)
 			assert.Zero(t, upstream.paidDispatches)
@@ -174,15 +179,15 @@ func TestSubscriptionThirdPartyRefusalDoesNotPayForInboundSubscription(t *testin
 	}
 }
 
-func TestSubscriptionThirdPartyRefusalDoesNotPayForOpenAIIngress(t *testing.T) {
+func TestSubscriptionThirdPartyRefusalDoesNotPayWithCreditsOffForOpenAIIngress(t *testing.T) {
 	in := parityAnthropicIngress()
 	upstream := &parityUpstream{subErr: thirdPartyRefusalError(), okBody: in.upstreamOK(false)}
 	svc := in.parityService(upstream)
 	body := []byte(`{"model":"` + in.model + `","max_tokens":4096,"stream":false,"messages":[{"role":"user","content":"investigate the failing dispatch"}]}`)
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
 
-	require.Error(t, svc.ProxyOpenAIChatCompletion(in.subCtx(), body, recorder, request))
+	require.Error(t, svc.ProxyOpenAIChatCompletion(billing.WithWeaveCreditsDenied(in.subCtx()), body, recorder, request))
 
 	assert.Equal(t, 1, upstream.subDispatches)
 	assert.Zero(t, upstream.paidDispatches)
@@ -197,18 +202,18 @@ func TestDispatchWithFallbackRejectsPaidFallbackForForcedThirdPartyRefusal(t *te
 	svc := newServiceWithProviders(t, map[string]providers.Client{providers.ProviderAnthropic: upstream}).
 		WithManagedSubscriptions(leaser).
 		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderAnthropic: {}})
-	svc.retrySleep = noopSleep
+	svc.engine.SetRetrySleep(noopSleep)
 
 	for range 2 {
-		_, err := dispatchManagedThirdPartyTurnWithReason(t, svc, clientAppContext(managedSubscriptionTestContext(), ClientAppOpencode), translate.ReasonUserForceModel)
-		require.ErrorIs(t, err, ErrSubscriptionClientAppRefused)
+		_, err := dispatchManagedThirdPartyTurnWithReason(t, svc, clientAppContext(billing.WithWeaveCreditsDenied(managedSubscriptionTestContext()), requestcontext.ClientAppOpencode), translate.ReasonUserForceModel)
+		require.ErrorIs(t, err, credentials.ErrSubscriptionClientAppRefused)
 		cls, ok := ClassifyDispatchError(err)
 		require.True(t, ok)
 		assert.Equal(t, http.StatusForbidden, cls.Status)
 	}
 
 	assert.Equal(t, 1, upstream.subDispatches, "the refused account is skipped for this client app on later turns")
-	assert.Zero(t, upstream.paidDispatches, "a forced Claude turn must not bill paid API for a refused third-party client")
+	assert.Zero(t, upstream.paidDispatches, "with Weave credits off, a forced Claude turn must not bill paid API for a refused third-party client")
 }
 
 func TestRotationBudgetPaidRescueRejectsForcedThirdPartyRefusal(t *testing.T) {
@@ -216,38 +221,38 @@ func TestRotationBudgetPaidRescueRejectsForcedThirdPartyRefusal(t *testing.T) {
 	svc := newServiceWithProviders(t, map[string]providers.Client{providers.ProviderAnthropic: &fakeClient{name: providers.ProviderAnthropic}}).
 		WithManagedSubscriptions(leaser).
 		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderAnthropic: {}})
-	ctx := expiredRotationContext(auth.SubscriptionProviderClaude)
-	markSubscriptionClientAppRefused(ctx)
+	ctx := billing.WithWeaveCreditsDenied(expiredRotationContext(auth.SubscriptionProviderClaude))
+	credentials.MarkSubscriptionClientAppRefused(ctx)
 	rec := httptest.NewRecorder()
 	buf := newPreludeBuffer(rec)
-	in := plannedInputs(rec, buf, []catalog.ProviderBinding{{Provider: providers.ProviderAnthropic}}, nil)
-	in.initialDecision = router.Decision{Provider: providers.ProviderAnthropic, Model: parityAnthropicModel, Reason: translate.ReasonUserForceModel}
+	in := plannedInputs(t.Context(), rec, buf, []catalog.ProviderBinding{{Provider: providers.ProviderAnthropic}}, nil)
+	in.InitialDecision = router.Decision{Provider: providers.ProviderAnthropic, Model: parityAnthropicModel, Reason: translate.ReasonUserForceModel}
 	var apiCalls int
-	in.attempt = func(attemptCtx context.Context, _ router.Decision, _ providers.Client) error {
-		if creds := CredentialsFromContext(attemptCtx); creds == nil || !creds.OAuth {
+	in.Attempt = func(attemptCtx context.Context, _ router.Decision, _ dispatch.Upstream) error {
+		if creds := credentials.CredentialsFromContext(attemptCtx); creds == nil || !creds.OAuth {
 			apiCalls++
 		}
 		return nil
 	}
 
-	_, err := svc.dispatchWithFallback(ctx, in)
+	_, err := fallbackFor(svc).Dispatch(ctx, in)
 
-	require.ErrorIs(t, err, ErrSubscriptionClientAppRefused)
+	require.ErrorIs(t, err, credentials.ErrSubscriptionClientAppRefused)
 	assert.Zero(t, apiCalls, "the rotation-budget paid rescue must not serve a forced Claude turn the subscriptions refused")
 }
 
 // admittedThirdPartyRefusalContext admits the one linked seat the leaser hands
 // out, so paid authorization judges that seat rather than a missing snapshot.
 func admittedThirdPartyRefusalContext(paidFallbackConsented bool) context.Context {
-	return admittedClientRefusalContext(paidFallbackConsented, ClientAppOpencode)
+	return admittedClientRefusalContext(paidFallbackConsented, requestcontext.ClientAppOpencode)
 }
 
 func admittedClientRefusalContext(paidFallbackConsented bool, clientApp string) context.Context {
-	ctx := WithManagedSubscriptionCandidates(managedSubscriptionTestContext(), []*auth.SubscriptionAccount{{
+	ctx := credentials.WithManagedSubscriptionCandidates(managedSubscriptionTestContext(), []*auth.SubscriptionAccount{{
 		ID: "opaque-a", Provider: auth.SubscriptionProviderClaude, Enabled: true, State: auth.SubscriptionAccountStateActive,
 	}})
 	if paidFallbackConsented {
-		ctx = context.WithValue(ctx, APIKeyPaidFallbackOnSubscriptionRefusalContextKey{}, true)
+		ctx = context.WithValue(ctx, requestcontext.APIKeyPaidFallbackOnSubscriptionRefusalContextKey{}, true)
 	}
 	return clientAppContext(ctx, clientApp)
 }
@@ -262,7 +267,7 @@ func newThirdPartyRefusalService(t *testing.T) (*Service, *parityUpstream) {
 	svc := newServiceWithProviders(t, map[string]providers.Client{providers.ProviderAnthropic: upstream}).
 		WithManagedSubscriptions(leaser).
 		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderAnthropic: {}})
-	svc.retrySleep = noopSleep
+	svc.engine.SetRetrySleep(noopSleep)
 	return svc, upstream
 }
 
@@ -290,24 +295,36 @@ func TestForcedThirdPartyRefusalPaysOnlyWhenKeyConsents(t *testing.T) {
 		assert.Equal(t, 1, upstream.paidDispatches)
 	})
 
-	t.Run("key without consent still fails the forced turn", func(t *testing.T) {
+	t.Run("key without consent is served on Weave credits", func(t *testing.T) {
 		svc, upstream := newThirdPartyRefusalService(t)
 
-		_, err := dispatchManagedThirdPartyTurnWithReason(t, svc, admittedThirdPartyRefusalContext(false), translate.ReasonUserForceModel)
+		recorder, err := dispatchManagedThirdPartyTurnWithReason(t, svc, admittedThirdPartyRefusalContext(false), translate.ReasonUserForceModel)
 
-		require.ErrorIs(t, err, ErrSubscriptionClientAppRefused)
+		require.NoError(t, err)
+		assert.Equal(t, "served", recorder.Body.String())
+		assert.Equal(t, 1, upstream.subDispatches)
+		assert.Equal(t, 1, upstream.paidDispatches)
+	})
+
+	t.Run("key without consent fails the forced turn when Weave credits are off", func(t *testing.T) {
+		svc, upstream := newThirdPartyRefusalService(t)
+
+		_, err := dispatchManagedThirdPartyTurnWithReason(t, svc, billing.WithWeaveCreditsDenied(admittedThirdPartyRefusalContext(false)), translate.ReasonUserForceModel)
+
+		require.ErrorIs(t, err, credentials.ErrSubscriptionClientAppRefused)
 		assert.Equal(t, 1, upstream.subDispatches)
 		assert.Zero(t, upstream.paidDispatches)
 	})
 
-	t.Run("consent does not fund routed turns", func(t *testing.T) {
+	t.Run("routed turn is served on Weave credits", func(t *testing.T) {
 		svc, upstream := newThirdPartyRefusalService(t)
 
-		_, err := dispatchManagedThirdPartyTurn(t, svc, admittedThirdPartyRefusalContext(true))
+		recorder, err := dispatchManagedThirdPartyTurn(t, svc, admittedThirdPartyRefusalContext(false))
 
-		require.Error(t, err)
+		require.NoError(t, err)
+		assert.Equal(t, "served", recorder.Body.String())
 		assert.Equal(t, 1, upstream.subDispatches)
-		assert.Zero(t, upstream.paidDispatches, "a refusal is not quota proof for a routed turn")
+		assert.Equal(t, 1, upstream.paidDispatches)
 	})
 }
 
@@ -315,47 +332,42 @@ func TestForcedThirdPartyRefusalPaysThroughSubscriptionStateModelsOnlyWhenKeyCon
 	for _, consented := range []bool{false, true} {
 		t.Run(map[bool]string{false: "without consent", true: "with consent"}[consented], func(t *testing.T) {
 			upstream := &parityUpstream{subErr: thirdPartyRefusalError(), okBody: "served"}
-			svc := NewService(stateModelRouter{}, map[string]providers.Client{providers.ProviderAnthropic: upstream}, nil, false, nil, nil, false, "", "", nil).
+			svc := withHMMPorts(NewService(stateModelRouter{}, dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: upstream}), nil, nil, false, "", "", nil)).
 				WithManagedSubscriptions(&stateModelLeaser{activeProviders: map[subscriptions.Provider]bool{subscriptions.ProviderClaude: true}}).
 				WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderAnthropic: {}})
-			svc.retrySleep = noopSleep
-			ctx := WithManagedSubscriptionCandidates(managedSubscriptionTestContext(), []*auth.SubscriptionAccount{{
+			svc.engine.SetRetrySleep(noopSleep)
+			ctx := credentials.WithManagedSubscriptionCandidates(managedSubscriptionTestContext(), []*auth.SubscriptionAccount{{
 				ID: "synthetic-claude", Provider: auth.SubscriptionProviderClaude, Enabled: true, State: auth.SubscriptionAccountStateActive,
 			}})
 			if consented {
-				ctx = context.WithValue(ctx, APIKeyPaidFallbackOnSubscriptionRefusalContextKey{}, true)
+				ctx = context.WithValue(ctx, requestcontext.APIKeyPaidFallbackOnSubscriptionRefusalContextKey{}, true)
 			}
-			ctx = clientAppContext(ctx, ClientAppOpencode)
-			ctx = context.WithValue(ctx, InstallationSubscriptionModelsWhenActiveContextKey{}, []string{stateClaudeModel})
-			ctx = context.WithValue(ctx, InstallationSubscriptionModelsWhenInactiveContextKey{}, []string{stateClaudeModel})
-			ctx = withTurnFailures(ctx)
-			req := router.Request{AllowedModels: allowedModelsForRequest(ctx), EnabledProviders: modelSet([]string{providers.ProviderAnthropic}), ForceModel: stateClaudeModel}
+			ctx = clientAppContext(ctx, requestcontext.ClientAppOpencode)
+			ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenActiveContextKey{}, []string{stateClaudeModel})
+			ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenInactiveContextKey{}, []string{stateClaudeModel})
+			ctx = requestcontext.WithTurnFailures(ctx)
+			req := router.Request{Candidates: router.Candidates{AllowedModels: allowedModelsForRequest(ctx)}, EnabledProviders: candidates.ModelSet([]string{providers.ProviderAnthropic}), ForceModel: stateClaudeModel}
 			recorder := httptest.NewRecorder()
 			buffer := newPreludeBuffer(recorder)
 
-			_, err := svc.dispatchWithFallback(ctx, failoverInputs{
-				w: recorder, buf: buffer, subscriptionStateRequest: &req,
-				subscriptionStateWinnerProvider: new(string),
-				initialDecision:                 router.Decision{Model: stateClaudeModel, Provider: providers.ProviderAnthropic, Reason: translate.ReasonUserForceModel},
-				purpose:                         inference.PurposeAnthropicMessages,
-				origin:                          policy.OverrideSourceRequest,
-				buildAlternative: func(router.Decision) (dispatchAttempt, error) {
-					return func(attemptCtx context.Context, decision router.Decision, client providers.Client) error {
+			_, err := fallbackFor(svc).Dispatch(ctx, dispatch.FailoverInputs{
+				Writer: recorder, Prelude: buffer, SubscriptionStateRequest: &req,
+				SubscriptionStateWinnerProvider: new(string),
+				InitialDecision:                 router.Decision{Model: stateClaudeModel, Provider: providers.ProviderAnthropic, Reason: translate.ReasonUserForceModel},
+				Purpose:                         inference.PurposeAnthropicMessages,
+				Origin:                          policy.OverrideSourceRequest,
+				BuildAlternative: func(router.Decision) (dispatch.UpstreamAttempt, error) {
+					return func(attemptCtx context.Context, decision router.Decision, client dispatch.Upstream) error {
 						buffer.Seal()
-						return client.Proxy(attemptCtx, decision, providers.PreparedRequest{}, buffer, httptest.NewRequest(http.MethodPost, "/v1/messages", nil))
+						return client.Proxy(attemptCtx, decision, providers.PreparedRequest{}, buffer, httptest.NewRequestWithContext(attemptCtx, http.MethodPost, "/v1/messages", nil))
 					}, nil
 				},
 			})
 
 			assert.Equal(t, 1, upstream.subDispatches)
-			if consented {
-				require.NoError(t, err)
-				assert.Equal(t, "served", recorder.Body.String())
-				assert.Equal(t, 1, upstream.paidDispatches)
-				return
-			}
-			require.Error(t, err)
-			assert.Zero(t, upstream.paidDispatches)
+			require.NoError(t, err)
+			assert.Equal(t, "served", recorder.Body.String())
+			assert.Equal(t, 1, upstream.paidDispatches)
 		})
 	}
 }
@@ -364,14 +376,14 @@ func TestForcedThirdPartyRefusalPaysThroughSubscriptionStateModelsOnlyWhenKeyCon
 // colleague seat, so paid authorization judges a pool larger than the seats a
 // turn actually leases.
 func sharedPoolRefusalContext(paidFallbackConsented bool) context.Context {
-	ctx := WithManagedSubscriptionCandidates(managedSubscriptionTestContext(), []*auth.SubscriptionAccount{
+	ctx := credentials.WithManagedSubscriptionCandidates(managedSubscriptionTestContext(), []*auth.SubscriptionAccount{
 		{ID: "opaque-a", Provider: auth.SubscriptionProviderClaude, Enabled: true, State: auth.SubscriptionAccountStateActive},
 		{ID: "opaque-shared", Provider: auth.SubscriptionProviderClaude, Enabled: true, State: auth.SubscriptionAccountStateActive},
 	})
 	if paidFallbackConsented {
-		ctx = context.WithValue(ctx, APIKeyPaidFallbackOnSubscriptionRefusalContextKey{}, true)
+		ctx = context.WithValue(ctx, requestcontext.APIKeyPaidFallbackOnSubscriptionRefusalContextKey{}, true)
 	}
-	return clientAppContext(ctx, ClientAppOpencode)
+	return clientAppContext(ctx, requestcontext.ClientAppOpencode)
 }
 
 func newSharedPoolRefusalService(t *testing.T, leases ...subscriptions.Lease) (*Service, *parityUpstream, *scriptedSubscriptionLeaser) {
@@ -381,7 +393,7 @@ func newSharedPoolRefusalService(t *testing.T, leases ...subscriptions.Lease) (*
 	svc := newServiceWithProviders(t, map[string]providers.Client{providers.ProviderAnthropic: upstream}).
 		WithManagedSubscriptions(leaser).
 		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderAnthropic: {}})
-	svc.retrySleep = noopSleep
+	svc.engine.SetRetrySleep(noopSleep)
 	return svc, upstream, leaser
 }
 
@@ -404,7 +416,7 @@ func TestForcedThirdPartyRefusalConsentSpendsWholeClaudePool(t *testing.T) {
 		svc, upstream, _ := newSharedPoolRefusalService(t, ownSeat)
 		_, err := dispatchManagedThirdPartyTurnWithReason(t, svc, sharedPoolRefusalContext(true), translate.ReasonUserForceModel)
 		require.NoError(t, err)
-		svc.managedSubscriptions = &scriptedSubscriptionLeaser{leases: []subscriptions.Lease{ownSeat}}
+		svc.credentials.ManagedSubscriptions = &scriptedSubscriptionLeaser{leases: []subscriptions.Lease{ownSeat}}
 
 		recorder, err := dispatchManagedThirdPartyTurnWithReason(t, svc, sharedPoolRefusalContext(true), translate.ReasonUserForceModel)
 
@@ -426,22 +438,24 @@ func TestForcedThirdPartyRefusalConsentSpendsWholeClaudePool(t *testing.T) {
 		assert.Equal(t, 1, upstream.paidDispatches)
 	})
 
-	t.Run("key without consent still fails the forced turn", func(t *testing.T) {
+	t.Run("key without consent fails the forced turn when Weave credits are off", func(t *testing.T) {
 		svc, upstream, _ := newSharedPoolRefusalService(t, ownSeat)
 
-		_, err := dispatchManagedThirdPartyTurnWithReason(t, svc, sharedPoolRefusalContext(false), translate.ReasonUserForceModel)
+		_, err := dispatchManagedThirdPartyTurnWithReason(t, svc, billing.WithWeaveCreditsDenied(sharedPoolRefusalContext(false)), translate.ReasonUserForceModel)
 
-		require.ErrorIs(t, err, ErrSubscriptionClientAppRefused)
+		require.ErrorIs(t, err, credentials.ErrSubscriptionClientAppRefused)
 		assert.Equal(t, 1, upstream.subDispatches)
 		assert.Zero(t, upstream.paidDispatches)
 	})
 
-	t.Run("consent does not fund routed turns", func(t *testing.T) {
-		svc, upstream, _ := newSharedPoolRefusalService(t, ownSeat)
+	t.Run("routed turn tries every seat, then is served on Weave credits", func(t *testing.T) {
+		svc, upstream, _ := newSharedPoolRefusalService(t, ownSeat, sharedSeat)
 
-		_, err := dispatchManagedThirdPartyTurn(t, svc, sharedPoolRefusalContext(true))
+		recorder, err := dispatchManagedThirdPartyTurn(t, svc, sharedPoolRefusalContext(false))
 
-		require.Error(t, err)
-		assert.Zero(t, upstream.paidDispatches)
+		require.NoError(t, err)
+		assert.Equal(t, "served", recorder.Body.String())
+		assert.Equal(t, 2, upstream.subDispatches)
+		assert.Equal(t, 1, upstream.paidDispatches)
 	})
 }

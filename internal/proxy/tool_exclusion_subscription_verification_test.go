@@ -2,16 +2,20 @@ package proxy
 
 import (
 	"context"
-	"github.com/stretchr/testify/require"
-	"github.com/tidwall/gjson"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/openai"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/policy"
@@ -63,20 +67,20 @@ func TestVerificationRealResolverWeakToolExclusionPreventsHTTP(t *testing.T) {
 	client.SetCodexBaseURL(server.URL)
 	routed := &verificationToolResolverRouter{resolver: resolver}
 	// Both providers have a real HTTP transport available; rejected candidates must never reach either.
-	svc := NewService(routed, map[string]providers.Client{providers.ProviderOpenAI: client, providers.ProviderBedrock: client}, nil, false, nil, nil, false, providers.ProviderOpenAI, codexCoveredModel, nil).WithManagedSubscriptions(&verificationAlternativeLeaser{}).WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderOpenAI: {}, providers.ProviderBedrock: {}})
-	ctx := context.WithValue(managedSubscriptionContext(auth.SubscriptionProviderCodex), InstallationIDContextKey{}, "11111111-1111-1111-1111-111111111111")
+	svc := withHMMPorts(NewService(routed, dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: client, providers.ProviderBedrock: client}), nil, nil, false, providers.ProviderOpenAI, codexCoveredModel, nil)).WithManagedSubscriptions(&verificationAlternativeLeaser{}).WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderOpenAI: {}, providers.ProviderBedrock: {}})
+	ctx := context.WithValue(managedSubscriptionContext(auth.SubscriptionProviderCodex), requestcontext.InstallationIDContextKey{}, "11111111-1111-1111-1111-111111111111")
 	body := `{"model":"auto","stream":true,"messages":[{"role":"user","content":"synthetic tools"}],"tools":[{"type":"function","function":{"name":"read_file","parameters":{"type":"object"}}}]}`
 	rec := httptest.NewRecorder()
-	dispatchErr := svc.ProxyOpenAIChatCompletion(ctx, []byte(body), rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body)))
-	require.ErrorIs(t, dispatchErr, ErrSubscriptionPoolExhausted)
-	var upstreamErr *providers.UpstreamErrorResponse
-	require.ErrorAs(t, dispatchErr, &upstreamErr)
-	require.Equal(t, http.StatusNotFound, upstreamErr.Status)
+	dispatchErr := svc.ProxyOpenAIChatCompletion(ctx, []byte(body), rec, httptest.NewRequestWithContext(t.Context(), "POST", "/v1/chat/completions", strings.NewReader(body)))
+	require.NoError(t, dispatchErr, "a seat that denies the model falls back to credits")
 	require.True(t, routed.observedRequest.HasTools, "actual parsed tool request must drive Resolver")
 	require.Contains(t, routed.resolved.Diagnostics, policy.Diagnostic{CatalogID: verificationWeakToolModel, RosterID: verificationWeakToolModel, Reason: policy.ExclusionToolCapability})
 	require.NotContains(t, routed.resolved.CandidateModels(), verificationWeakToolModel)
 	require.Zero(t, incompatibleRequests)
-	require.Equal(t, []string{"Bearer alternative-seat"}, bearers)
-	require.Equal(t, []string{codexCoveredModel}, models)
-	require.NotContains(t, rec.Body.String(), "compatible tool answer")
+	require.Equal(t, "Bearer alternative-seat", bearers[0])
+	require.NotContains(t, bearers[1:], "Bearer alternative-seat")
+	for _, model := range models {
+		require.Equal(t, codexCoveredModel, model)
+	}
+	require.Contains(t, rec.Body.String(), "compatible tool answer")
 }

@@ -1,15 +1,3 @@
-// Command upsert_external_key_race_check races N=2 concurrent
-// UpsertExternalAPIKey calls for the same (installation, provider) to see
-// whether the UNIQUE (installation_id, provider) WHERE deleted_at IS NULL
-// index cleanly fails the loser (vs. silently minting two live BYOK rows).
-//
-// SoftDeleteExternalAPIKeyByProvider is :exec (same shape as the RotateAPIKey
-// bug); the question is whether Create's unique-violation error propagates.
-//
-// Gated on ROUTER_TEST_DATABASE_URL; no-op when unset.
-//
-//	ROUTER_TEST_DATABASE_URL="postgres://router:router@localhost:5433/router?search_path=router" \
-//	    go run ./scripts/upsert_external_key_race_check
 package main
 
 import (
@@ -21,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"weave-os/router/cmd/logconfig"
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/postgres"
 	"weave-os/router/internal/providers"
@@ -33,6 +22,7 @@ import (
 const n = 2
 
 func main() {
+	logconfig.Configure()
 	dsn := os.Getenv("ROUTER_TEST_DATABASE_URL")
 	if dsn == "" {
 		fmt.Println("ROUTER_TEST_DATABASE_URL not set; skipping live-DB upsert-external race check (see file header for usage)")
@@ -66,7 +56,6 @@ func fail(step string, err error) {
 func checkUpsertExternalRace(ctx context.Context, pool *pgxpool.Pool) error {
 	repo := postgres.NewRepository(pool, auth.NoOpEncryptor{})
 
-	// Seed with the unwrapped repo so SoftDelete hold isn't engaged yet.
 	seedSvc := auth.NewService(
 		repo.Installations,
 		repo.APIKeys,
@@ -98,8 +87,6 @@ func checkUpsertExternalRace(ctx context.Context, pool *pgxpool.Pool) error {
 	}
 	fmt.Printf("seeded_key_id=%s\n", seeded.ID)
 
-	// Barrier AFTER SoftDeleteByProvider so both soft-deletes finish before
-	// either Create — Upsert's SoftDelete→Create window held open.
 	hold := newBarrier(n)
 	var softDeleteCalls atomic.Int64
 	ext := &holdingExternalRepo{
@@ -235,8 +222,6 @@ func (h *barrier) Wait() {
 	<-release
 }
 
-// holdingExternalRepo parks SoftDeleteByProvider after the real UPDATE so both
-// racers finish soft-delete before either Create.
 type holdingExternalRepo struct {
 	inner           auth.ExternalAPIKeyRepository
 	hold            *barrier
@@ -263,6 +248,12 @@ func (r *holdingExternalRepo) SoftDelete(ctx context.Context, installationID, id
 }
 func (r *holdingExternalRepo) UpdateModelAliases(ctx context.Context, installationID, id string, aliases map[string]string) (*auth.ExternalAPIKey, error) {
 	return r.inner.UpdateModelAliases(ctx, installationID, id, aliases)
+}
+func (r *holdingExternalRepo) UpdateFundingPriority(ctx context.Context, installationID, id string, priority auth.FundingPriority) (*auth.ExternalAPIKey, error) {
+	return r.inner.UpdateFundingPriority(ctx, installationID, id, priority)
+}
+func (r *holdingExternalRepo) ActiveFundingPriority(ctx context.Context, installationID, provider string) (auth.FundingPriority, error) {
+	return r.inner.ActiveFundingPriority(ctx, installationID, provider)
 }
 func (r *holdingExternalRepo) MarkUsed(ctx context.Context, id string) error {
 	return r.inner.MarkUsed(ctx, id)

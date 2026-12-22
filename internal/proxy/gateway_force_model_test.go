@@ -10,9 +10,13 @@ import (
 	"time"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/translate"
 
@@ -36,8 +40,8 @@ func gatewayAllowlistCtx(allowed []string, aliased ...string) context.Context {
 		BaseURL:        "https://gateway.example.com",
 		ModelAliases:   aliases,
 	}
-	ctx := context.WithValue(authedCtx(id), proxy.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{key})
-	return context.WithValue(ctx, proxy.InstallationAllowedModelsContextKey{}, allowed)
+	ctx := context.WithValue(authedCtx(id), credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{key})
+	return context.WithValue(ctx, requestcontext.InstallationAllowedModelsContextKey{}, allowed)
 }
 
 func anthropicOKProvider() *fakeProvider {
@@ -63,17 +67,17 @@ func TestService_GatewayForcedPinOutsideAllowlistServes(t *testing.T) {
 	fr := &fakeRouter{decision: router.Decision{
 		Provider: providers.ProviderAnthropicGateway, Model: "claude-opus-5-5", Reason: "cluster:v0.2",
 	}}
-	svc := proxy.NewService(fr,
-		map[string]providers.Client{providers.ProviderAnthropicGateway: anthropicOKProvider()},
-		nil, false, nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	svc := proxy.WithStrategyPorts(proxy.NewService(fr,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropicGateway: anthropicOKProvider()}),
+		nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts())
 
 	ctx := gatewayAllowlistCtx([]string{"claude-opus-5-5"}, "claude-opus-5", "claude-opus-5-5")
 	rec := httptest.NewRecorder()
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(body), rec,
-		httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))))
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))))
 
 	assert.Equal(t, 0, fr.routeCalls, "the force must not fall through to automatic routing")
-	assert.Equal(t, "claude-opus-5", rec.Header().Get(proxy.HeaderRouterModel))
+	assert.Equal(t, "claude-opus-5", rec.Header().Get(requestcontext.HeaderRouterModel))
 	assert.NotContains(t, rec.Body.String(), "could not be served")
 }
 
@@ -83,14 +87,14 @@ func TestService_GatewayForceCommandOutsideAllowlistApplies(t *testing.T) {
 	fr := &fakeRouter{decision: router.Decision{
 		Provider: providers.ProviderAnthropicGateway, Model: "claude-opus-5-5", Reason: "cluster:v0.2",
 	}}
-	svc := proxy.NewService(fr,
-		map[string]providers.Client{providers.ProviderAnthropicGateway: anthropicOKProvider()},
-		nil, false, nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	svc := proxy.WithStrategyPorts(proxy.NewService(fr,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropicGateway: anthropicOKProvider()}),
+		nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts())
 
 	ctx := gatewayAllowlistCtx([]string{"claude-opus-5-5"}, "claude-opus-5", "claude-opus-5-5")
 	rec := httptest.NewRecorder()
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(body), rec,
-		httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))))
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))))
 
 	assert.NotContains(t, rec.Body.String(), "force-model rejected")
 	waitForUpsert(t, store)
@@ -107,14 +111,14 @@ func TestService_GatewayForceCommandUnaliasedModelStillRejected(t *testing.T) {
 	fr := &fakeRouter{decision: router.Decision{
 		Provider: providers.ProviderAnthropicGateway, Model: "claude-opus-5-5", Reason: "cluster:v0.2",
 	}}
-	svc := proxy.NewService(fr,
-		map[string]providers.Client{providers.ProviderAnthropicGateway: anthropicOKProvider()},
-		nil, false, nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil)
+	svc := proxy.WithStrategyPorts(proxy.NewService(fr,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropicGateway: anthropicOKProvider()}),
+		nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts())
 
 	ctx := gatewayAllowlistCtx([]string{"claude-opus-5-5"}, "claude-opus-5", "claude-opus-5-5")
 	rec := httptest.NewRecorder()
 	require.NoError(t, svc.ProxyMessages(ctx, []byte(body), rec,
-		httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))))
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))))
 
 	assert.Contains(t, rec.Body.String(), "force-model rejected")
 	assert.Contains(t, rec.Body.String(), "gateway keys")

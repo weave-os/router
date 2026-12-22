@@ -3,6 +3,7 @@ package translate
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 
 	"github.com/tidwall/gjson"
@@ -23,8 +24,6 @@ type protocolNoticeSink struct {
 	emitted        bool
 }
 
-// NewProtocolNoticeSink selects solely by the downstream client format. The
-// existing encoders retain their index, usage and terminal-envelope rules.
 func NewProtocolNoticeSink(w http.ResponseWriter, capabilities NoticeCapabilities) *protocolNoticeSink {
 	format := capabilities.Format
 	sink := &protocolNoticeSink{capabilities: capabilities, client: w, format: format, streaming: capabilities.Streaming}
@@ -42,12 +41,21 @@ func NewProtocolNoticeSink(w http.ResponseWriter, capabilities NoticeCapabilitie
 	case FormatOpenAIResponses:
 		sink.responses = NewResponsesWriter(w, "")
 		sink.responses.SetPassthrough()
+		if capabilities.PreserveNativeConversationCompletion {
+			sink.responses.PreserveNativeConversationCompletion()
+		}
 		sink.ResponseWriter = sink.responses
 	default:
 		sink.ResponseWriter = w
 	}
 	return sink
 }
+func (d *NoticeDelivery) SetRoutedModel(model string) {
+	if sink, ok := d.sink.(*protocolNoticeSink); ok && sink.responses != nil {
+		sink.responses.SetRoutedModel(model)
+	}
+}
+
 func (s *protocolNoticeSink) WriteHeader(status int) {
 	if s.streaming && s.ResponseWriter.Header().Get("Content-Type") != "application/json" {
 		s.ResponseWriter.Header().Set("Content-Type", "text/event-stream")
@@ -55,7 +63,6 @@ func (s *protocolNoticeSink) WriteHeader(status int) {
 		s.ResponseWriter.Header().Set("Content-Type", "application/json")
 	}
 	s.Header().Set("X-Content-Type-Options", "nosniff")
-	// Escaping provider JSON can change its encoded length.
 	s.Header().Del("Content-Length")
 	s.ResponseWriter.WriteHeader(status)
 }
@@ -125,7 +132,7 @@ func (s *protocolNoticeSink) EmitNotice(notice RouterNotice) error {
 }
 
 func noticeTerminal(format Format, event []byte) bool {
-	eventType, payload := sse.ParseEvent(event)
+	eventType, payload := sse.ParseJSONEvent(event)
 	switch format {
 	case FormatAnthropic:
 		return string(eventType) == "message_stop" || string(eventType) == "error"
@@ -151,15 +158,17 @@ func (s *protocolNoticeSink) Write(payload []byte) (int, error) {
 	s.Header().Set("X-Content-Type-Options", "nosniff")
 	s.Header().Del("Content-Length")
 	if s.format == FormatAnthropic {
-		eventType, _ := sse.ParseEvent(payload)
+		eventType, _ := sse.ParseJSONEvent(payload)
 		if string(eventType) == "message_start" {
 			s.messageStarted = true
 		}
 	}
-	// The protocol sink also accepts direct writes outside NoticeDelivery.
 	var escaped bytes.Buffer
 	json.HTMLEscape(&escaped, payload)
-	_, err := s.ResponseWriter.Write(escaped.Bytes())
+	n, err := s.ResponseWriter.Write(escaped.Bytes())
+	if err == nil && n != escaped.Len() {
+		return 0, io.ErrShortWrite
+	}
 	if err == nil && s.responses != nil && !s.streaming && gjson.ValidBytes(s.responses.buf.Bytes()) {
 		err = s.responses.Finalize()
 	}
@@ -176,6 +185,11 @@ func (s *protocolNoticeSink) Seal() {
 	}
 }
 
+func (s *protocolNoticeSink) Committed() bool {
+	committer, ok := s.client.(interface{ Committed() bool })
+	return ok && committer.Committed()
+}
+
 func (s *protocolNoticeSink) ResetNotices() {
 	replacement := NewProtocolNoticeSink(s.client, s.capabilities)
 	*s = *replacement
@@ -189,7 +203,7 @@ func (s *protocolNoticeSink) CommitNotice() error {
 }
 
 func noticeProviderContent(format Format, event []byte) bool {
-	eventType, payload := sse.ParseEvent(event)
+	eventType, payload := sse.ParseJSONEvent(event)
 	switch format {
 	case FormatAnthropic:
 		return string(eventType) == "content_block_start" || string(eventType) == "content_block_delta"

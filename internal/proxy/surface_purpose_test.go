@@ -12,12 +12,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tidwall/gjson"
+
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
+	"weave-os/router/internal/router/hmm"
 )
 
 type purposeSink struct{ events []inference.AttemptEvent }
@@ -52,7 +54,7 @@ func TestPublicSurfaces_DispatchThroughResolvedPlan(t *testing.T) {
 			run: func(svc *proxy.Service, w http.ResponseWriter) error {
 				body := []byte(`{"model":"claude-haiku-4-5","max_tokens":4096,"messages":[{"role":"user","content":"hi"}]}`)
 				return svc.ProxyMessages(authedCtx("00000000-0000-0000-0000-000000000001"), body, w,
-					httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader("")))
+					httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader("")))
 			},
 		},
 		"openai chat completions": {
@@ -62,7 +64,7 @@ func TestPublicSurfaces_DispatchThroughResolvedPlan(t *testing.T) {
 			run: func(svc *proxy.Service, w http.ResponseWriter) error {
 				body := []byte(`{"model":"auto","stream":false,"messages":[{"role":"user","content":"hi"}],"stop":["END"]}`)
 				return svc.ProxyOpenAIChatCompletion(authedCtx("00000000-0000-0000-0000-000000000001"), body, w,
-					httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("")))
+					httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader("")))
 			},
 		},
 		"openai responses": {
@@ -72,7 +74,7 @@ func TestPublicSurfaces_DispatchThroughResolvedPlan(t *testing.T) {
 			run: func(svc *proxy.Service, w http.ResponseWriter) error {
 				body := []byte(`{"model":"gpt-5.5","input":"hi"}`)
 				return svc.ProxyOpenAIResponses(context.Background(), body, w,
-					httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader("")))
+					httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader("")))
 			},
 		},
 		"gemini generate content": {
@@ -81,7 +83,7 @@ func TestPublicSurfaces_DispatchThroughResolvedPlan(t *testing.T) {
 			upstream: jsonUpstream(`{"candidates":[{"content":{"role":"model","parts":[{"text":"hi"}]}}]}`),
 			run: func(svc *proxy.Service, w http.ResponseWriter) error {
 				return svc.ProxyGeminiGenerateContent(authedCtx("00000000-0000-0000-0000-000000000001"), []byte(geminiInjectedBody), w,
-					httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-1.5-pro:generateContent", strings.NewReader("")))
+					httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1beta/models/gemini-1.5-pro:generateContent", strings.NewReader("")))
 			},
 		},
 	}
@@ -93,7 +95,7 @@ func TestPublicSurfaces_DispatchThroughResolvedPlan(t *testing.T) {
 			executor, err := dispatch.NewExecutor(dispatch.NewClients(clients), dispatch.WithAttemptSink(sink))
 			require.NoError(t, err)
 			fr := &fakeRouter{decision: router.Decision{Provider: tc.provider, Model: tc.model, Reason: "test"}}
-			svc := proxy.NewService(fr, clients, nil, false, nil, newFakePinStore(), false, tc.provider, tc.model, nil).
+			svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(clients), nil, newFakePinStore(), false, tc.provider, tc.model, nil), hmm.ServingPorts()).
 				WithInferenceExecutor(executor)
 
 			rec := httptest.NewRecorder()
@@ -143,13 +145,13 @@ func TestUtilityTurns_DispatchUnderResolvedPurpose(t *testing.T) {
 				executor, err := dispatch.NewExecutor(dispatch.NewClients(clients), dispatch.WithAttemptSink(sink))
 				require.NoError(t, err)
 				fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-4-6", Reason: "test"}}
-				svc := proxy.NewService(fr, clients, nil, false, nil, newFakePinStore(), false, providers.ProviderAnthropic, "claude-haiku-4-5", nil).
+				svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(clients), nil, newFakePinStore(), false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts()).
 					WithExplicitUtilityHardPin(explicit).
 					WithInferenceExecutor(executor)
 
 				rec := httptest.NewRecorder()
 				require.NoError(t, svc.ProxyMessages(authedCtx("00000000-0000-0000-0000-000000000001"), []byte(tc.body), rec,
-					httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))))
+					httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))))
 
 				require.Len(t, provider.proxyBodies, 1)
 				require.Len(t, sink.events, 1)
@@ -188,12 +190,12 @@ func TestClassifierTurn_DispatchUnderSurfacePurpose(t *testing.T) {
 	executor, err := dispatch.NewExecutor(dispatch.NewClients(clients), dispatch.WithAttemptSink(sink))
 	require.NoError(t, err)
 	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-4-7", Reason: "test"}}
-	svc := proxy.NewService(fr, clients, nil, false, nil, newFakePinStore(), false, providers.ProviderAnthropic, "claude-haiku-4-5", nil).
+	svc := proxy.WithStrategyPorts(proxy.NewService(fr, dispatch.NewClients(clients), nil, newFakePinStore(), false, providers.ProviderAnthropic, "claude-haiku-4-5", nil), hmm.ServingPorts()).
 		WithInferenceExecutor(executor)
 
 	rec := httptest.NewRecorder()
 	require.NoError(t, svc.ProxyMessages(authedCtx("00000000-0000-0000-0000-000000000001"), []byte(body), rec,
-		httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))))
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))))
 
 	assert.Equal(t, 0, fr.routeCalls)
 	require.Len(t, sink.events, 1)
@@ -201,7 +203,7 @@ func TestClassifierTurn_DispatchUnderSurfacePurpose(t *testing.T) {
 	assert.Equal(t, inference.PurposeAnthropicMessages, event.Purpose)
 	assert.Equal(t, inference.PolicyID("main-anthropic-messages"), event.PolicyID)
 	assert.Equal(t, inference.AttemptOutcomeServed, event.Outcome)
-	assert.Equal(t, "claude-haiku-5-5", event.Target.CatalogID)
+	assert.Equal(t, "claude-sonnet-4-6", event.Target.CatalogID)
 }
 
 func TestAutomaticProbesServeUnderIngressPolicyWithoutConversationState(t *testing.T) {
@@ -214,11 +216,11 @@ func TestAutomaticProbesServeUnderIngressPolicyWithoutConversationState(t *testi
 			require.NoError(t, err)
 			scorer := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: catalog.ModelIDClaudeSonnet46.String()}}
 			pins := newFakePinStore()
-			svc := proxy.NewService(scorer, clients, nil, false, nil, pins, false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil).WithInferenceExecutor(executor)
+			svc := proxy.WithStrategyPorts(proxy.NewService(scorer, dispatch.NewClients(clients), nil, pins, false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil), hmm.ServingPorts()).WithInferenceExecutor(executor)
 			body := []byte(`{"model":"` + model + `","max_tokens":1,"messages":[{"role":"user","content":"ping"}]}`)
 			rec := httptest.NewRecorder()
 			require.NoError(t, svc.ProxyMessages(authedCtx("00000000-0000-0000-0000-000000000001"), body, rec,
-				httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(""))))
+				httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))))
 			assert.Equal(t, http.StatusOK, rec.Code)
 			assert.Equal(t, "pong", gjson.Get(rec.Body.String(), "content.0.text").String())
 			require.Len(t, provider.proxyBodies, 1)
@@ -243,13 +245,13 @@ func TestConcreteProbeFailureNeverRescuesAnotherModel(t *testing.T) {
 	executor, err := dispatch.NewExecutor(dispatch.NewClients(clients), dispatch.WithAttemptSink(sink))
 	require.NoError(t, err)
 	pins := newFakePinStore()
-	svc := proxy.NewService(scorer, clients, nil, false, nil, pins, false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil).
+	svc := proxy.WithStrategyPorts(proxy.NewService(scorer, dispatch.NewClients(clients), nil, pins, false, providers.ProviderAnthropic, catalog.ModelIDClaudeHaiku45.String(), nil), hmm.ServingPorts()).
 		WithInferenceExecutor(executor).WithRetrySleep(noRetrySleep).WithSiblingFailover(true).
 		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderFireworks: {}})
 	requestedModel := catalog.ModelIDClaudeOpus48.String()
 	body := []byte(`{"model":"` + requestedModel + `","max_tokens":1,"messages":[{"role":"user","content":"ping"}]}`)
 	err = svc.ProxyMessages(authedCtx("00000000-0000-0000-0000-000000000001"), body, httptest.NewRecorder(),
-		httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader("")))
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader("")))
 	require.Error(t, err)
 	require.NotEmpty(t, primary.proxyBodies)
 	assert.Empty(t, alternate.proxyBodies)

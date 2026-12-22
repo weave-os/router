@@ -18,6 +18,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func newGetRequest(t *testing.T, target string) *http.Request {
+	t.Helper()
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+	require.NoError(t, err)
+	return request
+}
+
 type modelDiscoveryResolverFunc func(context.Context, string, string) ([]netip.Addr, error)
 
 func (f modelDiscoveryResolverFunc) LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error) {
@@ -31,14 +38,17 @@ func TestRestrictedTransportRefusesANonPublicDestination(t *testing.T) {
 	defer upstream.Close()
 
 	restricted := &http.Client{Transport: newTransport(time.Second, time.Second, time.Second, true)}
-	_, err := restricted.Get(upstream.URL)
+	restrictedResp, err := restricted.Do(newGetRequest(t, upstream.URL))
+	if restrictedResp != nil {
+		_ = restrictedResp.Body.Close()
+	}
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrRestrictedDestination)
+	require.ErrorIs(t, err, ErrRestrictedDestination)
 
 	unrestricted := &http.Client{Transport: newTransport(time.Second, time.Second, time.Second, false)}
-	resp, err := unrestricted.Get(upstream.URL)
+	resp, err := unrestricted.Do(newGetRequest(t, upstream.URL))
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 }
 
@@ -67,7 +77,7 @@ func TestRestrictDestinationClassifiesAddresses(t *testing.T) {
 	} {
 		err := restrictDestination("tcp", tc.address, nil)
 		if tc.allowed {
-			assert.NoError(t, err, tc.address)
+			require.NoError(t, err, tc.address)
 			continue
 		}
 		assert.ErrorIs(t, err, ErrRestrictedDestination, tc.address)
@@ -86,16 +96,20 @@ func TestPublicDestinationsOnlyFollowsDeploymentModeUnlessOverridden(t *testing.
 		{mode: "managed", override: "false", want: false},
 		{mode: "selfhosted", override: "true", want: true},
 		{mode: "managed", override: "nonsense", want: true},
+		{mode: " Managed ", want: true},
+		{mode: "selfhosted", override: " 1 ", want: true},
+		{mode: "managed", override: "0", want: false},
 	} {
-		t.Setenv("ROUTER_DEPLOYMENT_MODE", tc.mode)
-		t.Setenv(restrictUpstreamEgressEnv, tc.override)
-		assert.Equal(t, tc.want, publicDestinationsOnlyFromEnv(), "mode=%q override=%q", tc.mode, tc.override)
+		assert.Equal(t, tc.want, ParsePublicDestinationsOnly(tc.override, tc.mode), "mode=%q override=%q", tc.mode, tc.override)
 	}
 }
 
 func TestRestrictedTransportIgnoresAnEnvironmentProxy(t *testing.T) {
 	// Through a proxy the dialer connects to the proxy, so restrictDestination
 	// would inspect the proxy's address and never the upstream's.
+	previous := upstreamProxy
+	t.Cleanup(func() { upstreamProxy = previous })
+	upstreamProxy = http.ProxyFromEnvironment
 	restricted := newTransport(time.Second, time.Second, time.Second, true)
 	assert.Nil(t, restricted.Proxy, "a restricted transport must not route through a proxy")
 
@@ -168,12 +182,12 @@ func TestModelDiscoveryRejectsRestrictedAndMixedDNSAnswersBeforeDial(t *testing.
 			)
 			require.NoError(t, err)
 
-			response, requestErr := client.Get("http://models.example:" + serverPort(t, target) + "/models")
+			response, requestErr := client.Do(newGetRequest(t, "http://models.example:"+serverPort(t, target)+"/models"))
 			if response != nil {
-				response.Body.Close()
+				_ = response.Body.Close()
 			}
 			require.Error(t, requestErr)
-			assert.ErrorIs(t, requestErr, providers.ErrModelDiscoveryDestination)
+			require.ErrorIs(t, requestErr, providers.ErrModelDiscoveryDestination)
 			assert.Zero(t, dialCalls.Load(), "a rejected answer must not reach the dialer")
 			assert.Zero(t, sinkRequests.Load(), "a rejected answer must not reach the controlled sink")
 		})
@@ -201,9 +215,9 @@ func TestModelDiscoveryDialsValidatedAddressWithoutChangingTheRequestOrigin(t *t
 	)
 	require.NoError(t, err)
 
-	response, err := client.Get("http://models.example:" + port + "/models")
+	response, err := client.Do(newGetRequest(t, "http://models.example:"+port+"/models"))
 	require.NoError(t, err)
-	response.Body.Close()
+	_ = response.Body.Close()
 	assert.Equal(t, "models.example:"+port, receivedHost)
 }
 
@@ -227,18 +241,18 @@ func TestModelDiscoveryPrivateOriginExceptionIsExact(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	response, err := client.Get(origin + "/gateway/models?limit=1000")
+	response, err := client.Do(newGetRequest(t, origin+"/gateway/models?limit=1000"))
 	require.NoError(t, err)
-	response.Body.Close()
+	_ = response.Body.Close()
 	assert.Equal(t, int32(1), dialCalls.Load())
 
 	otherPort := strconv.Itoa(mustPortNumber(t, port) + 1)
-	response, err = client.Get("http://models.internal:" + otherPort + "/models")
+	response, err = client.Do(newGetRequest(t, "http://models.internal:"+otherPort+"/models"))
 	if response != nil {
-		response.Body.Close()
+		_ = response.Body.Close()
 	}
 	require.Error(t, err)
-	assert.ErrorIs(t, err, providers.ErrModelDiscoveryDestination)
+	require.ErrorIs(t, err, providers.ErrModelDiscoveryDestination)
 	assert.Equal(t, int32(1), dialCalls.Load(), "a different origin must not inherit the exception")
 }
 
@@ -265,18 +279,17 @@ func TestModelDiscoveryRevalidatesDNSOnEachNewConnection(t *testing.T) {
 	require.NoError(t, err)
 	requestURL := "http://models.example:" + serverPort(t, target) + "/models"
 
-	firstRequest, err := http.NewRequest(http.MethodGet, requestURL, nil)
-	require.NoError(t, err)
+	firstRequest := newGetRequest(t, requestURL)
 	firstRequest.Close = true
 	response, err := client.Do(firstRequest)
 	require.NoError(t, err)
-	response.Body.Close()
-	response, err = client.Get(requestURL)
+	_ = response.Body.Close()
+	response, err = client.Do(newGetRequest(t, requestURL))
 	if response != nil {
-		response.Body.Close()
+		_ = response.Body.Close()
 	}
 	require.Error(t, err)
-	assert.ErrorIs(t, err, providers.ErrModelDiscoveryDestination)
+	require.ErrorIs(t, err, providers.ErrModelDiscoveryDestination)
 	assert.Equal(t, int32(1), sinkRequests.Load())
 }
 
@@ -309,9 +322,9 @@ func TestModelDiscoveryIgnoresAmbientProxyConfiguration(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	response, err := client.Get("http://models.example:" + serverPort(t, target) + "/models")
+	response, err := client.Do(newGetRequest(t, "http://models.example:"+serverPort(t, target)+"/models"))
 	require.NoError(t, err)
-	response.Body.Close()
+	_ = response.Body.Close()
 	assert.Zero(t, proxyRequests.Load())
 }
 
@@ -329,7 +342,7 @@ func TestModelDiscoveryPrivateOriginConfigurationValidation(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := NewModelDiscoveryClient(configured)
-			assert.Error(t, err)
+			require.Error(t, err)
 			assert.NotContains(t, err.Error(), configured)
 		})
 	}
