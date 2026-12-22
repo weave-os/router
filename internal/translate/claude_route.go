@@ -8,7 +8,7 @@ const (
 )
 
 type claudeRouteShape struct {
-	body              []byte
+	structuralBody    []byte
 	originals         map[int]gjson.Result
 	omittedImageBytes int
 }
@@ -37,14 +37,14 @@ func ParseClaudeCodeRoute(body []byte) (*RequestEnvelope, error) {
 			if image {
 				shape.omittedImageBytes += jsonStringBytes(value)
 			}
-			shape.body = append(shape.body, body[start:value.Index]...)
-			shape.body = append(shape.body, '"', '"')
+			shape.structuralBody = append(shape.structuralBody, body[start:value.Index]...)
+			shape.structuralBody = append(shape.structuralBody, '"', '"')
 			start = value.Index + len(value.Raw)
 		})
 		return true
 	})
 	if start > 0 {
-		shape.body = append(shape.body, body[start:]...)
+		shape.structuralBody = append(shape.structuralBody, body[start:]...)
 		env.routeShape = &shape
 	}
 	return env, nil
@@ -75,7 +75,7 @@ func visitToolPayloads(content gjson.Result, visit func(value gjson.Result, imag
 
 func (e *RequestEnvelope) structuralBody() []byte {
 	if e.routeShape != nil {
-		return e.routeShape.body
+		return e.routeShape.structuralBody
 	}
 	return e.body
 }
