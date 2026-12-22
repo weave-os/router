@@ -36,6 +36,19 @@ restriction. This compatibility requirement preserves that guidance; it does
 not enforce which caller actually invokes a tool. See
 [programmatic tool calling](https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling).
 
+`ToolSubset` records an OpenAI chat request whose
+`tool_choice: {"type": "allowed_tools", ...}` restricts the model to more
+than one named tool. A one-tool subset adds no requirement: it is
+expressible as a forced single tool choice on every target family. Anthropic
+emission has no subset form, and Gemini emission currently drops
+`allowed_tools`, so in `enforce` mode the requirement selects the
+OpenAI-compatible family through the same source-native constraint the other
+requirements use; in `off` and `shadow` it records the
+`tool_subset_native_required` diagnostic without filtering providers. The
+Gemini exclusion reflects today's emitter; if Gemini `allowed_tools`
+emission lands, required-mode subsets can be revisited. Responses ingress
+does not set this requirement yet.
+
 Responses-specific projection, passthrough and stream translation behavior is
 described in [RESPONSES_TRANSLATION.md](RESPONSES_TRANSLATION.md).
 
