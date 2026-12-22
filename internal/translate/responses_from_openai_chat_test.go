@@ -206,6 +206,41 @@ func TestPrepareOpenAIResponses_FromChatCompletions_NamedToolChoice(t *testing.T
 	assert.Equal(t, "bash", choice["name"])
 }
 
+func TestPrepareOpenAIResponses_FromChatCompletions_AllowedToolsChoice(t *testing.T) {
+	out := prepareChatOnResponses(t, `{
+      "model":"gpt-5.6-luna",
+      "messages":[{"role":"user","content":"hi"}],
+      "tools":[
+        {"type":"function","function":{"name":"bash","parameters":{"type":"object"}}},
+        {"type":"function","function":{"name":"search","parameters":{"type":"object"}}}
+      ],
+      "tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"required","tools":[{"type":"function","function":{"name":"bash"}},{"type":"function","function":{"name":"search"}}]}}
+    }`, chatOnResponsesOpts())
+
+	choice, _ := out["tool_choice"].(map[string]any)
+	require.NotNil(t, choice)
+	assert.Equal(t, "allowed_tools", choice["type"])
+	assert.Equal(t, "required", choice["mode"])
+	tools, _ := choice["tools"].([]any)
+	require.Len(t, tools, 2)
+	assert.Equal(t, "bash", tools[0].(map[string]any)["name"])
+	assert.Equal(t, "search", tools[1].(map[string]any)["name"])
+}
+
+func TestPrepareOpenAI_FromChatCompletions_AllowedToolsChoicePreserved(t *testing.T) {
+	env, err := translate.ParseOpenAI([]byte(`{
+      "model":"gpt-5.6-luna",
+      "messages":[{"role":"user","content":"hi"}],
+      "tools":[{"type":"function","function":{"name":"bash","parameters":{"type":"object"}}}],
+      "tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","function":{"name":"bash"}}]}}
+    }`))
+	require.NoError(t, err)
+	prep, err := env.PrepareOpenAI(nil, translate.EmitOptions{TargetProvider: providers.ProviderOpenAI, TargetModel: "gpt-5.6-luna", Capabilities: router.Lookup("gpt-5.6-luna")})
+	require.NoError(t, err)
+	assert.Contains(t, string(prep.Body), `"allowed_tools"`)
+	assert.Contains(t, string(prep.Body), `"bash"`)
+}
+
 // Requests using a chat-only knob must report as such so the proxy keeps them
 // on chat/completions instead of silently dropping the field.
 func TestRequiresChatCompletionsParams_OpenAIChatOnlyKnobs(t *testing.T) {

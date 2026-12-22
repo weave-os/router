@@ -66,6 +66,40 @@ func openAIToolChoice(body []byte) (toolChoiceKind, string) {
 	return toolChoiceUnrecognized, ""
 }
 
+func openAIAllowedTools(body []byte) (mode string, names []string, ok bool) {
+	choice := gjson.GetBytes(body, "tool_choice")
+	if choice.Get("type").String() != "allowed_tools" {
+		return "", nil, false
+	}
+	tools := choice.Get("allowed_tools.tools")
+	if !tools.IsArray() {
+		tools = choice.Get("tools")
+	}
+	if !tools.IsArray() || len(tools.Array()) == 0 {
+		return "", nil, false
+	}
+	mode = choice.Get("allowed_tools.mode").String()
+	if mode == "" {
+		mode = choice.Get("mode").String()
+	}
+	if mode != "auto" && mode != "required" {
+		mode = "auto"
+	}
+	for _, tool := range tools.Array() {
+		name := tool.Get("function.name").String()
+		if name == "" {
+			name = tool.Get("name").String()
+		}
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return "", nil, false
+	}
+	return mode, names, true
+}
+
 func writeOpenAIToolChoiceFromAnthropic(jw *jsonWriter, body []byte) {
 	kind, name := anthropicToolChoice(body)
 	switch kind {

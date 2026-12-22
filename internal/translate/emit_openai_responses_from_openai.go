@@ -286,7 +286,28 @@ func writeResponsesToolChoiceFromOpenAI(jw *jsonWriter, body []byte) {
 		jw.Key("name")
 		jw.Str(sanitizeResponsesToolAlias(name))
 		jw.EndObj()
-	case toolChoiceAbsent, toolChoiceUnrecognized:
+	case toolChoiceAbsent:
+	case toolChoiceUnrecognized:
+		if mode, names, ok := openAIAllowedTools(body); ok {
+			jw.Key("tool_choice")
+			jw.Obj()
+			jw.Key("type")
+			jw.Str("allowed_tools")
+			jw.Key("mode")
+			jw.Str(mode)
+			jw.Key("tools")
+			jw.Arr()
+			for _, name := range names {
+				jw.Obj()
+				jw.Key("type")
+				jw.Str("function")
+				jw.Key("name")
+				jw.Str(sanitizeResponsesToolAlias(name))
+				jw.EndObj()
+			}
+			jw.EndArr()
+			jw.EndObj()
+		}
 	}
 }
 
