@@ -70,13 +70,22 @@ func writeOpenAISystemParts(jw *jsonWriter, system gjson.Result, reminder string
 		}
 		part := openAISystemPart{text: stripped}
 		if cc := block.Get("cache_control"); cc.Exists() {
-			part.cacheControl = cc.Raw
+			part.cacheControl = sanitizedOpenRouterCacheControl(cc)
 		}
 		parts = append(parts, part)
 		return true
 	})
+	for i := range parts {
+		if i > 0 {
+			parts[i].text = "\n" + parts[i].text
+		}
+	}
 	if reminder != "" {
-		parts = append(parts, openAISystemPart{text: reminder})
+		text := reminder
+		if len(parts) > 0 {
+			text = "\n\n" + text
+		}
+		parts = append(parts, openAISystemPart{text: text})
 	}
 	if len(parts) == 0 {
 		return
@@ -97,7 +106,7 @@ func openAITextPartRaw(block gjson.Result, preserveCacheControl bool) string {
 	cacheControlRaw := ""
 	if preserveCacheControl {
 		if cc := block.Get("cache_control"); cc.Exists() {
-			cacheControlRaw = cc.Raw
+			cacheControlRaw = sanitizedOpenRouterCacheControl(cc)
 		}
 	}
 	inner := newJSONWriter()
@@ -116,4 +125,24 @@ func writeOpenAITextPart(jw *jsonWriter, text string, cacheControlRaw string) {
 		jw.Raw(cacheControlRaw)
 	}
 	jw.EndObj()
+}
+
+func sanitizedOpenRouterCacheControl(cc gjson.Result) string {
+	if !cc.IsObject() {
+		return ""
+	}
+	typ := cc.Get("type")
+	if typ.Type != gjson.String || typ.String() == "" {
+		return ""
+	}
+	inner := newJSONWriter()
+	inner.Obj()
+	inner.Key("type")
+	inner.Str(typ.String())
+	if ttl := cc.Get("ttl"); ttl.Type == gjson.String && ttl.String() != "" {
+		inner.Key("ttl")
+		inner.Str(ttl.String())
+	}
+	inner.EndObj()
+	return string(inner.Bytes())
 }
