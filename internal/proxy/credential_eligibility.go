@@ -25,9 +25,14 @@ func planProvidersForRequest(ctx context.Context, s *Service, headers http.Heade
 }
 
 func requestEligibility(ctx context.Context, s *Service, surface string, headers http.Header) (credentials.Eligibility, error) {
+	plans := planProvidersForRequest(ctx, s, headers)
 	enabled := s.enabledProvidersForRequest(ctx, surface, headers)
 	if (surface != providers.ProviderGoogle || geminiCrossFormatAllowed(ctx)) && credentials.PaidCapacityUnfunded(ctx) {
 		enabled = restrictToCustomerFundedProviders(ctx, headers, enabled)
+		if _, plan := plans[providers.ProviderAnthropic]; !plan && len(enabled) > 1 &&
+			credentials.UsableBYOK(ctx, providers.ProviderAnthropic) == nil && s.anthropicSubscriptionObservedExhausted(ctx, headers) {
+			delete(enabled, providers.ProviderAnthropic)
+		}
 	}
 	enabled, err := credentials.ApplyWeaveCreditsPolicy(ctx, enabled)
 	if err != nil {
@@ -38,7 +43,7 @@ func requestEligibility(ctx context.Context, s *Service, surface string, headers
 		CustomBindings:    s.customBindingsForRequest(ctx),
 		GatewayProviders:  s.gatewayProvidersForRequest(ctx),
 		PreferredProvider: preferredProviderForRequest(ctx),
-		PlanProviders:     planProvidersForRequest(ctx, s, headers),
+		PlanProviders:     plans,
 	}, nil
 }
 

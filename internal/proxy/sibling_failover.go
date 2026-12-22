@@ -434,3 +434,19 @@ func (s *Service) keyedProvidersExcluding(excluded map[string]struct{}) map[stri
 	}
 	return out
 }
+
+func allowedSiblingDecisions(ctx context.Context, s *Service, candidates []router.Decision) []router.Decision {
+	if !credentials.PaidCapacityUnfunded(ctx) || subscriptionStateModelsEnabled(ctx) {
+		allowed := subscriptionStatePaidRescueDecisions(ctx, candidates)
+		if len(allowed) > 0 && s.siblingRescueAllowed(ctx, s.gatewaySiblingAllowed(ctx, allowed[0])) {
+			return allowed
+		}
+		return nil
+	}
+	if !credentials.ServedOnSubscription(ctx) || credentials.ClaudeEnterpriseTurn(ctx) || !s.rescueConfig.SiblingFailoverEnabled(ctx) {
+		return nil
+	}
+	return slices.DeleteFunc(candidates, func(d router.Decision) bool {
+		return paidFallbackForbiddenForModelOnProvider(ctx, d.Provider, d.Model)
+	})
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -72,4 +73,28 @@ func TestThrottledPoolWithCreditsDeniedIsRetryable(t *testing.T) {
 	require.Equal(t, http.StatusTooManyRequests, trace.DispatchError.Status, "dispatch error: %+v", trace.DispatchError)
 	require.True(t, trace.DispatchError.RetryAfter, "dispatch error: %+v", trace.DispatchError)
 	require.False(t, trace.DispatchError.NoClientRetry, "dispatch error: %+v", trace.DispatchError)
+}
+
+func goldenClaudeBYOKRescues() []goldenScenario {
+	primary := withCandidates(goldenAnthropicDecision,
+		map[string]string{goldenAnthropicDecision.Model: providers.ProviderAnthropic, goldenCodexChatModel: providers.ProviderOpenAI},
+		goldenAnthropicDecision.Model, goldenCodexChatModel)
+	c := credentialCase{
+		name: "claude_quota_openai_byok", stream: true,
+		supplies:  []string{goldenSubscription, goldenBYOKOpenAI},
+		decisions: []router.Decision{primary, goldenCodexChatDecision},
+		upstreams: map[string][]goldenStep{
+			providers.ProviderAnthropic: {goldenUpstreamError(http.StatusTooManyRequests, goldenRateLimitBody)},
+			providers.ProviderOpenAI:    {credentialResponsesOK()},
+		},
+		ctx: chainCtx(goldenSubscriptionOnlyCtx, goldenSubscriptionCtx,
+			withBYOK(byokKey(providers.ProviderOpenAI, goldenBYOKOpenAI, auth.FundingPriorityPlanFirst))),
+	}
+	live := c.scenario()
+	live.requests[0].body = strings.Replace(live.requests[0].body, "claude-sonnet-4-5", "weave-auto", 1)
+	c.name = "claude_known_quota_openai_byok"
+	c.configure = exhaustSubscription
+	known := c.scenario()
+	known.requests[0].body = live.requests[0].body
+	return []goldenScenario{live, known}
 }
