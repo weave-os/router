@@ -387,11 +387,13 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 	providers.CopyUpstreamHeaders(w, resp)
 	w.WriteHeader(resp.StatusCode)
 
+	combined := func() {}
+
 	if arm, ok := w.(providers.OutputProgressArmer); ok {
 		outMark, outStop := httputil.StartIdleWatchdogCause(ctx, cancel, c.outputStallTimeout(), httputil.ErrUpstreamOutputStall)
 		tpWindow, tpMinElapsed, tpMinDeltas := c.throughputParams()
 		tpMark, tpStop := httputil.StartThroughputWatchdog(ctx, cancel, tpWindow, tpMinElapsed, tpMinDeltas, httputil.ErrUpstreamSlowThroughput)
-		combined := func() {
+		combined = func() {
 			outMark()
 			tpMark()
 		}
@@ -404,7 +406,33 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 		}
 	}
 
-	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), streamBody, resp.StatusCode, w, t)
+	// Content-bearing SSE events always reset the output-stall/throughput
+	// watchdogs. Once any content has been seen, keep-alive pings reset them too,
+	// so a long omitted-thinking phase (message_start, then pings) does not trip
+	// the stall detector (#3154). A ping-only stream with zero content still
+	// aborts.
+	sawContent := false
+
+	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), streamBody, resp.StatusCode, w, t,
+		httputil.WithOnChunk(func(chunk []byte, _ bool) {
+			hasPing := false
+			for _, line := range bytes.Split(chunk, []byte("\n")) {
+				rest, ok := bytes.CutPrefix(line, []byte("event:"))
+				if !ok {
+					continue
+				}
+				if bytes.Equal(bytes.TrimSpace(rest), []byte("ping")) {
+					hasPing = true
+					continue
+				}
+				sawContent = true
+				combined()
+				return
+			}
+			if hasPing && sawContent {
+				combined()
+			}
+		}))
 }
 
 func (c *Client) Passthrough(ctx context.Context, prep providers.PreparedRequest, w http.ResponseWriter, r *http.Request) error {
