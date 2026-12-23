@@ -4,14 +4,19 @@ import (
 	"strings"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 )
 
+func usableExternalKey(key *auth.ExternalAPIKey) bool {
+	return !providers.IsRetired(key.Provider) && (len(key.Plaintext) > 0 || key.CredentialError != nil)
+}
+
 func BuildCredentialsMap(keys []*auth.ExternalAPIKey) map[string]*requestcontext.Credentials {
 	m := make(map[string]*requestcontext.Credentials, len(keys))
 	for _, key := range keys {
-		if len(key.Plaintext) == 0 && key.CredentialError == nil {
+		if !usableExternalKey(key) {
 			continue
 		}
 		m[key.Provider] = &requestcontext.Credentials{

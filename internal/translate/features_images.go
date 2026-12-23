@@ -8,10 +8,31 @@ import (
 
 const dataURLBase64Marker = ";base64,"
 
+func (e *RequestEnvelope) ImageCount() int {
+	switch e.format {
+	case FormatAnthropic:
+		return anthropicImageCount(e.structuralBody())
+	case FormatOpenAI:
+		return openAIImageCount(e.body)
+	case FormatGemini:
+		return geminiImageCount(e.body)
+	default:
+		return 0
+	}
+}
+
+func (e *RequestEnvelope) HasImages() bool {
+	return e.ImageCount() > 0
+}
+
 func (e *RequestEnvelope) base64ImageStats() (bytes, count int) {
 	switch e.format {
 	case FormatAnthropic:
-		return anthropicImageBytes(e.body)
+		bytes, count = anthropicImageBytes(e.structuralBody())
+		if e.routeShape != nil {
+			bytes += e.routeShape.omittedImageBytes
+		}
+		return bytes, count
 	case FormatOpenAI:
 		return openAIImageBytes(e.body)
 	case FormatGemini:

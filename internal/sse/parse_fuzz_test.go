@@ -1,7 +1,10 @@
 package sse_test
 
 import (
+	"strings"
 	"testing"
+
+	"weave-os/router/internal/sse"
 
 	"github.com/stretchr/testify/require"
 )
@@ -71,5 +74,34 @@ func FuzzScanner_IncrementalDrainMatchesLegacyOracle(f *testing.F) {
 		gotEvents, gotTail := drainIncrementally(chunkBySizes(body, sizes))
 		require.Equal(t, wantEvents, gotEvents)
 		require.Equal(t, wantTail, gotTail)
+	})
+}
+
+func FuzzJoinedData(f *testing.F) {
+	for _, seed := range []string{"", "  [DONE]  ", "first\n\n last ", "\t{}\n:with colon\n\t", "a\nb\nc"} {
+		f.Add(seed, []byte{1, 3, 1, 5})
+		f.Add(seed, []byte{0})
+	}
+	f.Fuzz(func(t *testing.T, values string, sizes []byte) {
+		// Construct a frame from field values. The oracle never parses wire bytes.
+		fields := strings.Split(strings.ReplaceAll(values, "\r", ""), "\n")
+		expected := make([]string, len(fields))
+		for i, field := range fields {
+			expected[i] = strings.TrimPrefix(field, " ")
+		}
+		want := strings.Join(expected, "\n")
+		for _, eol := range []string{"\n", "\r\n"} {
+			wire := "event: old" + eol + "data:" + strings.Join(fields, eol+": ignored"+eol+"id: 1"+eol+"data:") + eol + "event:  test " + eol + eol
+			events, tail := drainIncrementally(chunkBySizes([]byte(wire), sizes))
+			require.Empty(t, tail)
+			require.Len(t, events, 1)
+			raw := []byte(events[0])
+			kind, data := sse.ParseEventWithMultilineData(raw)
+			require.Equal(t, "test", string(kind))
+			require.Equal(t, want, string(data))
+			_, jsonData := sse.ParseJSONEvent(raw)
+			require.Equal(t, strings.TrimSpace(want), string(jsonData))
+			require.Equal(t, events[0], string(raw))
+		}
 	})
 }

@@ -45,12 +45,13 @@ func (s *Service) anthropicRoutingRequest(
 		return ctx, "", nil, router.Request{}, err
 	}
 
-	env, requirements, err := input.parse(cleanBody)
+	clientIdentity := routeClientIdentity(ctx, headers, cleanBody)
+	compactClaude := flags.RouteDecisionFormatFrom(ctx) == flags.RouteDecisionFormatCompact && clientIdentity.ClientApp == requestcontext.ClientAppClaudeCode
+	env, requirements, err := input.parse(cleanBody, compactClaude)
 	if err != nil {
 		return ctx, "", nil, router.Request{}, fmt.Errorf("parse request: %w", err)
 	}
 
-	clientIdentity := routeClientIdentity(ctx, headers, cleanBody)
 	ctx = requestcontext.WithClientIdentity(ctx, clientIdentity)
 	ctx = requestcontext.WithClientBudget(ctx, resolveClientBudget(clientIdentity, headers, env.Model(), modelVariant1M))
 

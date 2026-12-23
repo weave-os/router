@@ -394,16 +394,7 @@ func writeOpenAISystemAndMessagesFromAnthropic(jw *jsonWriter, body []byte, opts
 		jw.EndObj()
 	}
 
-	gjson.GetBytes(body, "messages").ForEach(func(_, msg gjson.Result) bool {
-		role := msg.Get("role").String()
-		switch role {
-		case "assistant":
-			writeOpenAIAssistantFromAnthropic(jw, msg)
-		default:
-			writeOpenAIUserFromAnthropic(jw, msg)
-		}
-		return true
-	})
+	writeOpenAIChatTurns(jw, anthropicMessagesInCallOrder(body))
 
 	jw.EndArr()
 }
@@ -533,13 +524,11 @@ func writeOpenAIUserFromAnthropic(jw *jsonWriter, msg gjson.Result) {
 		return
 	}
 
-	var toolResultRaws []string
 	var userPartRaws []string
 
 	content.ForEach(func(_, block gjson.Result) bool {
 		switch block.Get("type").String() {
 		case "tool_result":
-			toolResultRaws = append(toolResultRaws, buildOpenAIToolResultMessage(block))
 			block.Get("content").ForEach(func(_, inner gjson.Result) bool {
 				if inner.Get("type").String() == "image" {
 					if part := buildOpenAIImagePart(inner); part != "" {
@@ -564,10 +553,6 @@ func writeOpenAIUserFromAnthropic(jw *jsonWriter, msg gjson.Result) {
 		}
 		return true
 	})
-
-	for _, raw := range toolResultRaws {
-		jw.Raw(raw)
-	}
 
 	if len(userPartRaws) == 0 {
 		return

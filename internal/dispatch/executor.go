@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -144,36 +145,15 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 	}
 	record := func(attempt Attempt, outcome inference.AttemptOutcome, reason string, attemptErr error, started time.Time) {
 		result.Outcome.AttemptCount++
-		if e.sink == nil && transport.Describe == nil {
-			return
-		}
-		var latency time.Duration
-		if !started.IsZero() {
-			latency = e.now().Sub(started)
-		}
-		var diagnosis inference.AttemptDiagnosis
-		if transport.Describe != nil {
-			diagnosis = transport.Describe(attempt, attemptErr)
-		}
-		if e.sink == nil {
-			return
-		}
-		status := 0
-		if outcome == inference.AttemptOutcomeFailed {
-			status = upstreamStatus(attemptErr)
-		}
-		e.sink.RecordAttempt(ctx, inference.AttemptEvent{
-			Provenance:         provenance,
-			RequestID:          req.RequestID,
-			OperationID:        operationID,
-			AttemptIndex:       result.Outcome.AttemptCount - 1,
-			Target:             attempt.Target,
-			Outcome:            outcome,
-			FailureReason:      reason,
-			UpstreamStatusCode: status,
-			Latency:            latency,
-			Diagnosis:          diagnosis,
-		})
+		e.recordAttempt(ctx, inference.AttemptEvent{
+			Provenance:    provenance,
+			RequestID:     req.RequestID,
+			OperationID:   operationID,
+			AttemptIndex:  result.Outcome.AttemptCount - 1,
+			Target:        attempt.Target,
+			Outcome:       outcome,
+			FailureReason: reason,
+		}, attempt, attemptErr, started, transport.Describe)
 	}
 	fail := func(err error, reason string) (Result, error) {
 		result.FinalError = err
@@ -206,28 +186,31 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 			client = authorizationGuard{Client: client, target: target, authorize: authorize}
 		}
 
-		retryStart := e.now()
+		retryDeadline := e.now().Add(sameBindingRetryBudget)
 		var attemptErr error
 		for sb := 0; ; sb++ {
 			attempt.SameBindingRetry = sb
 			attemptCtx := ctx
+			var prepErr error
 			if transport.Prepare != nil {
-				prepared, prepErr := transport.Prepare(ctx, attempt)
-				if prepErr != nil {
-					record(attempt, inference.AttemptOutcomeAborted, FailureReasonPrepare, prepErr, time.Time{})
-					transport.reset()
-					if err := ctx.Err(); err != nil {
-						return fail(err, FailureReasonCanceled)
-					}
-					return fail(prepErr, FailureReasonPrepare)
-				}
-				attemptCtx = prepared
+				attemptCtx, prepErr = transport.Prepare(ctx, attempt)
 			}
-			if err := ctx.Err(); err != nil {
-				transport.reset()
-				return fail(err, FailureReasonCanceled)
-			}
+			callerErr := ctx.Err()
 			started := e.now()
+			retryExpired := sb > 0 && !started.Before(retryDeadline)
+			if prepErr != nil || retryExpired || callerErr != nil {
+				if prepErr != nil && !retryExpired {
+					record(attempt, inference.AttemptOutcomeAborted, FailureReasonPrepare, prepErr, time.Time{})
+				}
+				transport.reset()
+				if err := ctx.Err(); err != nil {
+					return fail(err, FailureReasonCanceled)
+				}
+				if retryExpired {
+					return fail(attemptErr, failureReason(attemptErr))
+				}
+				return fail(prepErr, FailureReasonPrepare)
+			}
 			attemptErr = transport.Attempt(attemptCtx, attempt, client)
 			if attemptErr == nil {
 				record(attempt, inference.AttemptOutcomeServed, "", nil, started)
@@ -261,16 +244,20 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 				return fail(attemptErr, string(FailureReasonAuthorization))
 			}
 			hasAttempts := maxAttempts <= 0 || result.Outcome.AttemptCount < maxAttempts
-			delay, retry := e.sameBindingRetryDelay(transport, attempt, attemptErr, retryStart, len(targets) == 1 && hasAttempts)
+			delay, retry := e.sameBindingRetryDelay(transport, attempt, attemptErr, retryDeadline, len(targets) == 1 && hasAttempts)
+			if err := ctx.Err(); err != nil {
+				transport.reset()
+				return fail(err, FailureReasonCanceled)
+			}
 			if !retry {
 				break
 			}
 			transport.reset()
-			sleepErr := e.sleep(attemptCtx, delay)
-			if err := ctx.Err(); err != nil {
+			ready, err := e.waitBeforeRetry(ctx, attemptCtx, delay, retryDeadline)
+			if err != nil {
 				return fail(err, FailureReasonCanceled)
 			}
-			if sleepErr != nil {
+			if !ready {
 				return fail(attemptErr, reason)
 			}
 		}
@@ -286,13 +273,33 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 		}
 		if !canFailover || i == len(targets)-1 {
 			transport.reset()
-			return fail(attemptErr, failureReason(attemptErr))
+			err := cmp.Or(ctx.Err(), attemptErr)
+			return fail(err, failureReason(err))
 		}
 	}
 	return fail(fmt.Errorf("dispatch: %s", FailureReasonAttemptBudget), FailureReasonAttemptBudget)
 }
 
-func (e *Executor) sameBindingRetryDelay(transport Transport, attempt Attempt, err error, retryStart time.Time, hasAttempts bool) (time.Duration, bool) {
+func (e *Executor) recordAttempt(ctx context.Context, event inference.AttemptEvent, attempt Attempt, err error, started time.Time, describe func(Attempt, error) inference.AttemptDiagnosis) {
+	if e.sink == nil && describe == nil {
+		return
+	}
+	if !started.IsZero() {
+		event.Latency = e.now().Sub(started)
+	}
+	if describe != nil {
+		event.Diagnosis = describe(attempt, err)
+	}
+	if e.sink == nil {
+		return
+	}
+	if event.Outcome == inference.AttemptOutcomeFailed {
+		event.UpstreamStatusCode = upstreamStatus(err)
+	}
+	e.sink.RecordAttempt(ctx, event)
+}
+
+func (e *Executor) sameBindingRetryDelay(transport Transport, attempt Attempt, err error, retryDeadline time.Time, hasAttempts bool) (time.Duration, bool) {
 	if transport.Terminal != nil && transport.Terminal(attempt, err) {
 		return 0, false
 	}
@@ -301,16 +308,29 @@ func (e *Executor) sameBindingRetryDelay(transport Transport, attempt Attempt, e
 		errors.Is(err, providers.ErrUpstreamSlowThroughput) {
 		return 0, false
 	}
-	spent := e.now().Sub(retryStart)
-	if spent >= sameBindingRetryBudget {
+	remaining := retryDeadline.Sub(e.now())
+	if remaining <= 0 {
 		return 0, false
 	}
 	delay := sameBindingBackoffBase << attempt.SameBindingRetry
 	if transport.RetryDelay == nil {
-		return delay, true
+		return delay, delay < remaining
 	}
 	chosen, retry := transport.RetryDelay(attempt, err, delay)
-	return chosen, retry && spent+chosen <= sameBindingRetryBudget
+	remaining = retryDeadline.Sub(e.now())
+	return chosen, retry && remaining > 0 && chosen < remaining
+}
+
+func (e *Executor) waitBeforeRetry(ctx, attemptCtx context.Context, delay time.Duration, retryDeadline time.Time) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	remaining := retryDeadline.Sub(e.now())
+	if remaining <= 0 || delay >= remaining {
+		return false, nil
+	}
+	sleepErr := e.sleep(attemptCtx, delay)
+	return sleepErr == nil && e.now().Before(retryDeadline), ctx.Err()
 }
 
 func (t Transport) committed() bool {

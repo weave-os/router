@@ -23,43 +23,42 @@ func splitFrom(buf []byte, start int) (event []byte, n int) {
 	return nil, 0
 }
 
-func ParseEvent(event []byte) (eventType, data []byte) {
-	return parseEvent(event, false)
+func ParseJSONEvent(event []byte) (eventType, data []byte) {
+	eventType, data = ParseEventWithMultilineData(event)
+	return eventType, bytes.TrimSpace(data)
 }
 
 func ParseEventWithMultilineData(event []byte) (eventType, data []byte) {
-	return parseEvent(event, true)
-}
-
-func parseEvent(event []byte, multilineData bool) (eventType, data []byte) {
-	remaining := event
-	for len(remaining) > 0 {
-		var line []byte
-		if idx := bytes.IndexByte(remaining, '\n'); idx >= 0 {
-			line = remaining[:idx]
-			remaining = remaining[idx+1:]
-		} else {
-			line = remaining
-			remaining = nil
+	for line := range bytes.Lines(event) {
+		line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
+		if value, ok := bytes.CutPrefix(line, []byte("event:")); ok {
+			eventType = bytes.TrimSpace(value)
+			continue
 		}
-		line = bytes.TrimRight(line, "\r")
-
-		if bytes.HasPrefix(line, []byte("event:")) {
-			eventType = bytes.TrimSpace(line[6:])
-		} else if value, ok := bytes.CutPrefix(line, []byte("data:")); ok {
-			if !multilineData {
-				if data == nil {
-					data = bytes.TrimSpace(value)
-				}
-				continue
-			}
-			value, _ = bytes.CutPrefix(value, []byte(" "))
-			if data == nil {
-				data = value[:len(value):len(value)]
-			} else {
-				data = append(append(data, '\n'), value...)
-			}
+		value, ok := dataValue(line)
+		if !ok {
+			continue
 		}
+		if data == nil {
+			data = value[:len(value):len(value)]
+			continue
+		}
+		if cap(data) == len(data) {
+			joined := make([]byte, len(data), len(event))
+			copy(joined, data)
+			data = joined
+		}
+		data = append(data, '\n')
+		data = append(data, value...)
 	}
 	return eventType, data
+}
+
+func dataValue(line []byte) ([]byte, bool) {
+	if bytes.Equal(line, []byte("data")) {
+		return line[:0], true
+	}
+	value, ok := bytes.CutPrefix(line, []byte("data:"))
+	value, _ = bytes.CutPrefix(value, []byte(" "))
+	return value, ok
 }

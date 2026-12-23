@@ -9,6 +9,7 @@ import (
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/inference"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
@@ -133,7 +134,7 @@ func (t *chatTurnDispatch) bindAndGate(ctx context.Context) (context.Context, er
 			released, ok := releaseUnservableLinkedFirst(ctx, t.decision)
 			if !ok {
 				t.log.Info("Subscription-only request cannot be served on the subscription; refusing",
-					"requested_model", t.feats.Model, "external_id", t.facts.ExternalID, "decision_provider", t.decision.Provider)
+					"requested_model", t.feats.Model, logsafe.Attr("external_id", t.facts.ExternalID), "decision_provider", t.decision.Provider)
 				return ctx, credentials.SubscriptionOnlyUnavailable(ctx)
 			}
 			ctx = released
@@ -217,7 +218,9 @@ func (t *chatTurnDispatch) dispatchAttempts(ctx, fundingCtx context.Context) (co
 	}
 	buildProviderAttempt := func(target router.Decision, targetOpts translate.EmitOptions, targetMarker string, fundingCtx context.Context) (dispatch.UpstreamAttempt, error) {
 		targetOpts.StripThinkingHistory = targetOpts.StripThinkingHistory || targetOpts.ModelSwitched
-		return buildChatAttempt(ctx, attemptDeps, target, routingpolicy.WithForcedTurnPlaceholderSignatures(targetOpts, t.routeRes), targetMarker, fundingCtx)
+		return dispatchByProvider(target, routingpolicy.WithForcedTurnPlaceholderSignatures(targetOpts, t.routeRes), &t.crossFormat, t.routeRes.TranslationEnabledProviders, func(d router.Decision, opts translate.EmitOptions) (dispatch.UpstreamAttempt, error) {
+			return buildChatAttempt(ctx, attemptDeps, d, opts, targetMarker, fundingCtx)
+		})
 	}
 
 	t.buildAttempt = t.responseSwitch.wrapBuilder(buildProviderAttempt)

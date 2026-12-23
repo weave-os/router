@@ -107,14 +107,7 @@ func escalationResponseFrames(body []byte) ([]gjson.Result, bool, bool, error) {
 			break
 		}
 		remaining = remaining[consumed:]
-		dataLines := bytes.Count(event, []byte("\ndata:"))
-		if bytes.HasPrefix(event, []byte("data:")) {
-			dataLines++
-		}
-		if dataLines > 1 {
-			return nil, true, done, fmt.Errorf("multiline escalation response event is unsupported")
-		}
-		_, payload := sse.ParseEvent(event)
+		_, payload := sse.ParseJSONEvent(event)
 		if len(payload) == 0 {
 			continue
 		}

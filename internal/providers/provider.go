@@ -48,7 +48,6 @@ const (
 	ProviderFireworks            = "fireworks"
 	ProviderDeepInfra            = "deepinfra"
 	ProviderBedrock              = "bedrock"
-	ProviderMakora               = "makora"
 	ProviderMiniMax              = "minimax"
 	ProviderTogether             = "together"
 	ProviderXAI                  = "xai"
@@ -79,7 +78,6 @@ var ProviderFamilies = map[string]TranslationFamily{
 	ProviderFireworks:     FamilyOpenAICompat,
 	ProviderDeepInfra:     FamilyOpenAICompat,
 	ProviderBedrock:       FamilyOpenAICompat,
-	ProviderMakora:        FamilyOpenAICompat,
 	ProviderMiniMax:       FamilyOpenAICompat,
 	ProviderTogether:      FamilyOpenAICompat,
 	ProviderXAI:           FamilyOpenAICompat,

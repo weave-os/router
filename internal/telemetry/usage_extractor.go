@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"bytes"
+	"maps"
 
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router/catalog"
@@ -78,7 +79,7 @@ func (u *UsageExtractor) UsageFacts() usage.Facts {
 	if u == nil {
 		return usage.Facts{}
 	}
-	return u.facts
+	return u.withPendingSSE().facts
 }
 
 func (u *UsageExtractor) SetRequestCacheTTL1h(oneHour func() bool) {
@@ -101,63 +102,53 @@ func (u *UsageExtractor) RecordOutputLimitReached() {
 }
 
 func (u *UsageExtractor) OutputLimitReached() bool {
-	return u != nil && u.outputLimitReached
+	return u != nil && u.withPendingSSE().outputLimitReached
 }
 
 func (u *UsageExtractor) Tokens() (input, output int) {
-	if u == nil {
-		return 0, 0
-	}
-	return u.facts.Input.Value, u.facts.BilledOutputTokens()
+	facts := u.UsageFacts()
+	return facts.Input.Value, facts.BilledOutputTokens()
 }
 
 func (u *UsageExtractor) CacheTokens() (creation, read int) {
-	if u == nil {
-		return 0, 0
-	}
-	return u.facts.CacheWrite.Value, u.facts.CacheRead.Value
+	facts := u.UsageFacts()
+	return facts.CacheWrite.Value, facts.CacheRead.Value
 }
 
 func (u *UsageExtractor) UsageModifiers() catalog.UsageModifiers {
 	if u == nil {
 		return catalog.UsageModifiers{}
 	}
-	oneHour := u.facts.CacheWrite1h.Value
-	if !u.facts.CacheSplitReported() && u.facts.CacheWrite.Value > 0 && u.requestCacheTTL1h != nil && u.requestCacheTTL1h() {
-		oneHour = u.facts.CacheWrite.Value
+	facts := u.UsageFacts()
+	oneHour := facts.CacheWrite1h.Value
+	if !facts.CacheSplitReported() && facts.CacheWrite.Value > 0 && u.requestCacheTTL1h != nil && u.requestCacheTTL1h() {
+		oneHour = facts.CacheWrite.Value
 	}
-	return catalog.UsageModifiers{CacheCreation1h: oneHour, InferenceGeo: u.facts.InferenceGeo}
+	return catalog.UsageModifiers{CacheCreation1h: oneHour, InferenceGeo: facts.InferenceGeo}
 }
 
 func (u *UsageExtractor) Speed() catalog.Speed {
-	if u == nil {
-		return ""
-	}
-	return u.facts.Speed
+	return u.UsageFacts().Speed
 }
 
 func (u *UsageExtractor) InferenceGeo() catalog.InferenceGeo {
-	if u == nil {
-		return ""
-	}
-	return u.facts.InferenceGeo
+	return u.UsageFacts().InferenceGeo
 }
 
 func (u *UsageExtractor) ReasoningTokens() int {
-	if u == nil {
-		return 0
-	}
-	return u.facts.Reasoning.Value
+	return u.UsageFacts().Reasoning.Value
 }
 
 func (u *UsageExtractor) AnthropicResponse() (stopReason string, toolUseBlocks int, observed bool) {
 	if u == nil {
 		return "", 0, false
 	}
+	u = u.withPendingSSE()
 	return u.stopReason, u.toolUseBlocks, u.stopReason != ""
 }
 
 func (u *UsageExtractor) OpenAIChatResponse() (finishReason string, toolCalls int, observed bool) {
+	u = u.withPendingSSE()
 	if u == nil || u.finishReason == "" {
 		return "", 0, false
 	}
@@ -166,8 +157,7 @@ func (u *UsageExtractor) OpenAIChatResponse() (finishReason string, toolCalls in
 
 func (u *UsageExtractor) scanBuffer() {
 	data := u.leftover
-
-	for {
+	for !sse.StartsJSONBody(data) {
 		event, n := u.framing.Next(data)
 		if n == 0 {
 			break
@@ -184,8 +174,23 @@ func (u *UsageExtractor) scanBuffer() {
 
 	n := copy(u.leftover, data)
 	u.leftover = u.leftover[:n]
+	if sse.StartsJSONBody(u.leftover) {
+		u.tryExtractFromJSON()
+	}
+}
 
-	u.tryExtractFromJSON()
+func (u *UsageExtractor) withPendingSSE() *UsageExtractor {
+	if u == nil || len(u.leftover) == 0 || sse.StartsJSONBody(u.leftover) {
+		return u
+	}
+	eventType, payload := sse.ParseJSONEvent(u.leftover)
+	if !gjson.ValidBytes(payload) {
+		return u
+	}
+	view := *u
+	view.toolCallIdxs = maps.Clone(u.toolCallIdxs)
+	view.extractFromSSEEvent(eventType, payload)
+	return &view
 }
 
 func (u *UsageExtractor) extractFromSSEEvent(eventType []byte, data []byte) {

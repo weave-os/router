@@ -46,7 +46,7 @@ func (e *RequestEnvelope) StripRouterFeedbackArtifacts() int {
 	default:
 		return 0
 	}
-	msgs := gjson.GetBytes(e.body, "messages")
+	msgs := gjson.GetBytes(e.structuralBody(), "messages")
 	if !msgs.IsArray() {
 		return 0
 	}
@@ -77,7 +77,7 @@ func (e *RequestEnvelope) StripRouterFeedbackArtifacts() int {
 			removed++
 			return true
 		}
-		rebuilt = append(rebuilt, msg.Raw)
+		rebuilt = append(rebuilt, e.originalMessage(idx, msg).Raw)
 		return true
 	})
 	if removed == 0 {

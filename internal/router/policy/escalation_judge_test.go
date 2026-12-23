@@ -11,7 +11,7 @@ import (
 )
 
 func TestEscalationJudgePolicyOnlyResolvesFireworks(t *testing.T) {
-	resolver := newPlanResolver(t, modelSet(policy.EscalationJudgeModel), providerSet(providers.ProviderMakora, providers.ProviderFireworks))
+	resolver := newPlanResolver(t, modelSet(policy.EscalationJudgeModel), providerSet(providers.ProviderDeepInfra, providers.ProviderFireworks))
 	plan, err := resolver.Resolve(policy.ResolutionRequest{Purpose: policy.PurposeEscalationJudge})
 	require.NoError(t, err)
 	assert.Equal(t, providers.ProviderFireworks, plan.SelectedTarget().Provider)
@@ -19,8 +19,8 @@ func TestEscalationJudgePolicyOnlyResolvesFireworks(t *testing.T) {
 	assert.Empty(t, plan.AlternativeTargets())
 	assert.Equal(t, 1, plan.Budget().MaxAttempts)
 	assert.EqualValues(t, 20_000, plan.Budget().TimeoutMillis)
-	resolver = newPlanResolver(t, modelSet(policy.EscalationJudgeModel), providerSet(providers.ProviderMakora))
-	_, err = resolver.Resolve(policy.ResolutionRequest{Purpose: policy.PurposeEscalationJudge, RouterRequest: router.Request{EnabledProviders: providerSet(providers.ProviderMakora)}})
+	resolver = newPlanResolver(t, modelSet(policy.EscalationJudgeModel), providerSet(providers.ProviderDeepInfra))
+	_, err = resolver.Resolve(policy.ResolutionRequest{Purpose: policy.PurposeEscalationJudge, RouterRequest: router.Request{EnabledProviders: providerSet(providers.ProviderDeepInfra)}})
 	require.Error(t, err)
 }
 

@@ -9,7 +9,6 @@ var APIKeyEnvVars = map[string]string{
 	ProviderFireworks:            "FIREWORKS_API_KEY",
 	ProviderDeepInfra:            "DEEPINFRA_API_KEY",
 	ProviderBedrock:              "AWS_BEARER_TOKEN_BEDROCK",
-	ProviderMakora:               "MAKORA_API_KEY",
 	ProviderMiniMax:              "MINIMAX_API_KEY",
 	ProviderTogether:             "TOGETHER_API_KEY",
 	ProviderXAI:                  "XAI_API_KEY",
