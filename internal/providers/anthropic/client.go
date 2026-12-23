@@ -411,15 +411,20 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 }
 
 type sseStreamProgress struct {
-	markStall        func()
-	pingsResetStall  bool
-	pending          []byte
+	markStall       func()
+	pingsResetStall bool
+	pending         []byte
 }
+
+const maxSSEPendingLine = 16 << 10
 
 func (p *sseStreamProgress) onChunk(chunk []byte, _ bool) {
 	data := append(p.pending, chunk...)
 	lines := bytes.Split(data, []byte("\n"))
 	p.pending = append([]byte(nil), lines[len(lines)-1]...)
+	if len(p.pending) > maxSSEPendingLine {
+		p.pending = p.pending[:0]
+	}
 	for _, line := range lines[:len(lines)-1] {
 		rest, ok := bytes.CutPrefix(line, []byte("event:"))
 		if !ok {
