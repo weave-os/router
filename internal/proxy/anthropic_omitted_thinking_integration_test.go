@@ -60,14 +60,14 @@ func longThinkingUpstream(t *testing.T, display string, outputStall time.Duratio
 		if display == "summarized" && !send("content_block_start", thinkingStart) {
 			return
 		}
-		if !sendKeepalives(w, r, send, display, outputStall) {
+		if !sendKeepalives(r, send, display, outputStall) {
 			return
 		}
 		sendCompletionFrames(send, display, thinkingStart)
 	}))
 }
 
-func sendKeepalives(w http.ResponseWriter, r *http.Request, send func(event, fields string) bool, display string, outputStall time.Duration) bool {
+func sendKeepalives(r *http.Request, send func(event, fields string) bool, display string, outputStall time.Duration) bool {
 	for range 20 {
 		event, fields := "ping", ""
 		if display == "summarized" {

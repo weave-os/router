@@ -387,17 +387,17 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 	providers.CopyUpstreamHeaders(w, resp)
 	w.WriteHeader(resp.StatusCode)
 
-	progress := &sseStreamProgress{}
+	progress := &sseStreamProgress{pingsResetStall: gjson.GetBytes(body, "thinking.display").String() == "omitted"}
 
 	if arm, ok := w.(providers.OutputProgressArmer); ok {
 		outMark, outStop := httputil.StartIdleWatchdogCause(ctx, cancel, c.outputStallTimeout(), httputil.ErrUpstreamOutputStall)
 		tpWindow, tpMinElapsed, tpMinDeltas := c.throughputParams()
 		tpMark, tpStop := httputil.StartThroughputWatchdog(ctx, cancel, tpWindow, tpMinElapsed, tpMinDeltas, httputil.ErrUpstreamSlowThroughput)
-		progress.combined = func() {
+		progress.markStall = outMark
+		if arm.ArmOutputProgress(timing.FirstOutputMark(ctx, func() {
 			outMark()
 			tpMark()
-		}
-		if arm.ArmOutputProgress(timing.FirstOutputMark(ctx, progress.mark)) {
+		})) {
 			defer outStop()
 			defer tpStop()
 		} else {
@@ -411,33 +411,29 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 }
 
 type sseStreamProgress struct {
-	combined   func()
-	sawContent bool
-}
-
-func (p *sseStreamProgress) mark() {
-	if p.combined != nil {
-		p.combined()
-	}
+	markStall        func()
+	pingsResetStall  bool
+	pending          []byte
 }
 
 func (p *sseStreamProgress) onChunk(chunk []byte, _ bool) {
-	hasPing := false
-	for _, line := range bytes.Split(chunk, []byte("\n")) {
+	data := append(p.pending, chunk...)
+	lines := bytes.Split(data, []byte("\n"))
+	p.pending = append([]byte(nil), lines[len(lines)-1]...)
+	for _, line := range lines[:len(lines)-1] {
 		rest, ok := bytes.CutPrefix(line, []byte("event:"))
 		if !ok {
 			continue
 		}
 		if bytes.Equal(bytes.TrimSpace(rest), []byte("ping")) {
-			hasPing = true
+			if p.pingsResetStall && p.markStall != nil {
+				p.markStall()
+			}
 			continue
 		}
-		p.sawContent = true
-		p.mark()
-		return
-	}
-	if hasPing && p.sawContent {
-		p.mark()
+		if p.markStall != nil {
+			p.markStall()
+		}
 	}
 }
 
