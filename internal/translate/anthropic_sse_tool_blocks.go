@@ -1,13 +1,23 @@
 package translate
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/tidwall/gjson"
 )
 
+var ErrAmbiguousToolCallIndex = errors.New("upstream tool call delta omits index and would merge into a different call")
+
 func (t *AnthropicSSETranslator) emitToolCallDelta(tc gjson.Result) error {
-	idx := int(tc.Get("index").Int())
+	indexField := tc.Get("index")
+	idx := int(indexField.Int())
+	if !indexField.Exists() {
+		id := tc.Get("id").String()
+		if entry, ok := t.toolLedger.Entry(0); ok && id != "" && entry.SourceID != "" && entry.SourceID != id {
+			return ErrAmbiguousToolCallIndex
+		}
+	}
 	entry := t.toolLedger.AppendArguments(idx, tc.Get("id").String(), tc.Get("function.name").String(), tc.Get("function.arguments").String())
 	if entry.Name == "" {
 		return nil
