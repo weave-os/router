@@ -1,7 +1,6 @@
 package translate_test
 
 import (
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -22,8 +21,7 @@ func TestAnthropicSSETranslatorRejectsAmbiguousUnindexedToolCallDelta(t *testing
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(http.StatusOK)
 	_, err := w.Write([]byte(missingIndexUpstream))
-	require.Error(t, err)
-	require.True(t, errors.Is(err, translate.ErrAmbiguousToolCallIndex), "got %v", err)
+	require.ErrorIs(t, err, translate.ErrAmbiguousToolCallIndex)
 }
 
 func TestAnthropicSSETranslatorAllowsUnindexedDeltaWhenUnambiguous(t *testing.T) {
