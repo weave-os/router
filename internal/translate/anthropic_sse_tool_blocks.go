@@ -12,9 +12,12 @@ var ErrAmbiguousToolCallIndex = errors.New("upstream tool call delta omits index
 func (t *AnthropicSSETranslator) emitToolCallDelta(tc gjson.Result) error {
 	indexField := tc.Get("index")
 	idx := int(indexField.Int())
-	if !indexField.Exists() {
+	if !indexField.Exists() || indexField.Type == gjson.Null {
 		id := tc.Get("id").String()
-		if entry, ok := t.toolLedger.Entry(0); ok && id != "" && entry.SourceID != "" && entry.SourceID != id {
+		if entry, ok := t.toolLedger.Entry(0); ok && id != "" && entry.SourceID != id {
+			return ErrAmbiguousToolCallIndex
+		}
+		if id == "" && len(t.toolLedger.Entries()) > 0 {
 			return ErrAmbiguousToolCallIndex
 		}
 	}
