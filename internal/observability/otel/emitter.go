@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cenkalti/backoff/v5"
 	"google.golang.org/protobuf/proto"
 
 	"weave-os/router/internal/telemetry"
@@ -264,9 +265,16 @@ func (e *Emitter) logWorker() {
 
 func (e *Emitter) exportBatch(spans []*tracev1.Span) {
 	err := e.postSpans(spans)
-	if e.retryTraces && errors.Is(err, context.DeadlineExceeded) && e.exportCtx.Err() == nil {
+	if e.retryTraces && errors.Is(err, context.DeadlineExceeded) {
 		retry := reportingSpans(spans)
 		if len(retry) > 0 {
+			delay := backoff.NewExponentialBackOff()
+			delay.Reset()
+			select {
+			case <-e.exportCtx.Done():
+				return
+			case <-time.After(delay.NextBackOff()):
+			}
 			observability.Get().Warn("Retrying timed out OTLP reporting spans", "span_count", len(retry), "batch_size", len(spans))
 			err = e.postSpans(retry)
 		}

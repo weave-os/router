@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -69,6 +70,30 @@ func TestManagedReportingTimeoutRetriesOnlyKeyedSpans(t *testing.T) {
 	require.True(t, proto.Equal(&first, &retry))
 }
 
+func TestCancelDuringReportingBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := managedExportConfig()
+		cfg.BatchSize = 1
+		em, err := NewEmitter(cfg)
+		require.NoError(t, err)
+		var posts int
+		em.client.Transport = exportTransport(func(req *http.Request) (*http.Response, error) {
+			posts++
+			return nil, context.DeadlineExceeded
+		})
+		b := em.NewBuffer()
+		b.Record(telemetry.Span{
+			Name:  "router.upstream",
+			Attrs: telemetry.NewAttrBuilder(2).String("external_id", "synthetic").String("request_id", "example").Build(),
+		})
+		b.Flush()
+		synctest.Wait()
+		em.cancelExport()
+		require.NoError(t, em.Shutdown(t.Context()))
+		require.Equal(t, 1, posts)
+	})
+}
+
 func TestReportingRetryBoundaries(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -103,8 +128,11 @@ func TestReportingRetryBoundaries(t *testing.T) {
 				if tc.status == 0 {
 					return nil, context.DeadlineExceeded
 				}
-				header := http.Header{"Location": {"https://example.org/other"}}
-				return &http.Response{StatusCode: tc.status, Header: header, Body: http.NoBody}, nil
+				return &http.Response{
+					StatusCode: tc.status,
+					Header:     http.Header{"Location": {"https://example.org/other"}},
+					Body:       http.NoBody,
+				}, nil
 			})
 			if tc.logOnly {
 				em.EnqueueLog(&logsv1.LogRecord{})

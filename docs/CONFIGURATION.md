@@ -1436,14 +1436,15 @@ The router exports per-request trace spans to any OTLP-compatible collector.
 Each proxied request emits two spans (`router.decision` and `router.upstream`)
 with routing decisions, token usage, cost estimates, and latency. Export is
 async/non-blocking; when `OTEL_EXPORTER_OTLP_ENDPOINT` is unset, OTel is
-fully disabled at zero runtime cost. The configured endpoint determines where
-exports go.
+fully disabled at zero runtime cost. The exporter has no fallback analytics
+destination.
 
 On a trace request timeout, managed workers using the authenticated Weave
-ingest endpoint retry once with the original `router.decision`, `router.upstream`
+ingest endpoint wait 250–750 ms before retrying once to avoid synchronized
+retries. The retry sends only the original `router.decision`, `router.upstream`
 and `router.usage_bypass` spans that carry both `external_id` and `request_id`.
 Ingest deduplicates these reports by request ID and span type. Each attempt
-uses the configured HTTP timeout and shutdown can cancel either attempt.
+uses the configured HTTP timeout. Shutdown can cancel the wait or either attempt.
 Other collectors, other spans and logs get a single attempt.
 
 Router-originated provider calls that are not the client's turn (switch
