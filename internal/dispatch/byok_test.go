@@ -112,7 +112,7 @@ func TestBYOKRotationBoundaries(t *testing.T) {
 					return &providers.UpstreamErrorResponse{Status: status}
 				},
 			})
-			checkResult(t, err, tc.cancelMidAttempt, tc.statuses[len(tc.statuses)-1])
+			requireFinalOutcome(t, err, tc.cancelMidAttempt, tc.statuses[len(tc.statuses)-1])
 			require.Equal(t, tc.want, seen)
 			require.Equal(t, len(seen), result.Outcome.AttemptCount)
 			require.Equal(t, "synthetic-primary", string(creds.APIKey))
@@ -120,7 +120,7 @@ func TestBYOKRotationBoundaries(t *testing.T) {
 	}
 }
 
-func checkResult(t *testing.T, err error, canceled bool, status int) {
+func requireFinalOutcome(t *testing.T, err error, canceled bool, status int) {
 	t.Helper()
 	if canceled {
 		require.ErrorIs(t, err, context.Canceled)
@@ -131,4 +131,22 @@ func checkResult(t *testing.T, err error, canceled bool, status int) {
 		require.ErrorAs(t, err, &upstream)
 		require.Equal(t, status, upstream.Status)
 	}
+}
+
+func TestSubscriptionRateLimitDoesNotRotatePreparedPool(t *testing.T) {
+	key := &auth.ExternalAPIKey{ID: "external", Provider: primary.Provider, AuthType: auth.AuthTypeBearer, Plaintext: []byte("synthetic-primary\nsynthetic-backup")}
+	ctx := requestcontext.WithCredentials(t.Context(), credentials.BuildCredentialsMap([]*auth.ExternalAPIKey{key})[primary.Provider])
+	executor := newExecutor(t, map[string]providers.Client{primary.Provider: &fakeUpstream{}, backup.Provider: &fakeUpstream{}}, &recorder{})
+	var seen []string
+	_, err := executor.Run(ctx, inference.InvocationRequest{}, fakePlan{selected: primary, alternatives: []inference.Target{backup}}, dispatch.Transport{
+		FailedContext: func(ctx context.Context) context.Context {
+			return requestcontext.WithCredentials(ctx, &requestcontext.Credentials{Source: requestcontext.SourceSubscription})
+		},
+		Attempt: func(_ context.Context, a dispatch.Attempt, _ providers.Client) error {
+			seen = append(seen, a.Target.Provider)
+			return &providers.UpstreamErrorResponse{Status: http.StatusTooManyRequests}
+		},
+	})
+	requireFinalOutcome(t, err, false, http.StatusTooManyRequests)
+	require.Equal(t, []string{primary.Provider, backup.Provider}, seen)
 }

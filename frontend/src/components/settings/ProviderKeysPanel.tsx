@@ -466,7 +466,7 @@ export function ProviderKeysPanel() {
         usingWIF || usingFederation
           ? ""
           : effectiveAuthType === "bearer"
-            ? [keyValue.trim(), ...backupKeys.map(value => value.trim()).filter(Boolean)].join("\n")
+            ? joinBearerKeys(keyValue, backupKeys)
             : keyValue.trim(),
         name.trim() || undefined,
         usingFederation ? undefined : baseURL.trim() || undefined,
@@ -956,6 +956,10 @@ function ProviderPicker({
   );
 }
 
+function joinBearerKeys(primary: string, backups: string[]): string {
+  return [primary.trim(), ...backups.map(value => value.trim()).filter(Boolean)].join("\n");
+}
+
 function BackupFields({
   backupKeys,
   setBackupKeys,
@@ -1012,13 +1016,12 @@ function ReplaceBearerKeys({
         className="mt-2 space-y-2"
         onSubmit={async event => {
           event.preventDefault();
-          if (saving || !primary.trim()) return;
+          if (saving) return;
           setSaving(true);
           try {
-            const keys = [primary.trim(), ...backups.map(value => value.trim()).filter(Boolean)];
             await api.providerKeys.upsert(
               saved.provider,
-              keys.join("\n"),
+              joinBearerKeys(primary, backups),
               saved.name ?? undefined,
               saved.base_url,
               saved.model_aliases,
