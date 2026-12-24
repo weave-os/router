@@ -361,7 +361,7 @@ func TestTemporaryEscalationUsageCannotHoldNextTurn(t *testing.T) {
 	decision := router.Decision{
 		Model: target, Reason: "hmm_policy(group=maximum)",
 		Metadata: &router.RoutingMetadata{Escalation: &escalation.Decision{
-			Outcome: escalation.OutcomeMaximum, Constrained: true, SkipSessionPin: true,
+			Outcome: escalation.OutcomeMaximum, Constrained: true, TurnOnlyTarget: target,
 		}},
 	}
 	_, recorded := hmm.RecordTurnHistory(ctx, rows, continuity.TurnHistoryRecord{

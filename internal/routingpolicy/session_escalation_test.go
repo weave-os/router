@@ -105,7 +105,7 @@ func TestRouteEscalatedPersistsSessionPinWhenFloorRoutingApplied(t *testing.T) {
 		Effective: escalation.Maximum, Outcome: escalation.OutcomePromoted,
 		Constrained: true,
 	}
-	escalated.Metadata.Escalation.SkipSessionPin = true
+	escalated.Metadata.Escalation.TurnOnlyTarget = escalated.Model
 	turn.Scorer = fixedEscalationScorer{decision: escalated}
 	turn.Request.Escalation = &escalation.Constraint{Escalate: true}
 	got, err = turn.RouteEscalated(context.Background(), floor.New(nil, nil), floor.Facts{}, res)

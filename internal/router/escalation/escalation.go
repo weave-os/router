@@ -71,7 +71,7 @@ type Decision struct {
 	Effective      Group   `json:"effective"`
 	Outcome        Outcome `json:"outcome"`
 	Constrained    bool    `json:"constrained"`
-	SkipSessionPin bool    `json:"-"`
+	TurnOnlyTarget string  `json:"-"`
 }
 
 type Prediction struct {

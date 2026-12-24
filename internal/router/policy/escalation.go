@@ -12,23 +12,23 @@ import (
 	"weave-os/router/internal/router/escalation"
 )
 
-func preferMaxEscalation(ctx context.Context, req router.Request, resolved ResolvedCandidates, pick *SelectionPick, selectionErr error) bool {
+func preferMaxEscalation(ctx context.Context, req router.Request, resolved ResolvedCandidates, pick *SelectionPick, selectionErr error) string {
 	if selectionErr != nil && !errors.Is(selectionErr, ErrNoEligibleArm) {
-		return false
+		return ""
 	}
 	if req.Escalation == nil || !req.Escalation.Escalate ||
 		req.ShadowMode || req.ForceCluster != "" || req.ForceModel != "" {
-		return false
+		return ""
 	}
 	identity, managed := requestcontext.ServingIdentityFromContext(ctx)
 	if !managed || identity.Plan != "max" || req.ProductEligibility.Product() != eligibility.ProductMaxSubscription ||
 		!flags.BoolOr(ctx, flags.KeyMaxEscalationKimi, false) {
-		return false
+		return ""
 	}
 	_, explicitTarget := req.ClusterArmOverrides[escalation.TargetClusterLabel]
 	_, explicitMaximum := req.ClusterArmOverrides[string(escalation.Maximum)]
 	if _, pinned := router.HonouredPolicyPin(ctx); pinned || explicitTarget || explicitMaximum {
-		return false
+		return ""
 	}
 	for _, candidate := range resolved.Candidates {
 		model, ok := catalog.ByID(candidate.CatalogID)
@@ -43,18 +43,20 @@ func preferMaxEscalation(ctx context.Context, req router.Request, resolved Resol
 		pick.Trace.SelectedArm = pick.Arm
 		pick.Trace.SelectedGroup = pick.Group
 		pick.Trace.OverrideReason = router.SelectionOverrideEscalation
-		return true
+		return candidate.CatalogID
 	}
-	return false
+	return ""
 }
 
 func (r *SidecarRouter) selectWithEscalation(ctx context.Context, req router.Request, original SelectionInput, resolved ResolvedCandidates) (SelectionPick, *escalation.Decision, error) {
 	input, decision, constrained := constrainEscalation(req, original, resolved)
 	pick, err := r.selectEscalationArm(ctx, req, input, resolved, constrained)
-	if decision != nil && decision.Effective == escalation.Maximum && preferMaxEscalation(ctx, req, resolved, &pick, err) {
-		decision.SkipSessionPin = true
-		decision.Constrained = true
-		return pick, decision, nil
+	if decision != nil && decision.Effective == escalation.Maximum {
+		decision.TurnOnlyTarget = preferMaxEscalation(ctx, req, resolved, &pick, err)
+		if decision.TurnOnlyTarget != "" {
+			decision.Constrained = true
+			return pick, decision, nil
+		}
 	}
 	for err != nil && constrained && errors.Is(err, ErrNoEligibleArm) {
 		input, decision, constrained = fallbackEscalation(req, original, resolved, decision)

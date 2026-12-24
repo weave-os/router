@@ -14,7 +14,10 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/escalation"
 	"weave-os/router/internal/router/policy"
+	"weave-os/router/internal/routingpolicy"
+	"weave-os/router/internal/translate"
 )
 
 func escalationCompletionContext() context.Context {
@@ -134,4 +137,17 @@ func TestEscalationCompletionWaitsForResponsesFinalization(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEscalationCompletionRecognizesTurnOnlyTarget(t *testing.T) {
+	var svc Service
+	route := routingpolicy.TurnRoute{Decision: router.Decision{
+		Model:    "target",
+		Metadata: &router.RoutingMetadata{Escalation: &escalation.Decision{Constrained: true, TurnOnlyTarget: "target"}},
+	}}
+	done := svc.escalationCompletion(context.Background(), route, nil, nil, translate.EscalationResponseResponses)
+	require.True(t, done.ServedTarget)
+	route.Decision.Model = "fallback"
+	done = svc.escalationCompletion(context.Background(), route, nil, nil, translate.EscalationResponseResponses)
+	require.False(t, done.ServedTarget)
 }

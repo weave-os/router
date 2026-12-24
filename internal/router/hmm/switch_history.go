@@ -132,7 +132,7 @@ func writeHistoryUsage(ctx context.Context, rows continuity.HistoryRows, session
 const temporaryHistoryReason = "hmm_history_turn_only"
 
 func historyStoredReason(fresh, decision router.Decision) string {
-	if decision.Metadata != nil && decision.Metadata.Escalation != nil && decision.Metadata.Escalation.SkipSessionPin {
+	if decision.Metadata != nil && decision.Metadata.Escalation != nil && decision.Metadata.Escalation.TurnOnlyTarget != "" {
 		return temporaryHistoryReason
 	}
 	if IsDecision(fresh) {
