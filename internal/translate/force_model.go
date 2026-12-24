@@ -78,10 +78,14 @@ func isInstructionMessage(msg gjson.Result) bool {
 }
 
 func isWrappedTextOnly(content gjson.Result, openTag, closeTag string) bool {
-	var text string
+	text := trimmedTextOnly(content)
+	return strings.HasPrefix(text, openTag) && strings.HasSuffix(text, closeTag)
+}
+
+func trimmedTextOnly(content gjson.Result) string {
 	switch {
 	case content.Type == gjson.String:
-		text = content.String()
+		return strings.TrimSpace(content.String())
 	case content.IsArray():
 		var b strings.Builder
 		for _, part := range content.Array() {
@@ -89,16 +93,13 @@ func isWrappedTextOnly(content gjson.Result, openTag, closeTag string) bool {
 			case "text", "input_text":
 				b.WriteString(part.Get("text").String())
 			default:
-
-				return false
+				return ""
 			}
 		}
-		text = b.String()
+		return strings.TrimSpace(b.String())
 	default:
-		return false
+		return ""
 	}
-	text = strings.TrimSpace(text)
-	return strings.HasPrefix(text, openTag) && strings.HasSuffix(text, closeTag)
 }
 
 type commandTextCandidate struct {
