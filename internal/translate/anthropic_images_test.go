@@ -40,29 +40,34 @@ func TestAnthropicGIFFramePlacement(t *testing.T) {
 	prep, err := env.PrepareAnthropic(nil, translate.EmitOptions{TargetProvider: providers.ProviderAnthropic, TargetModel: "claude-opus-5-5"})
 	require.NoError(t, err)
 	data := gjson.GetBytes(prep.Body, "messages.0.content.0.source.data").Str
-	result, err := png.Decode(base64.NewDecoder(base64.StdEncoding, strings.NewReader(data)))
+	resized, err := png.Decode(base64.NewDecoder(base64.StdEncoding, strings.NewReader(data)))
 	require.NoError(t, err)
-	require.Equal(t, image.Rect(0, 0, 8000, 240), result.Bounds())
-	require.Equal(t, color.RGBA{255, 255, 255, 255}, color.RGBAModel.Convert(result.At(3240, 120)))
-	require.Equal(t, color.RGBA{}, color.RGBAModel.Convert(result.At(100, 120)))
+	require.Equal(t, image.Rect(0, 0, 8000, 240), resized.Bounds())
+	require.Equal(t, color.RGBA{255, 255, 255, 255}, color.RGBAModel.Convert(resized.At(3240, 120)))
+	require.Equal(t, color.RGBA{}, color.RGBAModel.Convert(resized.At(100, 120)))
 }
 
 func TestAnthropicImageDecodeBudget(t *testing.T) {
-	// Two distinct truncated GIFs with 10,000 x 4,000 logical screens.
-	header := "GIF89a\x10\x27\xa0\x0f\x00\x00\x00"
-	first := base64.StdEncoding.EncodeToString([]byte(header))
-	second := base64.StdEncoding.EncodeToString([]byte(header + "\x00"))
-	original := screenshotPNG(t, 8001, 1)
+	// Truncated 4K GIFs exercise the full decode charge without allocating each frame.
+	header := "GIF89a\x00\x0f\x70\x08\x00\x00\x00"
+	original := screenshotPNG(t, 3840, 2160)
 	for _, tc := range []struct {
-		name, next   string
-		wantOriginal bool
+		name             string
+		distinct, copies int
+		wantOriginal     bool
 	}{
-		{"duplicate charged once", first, false},
-		{"distinct failures exhaust budget", second, true},
+		{"twenty-one 4K images", 20, 1, false},
+		{"duplicates charged once", 20, 2, false},
+		{"distinct failures exhaust budget", 21, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const block = `{"type":"image","source":{"type":"base64","media_type":"image/gif","data":"%s"}},`
-			body := fmt.Appendf(nil, `{"model":"claude-opus-5-5","max_tokens":1024,"messages":[{"role":"user","content":[`+block+block+`{"type":"image","source":{"type":"base64","media_type":"image/png","data":"%s"}}]}]}`, first, tc.next, original)
+			var history strings.Builder
+			for i := range tc.distinct {
+				data := base64.StdEncoding.EncodeToString(append([]byte(header), byte(i)))
+				history.WriteString(strings.Repeat(fmt.Sprintf(block, data), tc.copies))
+			}
+			body := fmt.Appendf(nil, `{"model":"claude-opus-5-5","max_tokens":1024,"messages":[{"role":"user","content":[%s{"type":"image","source":{"type":"base64","media_type":"image/png","data":"%s"}}]}]}`, history.String(), original)
 			env, err := translate.ParseAnthropic(body)
 			require.NoError(t, err)
 			prep, err := env.PrepareAnthropic(nil, translate.EmitOptions{TargetProvider: providers.ProviderAnthropic, TargetModel: "claude-opus-5-5"})
