@@ -31,6 +31,9 @@ func routeUsageSpan(externalID string, params turnrecord.InsertTelemetryParams, 
 		Float64("cost.actual_output_usd", params.ActualOutputCostUSD).
 		Int64("latency.total_ms", params.TotalLatencyMs).
 		Int64("upstream.status_code", int64(params.UpstreamStatusCode))
+	if params.EffortSource == turnrecord.EffortSourceGatewayReport {
+		attrs.String("routing.gateway_applied_effort", params.EffortSent)
+	}
 	if params.CacheCreationTokens != nil {
 		attrs.Int64("usage.cache_creation_input_tokens", int64(*params.CacheCreationTokens))
 	}

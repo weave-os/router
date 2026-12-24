@@ -244,8 +244,23 @@ mode.
   names the router provider ID of the endpoint that actually served it (for
   a gateway, `anthropic_gateway` or `openai_gateway`); it is honoured only
   when the router kept the reported `model`, the request may use that provider
-  and it serves that model, and is ignored otherwise, so a wrong value never drops the usage. The
-  router writes the counts, the served model and the turn end onto the
+  and it serves that model, and is ignored otherwise, so a wrong value never drops the usage.
+
+  For effort-aware reporting, add the optional top-level `applied_effort`
+  from the **final successful outbound request** after overrides, retries
+  and fallbacks. Read `output_config.effort` for Messages, `reasoning_effort`
+  for Chat Completions or `reasoning.effort` for Responses. For example,
+  if the gateway used medium effort despite a high recommendation, send
+  `{"model":"claude-sonnet-5-5","applied_effort":"medium","usage":{"input_tokens":120,"output_tokens":45}}`.
+  Omit the field when the actual setting is unknown or the provider chose its
+  default. The router accepts an exact level supported by the served model
+  when it keeps the reported model and provider. Unsupported or missing
+  values leave usage intact and omit `routing.gateway_applied_effort` from
+  the upstream span. Only telemetry rows with `effort_source=gateway_report`
+  identify `effort_sent` as gateway-confirmed. Other route callbacks can
+  carry the decision's recommended effort in that column.
+
+  The router writes the counts, the served model and the turn end onto the
   switch-history row (the force-model history row for a forced turn), and `stop_reason: "max_tokens"` marks the output limit.
   When the reported model is a different base model from the decided one, the row has no active pin, and the write advances the row's turn end, the router also clears the decided model's policy band from that row, so the next turn is not compared against a band that belonged to another model.
   It writes one telemetry row per decision and no usage or billing row. The

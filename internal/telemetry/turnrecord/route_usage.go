@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,6 +15,8 @@ import (
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
 )
+
+const EffortSourceGatewayReport = "gateway_report"
 
 type RouteUsageTelemetry struct {
 	RequestID                 string   `json:"req,omitempty"`
@@ -89,6 +92,10 @@ func BuildRouteUsageParams(in RouteUsageParamsInput) (InsertTelemetryParams, int
 		return InsertTelemetryParams{}, 0, false
 	}
 	servedModel, _ := armid.SplitEffort(in.Usage.ServedModel)
+	if effort := in.Report.AppliedEffort; effort != "" && slices.Contains(router.Lookup(servedModel).Reasoning().Levels, effort) {
+		tel.EffortSent = effort
+		tel.EffortSource = EffortSourceGatewayReport
+	}
 	baselineModel := cmp.Or(tel.BaselineModel, tel.RequestedModel)
 	reqPricing, _ := catalog.PrimaryPriceFor(baselineModel)
 	actPricing, ok := catalog.PriceFor(in.ServedProvider, servedModel)

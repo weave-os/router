@@ -14,6 +14,7 @@ type RouteResult struct {
 
 type RouteUsageReport struct {
 	Model                      string
+	AppliedEffort              string
 	StopReason                 string
 	InputTokens                int
 	CacheReadInputTokens       int

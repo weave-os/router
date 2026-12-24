@@ -100,6 +100,7 @@ func parseRouteUsageReport(body []byte) (router.RouteUsageReport, string) {
 	}
 	return router.RouteUsageReport{
 		Model:                      strings.TrimSpace(model.Str),
+		AppliedEffort:              gjson.GetBytes(body, "applied_effort").Str,
 		StopReason:                 stopReason,
 		OutputLimitReached:         outputLimitReached,
 		InputTokens:                counts[usageInputTokens],

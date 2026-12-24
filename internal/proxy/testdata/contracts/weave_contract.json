@@ -876,6 +876,7 @@
     "routing.estimated_input_tokens",
     "routing.fresh_classifier_margin",
     "routing.fresh_policy_group",
+    "routing.gateway_applied_effort",
     "routing.llm_escalation_applied",
     "routing.model_changed",
     "routing.pin_role",
