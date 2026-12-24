@@ -7,7 +7,7 @@ import (
 	"weave-os/router/internal/telemetry/turnrecord"
 )
 
-func routeUsageSpan(externalID string, params turnrecord.InsertTelemetryParams, warmPrefill int, end time.Time) telemetry.Span {
+func routeUsageSpan(externalID string, params turnrecord.InsertTelemetryParams, fields turnrecord.RouteUsageSpanFields, end time.Time) telemetry.Span {
 	attrs := telemetry.NewAttrBuilder(26).
 		String("external_id", externalID).
 		String("request_id", params.RequestID).
@@ -24,7 +24,7 @@ func routeUsageSpan(externalID string, params turnrecord.InsertTelemetryParams, 
 		Int64("usage.input_tokens", int64(params.InputTokens)).
 		Int64("usage.output_tokens", int64(params.OutputTokens)).
 		String("usage.inference_geo", params.InferenceGeo).
-		Int64("cost.baseline_warm_prefill_tokens", int64(warmPrefill)).
+		Int64("cost.baseline_warm_prefill_tokens", int64(fields.WarmPrefill)).
 		Float64("cost.requested_input_usd", params.RequestedInputCostUSD).
 		Float64("cost.requested_output_usd", params.RequestedOutputCostUSD).
 		Float64("cost.actual_input_usd", params.ActualInputCostUSD).
@@ -33,6 +33,8 @@ func routeUsageSpan(externalID string, params turnrecord.InsertTelemetryParams, 
 		Int64("upstream.status_code", int64(params.UpstreamStatusCode))
 	if params.EffortSource == turnrecord.EffortSourceGatewayReport {
 		attrs.String("routing.gateway_applied_effort", params.EffortSent)
+	} else if fields.RecommendedEffort != "" {
+		attrs.String("routing.gateway_recommended_effort", fields.RecommendedEffort)
 	}
 	if params.CacheCreationTokens != nil {
 		attrs.Int64("usage.cache_creation_input_tokens", int64(*params.CacheCreationTokens))

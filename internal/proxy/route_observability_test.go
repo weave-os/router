@@ -129,7 +129,14 @@ func TestRouteObservability_GatewayAppliedEffort(t *testing.T) {
 		"unsupported minimal": {`{"model":"gpt-5.6-sol","applied_effort":"minimal","usage":{"output_tokens":5}}`, ""},
 		"messages none":       {`{"model":"claude-sonnet-5-5","applied_effort":"none","usage":{"output_tokens":5}}`, ""},
 		"messages minimal":    {`{"model":"claude-sonnet-5-5","applied_effort":"minimal","usage":{"output_tokens":5}}`, ""},
-		"recommendation":      {`{"model":"claude-sonnet-5-5","effort":"medium","usage":{"output_tokens":5}}`, ""},
+		"null effort":         {`{"model":"claude-sonnet-5-5","applied_effort":null,"usage":{"output_tokens":5}}`, ""},
+		"empty effort":        {`{"model":"claude-sonnet-5-5","applied_effort":"","usage":{"output_tokens":5}}`, ""},
+		"fallback omitted":    {`{"model":"claude-opus-5-5","usage":{"output_tokens":5}}`, ""},
+		"rejected model":      {`{"model":"unrecognized","usage":{"output_tokens":5}}`, ""},
+		"rejected provider":   {`{"model":"claude-sonnet-5-5","served_by":"unknown","usage":{"output_tokens":5}}`, ""},
+		"malformed provider":  {`{"model":"claude-sonnet-5-5","served_by":42,"usage":{"output_tokens":5}}`, ""},
+		"provider null":       {`{"model":"claude-sonnet-5-5","served_by":null,"usage":{"output_tokens":5}}`, ""},
+		"provider blank":      {`{"model":"claude-sonnet-5-5","served_by":" ","usage":{"output_tokens":5}}`, ""},
 		"unknown model":       {`{"model":"unrecognized","applied_effort":"medium","usage":{"output_tokens":5}}`, ""},
 		"wrong provider":      {`{"model":"claude-sonnet-5-5","served_by":"unknown","applied_effort":"medium","usage":{"output_tokens":5}}`, ""},
 		"provider type":       {`{"model":"claude-sonnet-5-5","served_by":42,"applied_effort":"medium","usage":{"output_tokens":5}}`, ""},
@@ -176,6 +183,7 @@ func TestRouteObservability_GatewayAppliedEffort(t *testing.T) {
 			spans := emitter.spansByName("router.upstream")
 			require.Len(t, spans, 1)
 			assert.Equal(t, tc.want, spanStringAttr(spans[0], "routing.gateway_applied_effort"))
+			assert.Empty(t, spanStringAttr(spans[0], "routing.gateway_recommended_effort"))
 			assert.Empty(t, spanStringAttr(spans[0], "routing.sent_effort"))
 		})
 	}

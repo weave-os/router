@@ -9,7 +9,7 @@
 | `POST /v1/route`               | Returns the decision (model, effort, provider, reason), no upstream call (full decisions are preview-only, see note below); `route_decision_format=compact` returns the upstream gateway contract (model, effort, thinking) ([docs](UPSTREAM_GATEWAY_SERVICE.md)) |
 | `POST /v1/route/chat/completions` | `/v1/route` for an OpenAI Chat Completions body ([docs](UPSTREAM_GATEWAY_SERVICE.md#request-handling)) |
 | `POST /v1/route/responses`     | `/v1/route` for an OpenAI Responses body ([docs](UPSTREAM_GATEWAY_SERVICE.md#request-handling)) |
-| `POST /v1/route/usage`         | Reports a compact route turn's served model, optional `applied_effort` and Anthropic or OpenAI `usage` with the `x-weave-route-token` header. Records telemetry and returns the session history update result as `202 {"applied": bool}` ([docs](UPSTREAM_GATEWAY_SERVICE.md#request-handling)) |
+| `POST /v1/route/usage`         | Reports a compact route turn's served model, optional `applied_effort` and Anthropic or OpenAI `usage` with the `x-weave-route-token` header. Telemetry can estimate effort from the original compact response when the field is absent and the served binding matches. Returns the history update result as `202 {"applied": bool}` ([docs](UPSTREAM_GATEWAY_SERVICE.md#request-handling)) |
 | `GET /v1/models` &nbsp;·&nbsp; `POST /v1/messages/count_tokens` | Anthropic passthrough |
 | `GET /livez` &nbsp;·&nbsp; `GET /startupz` | process responsive check + completed initialization |
 | `GET /health` &nbsp;·&nbsp; `GET /readyz` &nbsp;·&nbsp; `GET /validate` | responsive-check alias + dependency diagnostics + key check |

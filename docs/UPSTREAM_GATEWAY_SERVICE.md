@@ -258,11 +258,25 @@ mode.
   them, report explicit `none` (for example, a GPT-5.6 tool turn) or
   `minimal` (for example, GPT-5) verbatim. The router accepts effort only
   when it keeps the reported model and any supplied `served_by` provider.
-  A blank or non-string `served_by` invalidates the effort. Unsupported or missing
-  values leave usage intact and omit `routing.gateway_applied_effort` from
-  the upstream span. Only telemetry rows with `effort_source=gateway_report`
-  identify `effort_sent` as gateway-confirmed. Other route callbacks can
-  carry the decision's recommended effort in that column.
+  A blank or non-string `served_by` invalidates the effort.
+
+  Existing callbacks can support effort estimates without any new fields.
+  The `router.upstream` span carries at most one gateway effort attribute:
+
+  - `routing.gateway_applied_effort` records a valid `applied_effort`,
+    including on an accepted fallback or provider change. Only telemetry
+    rows with `effort_source=gateway_report` identify `effort_sent` as
+    gateway-confirmed.
+  - `routing.gateway_recommended_effort` is an estimate when `applied_effort`
+    is absent, the router accepts the reported model as the original decision
+    model, and `served_by` is absent or matches the original provider. It uses
+    the supported `effort` returned in that turn's compact response after
+    thinking and model limits. A decision without a stored wire effort has
+    no estimate. The estimate leaves saved effort fields intact.
+
+  Supplying an empty, null, malformed or unsupported `applied_effort` suppresses
+  both attributes, as does a rejected model or provider. The router still
+  records usage in these cases.
 
   The router writes the counts, the served model and the turn end onto the
   switch-history row (the force-model history row for a forced turn), and `stop_reason: "max_tokens"` marks the output limit.

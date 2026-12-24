@@ -169,12 +169,13 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 		return applied, err
 	}
 	now := s.clock.Now()
-	if params, warmPrefill, ok := turnrecord.BuildRouteUsageParams(turnrecord.RouteUsageParamsInput{
+	if params, spanFields, ok := turnrecord.BuildRouteUsageParams(turnrecord.RouteUsageParamsInput{
 		InstallationID:   routeDecision.InstallationID,
 		SessionKey:       routeDecision.SessionKey[:],
 		PinRole:          routeDecision.PinRole,
 		Strategy:         string(routeDecision.Strategy),
 		ServedProvider:   usage.ServedProvider,
+		OriginalBinding:  bindingKept && servedModel == routeDecision.DecidedModel && servedProvider == routeDecision.DecidedProvider,
 		PriorServedModel: routeDecision.PriorServedModel,
 		DecidedAt:        routeDecision.DecidedAt,
 		Now:              now,
@@ -187,7 +188,7 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 		s.fireTelemetry(ctx, params)
 		if recorder := s.newTelemetryRecorder(); recorder != nil {
 			externalID, _ := ctx.Value(requestcontext.ExternalIDContextKey{}).(string)
-			recorder.Record(routeUsageSpan(externalID, params, warmPrefill, now))
+			recorder.Record(routeUsageSpan(externalID, params, spanFields, now))
 			recorder.Flush()
 		}
 	}
@@ -207,8 +208,11 @@ func recordForcedRouteUsage(ctx context.Context, store sessionpin.Store, now tim
 func routeUsageServedBinding(ctx context.Context, roster, enabled, planProviders map[string]struct{}, routeDecision sessionpin.RouteDecision, report router.RouteUsageReport) (string, string, bool) {
 	custom := credentials.CustomBindings(credentials.ExternalKeysFromContext(ctx))
 	model, provider, reportedModelKept := routeUsageReportedBinding(ctx, roster, enabled, planProviders, custom, routeDecision, report.Model)
-	if !reportedModelKept || report.ServedBy == "" || report.ServedBy == provider {
-		return model, provider, reportedModelKept
+	if !reportedModelKept || report.InvalidServedBy {
+		return model, provider, false
+	}
+	if report.ServedBy == "" || report.ServedBy == provider {
+		return model, provider, true
 	}
 	if _, ok := enabled[report.ServedBy]; !ok {
 		return model, provider, false

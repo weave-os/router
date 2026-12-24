@@ -1,7 +1,6 @@
 package anthropic
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -17,7 +16,6 @@ import (
 	"weave-os/router/internal/refusal"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
-	"weave-os/router/internal/router/armid"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/server/middleware"
 
@@ -38,18 +36,17 @@ type routeFunc func(ctx context.Context, body []byte, headers http.Header) (rout
 type routeInputShape struct {
 	conversationPath               string
 	conversationName               string
-	reasoningOffPath               string
-	reasoningOff                   string
+	endpoint                       router.TranslationEndpoint
 	writeError                     func(c *gin.Context, status int, errType, message string)
 	refusalErrorType               func(refusal.Contract) string
 	fullFormatRequiresConversation bool
 }
 
 var (
-	anthropicRouteInput = routeInputShape{conversationPath: "messages", conversationName: "message", reasoningOffPath: "thinking.type", reasoningOff: string(router.RouteThinkingDisabled), writeError: writeAnthropicError, refusalErrorType: refusal.Contract.AnthropicType}
+	anthropicRouteInput = routeInputShape{conversationPath: "messages", conversationName: "message", endpoint: router.EndpointAnthropicMessages, writeError: writeAnthropicError, refusalErrorType: refusal.Contract.AnthropicType}
 	openAIRouteInputs   = map[router.TranslationEndpoint]routeInputShape{
-		router.EndpointOpenAIChat:      {conversationPath: "messages", conversationName: "message", reasoningOffPath: "reasoning_effort", reasoningOff: "none", writeError: writeOpenAIRouteError, refusalErrorType: refusal.Contract.OpenAIType, fullFormatRequiresConversation: true},
-		router.EndpointOpenAIResponses: {conversationPath: "input", conversationName: "input item", reasoningOffPath: "reasoning.effort", reasoningOff: "none", writeError: writeOpenAIRouteError, refusalErrorType: refusal.Contract.OpenAIType, fullFormatRequiresConversation: true},
+		router.EndpointOpenAIChat:      {conversationPath: "messages", conversationName: "message", endpoint: router.EndpointOpenAIChat, writeError: writeOpenAIRouteError, refusalErrorType: refusal.Contract.OpenAIType, fullFormatRequiresConversation: true},
+		router.EndpointOpenAIResponses: {conversationPath: "input", conversationName: "input item", endpoint: router.EndpointOpenAIResponses, writeError: writeOpenAIRouteError, refusalErrorType: refusal.Contract.OpenAIType, fullFormatRequiresConversation: true},
 	}
 )
 
@@ -59,10 +56,6 @@ func (shape routeInputShape) hasConversation(body []byte) bool {
 		return shape.conversationPath == "input" && conversation.Str != ""
 	}
 	return conversation.IsArray() && conversation.Get("0").Exists()
-}
-
-func (shape routeInputShape) reasoningDisabled(body []byte) bool {
-	return gjson.GetBytes(body, shape.reasoningOffPath).String() == shape.reasoningOff
 }
 
 type CompactModelNamer func(routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string, provider, model string) string
@@ -117,7 +110,8 @@ func routeHandler(route routeFunc, shape routeInputShape, authSvc *auth.Service,
 		}
 
 		if compact {
-			writeCompactRouteDecision(c, shape.reasoningDisabled(body), decision, compactModelName)
+			fields := ingress.CompactRouteDecision(shape.endpoint, body, decision.Decision)
+			writeCompactRouteDecision(c, fields, decision, compactModelName)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{
@@ -201,10 +195,9 @@ func compactRouteInputValid(c *gin.Context, shape routeInputShape, body []byte) 
 	return false
 }
 
-func writeCompactRouteDecision(c *gin.Context, thinkingOff bool, result router.RouteResult, compactModelName CompactModelNamer) {
+func writeCompactRouteDecision(c *gin.Context, fields ingress.CompactRouteFields, result router.RouteResult, compactModelName CompactModelNamer) {
 	aliases := requestcontext.RouteDecisionModelAliasesFromContext(c.Request.Context())
-	model, armEffort := armid.SplitEffort(result.Model)
-	if !slices.Contains(result.DecisionModels, model) {
+	if !slices.Contains(result.DecisionModels, fields.Model) {
 		observability.FromGin(c).Warn("Routed model is outside the route decision models", "model", result.Model)
 		middleware.AbortRouteError(c, http.StatusServiceUnavailable, middleware.RouteErrorNoDecision, "No route decision model is available for this request.")
 		return
@@ -212,14 +205,12 @@ func writeCompactRouteDecision(c *gin.Context, thinkingOff bool, result router.R
 	if result.UsageToken != "" {
 		c.Header(HeaderRouteToken, result.UsageToken)
 	}
-	caps := router.Lookup(model)
-	thinking, effort := router.RouteThinkingOff(caps, thinkingOff, cmp.Or(result.Effort, armEffort))
-	compactDecision := gin.H{"model": compactModelName(aliases, credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(c.Request.Context())), result.Provider, model)}
-	if router.IsValidEffort(effort) {
-		compactDecision["effort"] = router.CanonicalizeEffort(effort)
+	compactDecision := gin.H{"model": compactModelName(aliases, credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(c.Request.Context())), result.Provider, fields.Model)}
+	if fields.Effort != "" {
+		compactDecision["effort"] = fields.Effort
 	}
-	if thinking != router.RouteThinkingDefault {
-		compactDecision["thinking"] = gin.H{"type": string(thinking)}
+	if fields.Thinking != router.RouteThinkingDefault {
+		compactDecision["thinking"] = gin.H{"type": string(fields.Thinking)}
 	}
 	c.JSON(http.StatusOK, compactDecision)
 }
