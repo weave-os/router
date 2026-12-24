@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/translate"
 )
 
@@ -31,6 +32,9 @@ func (Responses) DispatchBodies(body []byte, terminalResponses bool) (nativeBody
 
 func (Responses) ConvertCodexResponses(ctx context.Context, body []byte, portableCodex bool, shouldRescue func(conversion translate.ResponsesConversion) bool) (translate.ResponsesConversion, error) {
 	conversion, err := translate.ConvertResponsesToChatCompletionsWithOptions(body, translate.ResponsesConversionOptions{PortableCodex: portableCodex})
+	if err == nil && requestcontext.ClientIdentityFrom(ctx).ClientApp == requestcontext.ClientAppDevinDesktop {
+		err = conversion.NormalizeDevinForceModelSkill()
+	}
 	if err != nil || !portableCodex || !conversion.Requirements.NativeOnly {
 		return conversion, err
 	}
