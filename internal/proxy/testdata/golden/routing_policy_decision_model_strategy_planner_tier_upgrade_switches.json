@@ -275,7 +275,8 @@
           "X-Router-Cost-Usd": "0.000235",
           "X-Router-Decision": "decision_model_policy",
           "X-Router-Model": "claude-opus-4-7",
-          "X-Router-Provider": "anthropic"
+          "X-Router-Provider": "anthropic",
+          "X-Router-Switch-Reason": "tier_upgrade"
         },
         "body": {
           "content": [

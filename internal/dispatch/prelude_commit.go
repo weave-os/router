@@ -9,14 +9,15 @@ import (
 )
 
 type PreludeBuffer struct {
-	inner          http.ResponseWriter
-	initialHeaders http.Header
-	bufStatus      int
-	bufBody        bytes.Buffer
-	sealed         bool
-	preludeSent    bool
-	committed      atomic.Bool
-	OnDiscard      func()
+	inner            http.ResponseWriter
+	initialHeaders   http.Header
+	bufStatus        int
+	bufBody          bytes.Buffer
+	sealed           bool
+	preludeSent      bool
+	committed        atomic.Bool
+	OnDiscard        func()
+	OnAttemptHeaders func(http.Header, string)
 }
 
 func NewPreludeBuffer(w http.ResponseWriter) *PreludeBuffer {

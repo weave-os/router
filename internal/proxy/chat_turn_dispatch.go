@@ -181,6 +181,7 @@ func (t *chatTurnDispatch) prepareSinks(ctx, credentialCtx context.Context) (con
 	t.responsesBody, t.responsesWriter, t.isResponses, t.responseSwitch = prelude.responsesBody, prelude.responsesWriter, prelude.isResponses, prelude.responseSwitch
 	t.responsesNotices, t.responsesPreludeBuf, t.preludeBuf, t.sink, t.makeMarkerSink = prelude.responsesNotices, prelude.responsesPreludeBuf, prelude.preludeBuf, prelude.sink, prelude.makeMarkerSink
 	t.openAINotices = prelude.openAINotices
+	t.preludeBuf.OnAttemptHeaders = switchHeaders(t.routeRes, nil)
 
 	t.toolValidator = t.env.ToolValidator()
 	return fundingCtx, nil

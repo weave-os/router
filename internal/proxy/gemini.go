@@ -182,7 +182,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 	clientSink, firstRoutedDec := wrapFirstRoutedResponseSink(w, translate.FormatGemini, env.Stream(), firstRouted, s.feedbackFooter(ctx, requestcontext.ClientIdentityFrom(ctx).ClientApp, routeRes.TurnType, false))
 	clientSink, escalationCapture = s.captureEscalationResponse(clientSink, routeRes)
 	contentSink, contentCap := s.maybeCaptureResponse(ctx, clientSink)
-	preludeBuf := newPreludeBuffer(contentSink)
+	preludeBuf := routedPreludeBuffer(contentSink, routeRes, nil)
 	marker := suppressMarkerIfRequested(ctx, r.Header, modelSelectionMarkerForRequest(s.strategyPorts, ctx, routeRes, routingMarkerFor(routeRes), decision.Model, ""))
 	muteSlowStartFor(ctx, routeRes)
 	bindings := bindingsTheSurfaceAccepts(s.resolveBindingsForDispatch(ctx, decision), geminiTargetCheck(s, routeRequest))

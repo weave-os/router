@@ -280,7 +280,8 @@
           "X-Router-Cost-Usd": "0.000141",
           "X-Router-Decision": "golden_route",
           "X-Router-Model": "claude-sonnet-4-5",
-          "X-Router-Provider": "anthropic"
+          "X-Router-Provider": "anthropic",
+          "X-Router-Switch-Reason": "no_pin"
         },
         "body": {
           "content": [
