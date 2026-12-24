@@ -417,6 +417,20 @@ async def _classify(
     *,
     session_id: str | None,
 ) -> ClassifierResponseV5 | JSONResponse:
+    try:
+        async with asyncio.timeout(budget_seconds) as budget:
+            with bound_queue_waits(budget.when()):
+                return await _classify_pinned(resolver, request, session_id=session_id)
+    except TimeoutError:
+        return JSONResponse({"error": ClassifierErrorCode.UNAVAILABLE}, status_code=503)
+
+
+async def _classify_pinned(
+    resolver: ClassifierReleaseResolver,
+    request: ClassifierRequestV5,
+    *,
+    session_id: str | None,
+) -> ClassifierResponseV5 | JSONResponse:
     release = await _resolve_release(resolver, request.classifier_release_id)
     selection = await _resolve_selection(resolver, request.classifier_selection_id)
     _require_matching_selection(selection, release)
@@ -431,11 +445,7 @@ async def _classify(
             status_code=403, detail="classifier variant is disabled for selection"
         )
     try:
-        async with asyncio.timeout(budget_seconds) as budget:
-            with bound_queue_waits(budget.when()):
-                facts = await variant.runtime.classify(request, session_id=session_id)
-    except TimeoutError:
-        return JSONResponse({"error": ClassifierErrorCode.UNAVAILABLE}, status_code=503)
+        facts = await variant.runtime.classify(request, session_id=session_id)
     except ClassifierWarmingError:
         return JSONResponse(
             {"error": ClassifierErrorCode.WARMING},
