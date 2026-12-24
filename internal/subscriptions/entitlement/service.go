@@ -100,8 +100,8 @@ func (s *Service) Admit(ctx context.Context, subscriberID SubscriberID) (Admissi
 		usage.SixHour.LimitUsdMicros = SixHourAllowanceUsdMicros(current.NominalMonthlyAllowanceUsdMicros, current.BillingPeriod, sixHour)
 	}
 
-	if kind, resetsAt := spentWindow(usage, current.BillingPeriod, weekly, sixHour, monthlyOnly); kind != "" {
-		return Admission{Outcome: AdmissionExhausted, Plan: current.Plan, ExhaustedPeriod: kind, ResetsAt: resetsAt, Usage: usage}, nil
+	if exhaustedPeriod, resetsAt := spentWindow(usage, current.BillingPeriod, weekly, sixHour, monthlyOnly); exhaustedPeriod != "" {
+		return Admission{Outcome: AdmissionExhausted, Plan: current.Plan, ExhaustedPeriod: exhaustedPeriod, ResetsAt: resetsAt, Usage: usage}, nil
 	}
 	return Admission{
 		Outcome: AdmissionCovered,
