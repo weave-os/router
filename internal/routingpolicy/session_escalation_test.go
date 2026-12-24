@@ -98,4 +98,20 @@ func TestRouteEscalatedPersistsSessionPinWhenFloorRoutingApplied(t *testing.T) {
 	assert.True(t, refreshed.PinnedUntil.After(stored.PinnedUntil))
 	assert.Equal(t, 4200, refreshed.LastInputTokens)
 	assert.Equal(t, "gpt-5.6-sol", refreshed.LastServedModel)
+
+	escalated.Model = "moonshotai/kimi-k3.1"
+	escalated.Provider = providers.ProviderFireworks
+	escalated.Metadata.Escalation = &escalation.Decision{
+		Effective: escalation.Maximum, Outcome: escalation.OutcomePromoted,
+		Constrained: true,
+	}
+	escalated.Metadata.SelectionTrace = &router.SelectionTrace{OverrideReason: router.SelectionOverrideEscalation}
+	turn.Scorer = fixedEscalationScorer{decision: escalated}
+	turn.Request.Escalation = &escalation.Constraint{Escalate: true}
+	got, err = turn.RouteEscalated(context.Background(), floor.New(nil, nil), floor.Facts{}, res)
+	require.NoError(t, err)
+	require.Equal(t, escalated.Model, got.Decision.Model)
+	after, active := pins.Load(context.Background(), sessionKey, role)
+	require.True(t, active)
+	assert.Equal(t, refreshed, after)
 }

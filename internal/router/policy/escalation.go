@@ -4,9 +4,57 @@ import (
 	"context"
 	"errors"
 
+	"weave-os/router/internal/flags"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/eligibility"
 	"weave-os/router/internal/router/escalation"
 )
+
+const maxEscalationModel = "moonshotai/kimi-k3.1"
+
+func (r *SidecarRouter) preferMaxEscalation(ctx context.Context, req router.Request, resolved ResolvedCandidates, pick *SelectionPick) bool {
+	if req.Escalation == nil || !req.Escalation.Escalate || pick.Group != string(escalation.Maximum) ||
+		req.ShadowMode || req.ForceCluster != "" || req.ForceModel != "" || r.config.Strategy != router.StrategyHMMEmbedding {
+		return false
+	}
+	identity, managed := requestcontext.ServingIdentityFromContext(ctx)
+	if !managed || identity.Plan != "max" || req.ProductEligibility.Product() != eligibility.ProductMaxSubscription ||
+		!flags.BoolOr(ctx, flags.KeyMaxEscalationKimi, false) {
+		return false
+	}
+	_, explicitTarget := req.ClusterArmOverrides[escalation.TargetClusterLabel]
+	_, explicitMaximum := req.ClusterArmOverrides[pick.Group]
+	if _, pinned := router.HonouredPolicyPin(ctx); pinned || explicitTarget || explicitMaximum {
+		return false
+	}
+	if _, blocked := req.Candidates.HardFilterViolation(maxEscalationModel); blocked || req.Candidates.AutomaticallyExcludes(maxEscalationModel) {
+		return false
+	}
+	for _, candidate := range resolved.Candidates {
+		if candidate.CatalogID == maxEscalationModel {
+			pick.Arm = candidate.RosterID
+			pick.Trace.SelectedArm = pick.Arm
+			pick.Trace.SelectedGroup = pick.Group
+			pick.Trace.OverrideReason = router.SelectionOverrideEscalation
+			return true
+		}
+	}
+	return false
+}
+
+func (r *SidecarRouter) selectWithEscalation(ctx context.Context, req router.Request, original SelectionInput, resolved ResolvedCandidates) (SelectionPick, *escalation.Decision, error) {
+	input, decision, constrained := constrainEscalation(req, original, resolved)
+	pick, err := r.selectEscalationArm(ctx, req, input, resolved, constrained)
+	for err != nil && constrained && errors.Is(err, ErrNoEligibleArm) {
+		input, decision, constrained = fallbackEscalation(req, original, resolved, decision)
+		pick, err = r.selectEscalationArm(ctx, req, input, resolved, constrained)
+	}
+	if err == nil && decision != nil {
+		decision.Constrained = r.preferMaxEscalation(ctx, req, resolved, &pick) || constrained
+	}
+	return pick, decision, err
+}
 
 func (r *SidecarRouter) selectEscalationArm(ctx context.Context, req router.Request, input SelectionInput, resolved ResolvedCandidates, constrained bool) (SelectionPick, error) {
 	pick, err := r.armSelector(ctx, input)

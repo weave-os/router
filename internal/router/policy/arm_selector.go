@@ -3,6 +3,7 @@ package policy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 
 	"weave-os/router/internal/router"
@@ -77,6 +78,26 @@ func selectionInputFor(strategy router.Strategy, executionMode string, req route
 		}
 	}
 	return input
+}
+
+func (r *SidecarRouter) applyUnscorablePreferences(req router.Request, resolved ResolvedCandidates, input *SelectionInput) error {
+	if req.Escalation != nil && req.ForceCluster == "" {
+		input.MinimumGroup = escalation.Higher(req.Session.PreviousPolicyGroup, req.Escalation.Floor)
+		if req.Escalation.Escalate {
+			input.MinimumGroup = escalation.Maximum
+		}
+		if escalation.Rank(input.MinimumGroup) < 0 {
+			return fmt.Errorf("%s: unscorable escalation has no valid floor: %w: %w", r.config.Strategy, ErrNoEligibleArm, r.config.Unavailable)
+		}
+	} else {
+		for _, candidate := range resolved.Candidates {
+			if candidate.CatalogID == req.RequestedModel {
+				input.PreferredRosterID = candidate.RosterID
+				break
+			}
+		}
+	}
+	return nil
 }
 
 func cloneProbabilities(probabilities map[string]float64) map[string]float64 {

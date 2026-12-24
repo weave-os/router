@@ -472,18 +472,13 @@ func (r *SidecarRouter) Route(ctx context.Context, req router.Request) (router.D
 		}
 		originalSelectionInput := selectionInputFor(strategy, executionMode, req, res, resolved)
 		originalSelectionInput.RosterSHA256 = pin.RosterSHA256
-		selectionInput, decision, constrained := constrainEscalation(req, originalSelectionInput, resolved)
+		pick, decision, selectErr := r.selectWithEscalation(ctx, req, originalSelectionInput, resolved)
 		escalationDecision = decision
-		pick, selectErr := r.selectEscalationArm(ctx, req, selectionInput, resolved, constrained)
-		for selectErr != nil && constrained && errors.Is(selectErr, ErrNoEligibleArm) {
-			selectionInput, escalationDecision, constrained = fallbackEscalation(req, originalSelectionInput, resolved, escalationDecision)
-			pick, selectErr = r.selectEscalationArm(ctx, req, selectionInput, resolved, constrained)
-		}
 		if selectErr != nil {
 			if errors.Is(selectErr, router.ErrPolicyPinUnavailable) {
 				return router.Decision{}, fmt.Errorf("%s: arm selection: %w", strategy, selectErr)
 			}
-			if errors.Is(selectErr, ErrNoEligibleArm) && req.ForceCluster != "" && selectionInput.ForcedGroup == req.ForceCluster {
+			if errors.Is(selectErr, ErrNoEligibleArm) && req.ForceCluster != "" && originalSelectionInput.ForcedGroup == req.ForceCluster {
 				return router.Decision{}, &ForcedClusterUnservableError{
 					Cluster: req.ForceCluster,
 					Reason:  fmt.Sprintf("no model in cluster %q can serve this request", req.ForceCluster),
@@ -491,9 +486,7 @@ func (r *SidecarRouter) Route(ctx context.Context, req router.Request) (router.D
 			}
 			return router.Decision{}, armSelectionError(fmt.Sprintf("%s: arm selection", strategy), selectErr, r.config.Unavailable)
 		}
-		if escalationDecision != nil {
-			escalationDecision.Constrained = constrained
-		}
+		overrideReason = pick.Trace.OverrideReason
 		overrideArmID = indexCandidates(resolved).rosterToArm[pick.Arm]
 		overrideRosterID = pick.Arm
 		reselected = true
@@ -727,21 +720,8 @@ func (r *SidecarRouter) RouteWithoutUserText(ctx context.Context, req router.Req
 	}
 	input := selectionInputFor(r.config.Strategy, ExecutionModeServing, req, Result{}, resolved)
 	input.Unscorable = true
-	if req.Escalation != nil && req.ForceCluster == "" {
-		input.MinimumGroup = escalation.Higher(req.Session.PreviousPolicyGroup, req.Escalation.Floor)
-		if req.Escalation.Escalate {
-			input.MinimumGroup = escalation.Maximum
-		}
-		if escalation.Rank(input.MinimumGroup) < 0 {
-			return router.Decision{}, fmt.Errorf("%s: unscorable escalation has no valid floor: %w: %w", r.config.Strategy, ErrNoEligibleArm, r.config.Unavailable)
-		}
-	} else {
-		for _, candidate := range resolved.Candidates {
-			if candidate.CatalogID == req.RequestedModel {
-				input.PreferredRosterID = candidate.RosterID
-				break
-			}
-		}
+	if err := r.applyUnscorablePreferences(req, resolved, &input); err != nil {
+		return router.Decision{}, err
 	}
 	pick, err := r.armSelector(ctx, input)
 	if err != nil {
@@ -756,6 +736,18 @@ func (r *SidecarRouter) RouteWithoutUserText(ctx context.Context, req router.Req
 		}
 		return router.Decision{}, armSelectionError(fmt.Sprintf("%s: unscorable roster selection", r.config.Strategy), err, r.config.Unavailable)
 	}
+	var intervention *escalation.Decision
+	var trace *SelectionTrace
+	if r.preferMaxEscalation(ctx, req, resolved, &pick) {
+		trace = &pick.Trace
+		intervention = &escalation.Decision{
+			Baseline: req.Session.PreviousPolicyGroup, Effective: escalation.Maximum,
+			Outcome: escalation.OutcomePromoted, Constrained: true,
+		}
+		if escalation.Higher(intervention.Baseline, req.Escalation.Floor) == escalation.Maximum {
+			intervention.Outcome = escalation.OutcomeMaximum
+		}
+	}
 	selectedArm := pick.Arm
 	selectedGroup := pick.Group
 	if req.ForceCluster != "" {
@@ -764,7 +756,7 @@ func (r *SidecarRouter) RouteWithoutUserText(ctx context.Context, req router.Req
 			return router.Decision{}, err
 		}
 		selectedArm, selectedGroup = override.RosterID, override.Group
-	} else if len(req.ClusterArmOverrides) > 0 {
+	} else if intervention == nil && len(req.ClusterArmOverrides) > 0 {
 		if req.Escalation != nil {
 			override, err := ApplyClusterArmOverridesRequireMatch(req.ClusterArmOverrides, pick.RankedFallback, resolved, selectedArm, selectedGroup)
 			if err != nil {
@@ -789,6 +781,8 @@ func (r *SidecarRouter) RouteWithoutUserText(ctx context.Context, req router.Req
 		Reason:   UnscorableHMMDecisionReason,
 		Metadata: &router.RoutingMetadata{
 			Strategy:            string(r.config.Strategy),
+			Escalation:          intervention,
+			SelectionTrace:      trace,
 			PolicyGroup:         selectedGroup,
 			CandidateModels:     resolved.CandidateModels(),
 			RescueModels:        RescueModelOrder(req.ClusterArmOverrides, rescueGroups, resolved),
