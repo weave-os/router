@@ -20,15 +20,16 @@ type Attempt struct {
 }
 
 type Transport struct {
-	Attempt     AttemptFunc
-	Committed   func() bool
-	Reset       func()
-	Prepare     func(ctx context.Context, attempt Attempt) (context.Context, error)
-	Terminal    func(attempt Attempt, err error) bool
-	Bound       func(attempt Attempt, err error) bool
-	RetryDelay  func(attempt Attempt, err error, backoff time.Duration) (delay time.Duration, retry bool)
-	OperationID string
-	Describe    func(attempt Attempt, err error) inference.AttemptDiagnosis
+	FailedContext func(context.Context) context.Context
+	Attempt       AttemptFunc
+	Committed     func() bool
+	Reset         func()
+	Prepare       func(ctx context.Context, attempt Attempt) (context.Context, error)
+	Terminal      func(attempt Attempt, err error) bool
+	Bound         func(attempt Attempt, err error) bool
+	RetryDelay    func(attempt Attempt, err error, backoff time.Duration) (delay time.Duration, retry bool)
+	OperationID   string
+	Describe      func(attempt Attempt, err error) inference.AttemptDiagnosis
 }
 
 type AttemptSink interface {
@@ -381,14 +382,14 @@ func sleepWithContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func (transport Transport) canFailover(attempt Attempt, attemptErr error) bool {
+func (t Transport) canFailover(attempt Attempt, attemptErr error) bool {
 	canFailover := isRetryableDispatchFailure(attemptErr) ||
 		providers.IsUpstreamModelNotFound(attemptErr) ||
 		providers.IsUpstreamProviderBillingBlocked(attemptErr)
-	if transport.Terminal != nil && transport.Terminal(attempt, attemptErr) {
+	if t.Terminal != nil && t.Terminal(attempt, attemptErr) {
 		canFailover = false
 	}
-	if transport.Bound != nil && transport.Bound(attempt, attemptErr) {
+	if t.Bound != nil && t.Bound(attempt, attemptErr) {
 		canFailover = false
 	}
 	return canFailover

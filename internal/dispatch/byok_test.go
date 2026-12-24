@@ -112,18 +112,23 @@ func TestBYOKRotationBoundaries(t *testing.T) {
 					return &providers.UpstreamErrorResponse{Status: status}
 				},
 			})
-			if tc.cancelMidAttempt {
-				require.ErrorIs(t, err, context.Canceled)
-			} else if tc.statuses[len(tc.statuses)-1] == 200 {
-				require.NoError(t, err)
-			} else {
-				var upstream *providers.UpstreamErrorResponse
-				require.ErrorAs(t, err, &upstream)
-				require.Equal(t, tc.statuses[len(tc.statuses)-1], upstream.Status)
-			}
+			checkResult(t, err, tc.cancelMidAttempt, tc.statuses[len(tc.statuses)-1])
 			require.Equal(t, tc.want, seen)
 			require.Equal(t, len(seen), result.Outcome.AttemptCount)
 			require.Equal(t, "synthetic-primary", string(creds.APIKey))
 		})
+	}
+}
+
+func checkResult(t *testing.T, err error, canceled bool, status int) {
+	t.Helper()
+	if canceled {
+		require.ErrorIs(t, err, context.Canceled)
+	} else if status == 200 {
+		require.NoError(t, err)
+	} else {
+		var upstream *providers.UpstreamErrorResponse
+		require.ErrorAs(t, err, &upstream)
+		require.Equal(t, status, upstream.Status)
 	}
 }

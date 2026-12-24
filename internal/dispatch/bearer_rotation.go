@@ -2,7 +2,6 @@ package dispatch
 
 import (
 	"context"
-
 	"time"
 
 	"weave-os/router/internal/credentials"
@@ -15,6 +14,12 @@ type targetRetry struct {
 }
 
 func (r targetRetry) prepare(ctx context.Context, transport Transport, attempt Attempt) (context.Context, error) {
+	if attempt.SameBindingRetry > 0 && transport.FailedContext != nil {
+		failed := transport.FailedContext(ctx)
+		if credentials.HasBearerPool(failed, attempt.Target.Provider) {
+			return r.cursor.Apply(failed, attempt.Target.Provider)
+		}
+	}
 	if transport.Prepare != nil {
 		prepared, err := transport.Prepare(ctx, attempt)
 		if err != nil {
@@ -26,6 +31,9 @@ func (r targetRetry) prepare(ctx context.Context, transport Transport, attempt A
 }
 
 func (r *targetRetry) retryDelay(ctx context.Context, transport Transport, attempt Attempt, err error, deadline time.Time, hasAttempts, singleTarget bool) (time.Duration, bool) {
+	if transport.FailedContext != nil {
+		ctx = transport.FailedContext(ctx)
+	}
 	if !providers.IsUpstreamRateLimited(err) || !credentials.HasBearerPool(ctx, attempt.Target.Provider) {
 		return r.executor.sameBindingRetryDelay(transport, attempt, err, deadline, singleTarget && hasAttempts)
 	}

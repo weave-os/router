@@ -66,6 +66,8 @@ subscription serving in [SUBSCRIPTION_ROUTING.md](../../docs/SUBSCRIPTION_ROUTIN
 
 Provider settings accept a primary bearer key and two optional backups. The
 admin API accepts them in order, separated by LF in the existing `key` string.
+Use keys with access to the same project and stored responses. Each request
+starts at the primary, including continuations.
 Use distinct keys longer than 12 characters. Saving replaces the entire set.
 The installation, provider, endpoint, model aliases, forwarding configuration,
 funding priority and usage history belong to the set. The primary supplies the

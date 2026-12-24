@@ -51,6 +51,7 @@ func TestVersionHandler(t *testing.T) {
 	assert.NotContains(t, rec.Body.String(), "cluster_version")
 	assert.NotContains(t, rec.Body.String(), "policy_release_id")
 	assert.NotContains(t, rec.Body.String(), "router_schema_version")
+	assert.Contains(t, rec.Body.String(), `"supports_bearer_pool":true`)
 	assert.NotContains(t, rec.Body.String(), "serving_source")
 }
 
@@ -126,4 +127,5 @@ func TestVersionHandlerOmitsSchemaVersionWhenUnreadable(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.NotContains(t, rec.Body.String(), "router_schema_version")
+	assert.Contains(t, rec.Body.String(), `"supports_bearer_pool":true`)
 }

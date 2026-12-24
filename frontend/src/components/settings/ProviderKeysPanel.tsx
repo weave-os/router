@@ -601,33 +601,7 @@ export function ProviderKeysPanel() {
                 )}
               </div>
               {effectiveAuthType === "bearer" && (
-                <div className="flex flex-col gap-1">
-                  <p className="text-xs text-muted-foreground">
-                    After a rate limit, try these keys in order on the same endpoint. Saving
-                    replaces the entire set.
-                  </p>
-                  {backupKeys.map((value, index) => {
-                    const label = `Backup API key ${index + 1} (optional)`;
-                    return (
-                      <Input
-                        key={label}
-                        label={label}
-                        name={`backup-api-key-${index}`}
-                        type="password"
-                        autoComplete="new-password"
-                        data-1p-ignore
-                        data-lpignore="true"
-                        data-form-type="other"
-                        value={value}
-                        onChange={event =>
-                          setBackupKeys(
-                            backupKeys.map((item, i) => (i === index ? event.target.value : item)),
-                          )
-                        }
-                      />
-                    );
-                  })}
-                </div>
+                <BackupFields backupKeys={backupKeys} setBackupKeys={setBackupKeys} />
               )}
               {authTypeOffered ? (
                 <div className="flex flex-col gap-1.5">
@@ -894,6 +868,9 @@ export function ProviderKeysPanel() {
                       </Button>
                     </div>
                   </div>
+                  {(k.auth_type ?? "bearer") === "bearer" && (
+                    <ReplaceBearerKeys saved={k} onSaved={load} onError={setError} />
+                  )}
                   {editingAliases === k.id && (
                     <div className="mt-3 flex flex-col gap-2 border-t border-border pt-3">
                       <ModelAliasEditor
@@ -976,5 +953,100 @@ function ProviderPicker({
         </Popover.Content>
       </Popover>
     </div>
+  );
+}
+
+function BackupFields({
+  backupKeys,
+  setBackupKeys,
+}: {
+  backupKeys: string[];
+  setBackupKeys: (values: string[]) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="text-xs text-muted-foreground">
+        Use keys with access to the same upstream project and stored responses. After a rate limit,
+        try backups in order. Saving replaces the entire set.
+      </p>
+      {backupKeys.map((value, index) => {
+        const label = `Backup API key ${index + 1} (optional)`;
+        return (
+          <Input
+            key={label}
+            label={label}
+            name={`backup-api-key-${index}`}
+            type="password"
+            autoComplete="new-password"
+            data-1p-ignore
+            data-lpignore="true"
+            data-form-type="other"
+            value={value}
+            onChange={event =>
+              setBackupKeys(backupKeys.map((item, i) => (i === index ? event.target.value : item)))
+            }
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+function ReplaceBearerKeys({
+  saved,
+  onSaved,
+  onError,
+}: {
+  saved: ExternalKey;
+  onSaved: () => void;
+  onError: (message: string) => void;
+}) {
+  const [primary, setPrimary] = useState("");
+  const [backups, setBackups] = useState(["", ""]);
+  const [saving, setSaving] = useState(false);
+  return (
+    <details className="mt-2">
+      <summary className="cursor-pointer text-xs">Replace API keys</summary>
+      <form
+        autoComplete="off"
+        className="mt-2 space-y-2"
+        onSubmit={async event => {
+          event.preventDefault();
+          if (saving || !primary.trim()) return;
+          setSaving(true);
+          try {
+            const keys = [primary.trim(), ...backups.map(value => value.trim()).filter(Boolean)];
+            await api.providerKeys.upsert(
+              saved.provider,
+              keys.join("\n"),
+              saved.name ?? undefined,
+              saved.base_url,
+              saved.model_aliases,
+              { type: "bearer", replace: saved },
+            );
+            setPrimary("");
+            setBackups(["", ""]);
+            onSaved();
+          } catch (err) {
+            onError(err instanceof Error ? err.message : "Failed to replace keys.");
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
+        <Input
+          label="Primary API key"
+          name="primary-api-key"
+          type="password"
+          autoComplete="new-password"
+          value={primary}
+          onChange={event => setPrimary(event.target.value)}
+        />
+        <BackupFields backupKeys={backups} setBackupKeys={setBackups} />
+        <Button type="submit" disabled={saving || !primary.trim()}>
+          Replace keys
+        </Button>
+      </form>
+    </details>
   );
 }

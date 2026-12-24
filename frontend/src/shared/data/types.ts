@@ -102,6 +102,11 @@ export interface AnthropicFederationConfig {
 }
 
 export interface ExternalKey {
+  identity_header?: string;
+  identity_header_format?: string;
+  forwarded_client_headers?: string[];
+  baggage_header?: string;
+  funding_priority?: string;
   id: string;
   provider: string;
   name: string | null;

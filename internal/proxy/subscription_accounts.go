@@ -65,7 +65,7 @@ func managedSubscriptionUsageOf(ctx context.Context) *credentials.ManagedSubscri
 	return usage
 }
 
-func (a *subscriptionAccounts) Serve(ctx, attemptCtx context.Context, attempt dispatch.AccountAttempt) error {
+func (a *subscriptionAccounts) Serve(ctx, attemptCtx context.Context, attempt dispatch.AccountAttempt) (context.Context, error) {
 	l := &accountLoop{subscriptionAccounts: a, in: attempt.Inputs, plan: attempt.Plan, attempt: attempt.Attempt, client: attempt.Client}
 	l.decision = attempt.Inputs.InitialDecision
 	l.decision.Provider = attempt.Attempt.Target.Provider
@@ -81,7 +81,7 @@ func (a *subscriptionAccounts) Serve(ctx, attemptCtx context.Context, attempt di
 	for account := 0; ; account++ {
 		next, done, err := l.serveAccount(ctx, attemptCtx, account)
 		if done {
-			return err
+			return next, err
 		}
 		attemptCtx = next
 	}
@@ -112,7 +112,7 @@ func (l *accountLoop) serveAccount(ctx, attemptCtx context.Context, account int)
 		return nil, true, nil
 	}
 	if ctx.Err() != nil {
-		return nil, true, attemptErr
+		return credentialCtx, true, attemptErr
 	}
 	attemptCtx, rotate := l.rotationAfterFailure(bookkeepingCtx, credentialCtx, attemptCtx, leased, attemptErr)
 	if credentialRejectionStands(l.lastSubscriptionErr, attemptErr, credentials.CodexOAuthCredentialRejected) {
@@ -122,7 +122,7 @@ func (l *accountLoop) serveAccount(ctx, attemptCtx context.Context, account int)
 		if providers.IsUpstreamModelNotFound(attemptErr) {
 			rememberGatewayLacksModel(attemptCtx, l.s.engine, l.decision.Provider, l.decision.Model)
 		}
-		return nil, true, attemptErr
+		return credentialCtx, true, attemptErr
 	}
 	if err := l.prepareNextAccount(ctx, leased, attemptErr); err != nil {
 		return nil, true, err

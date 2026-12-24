@@ -9,8 +9,9 @@ import (
 )
 
 type BearerCursor struct {
-	externalID string
-	index      int
+	externalID       string
+	primaryPrincipal string
+	index            int
 }
 
 func HasBearerPool(ctx context.Context, provider string) bool {
@@ -20,10 +21,13 @@ func HasBearerPool(ctx context.Context, provider string) bool {
 
 func (r *BearerCursor) Advance(ctx context.Context) bool {
 	c := requestcontext.CredentialsFromContext(ctx)
-	if c == nil || r.index >= len(c.BackupKeys) {
+	if r.index >= len(c.BackupKeys) {
 		return false
 	}
-	r.externalID = c.ExternalKeyID
+	if r.index == 0 {
+		r.externalID = c.ExternalKeyID
+		r.primaryPrincipal = c.PrincipalID
+	}
 	r.index++
 	return true
 }
@@ -38,6 +42,6 @@ func (r BearerCursor) Apply(ctx context.Context, provider string) (context.Conte
 	}
 	next := *c
 	next.APIKey = c.BackupKeys[r.index-1]
-	next.PrincipalID += ":backup:" + strconv.Itoa(r.index)
+	next.PrincipalID = r.primaryPrincipal + ":backup:" + strconv.Itoa(r.index)
 	return requestcontext.WithCredentials(ctx, &next), nil
 }
