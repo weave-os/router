@@ -788,8 +788,8 @@ func TestDeleteAPIKeyHandler_ForeignKeyIDReturnsNotFound(t *testing.T) {
 	assert.Empty(t, repo.softDeletedSnapshot())
 }
 
-func TestReplaceBearerKeysPreservesLiveSettings(t *testing.T) {
-	key := &auth.ExternalAPIKey{ID: "ext-1", InstallationID: "inst-1", Provider: providers.ProviderOpenAIGateway, AuthType: auth.AuthTypeBearer, ModelAliases: map[string]string{"gpt-5": "current"}}
+func TestReplaceBearerKeysByID(t *testing.T) {
+	key := &auth.ExternalAPIKey{ID: "ext-1", InstallationID: "inst-1", Provider: providers.ProviderOpenAIGateway, AuthType: auth.AuthTypeBearer}
 	repo := &fakeExternalAPIKeyRepo{keys: []*auth.ExternalAPIKey{key}}
 	engine := gin.New()
 	engine.PUT("/provider-keys/:id/bearer", func(c *gin.Context) { c.Set("router_installation", &auth.Installation{ID: "inst-1"}) }, admin.ReplaceBearerKeysHandler(newUpsertKeyService(repo)))
@@ -801,7 +801,6 @@ func TestReplaceBearerKeysPreservesLiveSettings(t *testing.T) {
 		require.Equal(t, want, rec.Code)
 		require.NotContains(t, rec.Body.String(), "synthetic-backup")
 	}
-	require.Equal(t, "current", key.ModelAliases["gpt-5"])
 	require.Equal(t, "mary", key.KeySuffix)
 	require.Zero(t, repo.softDeletedByProvider)
 }

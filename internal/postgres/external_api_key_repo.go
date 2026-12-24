@@ -225,6 +225,7 @@ func marshalModelAliases(aliases map[string]string) ([]byte, error) {
 func toExternalAPIKey(row sqlc.RouterModelRouterExternalAPIKey) (*auth.ExternalAPIKey, error) {
 	key := &auth.ExternalAPIKey{
 		ID:             row.ID.String(),
+		ExternalID:     row.ExternalID,
 		InstallationID: row.InstallationID.String(),
 		Provider:       row.Provider,
 		KeyPrefix:      row.KeyPrefix,

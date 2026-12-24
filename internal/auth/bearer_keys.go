@@ -81,7 +81,7 @@ func (s *Service) ReplaceBearerKeys(ctx context.Context, installationID, id, pro
 	if len(raw) <= 12 {
 		return nil, ErrInvalidBearerKeys
 	}
-	externalID := GenerateID("ekid")
+	externalID := GenerateID(bearerRevisionPrefix)
 	secret, err := s.prepareProviderSecret(raw, externalID, provider, AuthTypeBearer)
 	if err != nil {
 		return nil, err
@@ -100,4 +100,14 @@ func (s *Service) ReplaceBearerKeys(ctx context.Context, installationID, id, pro
 	}
 	s.invalidateInstallation(installationID)
 	return key, nil
+}
+
+const bearerRevisionPrefix = "ekrev"
+
+func (key *ExternalAPIKey) UpstreamPrincipal() string {
+	principal := strings.Join([]string{"external-key", key.ID, key.AuthAccount, key.AuthUser}, ":")
+	if strings.HasPrefix(key.ExternalID, bearerRevisionPrefix+"_") {
+		return principal + ":" + key.ExternalID
+	}
+	return principal
 }

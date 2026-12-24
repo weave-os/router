@@ -12,6 +12,7 @@ import (
 )
 
 type ExternalAPIKey struct {
+	ExternalID             string
 	ID                     string
 	InstallationID         string
 	Provider               string
