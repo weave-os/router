@@ -9,6 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/auth"
+	"weave-os/router/internal/billing"
+	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
@@ -186,4 +189,37 @@ func TestCompactionIneligibleSessionPinUsesScorer(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, compactionStrategyModel, turn.Decision.Model)
 	assert.Equal(t, int32(1), f.scorerCalls.Load())
+}
+
+func TestCompactionWithExhaustedClaudeAndOpenAIKey(t *testing.T) {
+	ctx := requestcontext.WithClientIdentity(t.Context(), requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppClaudeCode})
+	ctx = billing.WithSubscriptionOnly(ctx, billing.SubscriptionOnlyCreditsDepleted)
+	ctx = context.WithValue(ctx, credentials.AnthropicSubscriptionContextKey{}, exhaustedSubToken)
+	ctx = credentials.WithExternalKeys(ctx, []*auth.ExternalAPIKey{{Provider: providers.ProviderOpenAI, Plaintext: []byte("synthetic-openai")}}, nil)
+	claude := router.Decision{Provider: providers.ProviderAnthropic, Model: policy.PrecompactionLargeWindowModel}
+	openAI := router.Decision{Provider: providers.ProviderOpenAI, Model: catalog.ModelGPT6Luna}
+	for _, tc := range []struct {
+		name       string
+		forceModel string
+		want       router.Decision
+	}{
+		{"automatic pin", "", openAI},
+		{"forced pin", claude.Model, claude},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCompactionRoutingFixture(t, openAI)
+			f.svc.WithUsageObserver(observerWithSnapshot(exhaustedSubToken, exhaustedSnapshot()))
+			env, err := translate.ParseAnthropic([]byte(claudeCompactionBody))
+			require.NoError(t, err)
+			f.pinSession(t, ctx, env, claude)
+			turn, err := f.run(t, ctx, env, router.Request{
+				ForceModel:       tc.forceModel,
+				EnabledProviders: map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenAI: {}},
+			})
+			require.NoError(t, err)
+			require.Equal(t, turntype.Compaction, turn.TurnType)
+			require.Equal(t, tc.want.Provider, turn.Decision.Provider)
+			require.Equal(t, tc.want.Model, turn.Decision.Model)
+		})
+	}
 }

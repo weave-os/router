@@ -15,6 +15,15 @@ import (
 )
 
 func BenchmarkClaudeCodeRouteHistory(b *testing.B) {
+	benchmarkClaudeCodeRouteHistory(b, false)
+}
+
+func BenchmarkClaudeCodeRouteTextParts(b *testing.B) {
+	benchmarkClaudeCodeRouteHistory(b, true)
+}
+
+func benchmarkClaudeCodeRouteHistory(b *testing.B, textParts bool) {
+	b.Helper()
 	const model = "claude-sonnet-5-5"
 	engine := compactRouteEngine(&fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: model}}, model)
 	var body bytes.Buffer
@@ -24,6 +33,8 @@ func BenchmarkClaudeCodeRouteHistory(b *testing.B) {
 		fmt.Fprintf(&body, `,{"role":"user","content":[{"type":"tool_result","tool_use_id":"r%d","content":`, i)
 		if i%8 == 0 {
 			fmt.Fprintf(&body, `[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"%s"}}]`, strings.Repeat("QUJD", 128<<10))
+		} else if textParts {
+			fmt.Fprintf(&body, `[{"type":"text","text":"%s"}]`, strings.Repeat(`test passed\n`, 3000))
 		} else {
 			fmt.Fprintf(&body, `"%s"`, strings.Repeat(`test passed\n`, 3000))
 		}

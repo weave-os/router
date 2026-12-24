@@ -64,7 +64,10 @@ func visitToolPayloads(content gjson.Result, visit func(value gjson.Result, imag
 			return true
 		}
 		result.ForEach(func(_, part gjson.Result) bool {
-			if part.Get("type").String() == "image" {
+			switch part.Get("type").String() {
+			case "text":
+				visit(part.Get("text"), false)
+			case "image":
 				visit(part.Get("source.data"), true)
 			}
 			return true
