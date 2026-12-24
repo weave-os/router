@@ -145,11 +145,25 @@ func TestDevinSkillsCatalogRoutingGolden(t *testing.T) {
 	prompt, messages := routingInputForRequest(ctx, env, env.RoutingFeatures().OnlyUserMessageText)
 	require.Len(t, messages, 1)
 	assert.Equal(t, "Investigate the failure", messages[0].Text)
-	assert.Equal(t, messages[0].Text, prompt)
+	assert.Equal(t, "Investigate the failure", prompt)
 	assert.True(t, routingEndsWithUserPrompt(ctx, env))
 	assert.Len(t, env.ConversationMessages(), 2)
 	_, generic := routingInputForRequest(context.Background(), env, "original")
 	assert.Len(t, generic, 2)
+}
+
+func TestDevinRoutingKeepsQuestionBetweenSkillCatalogs(t *testing.T) {
+	const question = "<available_skills>old</available_skills> What changed? <available_skills>new</available_skills>"
+	env, err := translate.ParseOpenAI([]byte(`{"messages":[
+		{"role":"user","content":` + strconv.Quote(question) + `},
+		{"role":"user","content":"<available_skills>refresh</available_skills>"}
+	]}`))
+	require.NoError(t, err)
+	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppDevinDesktop})
+	prompt, messages := routingInputForRequest(ctx, env, "original")
+	require.Len(t, messages, 1)
+	assert.Equal(t, question, messages[0].Text)
+	assert.Equal(t, question, prompt)
 }
 
 func TestDevinSkillsRefreshAfterToolResult(t *testing.T) {

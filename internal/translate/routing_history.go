@@ -65,7 +65,7 @@ func (e *RequestEnvelope) WithoutDevinSkillsCatalogs() *RequestEnvelope {
 	removed := 0
 	gjson.GetBytes(e.body, "messages").ForEach(func(_, msg gjson.Result) bool {
 		if msg.Get("role").String() == "user" && !msg.Get("tool_calls").Exists() &&
-			isWrappedTextOnly(msg.Get("content"), "<available_skills>", "</available_skills>") {
+			isDevinSkillsCatalog(msg.Get("content")) {
 			removed++
 		} else {
 			kept = append(kept, msg.Raw)
@@ -78,4 +78,11 @@ func (e *RequestEnvelope) WithoutDevinSkillsCatalogs() *RequestEnvelope {
 	projected := e.Clone()
 	projected.setMessages(kept, removed)
 	return projected
+}
+
+func isDevinSkillsCatalog(content gjson.Result) bool {
+	const open, closeTag = "<available_skills>", "</available_skills>"
+	text := trimmedTextOnly(content)
+	return strings.HasPrefix(text, open) && strings.HasSuffix(text, closeTag) &&
+		strings.Count(text, open) == 1 && strings.Count(text, closeTag) == 1
 }
