@@ -7,7 +7,9 @@ import (
 	"slices"
 	"strings"
 
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/catalog"
 )
 
@@ -16,6 +18,7 @@ var ErrForcedModelExcluded = errors.New("forced model is excluded")
 type ForcedModelExcludedError struct {
 	Model           string
 	Reason          string
+	Cause           conversation.ForceRefusalCause
 	CreditsDisabled bool
 	FundingError    error
 }
@@ -33,13 +36,17 @@ func forcedModelExcluded(model, reason string) *ForcedModelExcludedError {
 	return &ForcedModelExcludedError{Model: model, Reason: reason}
 }
 
+func forcedModelRefused(cause conversation.ForceRefusalCause, model, reason string) *ForcedModelExcludedError {
+	return &ForcedModelExcludedError{Model: model, Reason: reason, Cause: cause}
+}
+
 func (s *Service) forcedModelBinding(ctx context.Context, model, provider string) (string, *ForcedModelExcludedError) {
 	if !callerAllowsModel(ctx, model) {
-		return "", forcedModelExcluded(model, fmt.Sprintf("%s is not in this request's x-weave-allowed-models list", model))
+		return "", forcedModelRefused(conversation.RefusedByRequestList, model, fmt.Sprintf("%s is not in this request's x-weave-allowed-models list", model))
 	}
 	gateways := s.gatewayProvidersForRequest(ctx)
 	if len(gateways) == 0 && !modelPermittedByAllowlist(ctx, model) {
-		return "", forcedModelExcluded(model, fmt.Sprintf("%s is not on this organization's allowed-model list", model))
+		return "", forcedModelRefused(conversation.RefusedByOrgList, model, fmt.Sprintf("%s is not on this organization's allowed-model list", model))
 	}
 	if _, drop := s.forcePolicyExcludedModels(ctx)[model]; drop {
 		return "", forcedModelExcluded(model, fmt.Sprintf("%s is excluded on this installation", model))
@@ -74,12 +81,12 @@ func (s *Service) forcedModelBinding(ctx context.Context, model, provider string
 	}
 	switch {
 	case len(permitted) == 0 && len(bindings) == 1:
-		return "", forcedModelExcluded(model, fmt.Sprintf(
+		return "", forcedModelRefused(conversation.RefusedByInstallation, model, fmt.Sprintf(
 			"%s is only served by %s, which is excluded on this installation",
 			model, bindings[0],
 		))
 	case len(permitted) == 0:
-		return "", forcedModelExcluded(model, fmt.Sprintf(
+		return "", forcedModelRefused(conversation.RefusedByInstallation, model, fmt.Sprintf(
 			"every provider serving %s (%s) is excluded on this installation",
 			model, strings.Join(bindings, ", "),
 		))
@@ -93,10 +100,14 @@ func (s *Service) forcedModelBinding(ctx context.Context, model, provider string
 }
 
 func (s *Service) forcePolicyExcludedModels(ctx context.Context) map[string]struct{} {
+	return candidates.ExcludedModels(forcePolicyExclusionSources(ctx, s))
+}
+
+func forcePolicyExclusionSources(ctx context.Context, s *Service) candidates.ExclusionSources {
 	if len(s.gatewayProvidersForRequest(ctx)) > 0 {
-		return s.excludedModelsFor(ctx, nil)
+		return exclusionSources(ctx, s, nil)
 	}
-	return s.policyExcludedModels(ctx)
+	return exclusionSources(ctx, s, installationAllowedModelSet(ctx))
 }
 
 func gatewayForcedBinding(
@@ -107,7 +118,7 @@ func gatewayForcedBinding(
 			return provider, nil
 		}
 	}
-	return "", forcedModelExcluded(model, fmt.Sprintf(
+	return "", forcedModelRefused(conversation.RefusedNoGatewayAlias, model, fmt.Sprintf(
 		"%s isn't aliased by any of this installation's gateway keys", model))
 }
 

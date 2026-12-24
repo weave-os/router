@@ -17,6 +17,7 @@ type ForceableModel struct {
 	ID, Provider  string
 	Refused       bool
 	RefusalReason string
+	RefusalCause  ForceRefusalCause
 	Shorthands    []string
 }
 
@@ -29,7 +30,7 @@ func ListForceableModels(ctx context.Context, names map[string]string, binder Fo
 	}
 	out := make([]ForceableModel, 0, len(catalog.Models))
 	for _, m := range catalog.Models {
-		_, reason, refused := binder.Binding(ctx, m.ID, m.PrimaryProvider())
+		_, refusal := binder.Binding(ctx, m.ID, m.PrimaryProvider())
 		names := shorthands[m.ID]
 		sort.Slice(names, func(i, j int) bool {
 			if len(names[i]) != len(names[j]) {
@@ -37,9 +38,11 @@ func ListForceableModels(ctx context.Context, names map[string]string, binder Fo
 			}
 			return names[i] < names[j]
 		})
-		out = append(out, ForceableModel{
-			ID: m.ID, Provider: m.PrimaryProvider(), Refused: refused, RefusalReason: reason, Shorthands: names,
-		})
+		row := ForceableModel{ID: m.ID, Provider: m.PrimaryProvider(), Shorthands: names}
+		if refusal != nil {
+			row.Refused, row.RefusalReason, row.RefusalCause = true, refusal.Reason, refusal.Cause
+		}
+		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Provider != out[j].Provider {
@@ -58,6 +61,7 @@ const listModelsShorthandLimit = 4
 func ListModelsMessage(models []ForceableModel, prefix string, format translate.Format) string {
 	var b strings.Builder
 	available := 0
+	refusals := refusalCounts(models)
 	provider := ""
 	for _, m := range models {
 		if m.Provider != provider {
@@ -77,14 +81,12 @@ func ListModelsMessage(models []ForceableModel, prefix string, format translate.
 			}
 			row += " (" + strings.Join(names, ", ") + ")"
 		}
-		b.WriteString(row + "\n")
+		b.WriteString(row + refusalTag(m, refusals) + "\n")
 	}
 	footer := fmt.Sprintf(
 		"\n%d of %d can be forced here. Pin one with `%sforce-model <id or shorthand>`; add `:low`, `:medium`, `:high` or `:max` to set effort.",
 		available, len(models), prefix)
-	if available < len(models) {
-		footer += "\n[ ] models are refused by this installation's model or provider policy."
-	}
+	footer += refusalFooter(refusals)
 	if format == translate.FormatOpenAI {
 		return fmt.Sprintf("Weave Router: models you can force.\n%s%s", b.String(), footer)
 	}
