@@ -1,6 +1,11 @@
 package translate
 
-import "strings"
+import (
+	"bytes"
+	"strings"
+
+	"github.com/tidwall/gjson"
+)
 
 type RoutingHistoryProfile uint8
 
@@ -50,4 +55,27 @@ func (e *RequestEnvelope) RoutingEndsWithUserPrompt(profile RoutingHistoryProfil
 		}
 	}
 	return e.EndsWithUserPrompt()
+}
+
+func (e *RequestEnvelope) WithoutDevinSkillsCatalogs() *RequestEnvelope {
+	if e == nil || e.format != FormatOpenAI || !bytes.Contains(e.body, []byte("available_skills")) {
+		return e
+	}
+	var kept []string
+	removed := 0
+	gjson.GetBytes(e.body, "messages").ForEach(func(_, msg gjson.Result) bool {
+		if msg.Get("role").String() == "user" && !msg.Get("tool_calls").Exists() &&
+			isWrappedTextOnly(msg.Get("content"), "<available_skills>", "</available_skills>") {
+			removed++
+		} else {
+			kept = append(kept, msg.Raw)
+		}
+		return true
+	})
+	if removed == 0 {
+		return e
+	}
+	projected := e.Clone()
+	projected.setMessages(kept, removed)
+	return projected
 }
