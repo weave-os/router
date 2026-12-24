@@ -158,7 +158,7 @@ func reasoningOutputFloor(want int64, reasoning bool) int64 {
 
 func nearestReasoningLevel(levels []string, wanted string) string {
 	order := map[string]int{"low": 0, "medium": 1, "high": 2, "max": 3, "xhigh": 4}
-	wantedRank, known := order[wanted]
+	wantedRank, known := order[router.CanonicalizeEffort(wanted)]
 	if !known {
 		return levels[len(levels)-1]
 	}
