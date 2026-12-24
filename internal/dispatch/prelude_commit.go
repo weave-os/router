@@ -126,18 +126,14 @@ func (b *PreludeBuffer) Discard() {
 	}
 }
 
-func (b *PreludeBuffer) WriteSuccessHeaders() {
-	if b != nil && !b.preludeSent && b.OnSuccessHeaders != nil && b.bufStatus < http.StatusBadRequest {
-		b.OnSuccessHeaders(b.Header(), b.AttemptModel)
-	}
-}
-
 func (b *PreludeBuffer) commit() error {
 	if b.committed.Swap(true) {
 		return nil
 	}
 	if !b.preludeSent {
-		b.WriteSuccessHeaders()
+		if b.OnSuccessHeaders != nil && b.bufStatus < http.StatusBadRequest {
+			b.OnSuccessHeaders(b.Header(), b.AttemptModel)
+		}
 		if b.bufStatus != 0 {
 			sse.PrepareJSONResponse(b.inner)
 			b.inner.WriteHeader(b.bufStatus)

@@ -108,7 +108,6 @@ func (l *accountLoop) serveAccount(ctx, attemptCtx context.Context, account int)
 	l.recordAccountAttempt(bookkeepingCtx, credentialCtx, leased, attemptStarted, attemptErr)
 	leased.lease.Release()
 	if attemptErr == nil {
-		l.in.Prelude.WriteSuccessHeaders()
 		l.recordServed(ctx, credentialCtx, bookkeepingCtx, leased)
 		return nil, true, nil
 	}
