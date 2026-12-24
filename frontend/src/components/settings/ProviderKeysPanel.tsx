@@ -17,7 +17,7 @@ import { Appearance, Intent } from "@/shared/components/types";
 
 import { ChevronDown, Trash2 } from "lucide-react";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { EmptyHint, ErrorBanner } from "./shared";
 
@@ -956,7 +956,7 @@ function ProviderPicker({
   );
 }
 
-function joinBearerKeys(primary: string, backups: string[]): string {
+function joinBearerKeys(primary: string, backups: string[]) {
   return [primary.trim(), ...backups.map(value => value.trim()).filter(Boolean)].join("\n");
 }
 
@@ -967,6 +967,7 @@ function BackupFields({
   backupKeys: string[];
   setBackupKeys: (values: string[]) => void;
 }) {
+  const groupId = useId();
   return (
     <div className="flex flex-col gap-1">
       <p className="text-xs text-muted-foreground">
@@ -979,6 +980,7 @@ function BackupFields({
           <Input
             key={label}
             label={label}
+            id={`${groupId}-${index}`}
             name={`backup-api-key-${index}`}
             type="password"
             autoComplete="new-password"
@@ -1019,14 +1021,7 @@ function ReplaceBearerKeys({
           if (saving) return;
           setSaving(true);
           try {
-            await api.providerKeys.upsert(
-              saved.provider,
-              joinBearerKeys(primary, backups),
-              saved.name ?? undefined,
-              saved.base_url,
-              saved.model_aliases,
-              { type: "bearer", replace: saved },
-            );
+            await api.providerKeys.replaceBearerKeys(saved, joinBearerKeys(primary, backups));
             setPrimary("");
             setBackups(["", ""]);
             onSaved();
@@ -1038,6 +1033,7 @@ function ReplaceBearerKeys({
         }}
       >
         <Input
+          id={`primary-${saved.id}`}
           label="Primary API key"
           name="primary-api-key"
           type="password"

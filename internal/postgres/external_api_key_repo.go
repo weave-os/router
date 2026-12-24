@@ -258,3 +258,31 @@ func toExternalAPIKey(row sqlc.RouterModelRouterExternalAPIKey) (*auth.ExternalA
 	}
 	return key, nil
 }
+
+func (r *ExternalAPIKeyRepo) ReplaceBearerKeys(ctx context.Context, id string, params auth.CreateExternalAPIKeyParams) (*auth.ExternalAPIKey, error) {
+	installationUUID, err := uuid.Parse(params.InstallationID)
+	if err != nil {
+		return nil, err
+	}
+	keyUUID, err := uuid.Parse(id)
+	if err != nil {
+		return nil, auth.ErrExternalAPIKeyNotFound
+	}
+	row, err := dbbudget.Queries(r.tx).UpdateExternalAPIKeyBearerSecrets(ctx, sqlc.UpdateExternalAPIKeyBearerSecretsParams{
+		ID:             keyUUID,
+		InstallationID: installationUUID,
+		ExternalID:     params.ExternalID,
+		Provider:       params.Provider,
+		KeyCiphertext:  params.KeyCiphertext,
+		KeyPrefix:      params.KeyPrefix,
+		KeySuffix:      params.KeySuffix,
+		KeyFingerprint: params.KeyFingerprint,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, auth.ErrExternalAPIKeyNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return toExternalAPIKey(row)
+}

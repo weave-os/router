@@ -132,6 +132,11 @@ export const api = {
     delete: (id: string) => request<void>(`/keys/${id}`, { method: "DELETE" }),
   },
   providerKeys: {
+    replaceBearerKeys: (saved: ExternalKey, key: string) =>
+      request<ExternalKey>(`/provider-keys/${saved.id}/bearer`, {
+        method: "PUT",
+        body: JSON.stringify({ provider: saved.provider, key }),
+      }),
     list: () => request<{ keys: ExternalKey[] }>("/provider-keys"),
     upsert: (
       provider: string,
@@ -144,7 +149,6 @@ export const api = {
         account?: string;
         user?: string;
         federationConfig?: AnthropicFederationConfig;
-        replace?: ExternalKey;
       },
     ) =>
       request<ExternalKey>("/provider-keys", {
@@ -155,11 +159,6 @@ export const api = {
           name,
           base_url: baseURL,
           model_aliases: modelAliases,
-          identity_header: auth?.replace?.identity_header,
-          identity_header_format: auth?.replace?.identity_header_format,
-          forwarded_client_headers: auth?.replace?.forwarded_client_headers,
-          baggage_header: auth?.replace?.baggage_header,
-          funding_priority: auth?.replace?.funding_priority,
           auth_type: auth?.type ?? "bearer",
           federation_config: auth?.federationConfig,
           auth_account: auth?.account,

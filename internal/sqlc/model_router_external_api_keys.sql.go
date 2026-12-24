@@ -347,6 +347,91 @@ func (q *Queries) SoftDeleteExternalAPIKeyByProvider(ctx context.Context, arg So
 	return err
 }
 
+const updateExternalAPIKeyBearerSecrets = `-- name: UpdateExternalAPIKeyBearerSecrets :one
+UPDATE router.model_router_external_api_keys
+SET external_id = $1::varchar,
+    key_ciphertext = $2::bytea,
+    key_prefix = $3::varchar,
+    key_suffix = $4::varchar,
+    key_fingerprint = $5::varchar,
+    updated_at = CURRENT_TIMESTAMP
+WHERE installation_id = $6::uuid
+  AND id = $7::uuid
+  AND provider = $8::varchar
+  AND auth_type = 'bearer'
+  AND deleted_at IS NULL
+RETURNING id, installation_id, external_id, provider, key_ciphertext, key_prefix, key_suffix, key_fingerprint, name, last_used_at, created_at, updated_at, deleted_at, created_by, base_url, model_aliases, identity_header_name, identity_header_format, auth_type, auth_account, auth_user, deleted_by, forwarded_client_headers, baggage_header, federation_config, funding_priority
+`
+
+type UpdateExternalAPIKeyBearerSecretsParams struct {
+	ExternalID     string
+	KeyCiphertext  []byte
+	KeyPrefix      string
+	KeySuffix      string
+	KeyFingerprint string
+	InstallationID uuid.UUID
+	ID             uuid.UUID
+	Provider       string
+}
+
+// UpdateExternalAPIKeyBearerSecrets
+//
+//	UPDATE router.model_router_external_api_keys
+//	SET external_id = $1::varchar,
+//	    key_ciphertext = $2::bytea,
+//	    key_prefix = $3::varchar,
+//	    key_suffix = $4::varchar,
+//	    key_fingerprint = $5::varchar,
+//	    updated_at = CURRENT_TIMESTAMP
+//	WHERE installation_id = $6::uuid
+//	  AND id = $7::uuid
+//	  AND provider = $8::varchar
+//	  AND auth_type = 'bearer'
+//	  AND deleted_at IS NULL
+//	RETURNING id, installation_id, external_id, provider, key_ciphertext, key_prefix, key_suffix, key_fingerprint, name, last_used_at, created_at, updated_at, deleted_at, created_by, base_url, model_aliases, identity_header_name, identity_header_format, auth_type, auth_account, auth_user, deleted_by, forwarded_client_headers, baggage_header, federation_config, funding_priority
+func (q *Queries) UpdateExternalAPIKeyBearerSecrets(ctx context.Context, arg UpdateExternalAPIKeyBearerSecretsParams) (RouterModelRouterExternalAPIKey, error) {
+	row := q.db.QueryRow(ctx, updateExternalAPIKeyBearerSecrets,
+		arg.ExternalID,
+		arg.KeyCiphertext,
+		arg.KeyPrefix,
+		arg.KeySuffix,
+		arg.KeyFingerprint,
+		arg.InstallationID,
+		arg.ID,
+		arg.Provider,
+	)
+	var i RouterModelRouterExternalAPIKey
+	err := row.Scan(
+		&i.ID,
+		&i.InstallationID,
+		&i.ExternalID,
+		&i.Provider,
+		&i.KeyCiphertext,
+		&i.KeyPrefix,
+		&i.KeySuffix,
+		&i.KeyFingerprint,
+		&i.Name,
+		&i.LastUsedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+		&i.CreatedBy,
+		&i.BaseURL,
+		&i.ModelAliases,
+		&i.IdentityHeaderName,
+		&i.IdentityHeaderFormat,
+		&i.AuthType,
+		&i.AuthAccount,
+		&i.AuthUser,
+		&i.DeletedBy,
+		&i.ForwardedClientHeaders,
+		&i.BaggageHeader,
+		&i.FederationConfig,
+		&i.FundingPriority,
+	)
+	return i, err
+}
+
 const updateExternalAPIKeyFundingPriority = `-- name: UpdateExternalAPIKeyFundingPriority :one
 UPDATE router.model_router_external_api_keys
 SET funding_priority = $1::text, updated_at = CURRENT_TIMESTAMP

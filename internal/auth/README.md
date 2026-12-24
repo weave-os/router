@@ -69,6 +69,8 @@ admin API accepts them in order, separated by LF in the existing `key` string.
 Use keys with access to the same project and stored responses. Each request
 starts at the primary, including continuations.
 Use distinct keys longer than 12 characters. Saving replaces the entire set.
+To replace only the keys, use PUT `/admin/v1/provider-keys/:id/bearer` with
+`provider` and `key`. This preserves the current settings on the record.
 The installation, provider, endpoint, model aliases, forwarding configuration,
 funding priority and usage history belong to the set. The primary supplies the
 display fingerprint and model discovery credential.

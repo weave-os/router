@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"strings"
 )
@@ -73,4 +74,30 @@ func (s *Service) prepareProviderSecret(raw, externalID, provider string, authTy
 	}
 	hash, prefix, suffix := APITokenFingerprint(displayKey)
 	return providerSecret{ciphertext: sealed, hash: hash, prefix: prefix, suffix: suffix}, nil
+}
+
+func (s *Service) ReplaceBearerKeys(ctx context.Context, installationID, id, provider, raw string) (*ExternalAPIKey, error) {
+	raw = strings.TrimSpace(raw)
+	if len(raw) <= 12 {
+		return nil, ErrInvalidBearerKeys
+	}
+	externalID := GenerateID("ekid")
+	secret, err := s.prepareProviderSecret(raw, externalID, provider, AuthTypeBearer)
+	if err != nil {
+		return nil, err
+	}
+	key, err := s.externalKeys.ReplaceBearerKeys(ctx, id, CreateExternalAPIKeyParams{
+		InstallationID: installationID,
+		Provider:       provider,
+		ExternalID:     externalID,
+		KeyCiphertext:  secret.ciphertext,
+		KeyPrefix:      secret.prefix,
+		KeySuffix:      secret.suffix,
+		KeyFingerprint: secret.hash,
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.invalidateInstallation(installationID)
+	return key, nil
 }

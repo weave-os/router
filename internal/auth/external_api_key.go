@@ -391,6 +391,7 @@ func trimmedValue(s *string) string {
 }
 
 type ExternalAPIKeyRepository interface {
+	ReplaceBearerKeys(ctx context.Context, id string, params CreateExternalAPIKeyParams) (*ExternalAPIKey, error)
 	Create(ctx context.Context, params CreateExternalAPIKeyParams) (*ExternalAPIKey, error)
 	GetForInstallation(ctx context.Context, installationID string) ([]*ExternalAPIKey, error)
 	SoftDeleteByProvider(ctx context.Context, installationID, provider string) error
