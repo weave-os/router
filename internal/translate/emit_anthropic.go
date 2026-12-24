@@ -80,6 +80,9 @@ func (e *RequestEnvelope) PrepareAnthropic(in http.Header, opts EmitOptions) (pr
 	if maxOutputTokens := modelOutputTokenCap(opts.TargetModel); maxOutputTokens > 0 {
 		body = clampFieldBytes(body, "max_tokens", int64(maxOutputTokens))
 	}
+	if opts.TargetProvider == providers.ProviderAnthropic || opts.TargetProvider == providers.ProviderAnthropicGateway {
+		body = fitAnthropicImages(body)
+	}
 	return providers.PreparedRequest{Body: body, Headers: deriveAnthropicHeaders(in, opts, body), ResponseToolNames: toolAliases}, nil
 }
 
