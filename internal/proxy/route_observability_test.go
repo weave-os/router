@@ -168,11 +168,11 @@ func TestRouteObservability_GatewayAppliedEffort(t *testing.T) {
 				assert.Equal(t, tc.want, row.EffortSent)
 				assert.Equal(t, "gateway_report", row.EffortSource)
 			}
-			again, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, routed.UsageToken, router.RouteUsageReport{
+			replayApplied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, routed.UsageToken, router.RouteUsageReport{
 				Model: routed.Model, AppliedEffort: "low", OutputTokens: 10,
 			})
 			require.NoError(t, err)
-			assert.False(t, again)
+			assert.False(t, replayApplied)
 			spans := emitter.spansByName("router.upstream")
 			require.Len(t, spans, 1)
 			assert.Equal(t, tc.want, spanStringAttr(spans[0], "routing.gateway_applied_effort"))

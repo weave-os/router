@@ -130,18 +130,18 @@ var (
 )
 
 var (
-	openaiReasoning = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences)
-	openaiMinimal   = NewSpecWithReasoning(openaiReasoning.Reasoning(), CapReasoning, CapRejectsStopSequences, CapMinimalEffort)
-	openaiOptional  = NewSpecWithReasoning(openaiReasoning.Reasoning(), CapReasoning, CapRejectsStopSequences, CapNoneEffort)
-	openaiBase      = NewSpec()
-	openai56        = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort, CapNoneEffort)
-	openaiAstra     = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, SupportsBudget: true, AlwaysOn: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
-	openai6         = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort, CapNoneEffort)
-	openai61        = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, SupportsBudget: true, AlwaysOn: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
-	grok46          = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
-	grok47          = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
-	museSpark       = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh"}, SupportsBudget: true, AlwaysOn: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
-	museMax         = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, SupportsBudget: true, AlwaysOn: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
+	openaiReasoning  = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences)
+	openaiMinimal    = NewSpecWithReasoning(openaiReasoning.Reasoning(), CapReasoning, CapRejectsStopSequences, CapMinimalEffort)
+	openaiNoneEffort = NewSpecWithReasoning(openaiReasoning.Reasoning(), CapReasoning, CapRejectsStopSequences, CapNoneEffort)
+	openaiBase       = NewSpec()
+	openai56         = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort, CapNoneEffort)
+	openaiAstra      = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, SupportsBudget: true, AlwaysOn: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
+	openai6          = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort, CapNoneEffort)
+	openai61         = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, SupportsBudget: true, AlwaysOn: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
+	grok46           = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
+	grok47           = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
+	museSpark        = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh"}, SupportsBudget: true, AlwaysOn: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
+	museMax          = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, SupportsBudget: true, AlwaysOn: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
 )
 
 var minimaxM31Flash = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, AlwaysOn: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
@@ -203,10 +203,10 @@ var registry = map[string]ModelSpec{
 	"gpt-5.6-luna":     openai56,
 	"gpt-5.6-luna-pro": openai56,
 
-	"gpt-5.5":      openaiOptional,
+	"gpt-5.5":      openaiNoneEffort,
 	"gpt-5.5-pro":  openaiReasoning,
-	"gpt-5.5-mini": openaiOptional,
-	"gpt-5.5-nano": openaiOptional,
+	"gpt-5.5-mini": openaiNoneEffort,
+	"gpt-5.5-nano": openaiNoneEffort,
 
 	"grok-4.5": openaiReasoning,
 
@@ -218,15 +218,15 @@ var registry = map[string]ModelSpec{
 	"muse-ember-1.0":       museMax,
 	"muse-wonder-1.0":      museMax,
 
-	"gpt-5.4":      openaiOptional,
+	"gpt-5.4":      openaiNoneEffort,
 	"gpt-5.4-pro":  NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"medium", "high", "xhigh"}, AlwaysOn: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort),
-	"gpt-5.4-mini": openaiOptional,
-	"gpt-5.4-nano": openaiOptional,
+	"gpt-5.4-mini": openaiNoneEffort,
+	"gpt-5.4-nano": openaiNoneEffort,
 
-	"gpt-5.3":     openaiOptional,
-	"gpt-5.2":     openaiOptional,
+	"gpt-5.3":     openaiNoneEffort,
+	"gpt-5.2":     openaiNoneEffort,
 	"gpt-5.2-pro": openaiReasoning,
-	"gpt-5.1":     openaiOptional,
+	"gpt-5.1":     openaiNoneEffort,
 	"gpt-5":       openaiMinimal,
 	"gpt-5-chat":  openaiReasoning,
 	"gpt-5-pro":   openaiReasoning,
