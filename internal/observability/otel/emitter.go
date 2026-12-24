@@ -268,12 +268,12 @@ func (e *Emitter) exportBatch(spans []*tracev1.Span) {
 	if e.retryTraces && errors.Is(err, context.DeadlineExceeded) {
 		retry := reportingSpans(spans)
 		if len(retry) > 0 {
-			delay := backoff.NewExponentialBackOff()
-			delay.Reset()
+			retryBackoff := backoff.NewExponentialBackOff()
+			retryBackoff.Reset()
 			select {
 			case <-e.exportCtx.Done():
 				return
-			case <-time.After(delay.NextBackOff()):
+			case <-time.After(retryBackoff.NextBackOff()):
 			}
 			observability.Get().Warn("Retrying timed out OTLP reporting spans", "span_count", len(retry), "batch_size", len(spans))
 			err = e.postSpans(retry)
