@@ -724,8 +724,8 @@ func (r *SidecarRouter) RouteWithoutUserText(ctx context.Context, req router.Req
 		return router.Decision{}, err
 	}
 	pick, err := r.armSelector(ctx, input)
-	temporary := preferMaxEscalation(ctx, req, resolved, &pick, err)
-	if err != nil && !temporary {
+	preferredMaxEscalation := preferMaxEscalation(ctx, req, resolved, &pick, err)
+	if err != nil && !preferredMaxEscalation {
 		if errors.Is(err, ErrNoEligibleArm) && req.ForceCluster != "" && input.ForcedGroup == req.ForceCluster {
 			return router.Decision{}, &ForcedClusterUnservableError{
 				Cluster: req.ForceCluster,
@@ -739,7 +739,7 @@ func (r *SidecarRouter) RouteWithoutUserText(ctx context.Context, req router.Req
 	}
 	var intervention *escalation.Decision
 	var trace *SelectionTrace
-	if temporary {
+	if preferredMaxEscalation {
 		trace = &pick.Trace
 		intervention = &escalation.Decision{
 			Baseline: req.Session.PreviousPolicyGroup, Effective: escalation.Maximum,
