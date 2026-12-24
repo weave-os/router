@@ -23,8 +23,8 @@ func BuildCredentialsMap(keys []*auth.ExternalAPIKey) map[string]*requestcontext
 		primary := key.Plaintext
 		var backups [][]byte
 		if key.AuthType == auth.AuthTypeBearer && bytes.Contains(key.Plaintext, []byte("\n")) {
-			keys := bytes.Split(key.Plaintext, []byte("\n"))
-			primary, backups = keys[0], keys[1:]
+			lines := bytes.Split(key.Plaintext, []byte("\n"))
+			primary, backups = lines[0], lines[1:]
 		}
 		m[key.Provider] = &requestcontext.Credentials{
 			APIKey:       primary,

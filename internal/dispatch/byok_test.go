@@ -46,17 +46,19 @@ func TestBYOKGatewayRateLimit(t *testing.T) {
 
 func TestBYOKRotationBoundaries(t *testing.T) {
 	for _, tc := range []struct {
-		name                           string
-		statuses                       []int
-		want                           []int
-		committed, cancel, alternative bool
-		limit                          int
+		name                                     string
+		statuses                                 []int
+		want                                     []int
+		committed, cancelMidAttempt, alternative bool
+		limit                                    int
+		thirdKey                                 bool
 	}{
 		{name: "exhausted", statuses: []int{429, 429}, want: []int{0, 1}},
+		{name: "third key succeeds", statuses: []int{429, 429, 200}, thirdKey: true, want: []int{0, 1, 3}},
 		{name: "fallback after exhaustion", statuses: []int{429, 429, 200}, alternative: true, want: []int{0, 1, 2}},
 		{name: "budget includes rotation", statuses: []int{429, 429}, alternative: true, limit: 2, want: []int{0, 1}},
 		{name: "commit", statuses: []int{429}, committed: true, want: []int{0}},
-		{name: "cancel", statuses: []int{429}, cancel: true, want: []int{0}},
+		{name: "cancel", statuses: []int{429}, cancelMidAttempt: true, want: []int{0}},
 		{name: "unauthorized", statuses: []int{401}, want: []int{0}},
 		{name: "transient failure on backup", statuses: []int{429, 503, 200}, want: []int{0, 1, 1}},
 		{name: "transient failure on primary", statuses: []int{503, 200}, want: []int{0, 0}},
@@ -65,6 +67,9 @@ func TestBYOKRotationBoundaries(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			key := &auth.ExternalAPIKey{ID: "external", Provider: primary.Provider, AuthType: auth.AuthTypeBearer, Plaintext: []byte("synthetic-primary\nsynthetic-backup")}
+			if tc.thirdKey {
+				key.Plaintext = append(key.Plaintext, []byte("\nsynthetic-third")...)
+			}
 			creds := credentials.BuildCredentialsMap([]*auth.ExternalAPIKey{key})[primary.Provider]
 			plan := fakePlan{selected: primary, budget: inference.BudgetSpec{MaxAttempts: tc.limit}}
 			if tc.alternative {
@@ -91,10 +96,12 @@ func TestBYOKRotationBoundaries(t *testing.T) {
 					case string(c.APIKey) == "synthetic-backup":
 						require.NotEqual(t, creds.PrincipalID, c.PrincipalID)
 						seen = append(seen, 1)
+					case string(c.APIKey) == "synthetic-third":
+						seen = append(seen, 3)
 					default:
 						t.Fatal("unknown credential")
 					}
-					if tc.cancel {
+					if tc.cancelMidAttempt {
 						cancel()
 					}
 					require.LessOrEqual(t, len(seen), len(tc.statuses))
@@ -105,7 +112,7 @@ func TestBYOKRotationBoundaries(t *testing.T) {
 					return &providers.UpstreamErrorResponse{Status: status}
 				},
 			})
-			if tc.cancel {
+			if tc.cancelMidAttempt {
 				require.ErrorIs(t, err, context.Canceled)
 			} else if tc.statuses[len(tc.statuses)-1] == 200 {
 				require.NoError(t, err)

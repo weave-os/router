@@ -192,7 +192,7 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 
 		retryDeadline := e.now().Add(sameBindingRetryBudget)
 		var attemptErr error
-		rotation := bearerRotation{executor: e}
+		rotation := targetRetry{executor: e}
 		for sb := 0; ; sb++ {
 			attempt.SameBindingRetry = sb
 			attemptCtx, prepErr := rotation.prepare(ctx, transport, attempt)
