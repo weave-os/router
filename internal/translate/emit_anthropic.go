@@ -564,31 +564,6 @@ func writeAnthropicContentValue(jw *jsonWriter, content gjson.Result) {
 	jw.EndArr()
 }
 
-func buildAnthropicImageBlock(urlStr string) string {
-	jw := newJSONWriter()
-	jw.Obj()
-	jw.Key("type")
-	jw.Str("image")
-	jw.Key("source")
-	jw.Obj()
-	if mime, data, ok := parseDataURL(urlStr); ok {
-		jw.Key("type")
-		jw.Str("base64")
-		jw.Key("media_type")
-		jw.Str(mime)
-		jw.Key("data")
-		jw.Str(data)
-	} else {
-		jw.Key("type")
-		jw.Str("url")
-		jw.Key("url")
-		jw.Str(urlStr)
-	}
-	jw.EndObj()
-	jw.EndObj()
-	return string(jw.Bytes())
-}
-
 func writeAnthropicMaxTokens(jw *jsonWriter, body []byte, targetModel string, capabilities router.ModelSpec) {
 	if r := gjson.GetBytes(body, "max_tokens"); r.Type == gjson.Number {
 		jw.Key("max_tokens")

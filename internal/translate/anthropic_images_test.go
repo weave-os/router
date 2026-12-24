@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"image"
+	"image/color"
+	"image/gif"
 	"image/png"
 	"strings"
 	"testing"
@@ -21,6 +23,65 @@ func screenshotPNG(t *testing.T, width, height int) string {
 	var buf bytes.Buffer
 	require.NoError(t, png.Encode(&buf, image.NewGray(image.Rect(0, 0, width, height))))
 	return base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+func TestAnthropicGIFFramePlacement(t *testing.T) {
+	palette := color.Palette{color.White, color.Black}
+	frame := image.NewPaletted(image.Rect(4000, 100, 4100, 200), palette)
+	var encoded bytes.Buffer
+	require.NoError(t, gif.EncodeAll(&encoded, &gif.GIF{
+		Image:  []*image.Paletted{frame},
+		Delay:  []int{0},
+		Config: image.Config{ColorModel: palette, Width: 10000, Height: 300},
+	}))
+	body := fmt.Appendf(nil, `{"model":"claude-opus-5-5","max_tokens":1024,"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/gif","data":"%s"}}]}]}`, base64.StdEncoding.EncodeToString(encoded.Bytes()))
+	env, err := translate.ParseAnthropic(body)
+	require.NoError(t, err)
+	prep, err := env.PrepareAnthropic(nil, translate.EmitOptions{TargetProvider: providers.ProviderAnthropic, TargetModel: "claude-opus-5-5"})
+	require.NoError(t, err)
+	data := gjson.GetBytes(prep.Body, "messages.0.content.0.source.data").Str
+	result, err := png.Decode(base64.NewDecoder(base64.StdEncoding, strings.NewReader(data)))
+	require.NoError(t, err)
+	require.Equal(t, image.Rect(0, 0, 8000, 240), result.Bounds())
+	require.Equal(t, color.RGBA{255, 255, 255, 255}, color.RGBAModel.Convert(result.At(3240, 120)))
+	require.Equal(t, color.RGBA{}, color.RGBAModel.Convert(result.At(100, 120)))
+}
+
+func TestAnthropicImageDecodeBudget(t *testing.T) {
+	// Two distinct truncated GIFs with 10,000 x 4,000 logical screens.
+	header := "GIF89a\x10\x27\xa0\x0f\x00\x00\x00"
+	first := base64.StdEncoding.EncodeToString([]byte(header))
+	second := base64.StdEncoding.EncodeToString([]byte(header + "\x00"))
+	original := screenshotPNG(t, 8001, 1)
+	for _, tc := range []struct {
+		name, next   string
+		wantOriginal bool
+	}{
+		{"duplicate charged once", first, false},
+		{"distinct failures exhaust budget", second, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const block = `{"type":"image","source":{"type":"base64","media_type":"image/gif","data":"%s"}},`
+			body := fmt.Appendf(nil, `{"model":"claude-opus-5-5","max_tokens":1024,"messages":[{"role":"user","content":[`+block+block+`{"type":"image","source":{"type":"base64","media_type":"image/png","data":"%s"}}]}]}`, first, tc.next, original)
+			env, err := translate.ParseAnthropic(body)
+			require.NoError(t, err)
+			prep, err := env.PrepareAnthropic(nil, translate.EmitOptions{TargetProvider: providers.ProviderAnthropic, TargetModel: "claude-opus-5-5"})
+			require.NoError(t, err)
+			require.Equal(t, tc.wantOriginal, bytes.Contains(prep.Body, []byte(original)))
+		})
+	}
+}
+
+func TestAnthropicImageCountBudget(t *testing.T) {
+	original := screenshotPNG(t, 3001, 1)
+	inline := `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + original + `"}}`
+	remote := `{"type":"image","source":{"type":"url","url":"https://example.org/shot.png"}},`
+	body := fmt.Appendf(nil, `{"model":"claude-opus-5-5","max_tokens":1024,"messages":[{"role":"user","content":[%s%s]}]}`, strings.Repeat(remote, 600), inline)
+	env, err := translate.ParseAnthropic(body)
+	require.NoError(t, err)
+	prep, err := env.PrepareAnthropic(nil, translate.EmitOptions{TargetProvider: providers.ProviderAnthropic, TargetModel: "claude-opus-5-5"})
+	require.NoError(t, err)
+	require.True(t, bytes.Contains(prep.Body, []byte(original)))
 }
 
 func TestCodexScreenshotHistoryAnthropic(t *testing.T) {
