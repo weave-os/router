@@ -273,7 +273,8 @@
           "X-Router-Cost-Usd": "0.000047",
           "X-Router-Decision": "golden_route",
           "X-Router-Model": "claude-haiku-4-5",
-          "X-Router-Provider": "anthropic"
+          "X-Router-Provider": "anthropic",
+          "X-Router-Switch-Reason": "route_selection"
         },
         "body": {
           "content": [

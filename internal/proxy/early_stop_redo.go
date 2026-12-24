@@ -87,6 +87,7 @@ func (s *Service) redoEarlyStop(ctx context.Context, redo dispatch.EarlyStopRedo
 	redo.Log.Warn("Early-stop redo failed before output; serving the stopped response",
 		"redo_model", redo.Target.Model, "upstream_status", upstreamStatus(err), "err", err)
 	redo.Served.Restore(stopped)
+	redo.Prelude.AttemptModel = stopped.Decision.Model
 	redo.Prelude.Discard()
 	clear(redo.Header)
 	maps.Copy(redo.Header, header)

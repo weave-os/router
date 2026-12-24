@@ -171,7 +171,7 @@ func (t *messagesTurnDispatch) prepareSinks(ctx context.Context, clientSink http
 	if !t.agentShadowMode {
 		t.contentSink, t.policyOutcomeCap = t.s.capturePolicyOutcomeResponse(ctx, t.contentSink, t.routeRes, t.decision)
 	}
-	t.preludeBuf = newPreludeBuffer(t.contentSink)
+	t.preludeBuf = routedPreludeBuffer(t.contentSink, t.routeRes, t.req.ConversationMessages)
 	var rootSink http.ResponseWriter = t.preludeBuf
 	t.sink = rootSink
 	t.refusalObs = respobserve.NewRefusalObserver(t.sink)
