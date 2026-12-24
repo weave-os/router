@@ -1,0 +1,39 @@
+internal/proxy/dispatch_error.go
+  s_5ac0bee823eeea::t_3324753538d28f 56
+  s_5ac0bee823eeea::t_e8a325a3e5ad1d 293-295
+  s_5ac0bee823eeea::t_96a96bb82be224 286-289
+internal/credentials/funding_authorizer.go
+  s_5ac0bee823eeea::t_47226352bafc41 19
+internal/proxy/subscription_lane_refusal_class.go
+  s_5ac0bee823eeea::t_074400d108077f 11-20
+internal/proxy/force_model_exclusions.go
+  s_5ac0bee823eeea::t_675f77911af1c7 27
+  s_5ac0bee823eeea::t_16851599f8e3b7 20
+  s_5ac0bee823eeea::t_d0064cac2ea7f8 58
+internal/proxy/weave_credits_internal_test.go
+  s_5ac0bee823eeea::t_30b2725f185c4e 8
+  s_5ac0bee823eeea::t_6c8e3505de7728 43-47,63-64
+  s_5ac0bee823eeea::t_169145d4c17b7a 14-15
+  s_5ac0bee823eeea::t_94dca6d471b6af 17
+  s_5ac0bee823eeea::t_0ea3ecb1f77f94 48-62
+internal/credentials/weave_credits.go
+  s_5ac0bee823eeea::t_cdae36480ae30c 11
+  s_5ac0bee823eeea::t_0bd3c61244de76 64-70
+  s_5ac0bee823eeea::t_e2aae80d392838 83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6fe450e60daccf065681b42b96dcb9a2e9ef0cbb",
+  "prompts": {},
+  "sessions": {
+    "s_5ac0bee823eeea": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "solstice-nickel",
+        "model": "unknown"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

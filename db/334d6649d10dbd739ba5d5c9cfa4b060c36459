@@ -1,0 +1,23 @@
+install/install.sh
+  s_97814baf65ff66::t_30c872e239cc5c 2672-2675,2710-2711,2723,2725,2730-2738,2851-2854,2892,2932
+install/tests/beta_channel_test.sh
+  s_97814baf65ff66::t_0b7e901c7f3703 352-406
+install/uninstall.sh
+  s_97814baf65ff66::t_dfe9d9c59b0038 450-457,1512-1514
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "db334d6649d10dbd739ba5d5c9cfa4b060c36459",
+  "prompts": {},
+  "sessions": {
+    "s_97814baf65ff66": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "492d8ade-f425-4b9c-9876-99e3bb63e9e1",
+        "model": "claude-haiku-5-5"
+      },
+      "human_author": "review <r@x>"
+    }
+  }
+}

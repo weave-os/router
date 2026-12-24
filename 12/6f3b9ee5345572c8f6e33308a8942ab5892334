@@ -1,0 +1,28 @@
+internal/proxy/messages_turn_dispatch.go
+  s_47d66e5292cd17::t_8578f56b0765f0 171
+internal/dispatch/early_stop_gate_test.go
+  s_47d66e5292cd17::t_8578f56b0765f0 25,41,54,66,83,93,133,159-162
+  s_47d66e5292cd17::t_9e84dfd07a5a1a 163-174
+internal/dispatch/early_stop_gate.go
+  s_47d66e5292cd17::t_8578f56b0765f0 35-40,50,55-56,71,75,81,85,96,106,206,222-224,266-268,284
+internal/postgres/serving/admission.go
+  s_47d66e5292cd17::t_8578f56b0765f0 91-103,114-117,120,131,138-140,166,181,183,186,189,193,197,206
+internal/postgres/admission_pool_test.go
+  s_47d66e5292cd17::t_2cd1320c68e89c 72-101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "126f3b9ee5345572c8f6e33308a8942ab5892334",
+  "prompts": {},
+  "sessions": {
+    "s_47d66e5292cd17": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6e8a484a-9283-4441-8c1b-ca151bccabac",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

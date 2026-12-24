@@ -1,0 +1,19 @@
+internal/policyregistry/serving_lifecycle.go
+  s_7f129a79c4208e::t_9b241ea9bc6269 284,306-313
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b7a8b32fabef25d2ea399831a0633afffd950d86",
+  "prompts": {},
+  "sessions": {
+    "s_7f129a79c4208e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "eb24494a-9a52-4702-abbf-2e9c71e35553",
+        "model": "claude-haiku-5-5"
+      },
+      "human_author": "review <r@x>"
+    }
+  }
+}

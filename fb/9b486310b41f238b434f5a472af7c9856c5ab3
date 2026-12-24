@@ -1,0 +1,55 @@
+deploy/selfhosted/standalone/hmm-stub/main.go
+  s_72aae750e7f5c1::t_ed9f456aae0a49 1-84
+.github/workflows/release_standalone.yml
+  s_72aae750e7f5c1::t_510bc2f3b7d4fe 102
+  s_72aae750e7f5c1::t_aa4e4c6b99b690 125-126
+  s_72aae750e7f5c1::t_cf9d610fbe19a6 33-34
+  s_72aae750e7f5c1::t_916a3677edea00 1-32,35-101,103-124,127-131
+deploy/selfhosted/standalone/smoke.sh
+  s_72aae750e7f5c1::t_b97cd223b961b4 1-4,10-50
+  s_72aae750e7f5c1::t_e08853c7bc68ca 5-9
+  s_72aae750e7f5c1::t_ab9b0eb7d5fb42 51-70
+deploy/selfhosted/standalone/docker-compose.yml
+  s_72aae750e7f5c1::t_a21a1211f01256 1-11,14-57,61-133
+  s_72aae750e7f5c1::t_7451f7adc87b95 12-13
+  s_72aae750e7f5c1::t_ab50d30456d243 58-60
+deploy/selfhosted/standalone/.env.example
+  s_72aae750e7f5c1::t_0473fa95251992 1-23
+deploy/selfhosted/standalone/schema-version.sh
+  s_72aae750e7f5c1::t_2fc42cb7b36828 1-13
+deploy/selfhosted/standalone/Dockerfile
+  s_72aae750e7f5c1::t_f01bf48db28279 1-32
+deploy/selfhosted/standalone/pubsub.sh
+  s_72aae750e7f5c1::t_762e469035a0a1 1-26
+deploy/selfhosted/standalone/package.py
+  s_72aae750e7f5c1::t_abdccb7843d704 1-84
+deploy/selfhosted/standalone/migrate.sh
+  s_72aae750e7f5c1::t_bb19e1b9111daa 1-22,25-48
+  s_72aae750e7f5c1::t_49b69f589c81a5 23-24
+docs/SELF_HOSTED.md
+  s_d706e80abcfdc0::t_a4324b59e7c16d 1-180,219,221-222,224-231,233,235-240
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "fb9b486310b41f238b434f5a472af7c9856c5ab3",
+  "prompts": {},
+  "sessions": {
+    "s_72aae750e7f5c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a9d23485-4926-4ce0-9796-f6cf47ea68c3",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": null
+    },
+    "s_d706e80abcfdc0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "73e7b82d-cc7d-4315-9eea-b521828a997a",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+README.md
+  h_66ba6bc4d87222 56-71
+internal/requestcontext/client_app.go
+  h_66ba6bc4d87222 81,111-112
+internal/requestcontext/client_app_labels.go
+  h_66ba6bc4d87222 23-24
+internal/requestcontext/conversation.go
+  h_66ba6bc4d87222 40-43
+internal/requestcontext/conversation_test.go
+  h_66ba6bc4d87222 51-73
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4d97364971e1ed3ffb94ede03fd1dc1072064c62",
+  "prompts": {},
+  "humans": {
+    "h_66ba6bc4d87222": {
+      "author": "Samir Amin <aminsamir45@gmail.com>"
+    }
+  }
+}

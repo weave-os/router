@@ -1,0 +1,16 @@
+internal/requestcontext/conversation.go
+  h_66ba6bc4d87222 40-41
+internal/requestcontext/conversation_test.go
+  h_66ba6bc4d87222 54,56-60,65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e0b95f8e0fc4e7b57b2684459aaa31487627e982",
+  "prompts": {},
+  "humans": {
+    "h_66ba6bc4d87222": {
+      "author": "Samir Amin <aminsamir45@gmail.com>"
+    }
+  }
+}

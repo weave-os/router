@@ -1,0 +1,21 @@
+install/MANIFEST
+  s_49a0bd506ace1d::t_5ebb415f09905f 1-2
+install/tests/manifest_integrity_test.sh
+  s_49a0bd506ace1d::t_5ebb415f09905f 512-524
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f8704b9bb446f9d4274645d1a11ea4cbceeb1a23",
+  "prompts": {},
+  "sessions": {
+    "s_49a0bd506ace1d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25c9b-0b41-7501-815a-c8572ec7612a",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Drew Bailey <drew@workweave.ai>"
+    }
+  }
+}

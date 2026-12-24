@@ -1,0 +1,28 @@
+internal/proxy/chat_finish_turn.go
+  s_09dd36e7d4c995::t_b4a1e7034e99de 141
+internal/proxy/messages_finish_turn.go
+  s_09dd36e7d4c995::t_b4a1e7034e99de 171-172
+internal/proxy/gemini_finish_turn.go
+  s_09dd36e7d4c995::t_b4a1e7034e99de 109-110
+internal/proxy/work_metadata_test.go
+  s_09dd36e7d4c995::t_a54f410ebe95f9 87,96
+  s_09dd36e7d4c995::t_9f790b1938352b 1-86,88-95,97-210
+internal/proxy/work_metadata.go
+  s_09dd36e7d4c995::t_b4a1e7034e99de 1-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "43ae66214a098162767ccc57a9075c765bc27fb3",
+  "prompts": {},
+  "sessions": {
+    "s_09dd36e7d4c995": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23e10-1309-7ec2-aa32-7ed8f32feb47",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Drew Bailey <drew@workweave.ai>"
+    }
+  }
+}
