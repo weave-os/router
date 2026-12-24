@@ -2,8 +2,10 @@ package proxy
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/planner"
@@ -13,6 +15,24 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestSwitchHeadersOnRetriedReanchor(t *testing.T) {
+	rec := httptest.NewRecorder()
+	route := routingpolicy.TurnRoute{
+		TurnType: turntype.MainLoop, PriorServedModel: "previous", Decision: router.Decision{Model: "anchor"},
+		StickyHit: true, PinTier: "postgres_reanchor", PrefixTrimmed: true,
+	}
+	buf := routedPreludeBuffer(rec, route, nil)
+	loop := accountLoop{in: dispatch.FailoverInputs{Writer: rec, Prelude: buf}, decision: route.Decision}
+	loop.writeAttemptHeaders()
+	assert.Empty(t, rec.Header().Get(requestcontext.HeaderRouterSwitchReason), "a rejected attempt must not advertise a switch")
+	buf.Discard()
+	buf.Seal()
+	_, err := buf.Write([]byte("answer"))
+	require.NoError(t, err)
+	assert.Equal(t, "session_pin", rec.Result().Header.Get(requestcontext.HeaderRouterSwitchReason))
+	assert.Equal(t, "history_trimmed", rec.Result().Header.Get(requestcontext.HeaderRouterSwitchContext))
+}
 
 func TestSwitchHeadersFollowAttempt(t *testing.T) {
 	pick := router.Decision{Model: "fresh"}

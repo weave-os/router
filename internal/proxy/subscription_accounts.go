@@ -108,6 +108,7 @@ func (l *accountLoop) serveAccount(ctx, attemptCtx context.Context, account int)
 	l.recordAccountAttempt(bookkeepingCtx, credentialCtx, leased, attemptStarted, attemptErr)
 	leased.lease.Release()
 	if attemptErr == nil {
+		l.in.Prelude.WriteSuccessHeaders()
 		l.recordServed(ctx, credentialCtx, bookkeepingCtx, leased)
 		return nil, true, nil
 	}
@@ -134,8 +135,8 @@ func (l *accountLoop) writeAttemptHeaders() {
 	decision, header := l.decision, l.in.Writer.Header()
 	header.Set(requestcontext.HeaderRouterProvider, decision.Provider)
 	header.Set(requestcontext.HeaderRouterModel, decision.Model)
-	if p := l.in.Prelude; p != nil && !p.PreludeSent() && p.OnAttemptHeaders != nil {
-		p.OnAttemptHeaders(header, decision.Model)
+	if p := l.in.Prelude; p != nil {
+		p.AttemptModel = decision.Model
 	}
 	header.Set(requestcontext.HeaderRouterContextWindow, strconv.Itoa(candidates.ContextWindow(decision.Model, decision.Provider)))
 	if l.attempt.Index > 0 {

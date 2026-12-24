@@ -20,7 +20,7 @@ import (
 
 func routedPreludeBuffer(w http.ResponseWriter, route routingpolicy.TurnRoute, history []router.ConversationMessage) *preludeBuffer {
 	buf := newPreludeBuffer(w)
-	buf.OnAttemptHeaders = switchHeaders(route, history)
+	buf.OnSuccessHeaders = switchHeaders(route, history)
 	return buf
 }
 
@@ -64,7 +64,7 @@ func selectedSwitchReason(route routingpolicy.TurnRoute) string {
 		return "force_model"
 	case route.ForcedPinDropped:
 		return "forced_pin_dropped"
-	case route.StickyHit && route.Decision.Model == route.PinModel:
+	case route.StickyHit && (route.Decision.Model == route.PinModel || route.PinTier == "postgres_reanchor"):
 		return "session_pin"
 	case route.PlannerDecision.Evaluated() && route.PlannerDecision.Outcome == planner.OutcomeSwitch && route.Decision.Model == route.Fresh.Model:
 		return route.PlannerDecision.Reason

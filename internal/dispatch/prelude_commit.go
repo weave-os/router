@@ -17,7 +17,8 @@ type PreludeBuffer struct {
 	preludeSent      bool
 	committed        atomic.Bool
 	OnDiscard        func()
-	OnAttemptHeaders func(http.Header, string)
+	AttemptModel     string
+	OnSuccessHeaders func(http.Header, string)
 }
 
 func NewPreludeBuffer(w http.ResponseWriter) *PreludeBuffer {
@@ -125,11 +126,18 @@ func (b *PreludeBuffer) Discard() {
 	}
 }
 
+func (b *PreludeBuffer) WriteSuccessHeaders() {
+	if b != nil && !b.preludeSent && b.OnSuccessHeaders != nil && b.bufStatus < http.StatusBadRequest {
+		b.OnSuccessHeaders(b.Header(), b.AttemptModel)
+	}
+}
+
 func (b *PreludeBuffer) commit() error {
 	if b.committed.Swap(true) {
 		return nil
 	}
 	if !b.preludeSent {
+		b.WriteSuccessHeaders()
 		if b.bufStatus != 0 {
 			sse.PrepareJSONResponse(b.inner)
 			b.inner.WriteHeader(b.bufStatus)
