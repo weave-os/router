@@ -46,6 +46,9 @@ func TestManagedMaxEscalation(t *testing.T) {
 		request  router.Request
 		want     string
 	}{
+		{"only target", maxCtx, "high", active, router.Request{Candidates: router.Candidates{AllowedModels: set(kimi)}}, kimi},
+		{"only target at maximum", maxCtx, "maximum", active, router.Request{Candidates: router.Candidates{AllowedModels: set(kimi)}}, kimi},
+		{"only target without text", maxCtx, "high", active, router.Request{Unscorable: true, Candidates: router.Candidates{AllowedModels: set(kimi)}}, kimi},
 		{"active", maxCtx, "high", active, router.Request{}, kimi},
 		{"active at maximum", maxCtx, "maximum", active, router.Request{}, kimi},
 		{"active without user text", maxCtx, "high", active, router.Request{Unscorable: true}, kimi},
@@ -95,7 +98,11 @@ func TestManagedMaxEscalation(t *testing.T) {
 				require.NotNil(t, decision.Metadata.Escalation)
 				require.True(t, decision.Metadata.Escalation.Constrained)
 				require.True(t, decision.Metadata.Escalation.SkipSessionPin)
-				require.Contains(t, decision.Metadata.RescueModels, flash)
+				if req.Candidates.AllowedModels == nil {
+					require.Contains(t, decision.Metadata.RescueModels, flash)
+				} else {
+					require.NotContains(t, decision.Metadata.RescueModels, flash)
+				}
 			}
 		})
 	}
