@@ -94,13 +94,15 @@ func parseRouteUsageReport(body []byte) (router.RouteUsageReport, string) {
 			inferenceGeo = strings.TrimSpace(geo.Str)
 		}
 	}
-	servedBy := ""
-	if served := gjson.GetBytes(body, "served_by"); served.Type == gjson.String {
-		servedBy = strings.TrimSpace(served.Str)
+	served := gjson.GetBytes(body, "served_by")
+	servedBy := strings.TrimSpace(served.Str)
+	appliedEffort := gjson.GetBytes(body, "applied_effort").Str
+	if served.Exists() && servedBy == "" {
+		appliedEffort = ""
 	}
 	return router.RouteUsageReport{
 		Model:                      strings.TrimSpace(model.Str),
-		AppliedEffort:              gjson.GetBytes(body, "applied_effort").Str,
+		AppliedEffort:              appliedEffort,
 		StopReason:                 stopReason,
 		OutputLimitReached:         outputLimitReached,
 		InputTokens:                counts[usageInputTokens],

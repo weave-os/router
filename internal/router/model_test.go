@@ -44,6 +44,26 @@ func TestLookup_DateSuffixNormalization(t *testing.T) {
 	}
 }
 
+func TestLookup_WireEffortsStayOutsideRoutingLevels(t *testing.T) {
+	for _, tc := range []struct {
+		model         string
+		none, minimal bool
+	}{
+		{"gpt-5-mini", false, true},
+		{"gpt-5.4", true, false},
+		{"gpt-5.6-sol", true, false},
+		{"gpt-6.2-sol", false, false},
+		{"claude-sonnet-5-5", false, false},
+		{"grok-4.5", false, false},
+	} {
+		spec := router.Lookup(tc.model)
+		assert.Equal(t, tc.none, spec.Supports(router.CapNoneEffort), tc.model)
+		assert.Equal(t, tc.minimal, spec.Supports(router.CapMinimalEffort), tc.model)
+		assert.NotContains(t, spec.Reasoning().Levels, "none", tc.model)
+		assert.NotContains(t, spec.Reasoning().Levels, "minimal", tc.model)
+	}
+}
+
 func TestLookup_GPT6AstraReasoning(t *testing.T) {
 	spec := router.Lookup("gpt-6-astra")
 	assert.True(t, spec.Supports(router.CapReasoning))

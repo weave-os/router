@@ -13,6 +13,8 @@ const (
 	CapReasoning                 ModelCapability = "reasoning"
 	CapExtendedContext           ModelCapability = "extended_context"
 	CapXhighEffort               ModelCapability = "xhigh_effort"
+	CapNoneEffort                ModelCapability = "none_effort"
+	CapMinimalEffort             ModelCapability = "minimal_effort"
 	CapServerSideFallback        ModelCapability = "server_side_fallback"
 	CapAutoToolChoiceOnly        ModelCapability = "auto_tool_choice_only"
 	CapSamplingParamsUnsupported ModelCapability = "sampling_params_unsupported"
@@ -129,10 +131,12 @@ var (
 
 var (
 	openaiReasoning = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences)
+	openaiMinimal   = NewSpecWithReasoning(openaiReasoning.Reasoning(), CapReasoning, CapRejectsStopSequences, CapMinimalEffort)
+	openaiOptional  = NewSpecWithReasoning(openaiReasoning.Reasoning(), CapReasoning, CapRejectsStopSequences, CapNoneEffort)
 	openaiBase      = NewSpec()
-	openai56        = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
+	openai56        = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort, CapNoneEffort)
 	openaiAstra     = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, SupportsBudget: true, AlwaysOn: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
-	openai6         = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
+	openai6         = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort, CapNoneEffort)
 	openai61        = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh", "max"}, SupportsBudget: true, AlwaysOn: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
 	grok46          = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
 	grok47          = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "xhigh"}, SupportsBudget: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort)
@@ -199,10 +203,10 @@ var registry = map[string]ModelSpec{
 	"gpt-5.6-luna":     openai56,
 	"gpt-5.6-luna-pro": openai56,
 
-	"gpt-5.5":      openaiReasoning,
+	"gpt-5.5":      openaiOptional,
 	"gpt-5.5-pro":  openaiReasoning,
-	"gpt-5.5-mini": openaiReasoning,
-	"gpt-5.5-nano": openaiReasoning,
+	"gpt-5.5-mini": openaiOptional,
+	"gpt-5.5-nano": openaiOptional,
 
 	"grok-4.5": openaiReasoning,
 
@@ -214,20 +218,20 @@ var registry = map[string]ModelSpec{
 	"muse-ember-1.0":       museMax,
 	"muse-wonder-1.0":      museMax,
 
-	"gpt-5.4":      openaiReasoning,
+	"gpt-5.4":      openaiOptional,
 	"gpt-5.4-pro":  NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"medium", "high", "xhigh"}, AlwaysOn: true}, CapReasoning, CapRejectsStopSequences, CapXhighEffort),
-	"gpt-5.4-mini": openaiReasoning,
-	"gpt-5.4-nano": openaiReasoning,
+	"gpt-5.4-mini": openaiOptional,
+	"gpt-5.4-nano": openaiOptional,
 
-	"gpt-5.3":     openaiReasoning,
-	"gpt-5.2":     openaiReasoning,
+	"gpt-5.3":     openaiOptional,
+	"gpt-5.2":     openaiOptional,
 	"gpt-5.2-pro": openaiReasoning,
-	"gpt-5.1":     openaiReasoning,
-	"gpt-5":       openaiReasoning,
+	"gpt-5.1":     openaiOptional,
+	"gpt-5":       openaiMinimal,
 	"gpt-5-chat":  openaiReasoning,
 	"gpt-5-pro":   openaiReasoning,
-	"gpt-5-mini":  openaiReasoning,
-	"gpt-5-nano":  openaiReasoning,
+	"gpt-5-mini":  openaiMinimal,
+	"gpt-5-nano":  openaiMinimal,
 
 	"o3":      openaiReasoning,
 	"o3-pro":  openaiReasoning,

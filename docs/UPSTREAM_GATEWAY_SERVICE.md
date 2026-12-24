@@ -253,8 +253,12 @@ mode.
   if the gateway used medium effort despite a high recommendation, send
   `{"model":"claude-sonnet-5-5","applied_effort":"medium","usage":{"input_tokens":120,"output_tokens":45}}`.
   Omit the field when the actual setting is unknown or the provider chose its
-  default. The router accepts an exact level supported by the served model
-  when it keeps the reported model and provider. Unsupported or missing
+  default. Report the exact setting supported by the served model, such as
+  `low`, `medium`, `high`, `xhigh` or `max`. For OpenAI models that support
+  them, report explicit `none` (for example, a GPT-5.6 tool turn) or
+  `minimal` (for example, GPT-5) verbatim. The router accepts effort only
+  when it keeps the reported model and any supplied `served_by` provider.
+  A blank or non-string `served_by` invalidates the effort. Unsupported or missing
   values leave usage intact and omit `routing.gateway_applied_effort` from
   the upstream span. Only telemetry rows with `effort_source=gateway_report`
   identify `effort_sent` as gateway-confirmed. Other route callbacks can

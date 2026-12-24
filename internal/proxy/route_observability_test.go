@@ -82,7 +82,10 @@ func spanStringAttr(sp telemetry.Span, key string) string {
 func newObservabilityRouteSvc(fr *fakeRouter, store sessionpin.Store, emitter telemetry.Emitter, repo turnrecord.TelemetryRepository) *proxy.Service {
 	return proxy.WithStrategyPorts(proxy.NewService(
 		fr,
-		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: &fakeProvider{}}),
+		dispatch.NewClients(map[string]providers.Client{
+			providers.ProviderAnthropic: &fakeProvider{},
+			providers.ProviderOpenAI:    &fakeProvider{},
+		}),
 		emitter,
 		store,
 		false,
@@ -118,21 +121,31 @@ func (d *dedupCaptureTelemetry) InsertRequestTelemetry(ctx context.Context, p tu
 
 func TestRouteObservability_GatewayAppliedEffort(t *testing.T) {
 	for name, tc := range map[string]struct{ body, want string }{
-		"override":       {`{"model":"claude-sonnet-5-5","applied_effort":"medium","usage":{"output_tokens":5}}`, "medium"},
-		"fallback":       {`{"model":"claude-opus-5-5","applied_effort":"xhigh","usage":{"output_tokens":5}}`, "xhigh"},
-		"recommendation": {`{"model":"claude-sonnet-5-5","effort":"medium","usage":{"output_tokens":5}}`, ""},
-		"unknown model":  {`{"model":"unrecognized","applied_effort":"medium","usage":{"output_tokens":5}}`, ""},
-		"wrong provider": {`{"model":"claude-sonnet-5-5","served_by":"unknown","applied_effort":"medium","usage":{"output_tokens":5}}`, ""},
-		"unknown level":  {`{"model":"claude-sonnet-5-5","applied_effort":"custom","usage":{"output_tokens":5}}`, ""},
-		"invalid type":   {`{"model":"claude-sonnet-5-5","applied_effort":4,"usage":{"output_tokens":5}}`, ""},
+		"override":            {`{"model":"claude-sonnet-5-5","applied_effort":"medium","usage":{"output_tokens":5}}`, "medium"},
+		"fallback":            {`{"model":"claude-opus-5-5","applied_effort":"xhigh","usage":{"output_tokens":5}}`, "xhigh"},
+		"chat tool turn":      {`{"model":"gpt-5.6-sol","served_by":"openai","applied_effort":"none","usage":{"completion_tokens":5}}`, "none"},
+		"responses":           {`{"model":"gpt-5","object":"response","applied_effort":"minimal","usage":{"output_tokens":5}}`, "minimal"},
+		"always on":           {`{"model":"gpt-6.2-sol","applied_effort":"none","usage":{"output_tokens":5}}`, ""},
+		"unsupported minimal": {`{"model":"gpt-5.6-sol","applied_effort":"minimal","usage":{"output_tokens":5}}`, ""},
+		"messages none":       {`{"model":"claude-sonnet-5-5","applied_effort":"none","usage":{"output_tokens":5}}`, ""},
+		"messages minimal":    {`{"model":"claude-sonnet-5-5","applied_effort":"minimal","usage":{"output_tokens":5}}`, ""},
+		"recommendation":      {`{"model":"claude-sonnet-5-5","effort":"medium","usage":{"output_tokens":5}}`, ""},
+		"unknown model":       {`{"model":"unrecognized","applied_effort":"medium","usage":{"output_tokens":5}}`, ""},
+		"wrong provider":      {`{"model":"claude-sonnet-5-5","served_by":"unknown","applied_effort":"medium","usage":{"output_tokens":5}}`, ""},
+		"provider type":       {`{"model":"claude-sonnet-5-5","served_by":42,"applied_effort":"medium","usage":{"output_tokens":5}}`, ""},
+		"null provider":       {`{"model":"claude-sonnet-5-5","served_by":null,"applied_effort":"medium","usage":{"output_tokens":5}}`, ""},
+		"blank provider":      {`{"model":"claude-sonnet-5-5","served_by":" ","applied_effort":"medium","usage":{"output_tokens":5}}`, ""},
+		"unknown level":       {`{"model":"claude-sonnet-5-5","applied_effort":"custom","usage":{"output_tokens":5}}`, ""},
+		"invalid type":        {`{"model":"claude-sonnet-5-5","applied_effort":4,"usage":{"output_tokens":5}}`, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := newHistoryRowPinStore()
 			emitter := &captureSpanEmitter{}
 			decision := hmmRouteDecision("claude-sonnet-5-5", 0.9)
 			decision.Effort = "high"
-			svc := newObservabilityRouteSvc(&fakeRouter{decision: decision}, store, emitter, newCaptureTelemetry())
-			ctx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
+			telem := newCaptureTelemetry()
+			svc := newObservabilityRouteSvc(&fakeRouter{decision: decision}, store, emitter, telem)
+			ctx, headers := routeDecisionRosterCtx("claude-sonnet-5-5,claude-opus-5-5,gpt-5.6-sol,gpt-5,gpt-6.2-sol")
 			routed, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
 			require.NoError(t, err)
 			require.Equal(t, "high", routed.Effort)
@@ -145,6 +158,21 @@ func TestRouteObservability_GatewayAppliedEffort(t *testing.T) {
 			rec := httptest.NewRecorder()
 			engine.ServeHTTP(rec, req)
 			require.Equal(t, http.StatusAccepted, rec.Code)
+			row := telem.firstRow(t)
+			assert.Equal(t, int32(5), row.OutputTokens)
+			assert.Equal(t, "high", row.EffortSelected)
+			if tc.want == "" {
+				assert.Equal(t, "high", row.EffortSent)
+				assert.Equal(t, "arm", row.EffortSource)
+			} else {
+				assert.Equal(t, tc.want, row.EffortSent)
+				assert.Equal(t, "gateway_report", row.EffortSource)
+			}
+			again, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, routed.UsageToken, router.RouteUsageReport{
+				Model: routed.Model, AppliedEffort: "low", OutputTokens: 10,
+			})
+			require.NoError(t, err)
+			assert.False(t, again)
 			spans := emitter.spansByName("router.upstream")
 			require.Len(t, spans, 1)
 			assert.Equal(t, tc.want, spanStringAttr(spans[0], "routing.gateway_applied_effort"))

@@ -77,6 +77,18 @@ type RouteUsageParamsInput struct {
 	Report           router.RouteUsageReport
 }
 
+func supportsGatewayEffort(model, effort string) bool {
+	spec := router.Lookup(model)
+	switch effort {
+	case "none":
+		return spec.Supports(router.CapNoneEffort)
+	case "minimal":
+		return spec.Supports(router.CapMinimalEffort)
+	default:
+		return slices.Contains(spec.Reasoning().Levels, effort)
+	}
+}
+
 func BuildRouteUsageParams(in RouteUsageParamsInput) (InsertTelemetryParams, int, bool) {
 	if in.InstallationID == uuid.Nil {
 		return InsertTelemetryParams{}, 0, false
@@ -92,7 +104,7 @@ func BuildRouteUsageParams(in RouteUsageParamsInput) (InsertTelemetryParams, int
 		return InsertTelemetryParams{}, 0, false
 	}
 	servedModel, _ := armid.SplitEffort(in.Usage.ServedModel)
-	if effort := in.Report.AppliedEffort; effort != "" && slices.Contains(router.Lookup(servedModel).Reasoning().Levels, effort) {
+	if effort := in.Report.AppliedEffort; effort != "" && supportsGatewayEffort(servedModel, effort) {
 		tel.EffortSent = effort
 		tel.EffortSource = EffortSourceGatewayReport
 	}
