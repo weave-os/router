@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/routingpolicy"
 )
@@ -22,7 +23,7 @@ func (r forceModelResolver) reachableForcedBinding(ctx context.Context, model, p
 	if reachable, ok := r.reachableBinding(ctx, model, binding, enabled); ok {
 		return reachable, nil
 	}
-	return "", forcedModelExcluded(model, fmt.Sprintf("%s is served by %s, which this key can't reach here (available: %s)",
+	return "", forcedModelRefused(conversation.RefusedUnreachable, model, fmt.Sprintf("%s is served by %s, which this key can't reach here (available: %s)",
 		model, binding, strings.Join(routingpolicy.SortedEnabledKeys(enabled), ", ")))
 }
 
