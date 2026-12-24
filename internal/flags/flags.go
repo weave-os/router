@@ -133,6 +133,7 @@ const (
 	KeySubscriptionExhaustedOpenRouterOnly  Key = "subscription_exhausted_openrouter_only"
 	KeyCommittedStreamArmDemotion           Key = "committed_stream_arm_demotion"
 	KeyRescuedFailureArmDemotion            Key = "rescued_failure_arm_demotion"
+	KeyMaxMonthlyOnly                       Key = "max_monthly_only"
 	KeyTransientRateLimit                   Key = "transient_rate_limit"
 	KeyRateLimitCooldownSeconds             Key = "rate_limit_cooldown_seconds"
 	KeyProviderOverloaded                   Key = "provider_overloaded"
