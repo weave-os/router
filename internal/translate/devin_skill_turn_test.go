@@ -59,6 +59,12 @@ func TestDevinQuotedSkillCommand(t *testing.T) {
 		{`"` + path + `" opus`, "opus"},
 		{`'` + path + `' 'opus' "high"`, "opus high"},
 		{path + ` "opus"   'high'`, "opus high"},
+		{path + ` "claude-opus-5-5[1m]"`, "claude-opus-5-5[1m]"},
+		{path + ` 'claude-opus-5-5[1m]'`, "claude-opus-5-5[1m]"},
+		{path + " claude-opus-5-5[1m]", "claude-opus-5-5[1m]"},
+		{path + " sol:high", "sol:high"},
+		{path + " GPT 6 ASTRA Extra High", "GPT 6 ASTRA Extra High"},
+		{path + " astra extra_high", "astra extra_high"},
 		{`"/home/dev user/.codex/skills/fm/scripts/emit.sh" opus`, "opus"},
 	} {
 		expected := "/force-model " + tc.model

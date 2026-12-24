@@ -13,7 +13,7 @@ import (
 
 var devinExecResult = regexp.MustCompile(`^Output from command in shell [a-zA-Z0-9_-]+:\n ([^\r\n]+)\n+Exit code: 0\n?$`)
 var devinSkillCommand = regexp.MustCompile(`^/[a-zA-Z0-9_ ./-]+/skills/(fm|force-model|force-parent|ufm|unforce-model)/scripts/emit\.sh$`)
-var devinLiteralWord = regexp.MustCompile(`^("[a-zA-Z0-9_ ./@:+-]+"|'[a-zA-Z0-9_ ./@:+-]+'|[a-zA-Z0-9_./@:+-]+)(?:[ \t]+|$)`)
+var devinLiteralWord = regexp.MustCompile(`^("[a-zA-Z0-9_ ./@:+\[\]-]+"|'[a-zA-Z0-9_ ./@:+\[\]-]+'|[a-zA-Z0-9_./@:+\[\]-]+)(?:[ \t]+|$)`)
 
 func devinSkillWords(command string) []string {
 	var words []string
