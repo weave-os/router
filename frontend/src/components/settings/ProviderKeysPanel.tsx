@@ -276,6 +276,7 @@ export function ProviderKeysPanel() {
   const [error, setError] = useState<string | null>(null);
   const [pickedProvider, setPickedProvider] = useState<Provider | null>(null);
   const [keyValue, setKeyValue] = useState("");
+  const [backupKeys, setBackupKeys] = useState(["", ""]);
   const [name, setName] = useState("");
   const [federation, setFederation] = useState(EMPTY_FEDERATION);
   const [baseURL, setBaseURL] = useState("");
@@ -462,7 +463,11 @@ export function ProviderKeysPanel() {
     try {
       await api.providerKeys.upsert(
         provider,
-        usingWIF || usingFederation ? "" : keyValue.trim(),
+        usingWIF || usingFederation
+          ? ""
+          : effectiveAuthType === "bearer"
+            ? [keyValue.trim(), ...backupKeys.map(value => value.trim()).filter(Boolean)].join("\n")
+            : keyValue.trim(),
         name.trim() || undefined,
         usingFederation ? undefined : baseURL.trim() || undefined,
         aliasMapFrom(aliasRows),
@@ -487,6 +492,7 @@ export function ProviderKeysPanel() {
       );
       setFederation(EMPTY_FEDERATION);
       setKeyValue("");
+      setBackupKeys(["", ""]);
       setName("");
       setBaseURL("");
       setAuthType("bearer");
@@ -548,6 +554,7 @@ export function ProviderKeysPanel() {
                     setAuthType("bearer");
                     setBaseURL("");
                     setKeyValue("");
+                    setBackupKeys(["", ""]);
                     setFederation(EMPTY_FEDERATION);
                     setAliasRows([]);
                   }}
@@ -593,6 +600,35 @@ export function ProviderKeysPanel() {
                   />
                 )}
               </div>
+              {effectiveAuthType === "bearer" && (
+                <div className="flex flex-col gap-1">
+                  <p className="text-xs text-muted-foreground">
+                    After a rate limit, try these keys in order on the same endpoint. Saving
+                    replaces the entire set.
+                  </p>
+                  {backupKeys.map((value, index) => {
+                    const label = `Backup API key ${index + 1} (optional)`;
+                    return (
+                      <Input
+                        key={label}
+                        label={label}
+                        name={`backup-api-key-${index}`}
+                        type="password"
+                        autoComplete="new-password"
+                        data-1p-ignore
+                        data-lpignore="true"
+                        data-form-type="other"
+                        value={value}
+                        onChange={event =>
+                          setBackupKeys(
+                            backupKeys.map((item, i) => (i === index ? event.target.value : item)),
+                          )
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              )}
               {authTypeOffered ? (
                 <div className="flex flex-col gap-1.5">
                   <label
@@ -609,6 +645,7 @@ export function ProviderKeysPanel() {
                     onChange={e => {
                       setAuthType(e.target.value as ProviderAuthType);
                       setKeyValue("");
+                      setBackupKeys(["", ""]);
                     }}
                   >
                     <option value="bearer" disabled={deploymentAnthropicKey}>

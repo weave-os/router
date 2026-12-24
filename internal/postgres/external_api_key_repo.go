@@ -97,7 +97,7 @@ func (r *ExternalAPIKeyRepo) GetForInstallation(ctx context.Context, installatio
 			return nil, err
 		}
 		if len(row.KeyCiphertext) > 0 {
-			plaintext, err := r.encryptor.Decrypt(row.KeyCiphertext, row.ExternalID, row.Provider)
+			plaintext, err := auth.DecryptProviderSecret(r.encryptor, row.KeyCiphertext, row.ExternalID, row.Provider, key.AuthType)
 			if err != nil {
 				return nil, err
 			}

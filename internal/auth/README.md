@@ -61,3 +61,20 @@ subscription serving in [SUBSCRIPTION_ROUTING.md](../../docs/SUBSCRIPTION_ROUTIN
   of looking like success.
 - Admin login locks an IP out after 5 failures within 5 minutes; the failing
   attempt itself still reports invalid credentials.
+
+### Bearer key failover
+
+Provider settings accept a primary bearer key and two optional backups. The
+admin API accepts them in order, separated by LF in the existing `key` string.
+Use distinct keys longer than 12 characters. Saving replaces the entire set.
+The installation, provider, endpoint, model aliases, forwarding configuration,
+funding priority and usage history belong to the set. The primary supplies the
+display fingerprint and model discovery credential.
+
+Single keys keep their existing format. Multi-key ciphertext starts with
+`byok-pool-v1:` and authenticates that same prefix before the provider in
+the encryption context. Upgrade all readers before saving multiple keys.
+For rollback, save a single key first.
+
+Dispatch starts with the primary and advances on a pre-commit HTTP 429 within
+the attempt and time budgets. Exhaustion returns to normal fallback policy.

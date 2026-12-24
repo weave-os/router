@@ -288,7 +288,7 @@ func UpsertExternalKeyHandler(authSvc *auth.Service, models HMMRosterSource, cfg
 				errors.Is(err, auth.ErrInvalidIdentityHeader) || errors.Is(err, auth.ErrInvalidForwardedHeader) ||
 				errors.Is(err, auth.ErrInvalidKeypairAuth) ||
 				errors.Is(err, auth.ErrInvalidEntraAuth) || errors.Is(err, auth.ErrInvalidAnthropicFederation) ||
-				errors.Is(err, auth.ErrInvalidFundingPriority) {
+				errors.Is(err, auth.ErrInvalidFundingPriority) || errors.Is(err, auth.ErrInvalidBearerKeys) {
 				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
 			}
