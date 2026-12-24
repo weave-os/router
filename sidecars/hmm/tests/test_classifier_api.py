@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import time
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -470,6 +471,27 @@ def test_router_classify_budget_bounds_inference() -> None:
     assert response.status_code == 503
     assert response.json() == {"error": "classifier_unavailable"}
     assert elapsed < 2
+
+
+@pytest.mark.parametrize("path", ["/v5/classify", "/v5/preview"])
+@pytest.mark.parametrize("lookup", ["resolve", "resolve_selection"])
+def test_router_budget_expires_during_lookup(monkeypatch, path, lookup) -> None:
+    resolve = getattr(MappingClassifierReleaseResolver, lookup)
+
+    async def slow_lookup(self, key):
+        await asyncio.sleep(0.1)
+        return await resolve(self, key)
+
+    monkeypatch.setattr(MappingClassifierReleaseResolver, lookup, slow_lookup)
+    app, runtime = _runtime_app()
+    with TestClient(app) as client:
+        response = client.post(
+            path, json=_request(), headers={"X-Weave-Classifier-Timeout-Ms": "10"}
+        )
+
+    assert response.status_code == 503
+    assert response.json() == {"error": "classifier_unavailable"}
+    assert runtime.requests == []
 
 
 def test_malformed_router_classify_budget_fails_before_inference() -> None:
