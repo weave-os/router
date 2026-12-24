@@ -62,12 +62,12 @@ func TestAnthropicImageDecodeBudget(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const block = `{"type":"image","source":{"type":"base64","media_type":"image/gif","data":"%s"}},`
-			var history strings.Builder
+			var blocks strings.Builder
 			for i := range tc.distinct {
 				data := base64.StdEncoding.EncodeToString(append([]byte(header), byte(i)))
-				history.WriteString(strings.Repeat(fmt.Sprintf(block, data), tc.copies))
+				blocks.WriteString(strings.Repeat(fmt.Sprintf(block, data), tc.copies))
 			}
-			body := fmt.Appendf(nil, `{"model":"claude-opus-5-5","max_tokens":1024,"messages":[{"role":"user","content":[%s{"type":"image","source":{"type":"base64","media_type":"image/png","data":"%s"}}]}]}`, history.String(), original)
+			body := fmt.Appendf(nil, `{"model":"claude-opus-5-5","max_tokens":1024,"messages":[{"role":"user","content":[%s{"type":"image","source":{"type":"base64","media_type":"image/png","data":"%s"}}]}]}`, blocks.String(), original)
 			env, err := translate.ParseAnthropic(body)
 			require.NoError(t, err)
 			prep, err := env.PrepareAnthropic(nil, translate.EmitOptions{TargetProvider: providers.ProviderAnthropic, TargetModel: "claude-opus-5-5"})
