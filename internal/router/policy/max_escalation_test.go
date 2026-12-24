@@ -94,7 +94,7 @@ func TestManagedMaxEscalation(t *testing.T) {
 			if tc.want == kimi {
 				require.NotNil(t, decision.Metadata.Escalation)
 				require.True(t, decision.Metadata.Escalation.Constrained)
-				require.True(t, decision.TurnOnlyEscalation())
+				require.True(t, decision.Metadata.Escalation.SkipSessionPin)
 				require.Contains(t, decision.Metadata.RescueModels, flash)
 			}
 		})

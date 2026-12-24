@@ -738,11 +738,11 @@ func (r *SidecarRouter) RouteWithoutUserText(ctx context.Context, req router.Req
 	}
 	var intervention *escalation.Decision
 	var trace *SelectionTrace
-	if r.preferMaxEscalation(ctx, req, resolved, &pick) {
+	if preferMaxEscalation(ctx, req, resolved, &pick) {
 		trace = &pick.Trace
 		intervention = &escalation.Decision{
 			Baseline: req.Session.PreviousPolicyGroup, Effective: escalation.Maximum,
-			Outcome: escalation.OutcomePromoted, Constrained: true,
+			Outcome: escalation.OutcomePromoted, Constrained: true, SkipSessionPin: true,
 		}
 		if escalation.Higher(intervention.Baseline, req.Escalation.Floor) == escalation.Maximum {
 			intervention.Outcome = escalation.OutcomeMaximum

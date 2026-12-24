@@ -105,7 +105,7 @@ func TestRouteEscalatedPersistsSessionPinWhenFloorRoutingApplied(t *testing.T) {
 		Effective: escalation.Maximum, Outcome: escalation.OutcomePromoted,
 		Constrained: true,
 	}
-	escalated.Metadata.SelectionTrace = &router.SelectionTrace{OverrideReason: router.SelectionOverrideEscalation}
+	escalated.Metadata.Escalation.SkipSessionPin = true
 	turn.Scorer = fixedEscalationScorer{decision: escalated}
 	turn.Request.Escalation = &escalation.Constraint{Escalate: true}
 	got, err = turn.RouteEscalated(context.Background(), floor.New(nil, nil), floor.Facts{}, res)

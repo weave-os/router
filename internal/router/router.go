@@ -190,11 +190,6 @@ const ReasonUserForceModel = "user_forced"
 
 func (d Decision) UserForcedModel() bool { return d.Reason == ReasonUserForceModel }
 
-func (d Decision) TurnOnlyEscalation() bool {
-	return d.Metadata != nil && d.Metadata.SelectionTrace != nil &&
-		d.Metadata.SelectionTrace.OverrideReason == SelectionOverrideEscalation
-}
-
 func (d Decision) ServedIdentity() string {
 	if d.Effort == "" {
 		return d.Model

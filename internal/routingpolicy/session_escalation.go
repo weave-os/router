@@ -33,7 +33,7 @@ func (t SessionTurn) RouteEscalated(ctx context.Context, helper *floor.Helper, f
 		res, routeErr = baselineTurn.Route(ctx, &res)
 		res.SetEscalation(escalationTurn)
 	}
-	if routeErr == nil && floor.RoutingApplied(res.Decision) && !res.Decision.TurnOnlyEscalation() {
+	if routeErr == nil && floor.RoutingApplied(res.Decision) && !res.Decision.Metadata.Escalation.SkipSessionPin {
 		if t.PinFound && t.Pin.Model == res.Decision.Model && t.Pin.Provider == res.Decision.Provider {
 			t.Pins.Refresh(ctx, t.InstallationID, res.SessionKey, t.Pin, res.PinRole, res.Decision)
 		} else {
