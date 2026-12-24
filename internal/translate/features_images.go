@@ -50,28 +50,11 @@ func jsonStringBytes(v gjson.Result) int {
 }
 
 func anthropicImageBytes(body []byte) (total, count int) {
-	addImage := func(block gjson.Result) {
+	forEachAnthropicImage(body, func(block gjson.Result) {
 		if data := block.Get("source.data"); data.Exists() {
 			total += jsonStringBytes(data)
 			count++
 		}
-	}
-	gjson.GetBytes(body, "messages").ForEach(func(_, msg gjson.Result) bool {
-		msg.Get("content").ForEach(func(_, block gjson.Result) bool {
-			switch block.Get("type").String() {
-			case "image":
-				addImage(block)
-			case "tool_result":
-				block.Get("content").ForEach(func(_, inner gjson.Result) bool {
-					if inner.Get("type").String() == "image" {
-						addImage(inner)
-					}
-					return true
-				})
-			}
-			return true
-		})
-		return true
 	})
 	return total, count
 }

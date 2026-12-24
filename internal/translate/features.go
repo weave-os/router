@@ -466,6 +466,11 @@ func appendText(b *strings.Builder, s string) {
 
 func anthropicImageCount(body []byte) int {
 	count := 0
+	forEachAnthropicImage(body, func(gjson.Result) { count++ })
+	return count
+}
+
+func forEachAnthropicImage(body []byte, visit func(gjson.Result)) {
 	gjson.GetBytes(body, "messages").ForEach(func(_, msg gjson.Result) bool {
 		content := msg.Get("content")
 		if !content.IsArray() {
@@ -474,11 +479,11 @@ func anthropicImageCount(body []byte) int {
 		content.ForEach(func(_, block gjson.Result) bool {
 			switch block.Get("type").String() {
 			case "image":
-				count++
+				visit(block)
 			case "tool_result":
 				block.Get("content").ForEach(func(_, inner gjson.Result) bool {
 					if inner.Get("type").String() == "image" {
-						count++
+						visit(inner)
 					}
 					return true
 				})
@@ -487,7 +492,6 @@ func anthropicImageCount(body []byte) int {
 		})
 		return true
 	})
-	return count
 }
 
 func openAIImageCount(body []byte) int {

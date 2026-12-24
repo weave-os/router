@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
@@ -31,11 +32,16 @@ func TestClaudeCodeRoutePreservesToolHistory(t *testing.T) {
 			]}
 		],"metadata":{"user_id":"session"},"tools":[{"name":"Read"}],"max_tokens":1024
 	}`, strings.Repeat(`café\t\"quoted\"\n`, 10000), strings.Repeat("QUJD", 40000)))
-	full, err := ParseAnthropic(body)
+	require.Less(t, len(requireCompactRouteParity(t, body)), 2048)
+}
+
+func requireCompactRouteParity(t *testing.T, body []byte) []byte {
+	t.Helper()
+	full, err := ParseAnthropic(bytes.Clone(body))
 	require.NoError(t, err)
 	fast, err := ParseClaudeCodeRoute(body)
 	require.NoError(t, err)
-	require.Less(t, len(fast.structuralBody()), 2048)
+	require.Equal(t, full.body, fast.body)
 	require.True(t, gjson.ValidBytes(fast.structuralBody()))
 	require.Equal(t, full.RoutingFeatures(), fast.RoutingFeatures())
 	require.Equal(t, full.LastUserMessage(), fast.LastUserMessage())
@@ -50,6 +56,7 @@ func TestClaudeCodeRoutePreservesToolHistory(t *testing.T) {
 	gotText, gotMessages := fast.RoutingInput(RoutingHistoryClaudeCode, "review")
 	require.Equal(t, wantText, gotText)
 	require.Equal(t, wantMessages, gotMessages)
+	return fast.structuralBody()
 }
 
 func TestClaudeCodeRouteRestoresHistoryBeforeRewrite(t *testing.T) {
@@ -101,5 +108,32 @@ func TestClaudeCodeRouteSkipsSmallOrIneligibleBodies(t *testing.T) {
 		require.NoError(t, err)
 		require.Nil(t, env.routeShape)
 		require.Equal(t, body, string(env.structuralBody()))
+	}
+}
+
+func TestClaudeCodeRouteCompactsToolTextParts(t *testing.T) {
+	const template = `{"model":"weave-auto","messages":[
+		{"role":"user","content":"Review the output"},
+		{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"Read","input":{}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","is_error":true,"content":[
+			{"type":"text","text":"%s"},
+			{"type":"text","text":"%s"},
+			{"type":"text","text":"%s"}%s
+		],"cache_control":{"type":"ephemeral","ttl":"1h"}},{"type":"text","text":"Why?"}]}
+	]}`
+	const image = `,{"type":"image","source":{"type":"base64","media_type":"image/png","data":"%s"}}`
+	payload := "FAILED " + strings.Repeat(`café\n\"quoted\"\t`, 18000)
+	below := strings.Repeat("x", minToolPayloadBytes-3)
+	at := strings.Repeat("y", minToolPayloadBytes-2)
+	for _, tc := range []struct{ name, extra, compact string }{
+		{"text", "", ""},
+		{"mixed", fmt.Sprintf(image, strings.Repeat("QUJD", 4096)), fmt.Sprintf(image, "")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := fmt.Sprintf(template, payload, below, at, tc.extra)
+			got := requireCompactRouteParity(t, []byte(body))
+			want := fmt.Sprintf(template, "", below, "", tc.compact)
+			require.Equal(t, want, string(got))
+		})
 	}
 }

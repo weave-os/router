@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
@@ -611,6 +612,30 @@ func TestTurnLoop_PlannerStaysWhenScorerAgrees(t *testing.T) {
 
 	assert.Equal(t, 1, fr.routeCalls, "planner re-eval still runs the scorer")
 	assert.Equal(t, "claude-haiku-4-5", rec.Header().Get(requestcontext.HeaderRouterModel))
+}
+
+func TestSwitchHeadersAfterCompactContinuation(t *testing.T) {
+	store := newFakePinStore()
+	store.hasPin = true
+	store.pin = sessionpin.Pin{LastServedModel: "claude-opus-4-7", LastTurnEndedAt: time.Now().Add(-time.Minute)}
+	fr := &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-haiku-4-5", Reason: "cluster:v0.2"}}
+	upstream := &fakeProvider{proxyResponse: func(w http.ResponseWriter) {
+		_, _ = w.Write([]byte(`{"type":"message","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}`))
+	}}
+	svc := proxy.WithStrategyPorts(proxy.NewService(fr,
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: upstream}),
+		nil, store, false, providers.ProviderAnthropic, "claude-haiku-4-5", newCaptureTelemetry()), hmm.ServingPorts())
+	ctx := context.WithValue(authedCtx(uuid.New().String()), proxy.ClientIdentityContextKey{}, requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppClaudeCode})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
+	req.Header.Set("X-Weave-Routing-Marker", "off")
+	body := []byte(`{"model":"claude-opus-4-7","messages":[{"role":"user","content":"` + conversation.ClientCompactContinuationPrefix + ` Summary: continue editing."}]}`)
+	rec := httptest.NewRecorder()
+	require.NoError(t, svc.ProxyMessages(ctx, body, rec, req))
+	headers := rec.Result().Header
+	assert.Equal(t, "claude-haiku-4-5", headers.Get(requestcontext.HeaderRouterModel))
+	assert.Equal(t, "cluster:v0.2", headers.Get(requestcontext.HeaderRouterDecision))
+	assert.Equal(t, "no_pin", headers.Get("X-Router-Switch-Reason"))
+	assert.Equal(t, "compact_continuation", headers.Get("X-Router-Switch-Context"))
 }
 
 // Pinning expensive opus against a cheap haiku recommendation makes EV

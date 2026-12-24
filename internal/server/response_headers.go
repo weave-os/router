@@ -17,6 +17,8 @@ const (
 
 var exposedRouterHeaders = strings.Join([]string{
 	requestcontext.HeaderRouterDecision,
+	requestcontext.HeaderRouterSwitchReason,
+	requestcontext.HeaderRouterSwitchContext,
 	requestcontext.HeaderRouterForceModelSkipped,
 	requestcontext.HeaderRouterProvider,
 	requestcontext.HeaderRouterModel,

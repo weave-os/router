@@ -417,37 +417,41 @@ async def _classify(
     *,
     session_id: str | None,
 ) -> ClassifierResponseV5 | JSONResponse:
-    release = await _resolve_release(resolver, request.classifier_release_id)
-    selection = await _resolve_selection(resolver, request.classifier_selection_id)
-    _require_matching_selection(selection, release)
-    try:
-        variant = release.resolve_variant(request.classifier_variant_id)
-    except UnknownClassifierVariant as error:
-        raise HTTPException(
-            status_code=404, detail="unknown classifier variant"
-        ) from error
-    if request.classifier_variant_id not in selection.enabled_variants:
-        raise HTTPException(
-            status_code=403, detail="classifier variant is disabled for selection"
-        )
     try:
         async with asyncio.timeout(budget_seconds) as budget:
+            release = await _resolve_release(resolver, request.classifier_release_id)
+            selection = await _resolve_selection(
+                resolver, request.classifier_selection_id
+            )
+            _require_matching_selection(selection, release)
+            try:
+                variant = release.resolve_variant(request.classifier_variant_id)
+            except UnknownClassifierVariant as error:
+                raise HTTPException(
+                    status_code=404, detail="unknown classifier variant"
+                ) from error
+            if request.classifier_variant_id not in selection.enabled_variants:
+                raise HTTPException(
+                    status_code=403,
+                    detail="classifier variant is disabled for selection",
+                )
             with bound_queue_waits(budget.when()):
-                facts = await variant.runtime.classify(request, session_id=session_id)
-    except TimeoutError:
-        return JSONResponse({"error": ClassifierErrorCode.UNAVAILABLE}, status_code=503)
+                try:
+                    facts = await variant.runtime.classify(
+                        request, session_id=session_id
+                    )
+                except (ValidationError, ValueError) as error:
+                    raise HTTPException(
+                        status_code=422, detail="classifier request rejected"
+                    ) from error
     except ClassifierWarmingError:
         return JSONResponse(
             {"error": ClassifierErrorCode.WARMING},
             status_code=503,
             headers={"Retry-After": "2"},
         )
-    except ClassifierVariantUnavailable:
+    except (TimeoutError, ClassifierVariantUnavailable):
         return JSONResponse({"error": ClassifierErrorCode.UNAVAILABLE}, status_code=503)
-    except (ValidationError, ValueError) as error:
-        raise HTTPException(
-            status_code=422, detail="classifier request rejected"
-        ) from error
     if facts.class_order != release.class_order:
         raise HTTPException(
             status_code=409, detail="classifier taxonomy does not match release"
