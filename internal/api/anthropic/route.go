@@ -110,8 +110,7 @@ func routeHandler(route routeFunc, shape routeInputShape, authSvc *auth.Service,
 		}
 
 		if compact {
-			fields := ingress.CompactRouteDecision(shape.endpoint, body, decision.Decision)
-			writeCompactRouteDecision(c, fields, decision, compactModelName)
+			writeCompactRouteDecision(c, ingress.CompactRouteDecision(shape.endpoint, body, decision.Decision), decision, compactModelName)
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{
