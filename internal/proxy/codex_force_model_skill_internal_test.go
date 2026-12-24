@@ -79,9 +79,11 @@ func TestDevinDesktopForceModelOpus(t *testing.T) {
 	ctx = context.WithValue(ctx, requestcontext.APIKeyIDContextKey{}, "synthetic-api-key")
 	body := []byte(`{"model":"claude-fable-5-2","stream":true,"input":[
 		{"role":"user","content":"<!-- weave-router managed force-model skill -->\nRun the script. opus"},
+		{"role":"user","content":"<available_skills>fm</available_skills>"},
 		{"role":"assistant","content":"Running the command"},
 		{"type":"function_call","call_id":"call_skill","name":"exec","arguments":"{\"command\":\"/home/dev/.codex/skills/force-model/scripts/emit.sh opus\"}"},
-		{"type":"function_call_output","call_id":"call_skill","output":"Output from command in shell def456:\n /force-model opus\n\n\nExit code: 0"}
+		{"type":"function_call_output","call_id":"call_skill","output":"Output from command in shell def456:\n /force-model opus\n\n\nExit code: 0"},
+		{"role":"user","content":"<available_skills>fm</available_skills>"}
 	]}`)
 	rec := httptest.NewRecorder()
 	require.NoError(t, svc.ProxyOpenAIResponses(ctx, body, rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil)))

@@ -51,3 +51,22 @@ func TestDevinParentAndClearSkills(t *testing.T) {
 		})
 	}
 }
+
+func TestDevinQuotedSkillCommand(t *testing.T) {
+	const path = "/home/dev/.codex/skills/fm/scripts/emit.sh"
+	history := gjson.Parse(`[{"role":"user","content":"<!-- weave-router managed fm skill -->"}]`).Array()
+	for _, tc := range []struct{ command, model string }{
+		{`"` + path + `" opus`, "opus"},
+		{`'` + path + `' 'opus' "high"`, "opus high"},
+		{path + ` "opus"   'high'`, "opus high"},
+		{`"/home/dev user/.codex/skills/fm/scripts/emit.sh" opus`, "opus"},
+	} {
+		expected := "/force-model " + tc.model
+		output := "Output from command in shell abc:\n " + expected + "\n\n\nExit code: 0"
+		assert.Equal(t, expected, devinSkillDirective(history, tc.command, output), tc.command)
+	}
+	const output = "Output from command in shell abc:\n /force-model opus\n\n\nExit code: 0"
+	for _, command := range []string{`"` + path + `' opus`, path + ` "opus'`, path + " opus; true", path + " 'sonnet'"} {
+		assert.Empty(t, devinSkillDirective(history, command, output), command)
+	}
+}
