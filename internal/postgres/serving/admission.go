@@ -166,6 +166,20 @@ func enrollmentProjection(lane sqlc.GetServingInstallationLaneEnrollmentRow, sub
 	return projection
 }
 
+func projectDefaultEfficientProfile(ctx context.Context, queries *sqlc.Queries, subject *auth.CredentialSubject, projection *policyregistry.AdmissionProjection) error {
+	if subject != nil {
+		_, err := queries.GetActiveServingSubscriberPlan(ctx, uuid.MustParse(subject.ID))
+		if err == nil {
+			return policyregistry.ErrRoutingModelNotAssigned
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	projection.ProfileKey = entitlement.DefaultEfficientProfileKey
+	return nil
+}
+
 func projectServingProfile(ctx context.Context, queries *sqlc.Queries, installationUUID uuid.UUID, subject *auth.CredentialSubject, routingModel router.RoutingModel, projection *policyregistry.AdmissionProjection) error {
 	if subject != nil && routingModel == router.ModelAutomatic {
 		activePlan, err := queries.GetActiveServingSubscriberPlan(ctx, uuid.MustParse(subject.ID))
@@ -187,6 +201,9 @@ func projectServingProfile(ctx context.Context, queries *sqlc.Queries, installat
 	}
 	if routingModel != router.ModelAutomatic {
 		assignment, err := queries.GetServingRoutingModelProfileAssignment(ctx, sqlc.GetServingRoutingModelProfileAssignmentParams{InstallationID: installationUUID, RoutingModel: string(routingModel)})
+		if errors.Is(err, sql.ErrNoRows) && routingModel == router.ModelAutoEfficient {
+			return projectDefaultEfficientProfile(ctx, queries, subject, projection)
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			return policyregistry.ErrRoutingModelNotAssigned
 		}
