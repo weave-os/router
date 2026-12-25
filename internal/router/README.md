@@ -52,6 +52,7 @@ dependency-free.
 | `AllowedModels` | The org allowlist, kept so errors name it (`ErrAllowlistEmptiesPool`, which still matches `ErrNoEligibleProvider`); enforcement is via `ExcludedModels`. |
 | `SafetyExcludedModels` | Only physical constraints (context overflow, unsigned Gemini history). The usage-bypass gate consults this, not policy exclusions. |
 | `ContextWindowExcludedModels` | Excluded only by the byte-based context estimate; a `/force-model` pin on one is still dispatched so the provider's exact count decides. |
+| `InputLimitExcludedModels` | Models whose estimated prompt exceeds a separate input limit. These still produce capacity diagnostics and remain excluded for forced pins. |
 | `ImageLimitExcludedModels`, `UnsignedHistoryExcludedModels` | Subsets excluded for image caps below `ImageCount` and for unsigned tool-call history. |
 | `OverflowAdmittedModels` | When the estimate rules out everything, the widest-window models are sent anyway so a real overflow reaches the client natively; later checks must not re-exclude them. |
 | `AutomaticExcludedModels` | Withdrawn from automatic selection only: an explicit pin still serves, and routers ignore it for a turn when it would empty the pool. |

@@ -383,3 +383,34 @@ func TestPrefilter_AdvisorOutrankingAppliesOnlyWhenRequested(t *testing.T) {
 	assert.Equal(t, []string{"claude-opus-4-8"}, applied.AdvisorOutranking)
 	assert.Contains(t, applied.Excluded, "claude-opus-4-8")
 }
+
+func TestExcludeContextOverflowModelsKeepsAnAlternativeWhenInputExceedsTheCap(t *testing.T) {
+	const limited = "gpt-6.2-sol"
+	const alternative = "claude-opus-4-8"
+	available := map[string]struct{}{limited: {}, alternative: {}}
+	enabled := map[string]struct{}{providers.ProviderOpenAI: {}, providers.ProviderAnthropic: {}}
+	excluded, overflowed := candidates.ExcludeContextOverflowModels(922_001, 0, 8_000, enabled, nil, available)
+	assert.Equal(t, []string{limited}, overflowed)
+	assert.Equal(t, map[string]struct{}{limited: {}}, excluded)
+
+	excluded, overflowed = candidates.ExcludeContextOverflowModels(922_001, 1, 8_000, enabled, nil, available)
+	assert.Empty(t, overflowed, "the translated input fits after a signature token is stripped")
+	assert.Empty(t, excluded)
+}
+
+func TestPrefilterDoesNotReadmitInputCapOverflow(t *testing.T) {
+	const model = "gpt-6.2-sol"
+	env, err := translate.ParseAnthropic([]byte(`{"model":"x","messages":[{"role":"user","content":"` + strings.Repeat("x", 3_688_004) + `"}]}`))
+	require.NoError(t, err)
+	require.Greater(t, env.ContextOverflowTokenEstimate(), 922_000)
+	require.Less(t, env.ContextOverflowTokenEstimate()+8_000, 1_050_000)
+	pre := candidates.Prefilter(candidates.PrefilterRequest{
+		Envelope: env, OutputReserve: 8_000, Available: map[string]struct{}{model: {}},
+		Eligibility:       credentials.Eligibility{EnabledProviders: map[string]struct{}{providers.ProviderOpenAI: {}}},
+		AdvisorExclusions: func(excluded map[string]struct{}) (map[string]struct{}, []string) { return excluded, nil },
+	})
+	assert.Contains(t, pre.Excluded, model)
+	assert.Contains(t, pre.Safety, model)
+	assert.NotContains(t, pre.OverflowAdmitted, model)
+	assert.NotContains(t, pre.ContextWindowOnly, model, "forced pins can waive total-window estimates only")
+}

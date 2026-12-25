@@ -261,7 +261,7 @@ func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 			continue
 		}
 		_, unsignedHistoryExcluded := req.Candidates.UnsignedHistoryExcludedModels[id]
-		_, contextWindowExcluded := req.Candidates.ContextWindowExcludedModels[id]
+		contextWindowExcluded := req.Candidates.CapacityExcludes(id)
 		_, imageLimitExcluded := req.Candidates.ImageLimitExcludedModels[id]
 		if _, excluded := req.Candidates.ExcludedModels[id]; excluded && !unsignedHistoryExcluded && !contextWindowExcluded && !imageLimitExcluded {
 			diagnostics = append(diagnostics, Diagnostic{CatalogID: id, Reason: ExclusionRequested})

@@ -600,3 +600,19 @@ func TestHarnessSafeModels_DropsWeakAgenticArmsOnToolTurns(t *testing.T) {
 	assert.Equal(t, models, harnessSafeModels(models, false))
 	assert.Equal(t, []string{"claude-opus-5"}, harnessSafeModels(models, true))
 }
+
+func TestSiblingFailoverEnforcesModelInputLimit(t *testing.T) {
+	const limited = "gpt-6.2-sol"
+	const alternative = "claude-opus-4-8"
+	s := siblingService(providers.ProviderOpenAI, providers.ProviderAnthropic)
+	failed := overloadedDecision(&router.RoutingMetadata{
+		CandidateModels: []string{limited, alternative},
+		CandidateProviders: map[string]string{
+			limited:     providers.ProviderOpenAI,
+			alternative: providers.ProviderAnthropic,
+		},
+	})
+	assert.Equal(t, []string{limited, alternative}, siblingModels(s.siblingFailoverDecisions(t.Context(), failed, 922_000, 0, 8_000)))
+	assert.Equal(t, []string{alternative}, siblingModels(s.siblingFailoverDecisions(t.Context(), failed, 922_001, 0, 8_000)))
+	assert.Equal(t, []string{limited, alternative}, siblingModels(s.siblingFailoverDecisions(t.Context(), failed, 922_001, 1, 8_000)))
+}
