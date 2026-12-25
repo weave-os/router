@@ -137,7 +137,7 @@ func buildHMMPolicyRoutersV5(
 	domainEvidence *selection.DomainEvidence,
 	evidenceSHA string,
 ) (map[router.Strategy]router.Router, error) {
-	classifierOptions := []policyclient.Option{policyclient.WithAttemptTimeout(attemptTimeout)}
+	classifierOptions := []policyclient.Option{policyclient.WithAttemptTimeout(attemptTimeout), policyclient.WithoutEscalation()}
 	if taskResolver != nil {
 		classifierOptions = append(classifierOptions, policyclient.WithTaskDomain(taskResolver))
 	}

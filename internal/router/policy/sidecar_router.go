@@ -141,14 +141,6 @@ func (r *SidecarRouter) ReportFeedback(ctx context.Context, payload map[string]i
 	return r.feedbackReporter.ReportFeedback(ctx, payload)
 }
 
-func (r *SidecarRouter) ObserveEscalation(ctx context.Context, request escalation.ObserveRequest) (escalation.ObserveResponse, error) {
-	observer, ok := r.decider.(escalation.Observer)
-	if !ok {
-		return escalation.ObserveResponse{}, errors.New("policy sidecar does not support escalation observations")
-	}
-	return observer.ObserveEscalation(ctx, request)
-}
-
 func (r *SidecarRouter) PreviewRoute(ctx context.Context, req router.Request) (PreviewResult, error) {
 	strategy := r.config.Strategy
 	r.capabilitiesMu.RLock()

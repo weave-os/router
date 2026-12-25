@@ -131,3 +131,8 @@ func TestObserveEscalationHonorsEarlierCallerDeadline(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
 }
+
+func TestObservesEscalationOnlyWhenServiceServesEscalation(t *testing.T) {
+	assert.True(t, escalation.Observes(context.Background(), policyclient.New("http://sidecar", nil, time.Second)))
+	assert.False(t, escalation.Observes(context.Background(), policyclient.New("http://classifier", nil, time.Second, policyclient.WithoutEscalation())))
+}
