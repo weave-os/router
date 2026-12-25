@@ -172,6 +172,9 @@ func (g CostGate) StayPin(req router.Request, activePin sessionpin.Pin, hmmHisto
 }
 
 func (g CostGate) NormalizeStayPin(req router.Request, p sessionpin.Pin, now time.Time) (sessionpin.Pin, bool) {
+	if p.Reason == temporaryHistoryReason {
+		return sessionpin.Pin{}, false
+	}
 	served := p.LastServedModel
 	if served == "" {
 		served = p.Model

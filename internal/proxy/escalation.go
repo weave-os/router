@@ -69,6 +69,10 @@ func (s *Service) completeEscalation(ctx context.Context, res routingpolicy.Turn
 
 func (s *Service) escalationCompletion(ctx context.Context, res routingpolicy.TurnRoute, proxyErr error, responseCapture *capture.Writer, format translate.EscalationResponseFormat) floor.Completion {
 	body, truncated := capturedResponse(responseCapture)
+	servedTarget := slices.Contains(clusterArmOverridesForRequest(ctx)[escalation.TargetClusterLabel], res.Decision.Model)
+	if metadata := res.Decision.Metadata; metadata != nil && metadata.Escalation != nil && metadata.Escalation.TurnOnlyTarget != "" {
+		servedTarget = metadata.Escalation.TurnOnlyTarget == res.Decision.Model
+	}
 	return floor.Completion{
 		Turn:         res.Escalation(),
 		Committed:    floor.Committed{ShadowMarked: res.EscalationShadowMarked, Scope: res.EscalationScope, Ordinal: res.EscalationOrdinal},
@@ -76,6 +80,6 @@ func (s *Service) escalationCompletion(ctx context.Context, res routingpolicy.Tu
 		Body:         body,
 		Truncated:    truncated,
 		Format:       format,
-		ServedTarget: slices.Contains(clusterArmOverridesForRequest(ctx)[escalation.TargetClusterLabel], res.Decision.Model),
+		ServedTarget: servedTarget,
 	}
 }

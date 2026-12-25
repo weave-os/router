@@ -92,6 +92,7 @@ const (
 	KeyEscalationShadowClassifier           Key = "escalation_shadow_classifier"
 	KeyEscalationCadence                    Key = "escalation_cadence"
 	KeyEscalationEpoch                      Key = "escalation_epoch"
+	KeyMaxEscalationKimi                    Key = "max_escalation_kimi"
 	KeyEscalationXGBoostEnabled             Key = "escalation_xgb_enabled"
 	KeyEscalationXGBoostShadowEnabled       Key = "escalation_xgb_shadow_enabled"
 	KeyEscalationXGBoostShadowMarkerEnabled Key = "escalation_xgb_shadow_marker_enabled"

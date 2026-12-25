@@ -12,6 +12,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/continuity"
+	"weave-os/router/internal/router/escalation"
 	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/planner"
 	"weave-os/router/internal/router/sessionpin"
@@ -349,4 +350,31 @@ func TestRecordRouteUsageKeepsBandForTheSameBaseModel(t *testing.T) {
 	row := store.pins[historyRowKey{key, role}]
 	assert.Equal(t, "claude-haiku-5-5:high", row.LastServedModel)
 	assert.Equal(t, "low", row.PolicyGroup, "the same base model keeps the decided band")
+}
+
+func TestTemporaryEscalationUsageCannotHoldNextTurn(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+	rows := historyRows(newHistoryPinStore(), now)
+	key := [sessionpin.SessionKeyLen]byte{2}
+	const target = "moonshotai/kimi-k3.1"
+	decision := router.Decision{
+		Model: target, Reason: "hmm_policy(group=maximum)",
+		Metadata: &router.RoutingMetadata{Escalation: &escalation.Decision{
+			Outcome: escalation.OutcomeMaximum, Constrained: true, TurnOnlyTarget: target,
+		}},
+	}
+	_, recorded := hmm.RecordTurnHistory(ctx, rows, continuity.TurnHistoryRecord{
+		SessionKey: key, InstallationID: uuid.New(), Decision: decision, Fresh: decision,
+		Usage: sessionpin.Usage{InputTokens: 10, ServedModel: target, ServedProvider: providers.ProviderFireworks},
+	})
+	require.True(t, recorded)
+	history := hmm.LoadHistory(ctx, rows, key, "")
+	require.Equal(t, target, history.LastServedModel)
+	require.Equal(t, 10, history.LastInputTokens)
+	prior := sessionpin.Pin{Model: "deepseek/deepseek-v4.1-flash", Reason: "hmm_policy(group=high)", LastTurnEndedAt: now.Add(-time.Minute)}
+	req := router.Request{EnabledProviders: map[string]struct{}{providers.ProviderFireworks: {}}}
+	stay, ok := (hmm.CostGate{}).StayPin(req, prior, history, now)
+	require.True(t, ok)
+	require.Equal(t, prior.Model, stay.Model)
 }
