@@ -289,14 +289,15 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 		body = ensureClaudeCodeIdentity(body)
 	}
 
-	urls := c.versionMemo.URLs(baseURL, "/v1/messages")
+	const suffix = "/v1/messages"
+	urls := c.versionMemo.URLs(baseURL, suffix)
 	firstErr := c.proxyTo(ctx, cancel, urls[0], body, decision, prep, w, r)
 	if len(urls) == 1 || !providers.IsUpstreamModelNotFound(firstErr) {
 		return firstErr
 	}
 	err := c.proxyTo(ctx, cancel, urls[1], body, decision, prep, w, r)
 	if err == nil || !providers.IsUpstreamModelNotFound(err) {
-		c.versionMemo.Learn(baseURL)
+		c.versionMemo.Learn(baseURL, suffix, urls[1], err)
 		return err
 	}
 	return firstErr

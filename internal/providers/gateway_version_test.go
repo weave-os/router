@@ -54,19 +54,20 @@ func TestGatewayVersionMemoURLs(t *testing.T) {
 	}
 }
 
-// A learned base URL must put the alternate first so later requests stop paying
-// for the 404 probe, and must not leak that ordering to other base URLs.
 func TestGatewayVersionMemoLearn(t *testing.T) {
+	const baseURL = "https://acct.snowflakecomputing.com/api/v2/cortex"
+	const suffix = "/chat/completions"
 	var memo providers.GatewayVersionMemo
-	memo.Learn("https://acct.snowflakecomputing.com/api/v2/cortex")
+	memo.Learn(baseURL, suffix, baseURL+"/v1"+suffix, nil)
 
-	assert.Equal(t, []string{
-		"https://acct.snowflakecomputing.com/api/v2/cortex/v1/chat/completions",
-		"https://acct.snowflakecomputing.com/api/v2/cortex/chat/completions",
-	}, memo.URLs("https://acct.snowflakecomputing.com/api/v2/cortex", "/chat/completions"))
+	assert.Equal(t, []string{baseURL + "/v1" + suffix, baseURL + suffix}, memo.URLs(baseURL, suffix))
+	assert.Equal(t, []string{baseURL + "/responses", baseURL + "/v1/responses"}, memo.URLs(baseURL, "/responses"))
 
 	assert.Equal(t, []string{
 		"https://other.example.com/gateway/chat/completions",
 		"https://other.example.com/gateway/v1/chat/completions",
-	}, memo.URLs("https://other.example.com/gateway", "/chat/completions"))
+	}, memo.URLs("https://other.example.com/gateway", suffix))
+
+	memo.Learn(baseURL, suffix, baseURL+suffix, nil)
+	assert.Equal(t, []string{baseURL + suffix, baseURL + "/v1" + suffix}, memo.URLs(baseURL, suffix))
 }

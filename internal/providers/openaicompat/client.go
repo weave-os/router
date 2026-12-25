@@ -264,7 +264,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 	}
 	err := c.proxyTo(ctx, cancel, urls[1], baseURL, body, decision, prep, w, r)
 	if err == nil || !providers.IsUpstreamModelNotFound(err) {
-		c.versionMemo.Learn(baseURL)
+		c.versionMemo.Learn(baseURL, suffix, urls[1], err)
 		return err
 	}
 	return firstErr
