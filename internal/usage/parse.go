@@ -67,8 +67,12 @@ func ParseGemini(object gjson.Result) Facts {
 	if !object.IsObject() {
 		return Facts{}
 	}
+	input := count(object.Get("promptTokenCount"))
+	if toolUse := count(object.Get("toolUsePromptTokenCount")); toolUse.Reported {
+		input = Reported(input.Value + toolUse.Value)
+	}
 	return Facts{Present: true, InputBasis: InputInclusive, OutputBasis: OutputExcludesReasoning,
-		Input: count(object.Get("promptTokenCount")), Output: count(object.Get("candidatesTokenCount")), Reasoning: count(object.Get("thoughtsTokenCount")),
+		Input: input, Output: count(object.Get("candidatesTokenCount")), Reasoning: count(object.Get("thoughtsTokenCount")),
 		Total: count(object.Get("totalTokenCount")), CacheRead: count(object.Get("cachedContentTokenCount")),
 	}
 }
