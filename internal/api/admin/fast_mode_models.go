@@ -69,7 +69,7 @@ func UpdateFastModeModelsHandler(authSvc *auth.Service) gin.HandlerFunc {
 		stored, err := authSvc.SetInstallationFastModeModels(c.Request.Context(), installation.ExternalID, installation.ID, req.FastMode, fastCapable)
 		if err != nil {
 			if errors.Is(err, auth.ErrModelNotFastCapable) {
-				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": publicAuthErrorMessage(err)})
 				return
 			}
 			log.Error("Failed to update fast-mode models", "err", err, "installation_id", installation.ID)
