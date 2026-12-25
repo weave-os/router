@@ -244,6 +244,17 @@ func TestOpenAISameFormat_ThinkingDeleted(t *testing.T) {
 	assert.NotContains(t, out, "thinking")
 }
 
+func TestOpenAISameFormat_MaxCompletionTokensRenamedForNonReasoning(t *testing.T) {
+	body := []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}],"max_completion_tokens":500}`)
+	opts := translate.EmitOptions{
+		TargetModel:  "gpt-4o",
+		Capabilities: router.Lookup("gpt-4o"),
+	}
+	out := parseAndEmit(t, body, "openai", opts)
+	assert.NotContains(t, out, "max_completion_tokens")
+	assert.InDelta(t, float64(500), out["max_tokens"], 1e-9)
+}
+
 func TestOpenAISameFormat_MaxTokensRenamedForReasoning(t *testing.T) {
 	body := []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}],"max_tokens":500}`)
 	opts := translate.EmitOptions{
@@ -1554,7 +1565,7 @@ func TestOpenAISameFormat_ClampMaxCompletionTokens(t *testing.T) {
 		Capabilities: router.Lookup("gpt-4o"),
 	}
 	out := parseAndEmit(t, body, "openai", opts)
-	assert.LessOrEqual(t, mustAs[float64](t, out["max_completion_tokens"]), float64(16384))
+	assert.LessOrEqual(t, mustAs[float64](t, out["max_tokens"]), float64(16384))
 }
 
 func TestOpenAISameFormat_StreamUsagePreservesExistingOptions(t *testing.T) {
