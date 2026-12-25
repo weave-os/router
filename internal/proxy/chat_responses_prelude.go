@@ -114,7 +114,7 @@ func (p *chatResponsesPrelude) wrapResponsesNotice(ctx context.Context, d chatRe
 		p.responsesNotices.preserveNativeConversationCompletion = true
 	}
 	var noticeErr error
-	rw.WrapInner(func(inner http.ResponseWriter) http.ResponseWriter {
+	rw.WrapInnerForNotices(func(inner http.ResponseWriter) http.ResponseWriter {
 		p.responsesPreludeBuf = newPreludeBuffer(inner)
 		p.responsesPreludeBuf.OnDiscard = func() {
 			p.responsesNotices.discardUncommitted()

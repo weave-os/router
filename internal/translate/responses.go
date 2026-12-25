@@ -371,9 +371,10 @@ func responsesContentToChatContent(content gjson.Result, role string) (string, [
 
 type ResponsesWriter struct {
 	providerUsageState
-	inner   http.ResponseWriter
-	flusher http.Flusher
-	bw      *bufio.Writer
+	inner         http.ResponseWriter
+	beforeNotices http.ResponseWriter
+	flusher       http.Flusher
+	bw            *bufio.Writer
 
 	model      string
 	responseID string
@@ -1523,12 +1524,6 @@ func (t *ResponsesWriter) failureError() map[string]any {
 		return map[string]any{"code": t.failureCode, "message": t.failureMessage}
 	}
 	return map[string]any{"code": "upstream_error", "message": "Upstream call failed."}
-}
-
-func (t *ResponsesWriter) SetUpstreamFailureMessage(message string) {
-	if t.failureCode == "" && message != "" {
-		t.failureCode, t.failureMessage = "upstream_error", message
-	}
 }
 
 func (t *ResponsesWriter) FailContextOverflow(streaming bool, code, message string) error {

@@ -16,7 +16,6 @@ import (
 	"weave-os/router/internal/providers/httputil"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
-	"weave-os/router/internal/sse"
 	"weave-os/router/internal/timing"
 
 	"github.com/tidwall/gjson"
@@ -191,8 +190,8 @@ func (c *Client) setAuth(ctx context.Context, upstream *http.Request, inbound *h
 	upstream.Header.Set("Authorization", v)
 }
 
-func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep providers.PreparedRequest, w http.ResponseWriter, r *http.Request) error {
-	ctx, cancel := context.WithCancelCause(ctx)
+func (c *Client) Proxy(callerCtx context.Context, decision router.Decision, prep providers.PreparedRequest, w http.ResponseWriter, r *http.Request) error {
+	ctx, cancel := context.WithCancelCause(callerCtx)
 	defer cancel(nil)
 
 	codexCreds := codexSubscriptionCreds(ctx)
@@ -227,7 +226,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 			return err
 		}
 	}
-	upstream, err := newInferenceRequest(ctx, baseURL+path, reqBody)
+	upstream, conversationAttempt, err := newConversationAwareRequest(ctx, baseURL+path, prep.Endpoint, useCodex, reqBody)
 	if err != nil {
 		return fmt.Errorf("build upstream request: %w", err)
 	}
@@ -258,7 +257,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 	t.StampUpstreamRequest()
 	resp, err := c.http.Do(upstream)
 	if err != nil {
-		return fmt.Errorf("upstream call: %w", err)
+		return conversationAttempt.headersError(callerCtx, fmt.Errorf("upstream call: %w", err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	t.StampUpstreamHeaders()
@@ -336,31 +335,13 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 	body := &progressReader{r: resp.Body}
 	debug := log.Enabled(ctx, slog.LevelDebug)
 	var opts []httputil.StreamOption
-	var responseFrames []byte
-	var terminalResponseError error
+	frames := responseFrames{stored: conversationAttempt != nil}
 	if prep.Endpoint == providers.EndpointResponses {
 		opts = append(opts, httputil.WithOnChunk(func(chunk []byte, first bool) {
 			if debug && first {
 				log.Debug("OpenAI upstream first chunk", "bytes", len(chunk))
 			}
-			if terminalResponseError != nil {
-				return
-			}
-			responseFrames = append(responseFrames, chunk...)
-			for {
-				event, eventByteCount := sse.SplitNext(responseFrames)
-				if eventByteCount == 0 {
-					break
-				}
-				responseFrames = responseFrames[eventByteCount:]
-				_, payload := sse.ParseJSONEvent(event)
-				if eventType := gjson.GetBytes(payload, "type").String(); eventType == "response.failed" || eventType == "error" {
-					terminalResponseError = &providers.UpstreamErrorResponse{Status: responsesFailureStatus(payload), Body: bytes.Clone(payload)}
-				}
-			}
-			if len(responseFrames) > 1024*1024 {
-				responseFrames = nil
-			}
+			frames.push(chunk)
 		}))
 	}
 
@@ -374,13 +355,8 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 		}))
 	}
 	streamErr := httputil.StreamBody(ctx, cancel, idleTimeout, body, status, w, t, opts...)
-	if trailing := bytes.TrimSpace(responseFrames); terminalResponseError == nil && len(trailing) > 0 && trailing[0] == '{' &&
-		gjson.GetBytes(trailing, "status").String() == "failed" {
-		terminalResponseError = &providers.UpstreamErrorResponse{Status: responsesFailureStatus(trailing), Body: append([]byte(nil), trailing...)}
-	}
-	if streamErr == nil && terminalResponseError != nil {
-		streamErr = terminalResponseError
-	}
+	frames.finish()
+	streamErr = conversationAttempt.terminalError(callerCtx, streamErr, &frames)
 	if streamErr == nil && collector != nil {
 		streamErr = collector.finish()
 	}
@@ -394,7 +370,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 	case debug:
 		log.Debug("OpenAI upstream stream complete", "bytes_total", body.n)
 	}
-	return streamErr
+	return conversationAttempt.bodyError(callerCtx, body.readErr, streamErr, frames.failure)
 }
 
 func responsesFailureStatus(failureBody []byte) int {
@@ -407,13 +383,15 @@ func responsesFailureStatus(failureBody []byte) int {
 }
 
 type progressReader struct {
-	r    io.Reader
-	mark func()
-	n    int64
+	r       io.Reader
+	mark    func()
+	n       int64
+	readErr error
 }
 
 func (p *progressReader) Read(buf []byte) (n int, err error) {
 	n, err = p.r.Read(buf)
+	p.readErr = err
 	if n > 0 {
 		p.n += int64(n)
 		if p.mark != nil {

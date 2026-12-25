@@ -114,3 +114,47 @@ func openAIErrorBody(errType, msg string) []byte {
 	jw.EndObj()
 	return jw.Bytes()
 }
+
+func (t *ResponsesWriter) FinalizeNativeFailure(code, message string, beforeStream func(http.ResponseWriter)) error {
+	if t.finalized || t.completedEmitted {
+		return nil
+	}
+	if t.nativeStreamStarted || t.nativePreludeCreated {
+		t.failureCode, t.failureMessage = code, message
+		return t.FinalizeError(nil)
+	}
+	if notices, ok := t.inner.(*NoticeDelivery); ok {
+		if finished, err := notices.finalizeResponsesFailure(code, message); finished {
+			return err
+		}
+	}
+	sink := t.beforeNotices
+	if sink == nil {
+		sink = t.inner
+	}
+	beforeStream(sink)
+	return nil
+}
+
+func (t *ResponsesWriter) WrapInnerForNotices(wrap func(http.ResponseWriter) http.ResponseWriter) {
+	t.beforeNotices = t.inner
+	t.WrapInner(wrap)
+}
+
+func (t *ResponsesWriter) SetUpstreamFailureMessage(message string) {
+	if t.failureCode == "" && message != "" {
+		t.failureCode, t.failureMessage = "upstream_error", message
+	}
+}
+
+func (d *NoticeDelivery) finalizeResponsesFailure(code, message string) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	sink, ok := d.sink.(*protocolNoticeSink)
+	if !ok || sink.responses == nil || !sink.streaming || !sink.emitted {
+		return false, nil
+	}
+	w := sink.responses
+	w.failureCode, w.failureMessage = code, message
+	return true, w.FinalizeError(nil)
+}
