@@ -9449,7 +9449,7 @@ weave_sync_weave_auto_picker() { # weave_sync_weave_auto_picker <true|false> <se
 # The setting comes from GET /v1/display-settings with the install's own
 # router key, but the foreground path NEVER touches the network: it decides
 # solely from a per-install cache file (TTL WEAVE_DISPLAY_SETTINGS_TTL_SECONDS,
-# default 1h), and a missing or stale cache fails open — the statusline
+# default 5m), and a missing or stale cache fails open — the statusline
 # renders normally. When the cache is missing or stale a detached background
 # refresh re-fetches the setting and rewrites the cache atomically, so the
 # next turn picks up the fresh value; a refresh failure simply leaves the
@@ -9533,7 +9533,7 @@ weave_hidden_gate() {
   local script_slug
   script_slug="$(printf '%s' "$self" | tr -c 'A-Za-z0-9._-' '_')"
   local cache="$cache_dir/display-settings${script_slug}"
-  local ttl="${WEAVE_DISPLAY_SETTINGS_TTL_SECONDS:-3600}"
+  local ttl="${WEAVE_DISPLAY_SETTINGS_TTL_SECONDS:-300}"
 
   local grace="${WEAVE_DISPLAY_SETTINGS_HIDDEN_GRACE_SECONDS:-604800}"
   local now mtime fresh="false" stale_hidden="false"
@@ -9559,7 +9559,7 @@ weave_hidden_gate() {
   fi
 
   # Foreground decision: a fresh cache decides. A hidden cache past the TTL
-  # stays hidden for the grace period while it refreshes, so an hourly expiry
+  # stays hidden for the grace period while it refreshes, so a TTL expiry
   # never flashes routing details to someone who must not see them. Anything
   # else renders normally so an unreachable router cannot wedge it blank.
   if [ "$fresh" = "true" ]; then

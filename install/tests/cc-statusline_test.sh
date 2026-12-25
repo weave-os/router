@@ -769,6 +769,28 @@ out="$(echo "{\"model\":{\"id\":\"$STALE_MODEL\"},\"transcript_path\":\"$transcr
 check_contains "visible org still renders the statusline" "$out" "deepseek/deepseek-v4-pro"
 check_not_contains "successful display-settings fetch does not show a routing warning" "$out" "routing unverified"
 
+# An org that hides terminal surfaces takes effect within minutes, not hours:
+# with the default TTL, a visible cache written 10 minutes ago is already stale,
+# so the next render starts a refresh and the one after it goes blank.
+c="$work/g3b"; mkdir -p "$c/proj/.claude" "$c/cache"
+printf '{"hide_terminal_surfaces": true}' > "$c/ds.json"
+write_install "$c/proj" project "rk_proj_newly_hidden" "file://$c/ds.json"
+cache_file="$(gate_cache "$c/cache" "$c/proj/.claude/cc-statusline.sh")"
+mkdir -p "$(dirname "$cache_file")"
+printf '0' > "$cache_file"
+touch -d '10 minutes ago' "$cache_file" 2>/dev/null || touch -t "$(date -d '10 minutes ago' +%Y%m%d%H%M 2>/dev/null || date -v-10M +%Y%m%d%H%M)" "$cache_file"
+echo "{\"model\":{\"id\":\"$STALE_MODEL\"},\"transcript_path\":\"$transcript\"}" \
+  | env -u WEAVE_DISPLAY_SETTINGS_TTL_SECONDS XDG_CACHE_HOME="$c/cache" WEAVE_STATUSLINE_UPDATE=0 WEAVE_COMMANDS_UPDATE=0 HOME="$c/home" \
+    WEAVE_ROUTER_BASE_URL='' ANTHROPIC_BASE_URL='' WEAVE_ROUTER_KEY='' ANTHROPIC_CUSTOM_HEADERS='' \
+    bash "$c/proj/.claude/cc-statusline.sh" >/dev/null 2>&1
+wait_for 5 grep -qx 1 "$cache_file"
+check "a 10-minute-old visible cache refreshes to the newly hidden setting" "$(cat "$cache_file" 2>/dev/null)" "1"
+out="$(echo "{\"model\":{\"id\":\"$STALE_MODEL\"},\"transcript_path\":\"$transcript\"}" \
+  | env -u WEAVE_DISPLAY_SETTINGS_TTL_SECONDS XDG_CACHE_HOME="$c/cache" WEAVE_STATUSLINE_UPDATE=0 WEAVE_COMMANDS_UPDATE=0 HOME="$c/home" \
+    WEAVE_ROUTER_BASE_URL='' ANTHROPIC_BASE_URL='' WEAVE_ROUTER_KEY='' ANTHROPIC_CUSTOM_HEADERS='' \
+    bash "$c/proj/.claude/cc-statusline.sh" 2>&1)"
+check "a newly hidden org blanks the statusline within the default TTL" "$out" ""
+
 # A disconnected linked plan is cached from display-settings and named with its reconnect command.
 c="$work/g3plans"; mkdir -p "$c/proj/.claude" "$c/cache"
 printf '{"hide_terminal_surfaces": false, "disconnected_plans": ["claude", "bad plan"]}' > "$c/ds.json"
