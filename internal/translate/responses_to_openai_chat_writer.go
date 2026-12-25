@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"weave-os/router/internal/observability"
@@ -250,6 +249,9 @@ func (t *ResponsesToOpenAIChatWriter) translateEvent(raw []byte) error {
 	case "response.output_text.delta":
 		t.markOutputProgress()
 		return t.emitContentDelta(int(gjson.GetBytes(data, "output_index").Int()), gjson.GetBytes(data, "delta").String())
+	case responsesRefusalDelta:
+		t.markOutputProgress()
+		return t.emitRefusalDelta(int(gjson.GetBytes(data, "output_index").Int()), gjson.GetBytes(data, "delta").String())
 	case responsesReasoningSummaryDelta, responsesReasoningTextDelta:
 		if delta := gjson.GetBytes(data, "delta"); delta.Type == gjson.String && delta.Str != "" {
 			t.markReasoningProgress()
@@ -282,7 +284,7 @@ func (t *ResponsesToOpenAIChatWriter) translateEvent(raw []byte) error {
 			return t.emitStreamError(errType, msg)
 		}
 
-		if !t.lifecycle.OutputStarted() && responsesResponseHasUsableOutput(resp) {
+		if responsesResponseHasChatOutput(resp) {
 			if err := t.emitTerminalOutput(resp); err != nil {
 				return err
 			}
@@ -324,13 +326,7 @@ func (t *ResponsesToOpenAIChatWriter) handleOutputItemDone(data []byte) error {
 		if _, streamed := t.streamedItems[oi]; streamed {
 			return nil
 		}
-		var content strings.Builder
-		for _, part := range item.Get("content").Array() {
-			if responsesContentType(part.Get("type").String()) == responsesOutputText {
-				content.WriteString(part.Get("text").String())
-			}
-		}
-		return t.emitContentDelta(oi, content.String())
+		return t.emitMessageItem(oi, item)
 	case responsesReasoningItem:
 		if _, streamed := t.streamedItems[oi]; streamed {
 			return nil
@@ -401,36 +397,6 @@ func (t *ResponsesToOpenAIChatWriter) hasPendingOutput() bool {
 	return false
 }
 
-func (t *ResponsesToOpenAIChatWriter) emitTerminalOutput(resp gjson.Result) error {
-	var emitErr error
-	index := 0
-	resp.Get("output").ForEach(func(_ gjson.Result, item gjson.Result) bool {
-		if emitErr != nil {
-			return false
-		}
-		oi := index
-		index++
-		switch item.Get("type").String() {
-		case "message":
-			var text strings.Builder
-			item.Get("content").ForEach(func(_, part gjson.Result) bool {
-				if part.Get("type").String() == "output_text" {
-					text.WriteString(part.Get("text").String())
-				}
-				return true
-			})
-			if text.Len() > 0 {
-				emitErr = t.emitContentDelta(oi, text.String())
-			}
-		case "reasoning":
-			emitErr = t.emitReasoningDelta(oi, joinReasoningSummary(item.Get("summary")))
-
-		}
-		return emitErr == nil
-	})
-	return emitErr
-}
-
 func (t *ResponsesToOpenAIChatWriter) reconciledFinishReason() string {
 	switch {
 	case t.toolCallCount > 0:
@@ -470,7 +436,7 @@ func (t *ResponsesToOpenAIChatWriter) finalizeBuffered() error {
 		t.log().Error("ResponsesToOpenAIChat: translate failed", "err", err)
 		return t.finalizeError()
 	}
-	if !chatMessageHasUsableOutput(gjson.GetBytes(chat, "choices.0.message")) && !chatCompletionHasReasoningOutput(chat) {
+	if !chatMessageHasUsableOutput(gjson.GetBytes(chat, "choices.0.message")) && !chatCompletionHasReasoningOutput(chat) && !chatCompletionHasRefusal(chat) {
 		t.log().Error("ResponsesToOpenAIChat: upstream returned an empty completion",
 			"request_model", t.requestModel)
 		recordOutputLimit(t.usageSink, responsesOutputLimitReached(resp))
