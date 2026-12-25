@@ -91,25 +91,49 @@ func (c *NativeClient) proxyCloudCode(ctx context.Context, cancel context.Cancel
 		return &providers.UpstreamErrorResponse{Status: resp.StatusCode, Headers: headers, Body: errBody, BodyBytes: totalRead, BodyCapped: totalRead > int64(len(errBody))}
 	}
 
+	if !stream {
+		return writeCloudCodeNonStreamingResponse(w, resp, t)
+	}
 	providers.CopyUpstreamHeaders(w, resp)
 	w.Header().Del("Content-Length")
 	w.WriteHeader(resp.StatusCode)
-	if !stream {
-		raw, err := io.ReadAll(io.LimitReader(resp.Body, requestcontext.MaxRequestBodyBytes))
-		if err != nil {
-			return fmt.Errorf("read cloud code response: %w", err)
-		}
-		t.StampUpstreamFirstByte()
-		t.StampUpstreamEOF()
-		_, err = w.Write([]byte(gjson.GetBytes(raw, "response").Raw))
-		return err
-	}
 	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), newCloudCodeResponseUnwrapper(resp.Body), resp.StatusCode, w, t)
+}
+
+func writeCloudCodeNonStreamingResponse(w http.ResponseWriter, resp *http.Response, t *timing.Timing) error {
+	return writeCloudCodeNonStreamingResponseWithLimit(w, resp, t, requestcontext.MaxRequestBodyBytes)
+}
+
+func writeCloudCodeNonStreamingResponseWithLimit(w http.ResponseWriter, resp *http.Response, t *timing.Timing, maxBytes int64) error {
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return fmt.Errorf("read cloud code response: %w", err)
+	}
+	if len(raw) > 0 {
+		t.StampUpstreamFirstByte()
+	}
+	if int64(len(raw)) > maxBytes {
+		return fmt.Errorf("cloud code response exceeds %d bytes", maxBytes)
+	}
+	t.StampUpstreamEOF()
+	if !gjson.ValidBytes(raw) {
+		return fmt.Errorf("cloud code response is not valid JSON")
+	}
+	response := gjson.GetBytes(raw, "response")
+	if !response.IsObject() {
+		return fmt.Errorf("cloud code response missing JSON response object")
+	}
+	providers.CopyUpstreamHeaders(w, resp)
+	w.Header().Del("Content-Length")
+	w.WriteHeader(resp.StatusCode)
+	_, err = w.Write([]byte(response.Raw))
+	return err
 }
 
 type cloudCodeResponseUnwrapper struct {
 	lines   *bufio.Reader
 	pending []byte
+	err     error
 }
 
 func newCloudCodeResponseUnwrapper(body io.Reader) *cloudCodeResponseUnwrapper {
@@ -118,10 +142,14 @@ func newCloudCodeResponseUnwrapper(body io.Reader) *cloudCodeResponseUnwrapper {
 
 func (u *cloudCodeResponseUnwrapper) Read(p []byte) (int, error) {
 	for len(u.pending) == 0 {
+		if u.err != nil {
+			return 0, u.err
+		}
 		line, err := u.lines.ReadBytes('\n')
+		u.err = err
 		u.pending = unwrapCloudCodeSSELine(line)
-		if err != nil && len(u.pending) == 0 {
-			return 0, err
+		if u.err != nil && len(u.pending) == 0 {
+			return 0, u.err
 		}
 	}
 	n := copy(p, u.pending)
