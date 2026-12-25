@@ -1,6 +1,8 @@
 package proxy_test
 
 import (
+	"github.com/google/uuid"
+
 	"context"
 	"errors"
 	"fmt"
@@ -536,6 +538,14 @@ func (b *goldenBilling) GetUserMonthlySpendAndLimit(context.Context, string, str
 
 func (b *goldenBilling) GetOrgMonthlySpendAndLimit(context.Context, string) (int64, *int64, error) {
 	return 0, nil, nil
+}
+
+func (b *goldenBilling) ReserveOrgMonthlySpend(context.Context, string, int64) (billing.OrgMonthlySpendReservationRow, error) {
+	return billing.OrgMonthlySpendReservationRow{HasCap: false}, nil
+}
+
+func (b *goldenBilling) ReleaseOrgMonthlySpend(context.Context, uuid.UUID) error {
+	return nil
 }
 
 func (b *goldenBilling) GetAutopayConfig(context.Context, billing.Owner) (bool, int64, error) {
