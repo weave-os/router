@@ -13,6 +13,7 @@ func registerRouteDecisions(routes gin.IRoutes, authSvc *auth.Service, services 
 	routes.POST("/v1/route", anthropicapi.RouteHandler(services.Router, authSvc, services.CompactRouteModelName))
 	routes.POST("/v1/route/chat/completions", anthropicapi.OpenAIRouteHandler(services.OpenAIRouter, router.EndpointOpenAIChat, authSvc, services.CompactRouteModelName))
 	routes.POST("/v1/route/responses", anthropicapi.OpenAIRouteHandler(services.OpenAIRouter, router.EndpointOpenAIResponses, authSvc, services.CompactRouteModelName))
+	routes.POST("/v1/route/gemini", anthropicapi.GeminiRouteHandler(services.GeminiRouter, authSvc, services.CompactRouteModelName))
 }
 
 func registerRouteUsage(engine *gin.Engine, authSvc *auth.Service, byokRequiresOptIn bool, services Services, features Features) {

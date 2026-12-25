@@ -21,7 +21,7 @@ type ClassifierThreadAdmission interface {
 	AdmitClassifierThread(ctx context.Context, threadToken string) (context.Context, error)
 }
 
-var classifierThreadDecisionOnlyPaths = []string{"/v1/route", "/v1/route/chat/completions", "/v1/route/responses", "/v1/route/preview", "/v1/route/handoff"}
+var classifierThreadDecisionOnlyPaths = []string{"/v1/route", "/v1/route/chat/completions", "/v1/route/responses", "/v1/route/gemini", "/v1/route/preview", "/v1/route/handoff"}
 
 func WithClassifierThread(service ClassifierThreadAdmission, availability StrategyAvailability) gin.HandlerFunc {
 	return func(c *gin.Context) {

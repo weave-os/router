@@ -42,6 +42,9 @@ func newRouteInput(endpoint router.TranslationEndpoint, body []byte) (routeInput
 	if endpoint == router.EndpointOpenAIChat {
 		return routeInput{endpoint: endpoint, body: body, carriesMedia: translate.ConversationCarriesMedia(body, endpoint)}, nil
 	}
+	if endpoint == router.EndpointGeminiGenerate {
+		return routeInput{endpoint: endpoint, body: body, carriesMedia: translate.ConversationCarriesMedia(body, endpoint)}, nil
+	}
 	conversion, err := translate.ConvertResponsesToChatCompletions(body)
 	if errors.Is(err, translate.ErrNotJSONObject) {
 		return routeInput{}, fmt.Errorf("parse request: %w", err)
@@ -69,6 +72,9 @@ func (in routeInput) parse(body []byte, compactClaude bool) (*translate.RequestE
 			parse = translate.ParseClaudeCodeRoute
 		}
 	}
+	if in.endpoint == router.EndpointGeminiGenerate {
+		parse = translate.ParseGemini
+	}
 	env, err := parse(body)
 	if err != nil {
 		return nil, router.TranslationRequirements{}, err
@@ -86,6 +92,9 @@ func routeSurfaceProvider(endpoint router.TranslationEndpoint) string {
 	if endpoint == router.EndpointAnthropicMessages {
 		return providers.ProviderAnthropic
 	}
+	if endpoint == router.EndpointGeminiGenerate {
+		return providers.ProviderGoogle
+	}
 	return providers.ProviderOpenAI
 }
 
@@ -93,4 +102,5 @@ var routeIngressNames = map[router.TranslationEndpoint]string{
 	router.EndpointAnthropicMessages: "anthropic_route",
 	router.EndpointOpenAIChat:        "openai_chat_route",
 	router.EndpointOpenAIResponses:   "openai_responses_route",
+	router.EndpointGeminiGenerate:    "gemini_route",
 }

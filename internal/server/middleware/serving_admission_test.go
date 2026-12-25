@@ -508,6 +508,10 @@ func TestDirectConversationIDFallsBackToConversationFingerprint(t *testing.T) {
 		"Gemini contents default to the user role")
 	require.NotEmpty(t, directConversationID(gemini, []byte(`{"contents":[{"parts":[{"text":"hello"}]}]}`)))
 
+	routeGemini := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/route/gemini", nil)
+	geminiTurn := []byte(`{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`)
+	assert.Equal(t, directConversationID(gemini, geminiTurn), directConversationID(routeGemini, geminiTurn), "decision-only Gemini routing keys conversations like /v1beta/models/:modelAction")
+
 	explicit := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", nil)
 	explicit.Header.Set("Session-Id", "client-session")
 	assert.Equal(t, "client-session", directConversationID(explicit, firstTurn))
