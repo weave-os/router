@@ -2,7 +2,7 @@ package translate
 
 import "strings"
 
-func parseCodexSubagents(text string) (string, bool) {
+func parseWeaveSubagents(text string) (string, bool) {
 	text = strings.TrimSpace(text)
 	if !strings.HasPrefix(text, "$weave-subagents") && !strings.HasPrefix(text, "/weave-subagents") {
 		return "", false
@@ -17,14 +17,14 @@ func parseCodexSubagents(text string) (string, bool) {
 	return fields[1], true
 }
 
-func (e *RequestEnvelope) ExtractCodexSubagents() (string, bool) {
+func (e *RequestEnvelope) ExtractWeaveSubagents() (string, bool) {
 	var action string
 	found, _ := e.extractLeadingCommandWithSource(func(text string, tool bool) (bool, string) {
 		if tool {
 			return false, text
 		}
 		var ok bool
-		action, ok = parseCodexSubagents(text)
+		action, ok = parseWeaveSubagents(text)
 		return ok, ""
 	})
 	return action, found

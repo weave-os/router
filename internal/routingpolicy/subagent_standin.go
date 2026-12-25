@@ -8,6 +8,7 @@ type StandInPassthroughInput struct {
 	BlindExperimentActive       bool
 	ModelID                     string
 	ClaudeCodeSubAgent          bool
+	RouteSubagents              bool
 }
 
 func ShouldClearClientModelPassthrough(in StandInPassthroughInput) bool {
@@ -17,5 +18,5 @@ func ShouldClearClientModelPassthrough(in StandInPassthroughInput) bool {
 	if in.PolicyPassthroughOrAssigned || in.BlindExperimentActive {
 		return false
 	}
-	return in.ModelID == catalog.WeaveAutoSubagentStandInModel
+	return in.RouteSubagents || in.ModelID == catalog.WeaveAutoSubagentStandInModel
 }

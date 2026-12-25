@@ -11,6 +11,7 @@ import (
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/router/turntype"
 	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/translate"
 )
@@ -22,18 +23,12 @@ func codexChild(headers http.Header, body []byte) bool {
 
 func codexPickerContext(ctx context.Context, s *Service, r *http.Request, body []byte, conversion translate.ResponsesConversion) (context.Context, *http.Request) {
 	headers := r.Header
-	if requestcontext.ClientIdentityFrom(ctx).SessionID != "" && codexChild(headers, body) {
-		key := deriveForceModelSessionKeyForRequest(ctx, nil, requestcontext.APIKeyIDFromContext(ctx), [sessionpin.SessionKeyLen]byte{})
-		enabled, err := routingpolicy.NewForceModelPins(s.pinStore, s.clock.Now).WeaveSubagents(ctx, key)
-		if err != nil {
-			observability.FromContext(ctx).Error("weave-subagents lookup failed", "err", err)
-		} else if enabled {
-			if headers.Get("X-Weave-Subagent-Type") == "" {
-				r = r.Clone(ctx)
-				r.Header.Set("X-Weave-Subagent-Type", "collab_spawn")
-			}
-			return auth.WithoutClientModelPassthrough(ctx), r
+	if codexChild(headers, body) && weaveSubagentsEnabled(ctx, s, nil) {
+		if headers.Get("X-Weave-Subagent-Type") == "" {
+			r = r.Clone(ctx)
+			r.Header.Set("X-Weave-Subagent-Type", "collab_spawn")
 		}
+		return auth.WithoutClientModelPassthrough(ctx), r
 	}
 	if ingress.CodexModelSwitched(headers, conversion) {
 		return requestcontext.WithCodexSelectedModel(ctx, conversion.Model, body), r
@@ -41,19 +36,42 @@ func codexPickerContext(ctx context.Context, s *Service, r *http.Request, body [
 	return ctx, r
 }
 
+func weaveSubagentsEnabled(ctx context.Context, s *Service, env *translate.RequestEnvelope) bool {
+	if clientSessionIDForRequest(ctx, env) == "" || !sessionpin.Enabled(ctx) {
+		return false
+	}
+	key := deriveForceModelSessionKeyForRequest(ctx, env, requestcontext.APIKeyIDFromContext(ctx), [sessionpin.SessionKeyLen]byte{})
+	enabled, err := routingpolicy.NewForceModelPins(s.pinStore, s.clock.Now).WeaveSubagents(ctx, key)
+	if err != nil {
+		observability.FromContext(ctx).Error("weave-subagents lookup failed", "err", err)
+		return false
+	}
+	return enabled
+}
+
+func claudeChild(headers http.Header, env *translate.RequestEnvelope) bool {
+	return headers.Get("X-Claude-Code-Agent-Id") != "" || headers.Get("X-Weave-Subagent-Type") != "" || turntype.HasSubAgentMarker(env.MetadataUserID(), env.AnthropicBillingHeader())
+}
+
 func (c turnCommands) weaveSubagents(ctx context.Context, action string) error {
 	ack := newCommandAcknowledgment(translate.CommandWeaveSubagents)
 	reply := func(text string) error {
 		return writeCommandOutcome(ctx, c.w, c.env, "Weave Router: "+text, ack.outcome, c.inputTokens)
 	}
+	app := requestcontext.ClientIdentityFrom(ctx).ClientApp
+	command := requestcontext.DirectivePrefix(app) + "weave-subagents"
 	native, _ := ctx.Value(nativeResponsesBodyContextKey{}).([]byte)
+	child := codexChild(c.headers, native)
+	if app == requestcontext.ClientAppClaudeCode {
+		child = claudeChild(c.headers, c.env)
+	}
 	if action != "on" && action != "off" {
 		ack.outcome.Disposition = translate.CommandRejected
-		return reply("Use $weave-subagents on or $weave-subagents off.")
+		return reply("Use " + command + " on or " + command + " off.")
 	}
-	if c.s.pinStore == nil || !sessionpin.Enabled(ctx) || c.target.InstallationID == uuid.Nil || requestcontext.ClientIdentityFrom(ctx).SessionID == "" || codexChild(c.headers, native) {
+	if c.s.pinStore == nil || !sessionpin.Enabled(ctx) || c.target.InstallationID == uuid.Nil || clientSessionIDForRequest(ctx, c.env) == "" || child {
 		ack.outcome.Disposition = translate.CommandRejected
-		return reply("Run $weave-subagents in a main Codex chat with session storage enabled.")
+		return reply("Run " + command + " in a main chat with session storage enabled.")
 	}
 	pins := routingpolicy.NewForceModelPins(c.s.pinStore, c.s.clock.Now)
 	if action == "off" {
@@ -81,5 +99,5 @@ func (c turnCommands) weaveSubagents(ctx context.Context, action string) error {
 	if action == "off" {
 		return reply("weave-subagents off. Normal routing restored for this chat.")
 	}
-	return reply("weave-subagents on. This chat follows the Codex model picker. Weave routes subagents automatically. Use $weave-subagents off to reset.")
+	return reply("weave-subagents on. This chat follows the model picker. Weave routes subagents automatically. Use " + command + " off to reset.")
 }

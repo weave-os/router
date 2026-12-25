@@ -76,7 +76,7 @@ func (c chatCommandSource) ExtractRouterFeedbackCommand() (translate.RouterFeedb
 
 func (c turnCommands) dispatchChat(ctx context.Context) (conversation.CommandOutcome, error) {
 	if requestcontext.ClientIdentityFrom(ctx).ClientApp == requestcontext.ClientAppCodex {
-		if action, found := c.env.ExtractCodexSubagents(); found {
+		if action, found := c.env.ExtractWeaveSubagents(); found {
 			return conversation.CommandOutcome{Handled: true}, c.weaveSubagents(ctx, action)
 		}
 	}
@@ -89,5 +89,21 @@ func (c turnCommands) dispatchChat(ctx context.Context) (conversation.CommandOut
 		SyntheticFeedback: func(cmd translate.RouterFeedbackResult) bool {
 			return !cmd.FromToolResult || conversation.CodexSkillTurnFrom(ctx) == translate.CodexSkillTurnFeedback
 		},
+	}.Run(ctx)
+}
+
+func (c turnCommands) dispatchMessages(ctx context.Context) (conversation.CommandOutcome, error) {
+	if requestcontext.ClientIdentityFrom(ctx).ClientApp == requestcontext.ClientAppClaudeCode {
+		if action, found := c.env.ExtractWeaveSubagents(); found {
+			return conversation.CommandOutcome{Handled: true}, c.weaveSubagents(ctx, action)
+		}
+	}
+	return conversation.CommandDispatch{
+		Source:                  c.env,
+		Handlers:                c,
+		Protocol:                "ProxyMessages",
+		ForceModelEnabled:       c.s.pinStore != nil,
+		ForceModelContinuesTurn: func(cmd translate.ForceModelResult) bool { return cmd.FromToolResult },
+		SyntheticFeedback:       func(cmd translate.RouterFeedbackResult) bool { return !cmd.FromToolResult },
 	}.Run(ctx)
 }

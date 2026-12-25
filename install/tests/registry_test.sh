@@ -69,7 +69,7 @@ check "every row declares a known capability and client support" "" "$bad_rows"
 dupes="$(weave_registry_names claude; weave_registry_names codex; weave_registry_names opencode)"
 dupes="$(printf '%s\n' "$dupes" | sort | uniq -d | tr '\n' ' ' | sed 's/ $//')"
 check "names shared across clients are the expected shared directives" \
-  "fm force-model force-parent list-models rf router-feedback router-help router-off router-on router-session router-status ufm unforce-model" "$dupes"
+  "fm force-model force-parent list-models rf router-feedback router-help router-off router-on router-session router-status ufm unforce-model weave-subagents" "$dupes"
 
 check "an alias resolves to its canonical directive" "force-model" "$(weave_registry_canonical_for fm)"
 check "a canonical name resolves to itself" "router-feedback" "$(weave_registry_canonical_for router-feedback)"

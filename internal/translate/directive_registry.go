@@ -1,9 +1,9 @@
 package translate
 
 type routerDirective struct {
-	codexOnly bool
-	names     []string
-	parse     func(text string) (found bool, stripped string)
+	subagentCommandOnly bool
+	names               []string
+	parse               func(text string) (found bool, stripped string)
 }
 
 var routerDirectives = [...]routerDirective{
@@ -11,8 +11,8 @@ var routerDirectives = [...]routerDirective{
 		_, found, stripped := parseForceModelCommandFromSource(text, false)
 		return found, stripped
 	}},
-	{codexOnly: true, names: []string{"weave-subagents"}, parse: func(text string) (bool, string) {
-		_, found := parseCodexSubagents(text)
+	{subagentCommandOnly: true, names: []string{"weave-subagents"}, parse: func(text string) (bool, string) {
+		_, found := parseWeaveSubagents(text)
 		return found, ""
 	}},
 	{names: []string{"router-feedback", "rf"}, parse: func(text string) (bool, string) {

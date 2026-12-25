@@ -138,6 +138,13 @@ without routing, except that a Claude Code subagent's Weave Auto stand-in model
 `assigned` routing or a blind experiment is active. A model the organization cannot serve as-is (outside its
 allowed models, excluded, or without a gateway alias) is routed instead. `off` removes the row and the default; `on` restores them.
 
+Send `/weave-subagents on` by itself in the main Claude Code chat. Named
+models follow `/model` while Weave routes spawned agents automatically. Pick
+**Weave Auto** to route the main chat too. The setting survives model switches
+and compaction in this chat. New chats start with it off. Enabling it replaces
+a model pin. A new `/force-parent` or `/force-model` replaces the setting.
+Send `/weave-subagents off` to restore normal routing.
+
 The router key lives in `ANTHROPIC_CUSTOM_HEADERS` so Claude Code can keep
 using its normal Anthropic auth (`Authorization` / `x-api-key`) for the
 logged-in user's Team/Pro/Max/individual plan.
@@ -863,8 +870,8 @@ installer owns the config file.
 | Directive | Claude Code | Codex | opencode | pi | Cursor |
 | --- | --- | --- | --- | --- | --- |
 | force-model (`fm`) | `/force-model` | `$force-model` | `/force-model` | `/fm` (native) | manual |
-| weave-subagents | — | `$weave-subagents` | — | — | — |
 | force-parent | `/force-parent` | `$force-parent` | `/force-parent` | `/force-parent` (native) | manual |
+| weave-subagents | `/weave-subagents` | `$weave-subagents` | — | — | — |
 | unforce-model (`ufm`) | `/unforce-model` | `$unforce-model` | `/unforce-model` | `/ufm` (native) | manual |
 | router-feedback (`rf`) | `/router-feedback` | `$router-feedback` | `/router-feedback` | — | manual |
 | router-session | `/router-session` | `$router-session` | — | — | — |

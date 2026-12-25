@@ -24,7 +24,9 @@ func StripClientHistory(ctx context.Context, log *slog.Logger, env *translate.Re
 	if err := env.StripCommandOutcomes(); err != nil {
 		return ctx, fmt.Errorf("strip command outcomes: %w", err)
 	}
-	if removed, err := env.StripHistoricalCommands(requestcontext.ClientIdentityFrom(ctx).ClientApp == requestcontext.ClientAppCodex); err != nil {
+	app := requestcontext.ClientIdentityFrom(ctx).ClientApp
+	supportsSubagents := supportsWeaveSubagents(app, env.SourceFormat())
+	if removed, err := env.StripHistoricalCommands(supportsSubagents); err != nil {
 		return ctx, fmt.Errorf("strip historical router commands: %w", err)
 	} else if removed > 0 {
 		log.Info("Stripped historical router commands from "+provider+" history", "removed_messages", removed)
@@ -40,4 +42,8 @@ func StripClientHistory(ctx context.Context, log *slog.Logger, env *translate.Re
 		log.Info("Stripped retired beta notices from "+provider+" history", "removed_messages", removed)
 	}
 	return ctx, nil
+}
+
+func supportsWeaveSubagents(app string, format translate.Format) bool {
+	return app == requestcontext.ClientAppCodex || (app == requestcontext.ClientAppClaudeCode && format == translate.FormatAnthropic)
 }

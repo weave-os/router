@@ -8,9 +8,9 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-func stripHistoricalDirective(text string, codex bool) (stripped string, found bool) {
+func stripHistoricalDirective(text string, supportsSubagents bool) (stripped string, found bool) {
 	for _, directive := range routerDirectives {
-		if directive.codexOnly && !codex {
+		if directive.subagentCommandOnly && !supportsSubagents {
 			continue
 		}
 		parse := func(text string) (struct{}, bool, string) {
@@ -24,7 +24,7 @@ func stripHistoricalDirective(text string, codex bool) (stripped string, found b
 	return text, false
 }
 
-func (e *RequestEnvelope) StripHistoricalCommands(codex bool) (int, error) {
+func (e *RequestEnvelope) StripHistoricalCommands(supportsSubagents bool) (int, error) {
 	switch e.format {
 	case FormatAnthropic, FormatOpenAI:
 	default:
@@ -74,7 +74,7 @@ func (e *RequestEnvelope) StripHistoricalCommands(codex bool) (int, error) {
 			rebuilt = append(rebuilt, msg.Raw)
 			continue
 		}
-		raw, edited, keep, err = stripDirectiveFromMessage(msg, "text", codex)
+		raw, edited, keep, err = stripDirectiveFromMessage(msg, "text", supportsSubagents)
 		if err != nil {
 			return 0, err
 		}
@@ -228,11 +228,11 @@ func stripHistoricalSkillToolMessage(msg gjson.Result, tracker *skillExecTracker
 	return raw, true, keep, nil
 }
 
-func stripDirectiveFromMessage(msg gjson.Result, textType string, codex bool) (raw string, edited, keep bool, err error) {
+func stripDirectiveFromMessage(msg gjson.Result, textType string, supportsSubagents bool) (raw string, edited, keep bool, err error) {
 	content := msg.Get("content")
 	switch {
 	case content.Type == gjson.String:
-		stripped, found := stripHistoricalDirective(content.String(), codex)
+		stripped, found := stripHistoricalDirective(content.String(), supportsSubagents)
 		if !found {
 			return msg.Raw, false, true, nil
 		}
@@ -256,7 +256,7 @@ func stripDirectiveFromMessage(msg gjson.Result, textType string, codex bool) (r
 				continue
 			}
 			text := part.Get("text").String()
-			stripped, ok := stripHistoricalDirective(text, codex)
+			stripped, ok := stripHistoricalDirective(text, supportsSubagents)
 			if !ok {
 				if !isOnlyKnownInjectedText(text) {
 					hasBody = true
@@ -291,7 +291,7 @@ func stripDirectiveFromMessage(msg gjson.Result, textType string, codex bool) (r
 	}
 }
 
-func StripHistoricalCommandsFromResponsesInput(body []byte, codex bool) ([]byte, error) {
+func StripHistoricalCommandsFromResponsesInput(body []byte, supportsSubagents bool) ([]byte, error) {
 	input := gjson.GetBytes(body, "input")
 	if !input.IsArray() {
 		return body, nil
@@ -328,7 +328,7 @@ func StripHistoricalCommandsFromResponsesInput(body []byte, codex bool) ([]byte,
 			rebuilt = append(rebuilt, item.Raw)
 			continue
 		}
-		raw, edited, keep, err := stripDirectiveFromMessage(item, "input_text", codex)
+		raw, edited, keep, err := stripDirectiveFromMessage(item, "input_text", supportsSubagents)
 		if err != nil {
 			return nil, err
 		}

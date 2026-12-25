@@ -5,11 +5,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/translate"
 )
 
 func TestRouterHelpMessage_UsesClientsOwnSigilAndLinksSettings(t *testing.T) {
-	codex := RouterHelpMessage("$", translate.FormatOpenAI)
+	codex := RouterHelpMessage(requestcontext.ClientAppCodex, translate.FormatOpenAI)
 	assert.Contains(t, codex, "Weave Router:")
 	assert.Contains(t, codex, "$router-status")
 	assert.Contains(t, codex, "$router-on")
@@ -28,7 +29,9 @@ func TestRouterHelpMessage_UsesClientsOwnSigilAndLinksSettings(t *testing.T) {
 	assert.NotContains(t, codex, "/router-status")
 	assert.NotContains(t, codex, "router-models")
 
-	claude := RouterHelpMessage("/", translate.FormatAnthropic)
+	claude := RouterHelpMessage(requestcontext.ClientAppClaudeCode, translate.FormatAnthropic)
+	assert.Contains(t, claude, "/weave-subagents on|off")
+	assert.NotContains(t, RouterHelpMessage("", translate.FormatAnthropic), "weave-subagents")
 	assert.Contains(t, claude, routingMarkerPrefix)
 	assert.Contains(t, claude, "/router-status")
 	assert.Contains(t, claude, "/force-model")
