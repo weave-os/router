@@ -82,6 +82,7 @@ grep -Fq 'weave-router off --copilot' "$copilot_dir/skills/router-off/SKILL.md" 
 # shellcheck disable=SC2016 # literal $
 if grep -Rq -- '--codex\|\$force-model' "$copilot_dir/skills"; then fail "Codex-specific text left in Copilot skills"; fi
 [ ! -e "$copilot_dir/skills/disable-routing" ] || fail "Codex-only disable-routing installed for Copilot"
+[ ! -e "$copilot_dir/skills/weave-subagents" ] || fail "Codex-only weave-subagents installed for Copilot"
 
 # Re-install is idempotent and keeps the parked model.
 run env WEAVE_ROUTER_KEY=rk_copilot_test bash "$installer" --copilot --quiet --non-interactive \
