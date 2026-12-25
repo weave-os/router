@@ -189,6 +189,7 @@ func translationConstraints(req router.TranslationRequirements) ([]translationCo
 		{req.Audio, "audio_input_native_required"},
 		{req.Files, "file_input_native_required"},
 		{req.RestrictedToolCallers, "restricted_tool_callers_native_required"},
+		{req.ToolSubset, "tool_subset_native_required"},
 	} {
 		if semantic.present && !addSourceNative(semantic.code) {
 			return nil, false

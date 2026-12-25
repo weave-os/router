@@ -43,6 +43,7 @@ type TranslationRequirements struct {
 	UsageDetail        bool
 
 	RestrictedToolCallers bool
+	ToolSubset            bool
 
 	NativeOnly      bool
 	CrossFormatEmit bool
@@ -52,7 +53,7 @@ func (r TranslationRequirements) IsZero() bool {
 	return r.SourceFormat == "" && r.Endpoint == "" && !r.FunctionTools && !r.CustomTools &&
 		!r.ReasoningReplay && !r.ReasoningSignature && !r.Images && !r.Audio && !r.Files &&
 		!r.CitationsOrSearch && !r.StructuredOutput && !r.PromptCacheControl && !r.UsageDetail &&
-		!r.RestrictedToolCallers && !r.NativeOnly && !r.CrossFormatEmit
+		!r.RestrictedToolCallers && !r.ToolSubset && !r.NativeOnly && !r.CrossFormatEmit
 }
 
 type Overrides struct {
