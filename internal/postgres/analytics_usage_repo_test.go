@@ -94,6 +94,9 @@ func TestUsageRepoAggregatesWithinOrgAndWindow(t *testing.T) {
 	assert.Equal(t, int64(1_500_000), first.CostUSDMicros, "subscription-served cost is zero")
 	assert.Equal(t, int64(1_700_000), first.APIRateCostUSDMicros)
 
+	assert.Empty(t, first.AttributionKind)
+	assert.Empty(t, first.AttributionLabel)
+
 	second := rows[1]
 	assert.Equal(t, "2026-11-21", second.Date)
 	assert.Nil(t, second.APIKeyID)

@@ -37,16 +37,18 @@ func (f *fakeAPIKeyRepository) Create(_ context.Context, params auth.CreateAPIKe
 	defer f.mu.Unlock()
 	f.nextID++
 	key := &auth.APIKey{
-		ID:             fmt.Sprintf("key-%d", f.nextID),
-		InstallationID: params.InstallationID,
-		ExternalID:     params.ExternalID,
-		Name:           params.Name,
-		KeyPrefix:      params.KeyPrefix,
-		KeyHash:        params.KeyHash,
-		KeySuffix:      params.KeySuffix,
-		Scope:          params.Scope,
-		CreatedBy:      params.CreatedBy,
-		CreatedAt:      time.Now(),
+		ID:               fmt.Sprintf("key-%d", f.nextID),
+		InstallationID:   params.InstallationID,
+		ExternalID:       params.ExternalID,
+		Name:             params.Name,
+		KeyPrefix:        params.KeyPrefix,
+		KeyHash:          params.KeyHash,
+		KeySuffix:        params.KeySuffix,
+		Scope:            params.Scope,
+		AttributionKind:  params.Attribution.Kind,
+		AttributionLabel: params.Attribution.Label,
+		CreatedBy:        params.CreatedBy,
+		CreatedAt:        time.Now(),
 	}
 	f.keys = append(f.keys, key)
 	return key, nil
