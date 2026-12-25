@@ -14,6 +14,7 @@ import (
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/flags"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
@@ -34,7 +35,7 @@ func TestCodexWeaveSubagents(t *testing.T) {
 	base := auth.WithClientModelPassthrough(authedCtx(uuid.NewString()))
 	send := func(session, model, input string, child bool) *httptest.ResponseRecorder {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		req := httptest.NewRequestWithContext(base, http.MethodPost, "/v1/responses", nil)
 		req.Header.Set("X-App", "codex")
 		req.Header.Set("Session-Id", session)
 		req.Header.Set("Thread-Id", session)
@@ -52,13 +53,13 @@ func TestCodexWeaveSubagents(t *testing.T) {
 		return rec
 	}
 	const (
-		a        = "gpt-5.6-sol"
-		b        = "gpt-6-sol"
-		auto     = "gpt-5.6-luna"
-		prompt   = `{"type":"message","role":"user","content":"review this change"}`
-		switched = codexModelSwitchInput + "," + prompt
+		parentModel = "gpt-5.6-sol"
+		pickedModel = "gpt-6-sol"
+		auto        = "gpt-5.6-luna"
+		prompt      = `{"type":"message","role":"user","content":"review this change"}`
+		switched    = codexModelSwitchInput + "," + prompt
 	)
-	check := func(session, model, input string, child bool, want string) {
+	expectRoutedModel := func(session, model, input string, child bool, want string) {
 		t.Helper()
 		before := scorer.routeCalls
 		rec := send(session, model, input, child)
@@ -68,38 +69,40 @@ func TestCodexWeaveSubagents(t *testing.T) {
 			require.Equal(t, "high", gjson.GetBytes(provider.proxyBodies[len(provider.proxyBodies)-1], "reasoning.effort").String())
 		}
 	}
-	command := func(cmd, ack string) {
+	sendCommand := func(cmd, ack string) {
 		t.Helper()
 		input := `{"type":"message","role":"user","content":"` + cmd + `"}`
 		if strings.Contains(cmd, "weave-subagents") {
 			input += `,{"type":"message","role":"user","content":[{"type":"input_text","text":"<skill>\n<name>weave-subagents</name>\n<path>/x/skills/weave-subagents/SKILL.md</path>\n</skill>"}]}`
 		}
 		before := len(provider.proxyBodies)
-		rec := send("chat", a, input, false)
+		rec := send("chat", parentModel, input, false)
 		require.Len(t, provider.proxyBodies, before)
 		require.Contains(t, rec.Body.String(), ack)
 	}
-	check("chat", a, switched, true, a)
-	command("$force-parent gpt-5.6-sol", "force-parent applied")
-	command("[$weave-subagents](/x/skills/weave-subagents/SKILL.md) on", "weave-subagents on")
-	check("chat", a, prompt, false, a)
-	check("chat", a, prompt, true, auto)
-	check("chat", b, switched, false, b)
-	check("chat", b, switched, true, auto)
-	check("chat", proxy.CodexAutomaticModel, switched, false, auto)
-	check("chat", b, `{"type":"message","role":"user","content":"compacted summary"}`, false, b)
-	check("chat", b, switched+`,{"type":"agent_message","author":"/root/reviewer","recipient":"/root/reviewer/checker","content":[{"type":"input_text","text":"check"}]}`, false, auto)
-	check("other", b, switched, true, b)
-	command("$weave-subagents invalid", "Use $weave-subagents")
-	check("chat", b, switched, true, auto)
-	command("$weave-subagents off", "weave-subagents off")
-	check("chat", b, switched, true, b)
-	command("$weave-subagents on", "weave-subagents on")
-	command("$fm gpt-6-sol", "force-model applied")
-	command("$weave-subagents off", "Already off")
-	check("chat", proxy.CodexAutomaticModel, prompt, true, b)
-	command("$weave-subagents on", "weave-subagents on")
-	check("chat", proxy.CodexAutomaticModel, prompt, true, auto)
-	command("$ufm", "force-model cleared")
-	check("chat", b, switched, true, b)
+	expectRoutedModel("chat", parentModel, switched, true, parentModel)
+	sendCommand("$force-parent gpt-5.6-sol", "force-parent applied")
+	sendCommand("[$weave-subagents](/x/skills/weave-subagents/SKILL.md) on", "weave-subagents on")
+	expectRoutedModel("chat", parentModel, prompt, false, parentModel)
+	expectRoutedModel("chat", parentModel, prompt, true, auto)
+	expectRoutedModel("chat", pickedModel, switched, false, pickedModel)
+	expectRoutedModel("chat", pickedModel, switched, true, auto)
+	expectRoutedModel("chat", proxy.CodexAutomaticModel, switched, false, auto)
+	expectRoutedModel("chat", pickedModel, `{"type":"message","role":"user","content":"compacted summary"}`, false, pickedModel)
+	expectRoutedModel("chat", pickedModel, switched+`,{"type":"agent_message","author":"/root/reviewer","recipient":"/root/reviewer/checker","content":[{"type":"input_text","text":"check"}]}`, false, auto)
+	expectRoutedModel("other", pickedModel, switched, true, pickedModel)
+	sendCommand("$weave-subagents invalid", "Use $weave-subagents")
+	expectRoutedModel("chat", pickedModel, switched, true, auto)
+	sendCommand("$weave-subagents off", "weave-subagents off")
+	expectRoutedModel("chat", pickedModel, switched, true, pickedModel)
+	sendCommand("$weave-subagents on", "weave-subagents on")
+	sendCommand("$fm gpt-6-sol", "force-model applied")
+	sendCommand("$weave-subagents off", "Already off")
+	expectRoutedModel("chat", proxy.CodexAutomaticModel, prompt, true, pickedModel)
+	sendCommand("$weave-subagents on", "weave-subagents on")
+	expectRoutedModel("chat", proxy.CodexAutomaticModel, prompt, true, auto)
+	sendCommand("$ufm", "force-model cleared")
+	expectRoutedModel("chat", pickedModel, switched, true, pickedModel)
+	base = flags.WithOverrides(base, flags.Overrides{Bools: map[flags.Key]bool{flags.KeySessionPinEnabled: false}})
+	sendCommand("$weave-subagents on", "session storage enabled")
 }

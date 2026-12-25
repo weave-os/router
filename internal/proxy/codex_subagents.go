@@ -46,7 +46,7 @@ func (c turnCommands) weaveSubagents(ctx context.Context, action string) error {
 		ack.outcome.Disposition = translate.CommandRejected
 		return reply("Use $weave-subagents on or $weave-subagents off.")
 	}
-	if c.s.pinStore == nil || c.target.InstallationID == uuid.Nil || requestcontext.ClientIdentityFrom(ctx).SessionID == "" || codexChild(c.headers, native) {
+	if c.s.pinStore == nil || !sessionpin.Enabled(ctx) || c.target.InstallationID == uuid.Nil || requestcontext.ClientIdentityFrom(ctx).SessionID == "" || codexChild(c.headers, native) {
 		ack.outcome.Disposition = translate.CommandRejected
 		return reply("Run $weave-subagents in a main Codex chat with session storage enabled.")
 	}
