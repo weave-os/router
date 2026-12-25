@@ -7,6 +7,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"weave-os/router/internal/providers"
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/telemetry/turnrecord"
 )
 
@@ -30,6 +32,7 @@ type dashboardIndividual struct {
 	LastRequestAt       *string                    `json:"last_request_at"`
 	Requests            int64                      `json:"requests"`
 	CostUSD             float64                    `json:"cost_usd"`
+	PromptTokens        *int64                     `json:"prompt_tokens"`
 	InputTokens         int64                      `json:"input_tokens"`
 	OutputTokens        int64                      `json:"output_tokens"`
 	CacheReadTokens     int64                      `json:"cache_read_tokens"`
@@ -84,7 +87,7 @@ func dashboardIndividuals(facts []turnrecord.TelemetryIndividualFact, people []t
 		if existing, ok := byID[id]; ok {
 			return existing
 		}
-		created := &dashboardIndividual{ID: id, Linked: linked, DisplayName: displayName, Email: email}
+		created := &dashboardIndividual{PromptTokens: new(int64), ID: id, Linked: linked, DisplayName: displayName, Email: email}
 		byID[id] = created
 		activity[id] = &individualActivity{
 			requests: map[int64]float64{}, cost: map[int64]float64{}, passthrough: map[int64]float64{}, models: map[string]int64{},
@@ -102,6 +105,15 @@ func dashboardIndividuals(facts []turnrecord.TelemetryIndividualFact, people []t
 		cost := billedCost(fact.TelemetryDashboardFact)
 		individual.Requests += fact.RequestCount
 		individual.CostUSD += cost
+		if individual.PromptTokens != nil {
+			if providers.FamilyFor(fact.DecisionProvider) == providers.FamilyUnknown &&
+				(fact.CacheReadTokens > 0 || fact.CacheCreationTokens > 0) {
+				individual.PromptTokens = nil
+			} else {
+				*individual.PromptTokens += int64(catalog.PromptTokens(int(fact.InputTokens),
+					int(fact.CacheCreationTokens), int(fact.CacheReadTokens), fact.DecisionProvider))
+			}
+		}
 		individual.InputTokens += fact.InputTokens
 		individual.OutputTokens += fact.OutputTokens
 		individual.CacheReadTokens += fact.CacheReadTokens
