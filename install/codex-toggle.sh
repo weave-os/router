@@ -125,6 +125,7 @@ Commands:
   $list-models                List models you can pin
   $force-model <model> ($fm)  Pin this session to a model (optional :low/:medium/:high/:max)
   $force-parent <model>       Pin only this parent thread while subagents route automatically
+  $weave-subagents on|off    Follow the picker in this chat and route subagents automatically
   $unforce-model ($ufm)       Clear an active pin and resume automatic routing
   $router-feedback ($rf)      Rate or report a routing decision (e.g. $rf+ or $rf- too slow)
   $router-session             Show this session's ID

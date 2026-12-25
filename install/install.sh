@@ -1744,7 +1744,7 @@ set_copilot_default_model() {
 # are reused with the sigil and client names rewritten. Codex-only toggles and
 # skills that depend on Codex session state are excluded.
 copilot_skill_names() {
-  weave_registry_skill_assets codex | grep -vxE 'disable-routing|router-session|router-help|list-models' || true
+  weave_registry_skill_assets codex | grep -vxE 'disable-routing|weave-subagents|router-session|router-help|list-models' || true
 }
 
 # install_copilot_skills installs each router directive as a Copilot skill.
@@ -2466,6 +2466,7 @@ WEAVE_REGISTRY_DATA=$(cat <<'WEAVE_REGISTRY_EOF'
 # aliases are comma-separated; client columns are yes/no. adapter is the native asset kind.
 force-model|fm|prompt|yes|yes|yes|yes|manual|command,skill
 force-parent||prompt|yes|yes|yes|yes|manual|command,skill
+weave-subagents||prompt|yes|yes|no|no|manual|command,skill
 unforce-model|ufm|prompt|yes|yes|yes|yes|manual|command,skill
 router-feedback|rf|prompt|yes|yes|yes|no|manual|command,skill
 router-off||local-toggle|yes|yes|no|no|manual|command,skill
@@ -7513,9 +7514,10 @@ command_outcome() {
     capture("(?:^|\n)\\[weave-router-command-v1\\]: <weave-router:(?<encoded>[A-Za-z0-9_-]{1,8192})>(?:\n|$)").encoded |
     gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson |
     select(.version == 1 and (.id | type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))) |
-    select(.command == "force_model" or .command == "router_session" or .command == "router_help" or .command == "list_models" or .command == "router_models" or .command == "router_feedback" or .command == "loop_stop") |
+    select(.command == "force_model" or .command == "weave_subagents" or .command == "router_session" or .command == "router_help" or .command == "list_models" or .command == "router_models" or .command == "router_feedback" or .command == "loop_stop") |
     select(.disposition == "accepted" or .disposition == "rejected") |
     select(.pin.transition == "unchanged" or
+      (.command == "weave_subagents" and .disposition == "accepted" and .pin.transition == "cleared") or
       (.command == "force_model" and .disposition == "accepted" and
         (.pin.transition == "cleared" or (.pin.transition == "applied" and
           (.pin.model | safe_identifier) and (.pin.provider | safe_identifier) and
@@ -8160,6 +8162,7 @@ Commands:
   $list-models                List models you can pin
   $force-model <model> ($fm)  Pin this session to a model (optional :low/:medium/:high/:max)
   $force-parent <model>       Pin only this parent thread while subagents route automatically
+  $weave-subagents on|off    Follow the picker in this chat and route subagents automatically
   $unforce-model ($ufm)       Clear an active pin and resume automatic routing
   $router-feedback ($rf)      Rate or report a routing decision (e.g. $rf+ or $rf- too slow)
   $router-session             Show this session's ID
@@ -9041,6 +9044,7 @@ Commands:
   /list-models                List models you can pin
   /force-model <model> (/fm)  Pin this session to a model (optional :low/:medium/:high/:max)
   /force-parent <model>       Pin only this parent thread while subagents route automatically
+  /weave-subagents on|off     Follow the picker in this chat and route subagents automatically
   /unforce-model (/ufm)       Clear an active pin and resume automatic routing
   /router-feedback (/rf)      Rate or report a routing decision (e.g. /rf+ or /rf- too slow)
   /router-session             Show this session's ID and dashboard link
@@ -10176,11 +10180,11 @@ weave_transcript_fold='
   def model: type == "string" and test("^[A-Za-z0-9._:/-]{1,128}$");
   def valid_command_outcome:
     try (.version == 1 and (.id | type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
-      and (.command | IN("force_model", "router_session", "router_help", "list_models", "router_models", "router_feedback", "loop_stop"))
+      and (.command | IN("force_model", "weave_subagents", "router_session", "router_help", "list_models", "router_models", "router_feedback", "loop_stop"))
       and (.disposition | IN("accepted", "rejected"))
       and (.pin.transition | IN("unchanged", "applied", "cleared"))
       and (if .pin.transition == "unchanged" then true else
-        .command == "force_model" and .disposition == "accepted" end)
+        (.command == "force_model" or (.command == "weave_subagents" and .pin.transition == "cleared")) and .disposition == "accepted" end)
       and (if .pin.transition == "applied" then (.pin.model | model)
         and (.pin.provider | model)
         and ((.pin.effort // "") | type == "string" and test("^[A-Za-z0-9_-]{0,32}$")) else true end)) catch false;

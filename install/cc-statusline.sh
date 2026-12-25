@@ -134,6 +134,7 @@ Commands:
   /list-models                List models you can pin
   /force-model <model> (/fm)  Pin this session to a model (optional :low/:medium/:high/:max)
   /force-parent <model>       Pin only this parent thread while subagents route automatically
+  /weave-subagents on|off     Follow the picker in this chat and route subagents automatically
   /unforce-model (/ufm)       Clear an active pin and resume automatic routing
   /router-feedback (/rf)      Rate or report a routing decision (e.g. /rf+ or /rf- too slow)
   /router-session             Show this session's ID and dashboard link
@@ -1269,11 +1270,11 @@ weave_transcript_fold='
   def model: type == "string" and test("^[A-Za-z0-9._:/-]{1,128}$");
   def valid_command_outcome:
     try (.version == 1 and (.id | type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
-      and (.command | IN("force_model", "router_session", "router_help", "list_models", "router_models", "router_feedback", "loop_stop"))
+      and (.command | IN("force_model", "weave_subagents", "router_session", "router_help", "list_models", "router_models", "router_feedback", "loop_stop"))
       and (.disposition | IN("accepted", "rejected"))
       and (.pin.transition | IN("unchanged", "applied", "cleared"))
       and (if .pin.transition == "unchanged" then true else
-        .command == "force_model" and .disposition == "accepted" end)
+        (.command == "force_model" or (.command == "weave_subagents" and .pin.transition == "cleared")) and .disposition == "accepted" end)
       and (if .pin.transition == "applied" then (.pin.model | model)
         and (.pin.provider | model)
         and ((.pin.effort // "") | type == "string" and test("^[A-Za-z0-9_-]{0,32}$")) else true end)) catch false;

@@ -138,6 +138,13 @@ without routing, except that a Claude Code subagent's Weave Auto stand-in model
 `assigned` routing or a blind experiment is active. A model the organization cannot serve as-is (outside its
 allowed models, excluded, or without a gateway alias) is routed instead. `off` removes the row and the default; `on` restores them.
 
+Send `/weave-subagents on` by itself in the main Claude Code chat. Named
+models follow `/model` while Weave routes spawned agents automatically. Pick
+**Weave Auto** to route the main chat too. The setting survives model switches
+and compaction in this chat. New chats start with it off. Enabling it replaces
+a model pin. A new `/force-parent` or `/force-model` replaces the setting.
+Send `/weave-subagents off` to restore normal routing.
+
 The router key lives in `ANTHROPIC_CUSTOM_HEADERS` so Claude Code can keep
 using its normal Anthropic auth (`Authorization` / `x-api-key`) for the
 logged-in user's Team/Pro/Max/individual plan.
@@ -240,8 +247,19 @@ Codex skills, invoked with `$`:
 | --- | --- |
 | `$force-model <model-id>` / `$fm <model-id>` | Pin the session to a model through the router |
 | `$force-parent <model-id>[:effort]` | Pin only this thread; subagents route automatically |
+| `$weave-subagents on\|off` | Follow the Codex picker in this chat and route subagents automatically |
 | `$unforce-model` / `$ufm` | Clear the session model pin |
 | `$router-feedback <text>` / `$rf <text>` | Send feedback through the router |
+
+Send `$weave-subagents on` by itself in the main chat. Switch models or
+reasoning effort in the picker whenever you like. Weave routes spawned agents
+automatically, even when Codex sends them the parent model. Picking **Weave
+Router** routes the main chat automatically too. The setting follows the chat
+through compaction. New chats start with normal routing.
+
+Enabling this mode replaces a model pin. A new `$force-parent` or `$force-model`
+pin replaces the mode. Use `$weave-subagents off` to return to normal routing
+or `$ufm` to clear either a pin or the mode.
 
 These skill invocations are handled by the router directly. To return to
 regular Codex, invoke the installer-provided Codex skill as `$disable-routing`.
@@ -650,7 +668,7 @@ it, and it skips the replacement when the bytes are unchanged. Only
 `WEAVE_STATUSLINE_UPDATE` and `WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS` serve
 as fallbacks. To override the Codex download URL, set `WEAVE_CODEX_STATUS_URL`.
 
-**Codex skill invocations are answered by the router.** `$fm`/`$force-model`, `$force-parent`,
+**Codex skill invocations are answered by the router.** `$weave-subagents`, `$fm`/`$force-model`, `$force-parent`,
 `$ufm`/`$unforce-model`, `$rf`/`$router-feedback`, `$router-session` and
 `$list-models` reach the router; the local toggles do not, and are covered below. Codex sends a
 `$name` invocation as two user messages: the text the user typed, then a second
@@ -853,6 +871,7 @@ installer owns the config file.
 | --- | --- | --- | --- | --- | --- |
 | force-model (`fm`) | `/force-model` | `$force-model` | `/force-model` | `/fm` (native) | manual |
 | force-parent | `/force-parent` | `$force-parent` | `/force-parent` | `/force-parent` (native) | manual |
+| weave-subagents | `/weave-subagents` | `$weave-subagents` | — | — | — |
 | unforce-model (`ufm`) | `/unforce-model` | `$unforce-model` | `/unforce-model` | `/ufm` (native) | manual |
 | router-feedback (`rf`) | `/router-feedback` | `$router-feedback` | `/router-feedback` | — | manual |
 | router-session | `/router-session` | `$router-session` | — | — | — |

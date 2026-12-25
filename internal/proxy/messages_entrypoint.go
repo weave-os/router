@@ -60,7 +60,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	if err != nil {
 		return err
 	}
-	ctx, parsed, parseErr := parseMessagesAndClearStandIn(ctx, s, strategy, body)
+	ctx, parsed, childHint, parseErr := parseMessagesAndRouteSubagents(ctx, s, strategy, body, r.Header)
 	if parseErr != nil {
 		return parseErr
 	}
@@ -109,14 +109,8 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	agentForceModel := ""
 	requestBodyChanged := false
 	if !agentShadowMode {
-		outcome, err := conversation.CommandDispatch{
-			Source:                  env,
-			Handlers:                turnCommands{s: s, w: w, env: env, target: routingpolicy.SessionTarget{Strategy: strategy, InstallationID: facts.InstallationID, SessionKey: sessionKey}, forceModelSessionKey: forceModelSessionKey, inputTokens: feats.Tokens, requestedModel: feats.Model, surface: providers.ProviderAnthropic, headers: r.Header},
-			Protocol:                "ProxyMessages",
-			ForceModelEnabled:       s.pinStore != nil,
-			ForceModelContinuesTurn: func(cmd translate.ForceModelResult) bool { return cmd.FromToolResult },
-			SyntheticFeedback:       func(cmd translate.RouterFeedbackResult) bool { return !cmd.FromToolResult },
-		}.Run(ctx)
+		commands := turnCommands{s: s, w: w, env: env, target: routingpolicy.SessionTarget{Strategy: strategy, InstallationID: facts.InstallationID, SessionKey: sessionKey}, forceModelSessionKey: forceModelSessionKey, inputTokens: feats.Tokens, requestedModel: feats.Model, surface: providers.ProviderAnthropic, headers: r.Header}
+		outcome, err := commands.dispatchMessages(ctx)
 		if err != nil || outcome.Handled {
 			return err
 		}
@@ -148,7 +142,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 		case agentShadowMode:
 			return s.runAgentShadowEvaluationRoute(routeCtx, env, feats, facts.InstallationID, req, agentShadowEval)
 		}
-		return taskArm.route(routeCtx, s.runTurnLoop)(env, feats, turnRequest{Strategy: strategy, APIKeyID: facts.APIKeyID, InstallationID: facts.InstallationID}, "", r.Header, req)
+		return taskArm.route(routeCtx, s.runTurnLoop)(env, feats, turnRequest{Strategy: strategy, APIKeyID: facts.APIKeyID, InstallationID: facts.InstallationID}, childHint, r.Header, req)
 	})
 	defer routeRes.ReleaseCooldownProbes()
 	var escalationCapture *capture.Writer
@@ -251,25 +245,30 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	return err
 }
 
-func parseMessagesAndClearStandIn(ctx context.Context, s *Service, strategy router.Strategy, body []byte) (context.Context, ingress.MessagesRequest, error) {
+func parseMessagesAndRouteSubagents(ctx context.Context, s *Service, strategy router.Strategy, body []byte, headers http.Header) (context.Context, ingress.MessagesRequest, string, error) {
 	parsed, err := s.ingress.Anthropic.ParseMessages(ctx, body)
 	if err != nil {
 		observability.FromContext(ctx).Error("Failed to parse Anthropic request", "err", err)
-		return ctx, parsed, fmt.Errorf("parse request: %w", err)
+		return ctx, parsed, "", fmt.Errorf("parse request: %w", err)
 	}
-	mode := auth.RoutingPolicyFrom(ctx).Mode
-	_, blindActive := auth.BlindExperimentFrom(ctx)
-	if !routingpolicy.ShouldClearClientModelPassthrough(routingpolicy.StandInPassthroughInput{
-		ClientModelPassthrough:      auth.ClientModelPassthroughFrom(ctx),
-		PolicyPassthroughOrAssigned: mode == auth.RoutingPolicyPassthrough || mode == auth.RoutingPolicyAssigned,
-		BlindExperimentActive:       blindActive,
-		ModelID:                     parsed.Envelope.Model(),
-		ClaudeCodeSubAgent:          turntype.HasSubAgentMarker(parsed.Envelope.MetadataUserID(), parsed.Envelope.AnthropicBillingHeader()),
-	}) {
-		return ctx, parsed, nil
+	standInInput := subagentPolicy(ctx)
+	marked := turntype.HasSubAgentMarker(parsed.Envelope.MetadataUserID(), parsed.Envelope.AnthropicBillingHeader())
+	routeChild := requestcontext.ClientIdentityFrom(ctx).ClientApp == requestcontext.ClientAppClaudeCode &&
+		auth.ClientModelPassthroughFrom(ctx) && claudeChild(headers, parsed.Envelope) &&
+		weaveSubagentsEnabled(ctx, s, parsed.Envelope)
+	standInInput.ClientModelPassthrough = auth.ClientModelPassthroughFrom(ctx)
+	standInInput.ClaudeCodeSubAgent = marked || routeChild
+	standInInput.RouteSubagents = routeChild
+	standInInput.ModelID = parsed.Envelope.Model()
+	if !routingpolicy.ShouldClearClientModelPassthrough(standInInput) {
+		return ctx, parsed, "", nil
 	}
-	observability.FromContext(ctx).Debug("Routing Claude Code subagent stand-in model", "model", parsed.Envelope.Model())
+	observability.FromContext(ctx).Debug("Routing Claude Code subagent", "model", parsed.Envelope.Model())
 	ctx = auth.WithoutClientModelPassthrough(ctx)
 	ctx, err = s.withClassifierInput(ctx, strategy, parsed.Body, router.EndpointAnthropicMessages)
-	return ctx, parsed, err
+	hint := ""
+	if routeChild && !marked {
+		hint = requestcontext.ClientAppClaudeCode
+	}
+	return ctx, parsed, hint, err
 }

@@ -146,6 +146,11 @@ command_turn "$(command_message "$new_applied")" turn-current
 [ "$(cat "$title_file")" = "$before_stale" ] || { echo 'a delayed Stop overwrote the active turn' >&2; exit 1; }
 command_turn "$(command_message "$new_applied")" turn-new
 assert_command_title 'last pin: claude-opus-4-7:high'
+subagents_on="$(jq '.id="00000000-0000-4000-8000-000000000007" | .command="weave_subagents"' <<<"$cleared")"
+command_turn "$(command_message "$subagents_on")" turn-new
+[[ "$(cat "$title_file")" != *'last pin:'* ]] || { echo 'weave-subagents retained last pin' >&2; exit 1; }
+command_turn "$(command_message "$(jq '.id="00000000-0000-4000-8000-000000000008"' <<<"$applied")")" turn-new
+assert_command_title 'last pin: claude-opus-4-7:high'
 # Older Stop payloads can omit turn_id even when prompt hooks provide one.
 missing_turn_clear="$(jq '.id="00000000-0000-4000-8000-000000000005"' <<<"$cleared")"
 jq -nc --arg text "$(command_message "$missing_turn_clear")" '{hook_event_name:"Stop",session_id:"commands",model:"gpt-5.6-terra",last_assistant_message:$text}' |
