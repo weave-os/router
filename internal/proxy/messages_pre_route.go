@@ -67,6 +67,13 @@ func assembleMessagesPreRoute(ctx context.Context, s *Service, in messagesPreRou
 	if sanitized := env.SanitizeOrphanedToolCalls(); sanitized > 0 {
 		log.Info("Sanitized orphaned tool calls before dispatch", "sanitized", sanitized)
 		requestBodyChanged = true
+		feats = env.RoutingFeatures()
+		if feats.MessageCount == 0 {
+			return ctx, messagesPreRoute{}, false, &providers.UpstreamErrorResponse{
+				Status: http.StatusBadRequest,
+				Body:   []byte(`{"type":"error","error":{"type":"invalid_request_error","message":"tool_result without a matching tool_use: the conversation contains no messages after orphaned tool calls/results were removed. Resend the full conversation including the assistant tool_use turn."}}`),
+			}
+		}
 	}
 	if requestBodyChanged {
 		feats = env.RoutingFeatures()
