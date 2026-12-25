@@ -1,6 +1,26 @@
 package translate
 
-import "weave-os/router/internal/router"
+import (
+	"errors"
+
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
+
+	"weave-os/router/internal/router"
+)
+
+var ErrGeminiGenerationConfigAmbiguous = errors.New("ambiguous Gemini generation config")
+
+func setGeminiForcedThinking(body []byte, thinking string) ([]byte, error) {
+	if gjson.GetBytes(body, "generation_config").Exists() {
+		return mergeGeminiGenerationConfig(gjson.ParseBytes(body), thinking)
+	}
+	body, err := sjson.DeleteBytes(body, "generationConfig.thinking_config")
+	if err != nil {
+		return nil, err
+	}
+	return sjson.SetRawBytes(body, "generationConfig.thinkingConfig", []byte(thinking))
+}
 
 func thinkingConfigRaw(effort, model string) string {
 	if usesGemini3Contract(model) {

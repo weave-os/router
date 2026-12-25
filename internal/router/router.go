@@ -42,7 +42,8 @@ type TranslationRequirements struct {
 	PromptCacheControl bool
 	UsageDetail        bool
 
-	RestrictedToolCallers bool
+	GeminiCandidateCountRequiresNative bool
+	RestrictedToolCallers              bool
 
 	NativeOnly      bool
 	CrossFormatEmit bool
@@ -52,7 +53,7 @@ func (r TranslationRequirements) IsZero() bool {
 	return r.SourceFormat == "" && r.Endpoint == "" && !r.FunctionTools && !r.CustomTools &&
 		!r.ReasoningReplay && !r.ReasoningSignature && !r.Images && !r.Audio && !r.Files &&
 		!r.CitationsOrSearch && !r.StructuredOutput && !r.PromptCacheControl && !r.UsageDetail &&
-		!r.RestrictedToolCallers && !r.NativeOnly && !r.CrossFormatEmit
+		!r.GeminiCandidateCountRequiresNative && !r.RestrictedToolCallers && !r.NativeOnly && !r.CrossFormatEmit
 }
 
 type Overrides struct {

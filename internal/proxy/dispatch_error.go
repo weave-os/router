@@ -192,6 +192,14 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 func classifyRoutingDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 	var resolution *policy.ResolutionError
 	switch {
+	case errors.Is(err, translate.ErrGeminiGenerationConfigAmbiguous):
+		return ingress.DispatchErrorClass{
+			Kind:       ingress.DispatchErrorGeminiGenerationConfigAmbiguous,
+			Status:     http.StatusBadRequest,
+			Message:    "Send one Gemini generationConfig object with a single value for each setting.",
+			LogLevel:   "warn",
+			LogMessage: "Rejected ambiguous Gemini generation config",
+		}, true
 	case errors.Is(err, translate.ErrSchemaInlineBudgetExceeded):
 		return ingress.DispatchErrorClass{
 			Kind:       ingress.DispatchErrorToolSchemaTooLarge,
