@@ -43,6 +43,7 @@ func configureBilling(mode server.DeploymentMode, logger *slog.Logger, pool *pgx
 		return nil
 	}
 	logger.Info("Router billing enabled", "min_balance_usd_micros", billing.MinBalanceMicros, "byok_fee_rate", rate)
+	startOrgMonthlySpendReservationSweep(logger, pool)
 	return billing.NewService(repo).WithByokFeeRate(rate).
 		WithInternalTestPrepaid(servingpostgres.NewInternalTestBook(pool)).
 		WithDelegatedSpend(repo)

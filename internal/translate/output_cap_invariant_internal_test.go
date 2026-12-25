@@ -9,13 +9,13 @@ import (
 )
 
 // uncappedOutputModels lists catalog models that have neither a catalog
-// MaxOutputTokens nor a modelMaxOutputTokens entry, so the OpenAI-chat and
+// MaxOutputTokens nor a catalog.outputTokenCaps entry, so the OpenAI-chat and
 // Gemini emit paths clamp them to defaultMaxOutputTokenCap. Each entry is
 // reviewed: no provider output limit is documented in this repo for it yet.
 // Remove an entry once its cap is set; add one only after confirming the 8192
 // clamp is acceptable for that model.
 //
-// defaultAnthropicOutputTokens's adaptive floor reads modelMaxOutputTokens
+// defaultAnthropicOutputTokens's adaptive floor reads catalog.outputTokenCaps
 // directly and is outside this invariant.
 var uncappedOutputModels = map[string]struct{}{
 	// Anthropic models: native Messages bindings do not go through this clamp;

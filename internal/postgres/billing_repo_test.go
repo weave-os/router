@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -407,4 +408,120 @@ func TestDebitInference_MissingBalanceKeepsOnlyOutstandingCharges(t *testing.T) 
 	var keys []string
 	require.NoError(t, tx.QueryRow(ctx, "SELECT array_agg(idempotency_key) FROM router.pending_inference_debits WHERE organization_id=$1", debit.OrganizationID).Scan(&keys))
 	require.Equal(t, []string{"fee"}, keys)
+}
+
+// TestOrgMonthlySpend_ClampedClaimsDoNotStack pins the admission rule for the
+// org monthly cap: a request that can only be funded by clamping into the
+// leftover headroom must not be admitted while another reservation is still
+// outstanding. Otherwise a burst of underfunded requests stacks: each holds a
+// sliver of the cap, then each settles at its real (larger) cost, and the
+// settled total overshoots the cap by far more than one request's cost.
+//
+// The interleaving below is the documented reproduction: a $1.00 cap, a $0.30
+// per-request bound. Three requests reserve $0.30 each, a fourth clamps into
+// the $0.10 left. The first three settle at $0.29 each, freeing $0.01 of
+// headroom apiece, and three more requests clamp into those slivers. All four
+// partially reserved requests settle at $0.30.
+//
+// With the admission rule enforced only one clamped request is admitted and the
+// settled total lands one request's cost over the cap. Without it, four are
+// admitted and the total reaches $2.07.
+func TestOrgMonthlySpend_ClampedClaimsDoNotStack(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	org := "org_clamp_" + uuid.NewString()[:8]
+	repo := postgres.NewBillingRepo(tx)
+	svc := billing.NewService(repo)
+
+	_, err = tx.Exec(ctx, "INSERT INTO router.organization_credit_balance (organization_id, balance_usd_micros) VALUES ($1, 100000000)", org)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, "INSERT INTO router.organization_spend_limits (organization_id, org_monthly_limit_usd_micros) VALUES ($1, 1000000)", org)
+	require.NoError(t, err)
+
+	const (
+		capMicros     = int64(1_000_000)
+		boundMicros   = int64(300_000)
+		partialSettle = int64(290_000)
+		fullSettle    = int64(300_000)
+	)
+
+	reserve := func(name string) (billing.OrgMonthlySpendReservation, bool) {
+		res, err := svc.ReserveOrgMonthlySpend(ctx, org, boundMicros)
+		require.NoError(t, err)
+		if res.Reserved {
+			t.Logf("%s admitted claimed=%d", name, res.ClaimedMicros)
+		} else {
+			t.Logf("%s refused", name)
+		}
+		return res, res.Reserved
+	}
+	settle := func(name string, micros int64) {
+		_, err := repo.DebitInference(ctx, billing.DebitParams{
+			OrganizationID:     org,
+			DeltaUsdMicros:     -micros,
+			NotionalCostMicros: micros,
+			EntryType:          billing.EntryTypeInference,
+			RouterRequestID:    name,
+			IdempotencyKey:     name,
+		})
+		require.NoError(t, err)
+	}
+	release := func(name string, res billing.OrgMonthlySpendReservation) {
+		require.NoError(t, svc.ReleaseOrgMonthlySpend(ctx, res.ReservationID))
+		_ = name
+	}
+
+	// Three fully funded reservations.
+	r1, ok := reserve("r1")
+	require.True(t, ok)
+	r2, ok := reserve("r2")
+	require.True(t, ok)
+	r3, ok := reserve("r3")
+	require.True(t, ok)
+
+	// A fourth can only be funded by clamping into the $0.10 left.
+	r4, r4Admitted := reserve("r4")
+
+	// The first three settle below their bound, freeing a sliver each; a new
+	// request tries to clamp into that sliver every time.
+	var clamped []billing.OrgMonthlySpendReservation
+	for _, step := range []struct {
+		name string
+		res  billing.OrgMonthlySpendReservation
+	}{
+		{"r1", r1}, {"r2", r2}, {"r3", r3},
+	} {
+		settle(step.name, partialSettle)
+		release(step.name, step.res)
+		if extra, ok := reserve(step.name + "+"); ok {
+			clamped = append(clamped, extra)
+		}
+	}
+
+	// Every partially reserved request settles at its full cost.
+	if r4Admitted {
+		settle("r4", fullSettle)
+		release("r4", r4)
+	}
+	for i, extra := range clamped {
+		settle(fmt.Sprintf("clamped-%d", i), fullSettle)
+		release(fmt.Sprintf("clamped-%d", i), extra)
+	}
+
+	var spent int64
+	require.NoError(t, tx.QueryRow(ctx, "SELECT spent_usd_micros FROM router.organization_monthly_spend WHERE organization_id=$1", org).Scan(&spent))
+
+	clampedAdmitted := len(clamped)
+	if r4Admitted {
+		clampedAdmitted++
+	}
+	t.Logf("spent=%d clamped_admitted=%d", spent, clampedAdmitted)
+
+	assert.Equal(t, 1, clampedAdmitted, "only one clamped reservation may be outstanding at a time")
+	assert.Equal(t, int64(1_170_000), spent, "final spend must be within one request's cost of the cap")
+	assert.LessOrEqual(t, spent-capMicros, fullSettle, "overshoot must not exceed one request's cost")
 }
