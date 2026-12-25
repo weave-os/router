@@ -168,6 +168,73 @@ func GeminiToOpenAIError(body []byte) []byte {
 	return jw.Bytes()
 }
 
+func extractUpstreamErrorObject(body []byte) gjson.Result {
+	if errorObject := gjson.GetBytes(body, "error"); errorObject.IsObject() {
+		return errorObject
+	}
+	if errorObject := gjson.GetBytes(body, "0.error"); errorObject.IsObject() {
+		return errorObject
+	}
+	return gjson.Result{}
+}
+
+func trimmedStringField(object gjson.Result, field string) string {
+	value := object.Get(field)
+	if value.Type != gjson.String {
+		return ""
+	}
+	return strings.TrimSpace(value.String())
+}
+
+func geminiErrorToAnthropicType(status string, codeResult gjson.Result) string {
+	if status != "" {
+		if mapped, ok := canonicalAnthropicTypeForGeminiStatus(status); ok {
+			return mapped
+		}
+		return "api_error"
+	}
+	if codeResult.Type == gjson.Number && codeResult.Int() >= 400 {
+		return anthropicErrorTypeForHTTPCode(int(codeResult.Int()))
+	}
+	return "api_error"
+}
+
+func canonicalAnthropicTypeForGeminiStatus(status string) (string, bool) {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "INVALID_ARGUMENT", "FAILED_PRECONDITION", "OUT_OF_RANGE":
+		return "invalid_request_error", true
+	case "UNAUTHENTICATED":
+		return "authentication_error", true
+	case "PERMISSION_DENIED":
+		return "permission_error", true
+	case "NOT_FOUND":
+		return "not_found_error", true
+	case "RESOURCE_EXHAUSTED":
+		return "rate_limit_error", true
+	case "UNAVAILABLE":
+		return "overloaded_error", true
+	case "INTERNAL", "DEADLINE_EXCEEDED", "ABORTED", "ALREADY_EXISTS", "CANCELLED", "DATA_LOSS", "UNIMPLEMENTED", "UNKNOWN":
+		return "api_error", true
+	default:
+		return "", false
+	}
+}
+
+func anthropicErrorTypeForHTTPCode(code int) string {
+	switch code {
+	case 401:
+		return "authentication_error"
+	case 403:
+		return "permission_error"
+	case 404:
+		return "not_found_error"
+	case 529:
+		return "overloaded_error"
+	default:
+		return anthropicErrorTypeForStatus(code)
+	}
+}
+
 func mapGeminiFinishReason(reason string, hasToolCalls bool) string {
 	switch reason {
 	case "STOP":
