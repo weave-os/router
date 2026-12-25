@@ -3,6 +3,7 @@ package proxy_test
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -106,6 +107,19 @@ func TestCodexWeaveSubagents(t *testing.T) {
 	svc.WithSubAgentOverride("", "")
 	sendCommand("$ufm", "force-model cleared")
 	expectRoutedModel("chat", pickedModel, switched, true, pickedModel)
-	base = flags.WithOverrides(base, flags.Overrides{Bools: map[flags.Key]bool{flags.KeySessionPinEnabled: false}})
+	unrestricted := base
+	sendCommand("$fm gpt-6-sol", "force-model applied")
+	before := maps.Clone(store.control)
+	for _, restricted := range []context.Context{
+		auth.WithRoutingPolicy(unrestricted, auth.RoutingPolicy{Mode: auth.RoutingPolicyAssigned, Revision: 1}),
+		auth.WithRoutingPolicy(unrestricted, auth.RoutingPolicy{Mode: auth.RoutingPolicyPassthrough, Revision: 1}),
+		context.WithValue(unrestricted, auth.BlindExperimentContextKey{}, auth.BlindExperimentState{Active: true, Arm: auth.BlindExperimentArmPassthrough}),
+	} {
+		base = restricted
+		sendCommand("$weave-subagents on", "routing policy")
+		require.Equal(t, before, store.control)
+		sendCommand("$weave-subagents off", "Already off")
+	}
+	base = flags.WithOverrides(unrestricted, flags.Overrides{Bools: map[flags.Key]bool{flags.KeySessionPinEnabled: false}})
 	sendCommand("$weave-subagents on", "session storage enabled")
 }

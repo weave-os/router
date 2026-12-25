@@ -23,7 +23,7 @@ func codexChild(headers http.Header, body []byte) bool {
 
 func codexPickerContext(ctx context.Context, s *Service, r *http.Request, body []byte, conversion translate.ResponsesConversion) (context.Context, *http.Request) {
 	headers := r.Header
-	if codexChild(headers, body) && weaveSubagentsEnabled(ctx, s, nil) {
+	if codexChild(headers, body) && !subagentPolicy(ctx).PolicyBlocksRouting() && weaveSubagentsEnabled(ctx, s, nil) {
 		if headers.Get("X-Weave-Subagent-Type") == "" {
 			r = r.Clone(ctx)
 			r.Header.Set("X-Weave-Subagent-Type", "collab_spawn")
@@ -49,7 +49,7 @@ func weaveSubagentsEnabled(ctx context.Context, s *Service, env *translate.Reque
 	return enabled
 }
 
-func claudeSubagentPolicy(ctx context.Context) routingpolicy.StandInPassthroughInput {
+func subagentPolicy(ctx context.Context) routingpolicy.StandInPassthroughInput {
 	mode := auth.RoutingPolicyFrom(ctx).Mode
 	_, blindActive := auth.BlindExperimentFrom(ctx)
 	return routingpolicy.StandInPassthroughInput{
@@ -82,7 +82,7 @@ func (c turnCommands) weaveSubagents(ctx context.Context, action string) error {
 		ack.outcome.Disposition = translate.CommandRejected
 		return reply("Run " + command + " in a main chat with session storage enabled.")
 	}
-	if action == "on" && app == requestcontext.ClientAppClaudeCode && claudeSubagentPolicy(ctx).PolicyBlocksRouting() {
+	if action == "on" && subagentPolicy(ctx).PolicyBlocksRouting() {
 		ack.outcome.Disposition = translate.CommandRejected
 		return reply("The current routing policy prevents automatic subagent routing.")
 	}

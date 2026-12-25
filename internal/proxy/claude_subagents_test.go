@@ -78,9 +78,9 @@ func TestClaudeWeaveSubagentsRestrictedPolicy(t *testing.T) {
 			case "blind":
 				restricted = context.WithValue(ctx, auth.BlindExperimentContextKey{}, auth.BlindExperimentState{Active: true, Arm: auth.BlindExperimentArmPassthrough})
 			}
-			send := func(ctx context.Context, command string) string {
+			send := func(ctx context.Context, commandText string) string {
 				t.Helper()
-				body := fmt.Sprintf(`{"model":"claude-sonnet-4-5","max_tokens":1024,"messages":[{"role":"user","content":%q}]}`, command)
+				body := fmt.Sprintf(`{"model":"claude-sonnet-4-5","max_tokens":1024,"messages":[{"role":"user","content":%q}]}`, commandText)
 				rec := httptest.NewRecorder()
 				req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", nil)
 				require.NoError(t, h.svc.ProxyMessages(ctx, []byte(body), rec, req))
