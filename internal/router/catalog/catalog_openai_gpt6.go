@@ -49,7 +49,7 @@ var openAIGPT6Models = []Model{
 		}},
 	}},
 	{ID: "gpt-6.3-astra", Source: SourceClosedSource, Tier: TierHigh, ContextWindow: 1_050_000, CodexSubscriptionFallback: true, Providers: []ProviderBinding{
-		{Provider: providers.ProviderOpenAI, Price: Pricing{
+		{Provider: providers.ProviderOpenAI, PromptCacheMinTTL: OpenAIResponsesDefaultPromptCacheTTL, Price: Pricing{
 			InputUSDPer1M: 8.00, OutputUSDPer1M: 40.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05,
 			LongContext: &LongContextPricing{ThresholdTokens: 272_000, InputUSDPer1M: 16.00, OutputUSDPer1M: 60.00, CacheWriteMultiplier: 1.25, CacheReadMultiplier: 0.05},
 		}, FastPrice: Pricing{
