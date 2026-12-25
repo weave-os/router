@@ -397,6 +397,52 @@ func TestStaleProbeCannotResolveCircuit(t *testing.T) {
 	assert.Equal(t, StateClosed, r.ProbeSucceeded(current).To)
 }
 
+func TestSweepPrunesExpiredOrgFailures(t *testing.T) {
+	c := newClock()
+	r := newRegistry(c)
+
+	r.RecordOverload("old-org", overloadedModel, false)
+	c.Advance(r.cfg.Window / 2)
+	r.RecordOverload(weaveOrg, overloadedModel, false)
+	c.Advance(r.cfg.Window/2 + time.Second)
+	r.RecordOverload(weaveOrg, otherModel, false)
+
+	r.mu.Lock()
+	circuit := r.circuits[circuitKey(weaveOrg, overloadedModel, false)]
+	require.NotNil(t, circuit)
+	_, hasOld := circuit.orgFailures["old-org"]
+	_, hasNew := circuit.orgFailures[weaveOrg]
+	r.mu.Unlock()
+
+	assert.False(t, hasOld, "expired org entries must be pruned even when another org keeps the circuit alive")
+	assert.True(t, hasNew)
+}
+
+func TestSweepPrunesPreEpisodeExpiredOrgFailuresWhenOpen(t *testing.T) {
+	c := newClock()
+	r := newRegistry(c)
+
+	r.RecordOverload("old-org", overloadedModel, false)
+	c.Advance(r.cfg.Window / 2)
+	r.RecordOverload(weaveOrg, overloadedModel, false)
+	c.Advance(r.cfg.Window/2 + time.Second)
+	strike(r, weaveOrg, overloadedModel, false, 2)
+	require.Equal(t, StateOpen, circuitStateOf(r, weaveOrg, false))
+
+	c.Advance(r.cfg.Window + time.Second)
+	r.RecordOverload(weaveOrg, otherModel, false)
+
+	r.mu.Lock()
+	circuit := r.circuits[circuitKey(weaveOrg, overloadedModel, false)]
+	require.NotNil(t, circuit)
+	_, hasOld := circuit.orgFailures["old-org"]
+	_, hasConfirmed := circuit.orgFailures[weaveOrg]
+	r.mu.Unlock()
+
+	assert.False(t, hasOld, "orgs whose failures expired before the episode started must be pruned while open")
+	assert.True(t, hasConfirmed, "confirmed orgs for the active episode must be retained")
+}
+
 func TestAbandonedProbeIsReclaimedAfterLease(t *testing.T) {
 	c := newClock()
 	r := newRegistry(c)
