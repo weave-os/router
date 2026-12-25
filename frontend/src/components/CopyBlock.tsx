@@ -2,10 +2,11 @@
 
 import { Button } from "@/shared/components/molecules/Button";
 import { Appearance } from "@/shared/components/types";
+import { copyToClipboard } from "@/shared/tools/clipboard";
 
 import { Check, Copy } from "lucide-react";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 interface CopyBlockProps {
   value: string;
@@ -23,15 +24,26 @@ export function CopyBlock({ value, title }: CopyBlockProps) {
   // harness or scope swaps `value` under us, and a stale "Copied" would claim
   // the clipboard holds a command it doesn't.
   const [copiedValue, setCopiedValue] = useState<string | null>(null);
+  const [failedValue, setFailedValue] = useState<string | null>(null);
+  const latestAttempt = useRef(0);
   const copied = copiedValue === value;
 
-  function handleCopy() {
-    navigator.clipboard.writeText(value).then(() => {
-      setCopiedValue(value);
-      setTimeout(() => {
-        setCopiedValue(current => (current === value ? null : current));
-      }, 2000);
-    });
+  async function handleCopy() {
+    const attempt = ++latestAttempt.current;
+    setCopiedValue(null);
+    setFailedValue(null);
+    const succeeded = await copyToClipboard(value);
+    if (attempt !== latestAttempt.current) return;
+
+    if (!succeeded) {
+      setFailedValue(value);
+      return;
+    }
+
+    setCopiedValue(value);
+    setTimeout(() => {
+      if (attempt === latestAttempt.current) setCopiedValue(null);
+    }, 2000);
   }
 
   return (
@@ -50,6 +62,9 @@ export function CopyBlock({ value, title }: CopyBlockProps) {
         {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
         {copied ? "Copied" : "Copy"}
       </Button>
+      <p role="status" className="mt-1 text-xs text-muted-foreground empty:mt-0">
+        {failedValue === value ? "Couldn’t copy. Select the text and copy it manually." : ""}
+      </p>
     </div>
   );
 }
