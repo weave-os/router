@@ -14,6 +14,7 @@ import (
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/flags"
+	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
@@ -224,7 +225,9 @@ func routeTurnDecision(ctx context.Context, s *Service, endpoint router.Translat
 	if !issuesToken || !tokens.Enabled() {
 		return router.RouteResult{Decision: decision, DecisionModels: routeModels}, nil
 	}
-	telemetryPayload, marshalErr := turnrecord.MarshalRouteUsageTelemetry(routeUsageTelemetryFor(routeCtx, facts, feats, baselineModel, res, effortResolved, routeMs))
+	usageTelemetry := routeUsageTelemetryFor(routeCtx, facts, feats, baselineModel, res, effortResolved, routeMs)
+	usageTelemetry.CompactEffort = ingress.CompactRouteDecision(endpoint, body, decision).Effort
+	telemetryPayload, marshalErr := turnrecord.MarshalRouteUsageTelemetry(usageTelemetry)
 	if marshalErr != nil {
 		observability.FromContext(routeCtx).Warn("Failed to marshal route usage telemetry", "err", marshalErr)
 	}

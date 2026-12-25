@@ -14,6 +14,8 @@ type RouteResult struct {
 
 type RouteUsageReport struct {
 	Model                      string
+	AppliedEffort              string
+	AppliedEffortPresent       bool
 	StopReason                 string
 	InputTokens                int
 	CacheReadInputTokens       int
@@ -23,5 +25,6 @@ type RouteUsageReport struct {
 	OutputLimitReached         bool
 	InferenceGeo               string
 	ServedBy                   string
+	InvalidServedBy            bool
 	ResponseID                 string
 }

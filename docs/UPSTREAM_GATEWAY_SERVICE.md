@@ -244,8 +244,41 @@ mode.
   names the router provider ID of the endpoint that actually served it (for
   a gateway, `anthropic_gateway` or `openai_gateway`); it is honoured only
   when the router kept the reported `model`, the request may use that provider
-  and it serves that model, and is ignored otherwise, so a wrong value never drops the usage. The
-  router writes the counts, the served model and the turn end onto the
+  and it serves that model, and is ignored otherwise, so a wrong value never drops the usage.
+
+  For effort-aware reporting, add the optional top-level `applied_effort`
+  from the **final successful outbound request** after overrides, retries
+  and fallbacks. Read `output_config.effort` for Messages, `reasoning_effort`
+  for Chat Completions or `reasoning.effort` for Responses. For example,
+  if the gateway used medium effort despite a high recommendation, send
+  `{"model":"claude-sonnet-5-5","applied_effort":"medium","usage":{"input_tokens":120,"output_tokens":45}}`.
+  Omit the field when the actual setting is unknown or the provider chose its
+  default. Report the exact setting supported by the served model, such as
+  `low`, `medium`, `high`, `xhigh` or `max`. For OpenAI models that support
+  them, report explicit `none` (for example, a GPT-5.6 tool turn) or
+  `minimal` (for example, GPT-5) verbatim. The router accepts effort only
+  when it keeps the reported model and any supplied `served_by` provider.
+  A blank or non-string `served_by` invalidates the effort.
+
+  Existing callbacks can support effort estimates without any new fields.
+  The `router.upstream` span carries at most one gateway effort attribute:
+
+  - `routing.gateway_applied_effort` records a valid `applied_effort`,
+    including on an accepted fallback or provider change. Only telemetry
+    rows with `effort_source=gateway_report` identify `effort_sent` as
+    gateway-confirmed.
+  - `routing.gateway_recommended_effort` is an estimate when `applied_effort`
+    is absent, the router accepts the reported model as the original decision
+    model, and `served_by` is absent or matches the original provider. It uses
+    the supported `effort` returned in that turn's compact response after
+    thinking and model limits. A decision without a stored wire effort has
+    no estimate. The estimate leaves saved effort fields intact.
+
+  Supplying an empty, null, malformed or unsupported `applied_effort` suppresses
+  both attributes, as does a rejected model or provider. The router still
+  records usage in these cases.
+
+  The router writes the counts, the served model and the turn end onto the
   switch-history row (the force-model history row for a forced turn), and `stop_reason: "max_tokens"` marks the output limit.
   When the reported model is a different base model from the decided one, the row has no active pin, and the write advances the row's turn end, the router also clears the decided model's policy band from that row, so the next turn is not compared against a band that belonged to another model.
   It writes one telemetry row per decision and no usage or billing row. The

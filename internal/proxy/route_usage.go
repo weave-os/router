@@ -143,7 +143,10 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 		return false, nil
 	}
 	ctx = withRouteDecisionGatewaySession(ctx, routeDecision)
-	servedModel, servedProvider := routeUsageServedBinding(ctx, s.routableUniverse(), s.enabledProvidersForRequest(ctx, providers.ProviderAnthropic, nil), planProvidersForRequest(ctx, s, nil), routeDecision, report)
+	servedModel, servedProvider, bindingKept := routeUsageServedBinding(ctx, s.routableUniverse(), s.enabledProvidersForRequest(ctx, providers.ProviderAnthropic, nil), planProvidersForRequest(ctx, s, nil), routeDecision, report)
+	if !bindingKept {
+		report.AppliedEffort = ""
+	}
 	usage := sessionpin.Usage{
 		ServedModel: servedModel, ServedProvider: servedProvider,
 		InputTokens: routeUsageInputTokens(servedProvider, report), CachedReadTokens: report.CacheReadInputTokens, CachedWriteTokens: report.CacheCreationInputTokens, OutputTokens: report.OutputTokens,
@@ -166,12 +169,13 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 		return applied, err
 	}
 	now := s.clock.Now()
-	if params, warmPrefill, ok := turnrecord.BuildRouteUsageParams(turnrecord.RouteUsageParamsInput{
+	if params, spanFields, ok := turnrecord.BuildRouteUsageParams(turnrecord.RouteUsageParamsInput{
 		InstallationID:   routeDecision.InstallationID,
 		SessionKey:       routeDecision.SessionKey[:],
 		PinRole:          routeDecision.PinRole,
 		Strategy:         string(routeDecision.Strategy),
 		ServedProvider:   usage.ServedProvider,
+		OriginalBinding:  bindingKept && servedModel == routeDecision.DecidedModel && servedProvider == routeDecision.DecidedProvider,
 		PriorServedModel: routeDecision.PriorServedModel,
 		DecidedAt:        routeDecision.DecidedAt,
 		Now:              now,
@@ -184,7 +188,7 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 		s.fireTelemetry(ctx, params)
 		if recorder := s.newTelemetryRecorder(); recorder != nil {
 			externalID, _ := ctx.Value(requestcontext.ExternalIDContextKey{}).(string)
-			recorder.Record(routeUsageSpan(externalID, params, warmPrefill, now))
+			recorder.Record(routeUsageSpan(externalID, params, spanFields, now))
 			recorder.Flush()
 		}
 	}
@@ -201,20 +205,23 @@ func recordForcedRouteUsage(ctx context.Context, store sessionpin.Store, now tim
 	return err == nil, err
 }
 
-func routeUsageServedBinding(ctx context.Context, roster, enabled, planProviders map[string]struct{}, routeDecision sessionpin.RouteDecision, report router.RouteUsageReport) (string, string) {
+func routeUsageServedBinding(ctx context.Context, roster, enabled, planProviders map[string]struct{}, routeDecision sessionpin.RouteDecision, report router.RouteUsageReport) (string, string, bool) {
 	custom := credentials.CustomBindings(credentials.ExternalKeysFromContext(ctx))
 	model, provider, reportedModelKept := routeUsageReportedBinding(ctx, roster, enabled, planProviders, custom, routeDecision, report.Model)
-	if !reportedModelKept || report.ServedBy == "" || report.ServedBy == provider {
-		return model, provider
+	if !reportedModelKept || report.InvalidServedBy {
+		return model, provider, false
+	}
+	if report.ServedBy == "" || report.ServedBy == provider {
+		return model, provider, true
 	}
 	if _, ok := enabled[report.ServedBy]; !ok {
-		return model, provider
+		return model, provider, false
 	}
 	base, _ := armid.SplitEffort(model)
 	if _, ok := catalog.ResolveBindingWithCustomPreferring(base, map[string]struct{}{report.ServedBy: {}}, custom, catalog.PreferredProviderFor(base, preferredProviderForRequest(ctx), planProviders)); !ok {
-		return model, provider
+		return model, provider, false
 	}
-	return model, report.ServedBy
+	return model, report.ServedBy, true
 }
 
 func routeUsageReportedBinding(ctx context.Context, roster, enabled, planProviders map[string]struct{}, custom map[string][]string, routeDecision sessionpin.RouteDecision, reported string) (string, string, bool) {

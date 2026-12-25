@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,6 +15,8 @@ import (
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
 )
+
+const EffortSourceGatewayReport = "gateway_report"
 
 type RouteUsageTelemetry struct {
 	RequestID                 string   `json:"req,omitempty"`
@@ -36,6 +39,7 @@ type RouteUsageTelemetry struct {
 	EffortSelected            string   `json:"eff_sel,omitempty"`
 	EffortSent                string   `json:"eff_sent,omitempty"`
 	EffortSource              string   `json:"eff_src,omitempty"`
+	CompactEffort             string   `json:"compact_effort,omitempty"`
 	PlannerOutcome            string   `json:"pl_out,omitempty"`
 	PlannerReason             string   `json:"pl_reason,omitempty"`
 	PlannerPinModel           string   `json:"pl_pin,omitempty"`
@@ -64,6 +68,7 @@ type RouteUsageParamsInput struct {
 	PinRole          string
 	Strategy         string
 	ServedProvider   string
+	OriginalBinding  bool
 	PriorServedModel string
 	DecidedAt        time.Time
 	Now              time.Time
@@ -74,21 +79,47 @@ type RouteUsageParamsInput struct {
 	Report           router.RouteUsageReport
 }
 
-func BuildRouteUsageParams(in RouteUsageParamsInput) (InsertTelemetryParams, int, bool) {
+func supportsGatewayEffort(model, effort string) bool {
+	spec := router.Lookup(model)
+	switch effort {
+	case "none":
+		return spec.Supports(router.CapNoneEffort)
+	case "minimal":
+		return spec.Supports(router.CapMinimalEffort)
+	default:
+		return slices.Contains(spec.Reasoning().Levels, effort)
+	}
+}
+
+type RouteUsageSpanFields struct {
+	WarmPrefill       int
+	RecommendedEffort string
+}
+
+func BuildRouteUsageParams(in RouteUsageParamsInput) (InsertTelemetryParams, RouteUsageSpanFields, bool) {
+	var spanFields RouteUsageSpanFields
 	if in.InstallationID == uuid.Nil {
-		return InsertTelemetryParams{}, 0, false
+		return InsertTelemetryParams{}, spanFields, false
 	}
 	var tel RouteUsageTelemetry
 	if len(in.TelemetryPayload) > 0 {
 		if err := json.Unmarshal(in.TelemetryPayload, &tel); err != nil {
-			return InsertTelemetryParams{}, 0, false
+			return InsertTelemetryParams{}, spanFields, false
 		}
 	}
 	requestID := tel.RequestID
 	if requestID == "" {
-		return InsertTelemetryParams{}, 0, false
+		return InsertTelemetryParams{}, spanFields, false
 	}
 	servedModel, _ := armid.SplitEffort(in.Usage.ServedModel)
+	if effort := in.Report.AppliedEffort; effort != "" || in.Report.AppliedEffortPresent {
+		if supportsGatewayEffort(servedModel, effort) {
+			tel.EffortSent = effort
+			tel.EffortSource = EffortSourceGatewayReport
+		}
+	} else if in.OriginalBinding && tel.CompactEffort != "" && supportsGatewayEffort(servedModel, tel.CompactEffort) {
+		spanFields.RecommendedEffort = tel.CompactEffort
+	}
 	baselineModel := cmp.Or(tel.BaselineModel, tel.RequestedModel)
 	reqPricing, _ := catalog.PrimaryPriceFor(baselineModel)
 	actPricing, ok := catalog.PriceFor(in.ServedProvider, servedModel)
@@ -102,6 +133,7 @@ func BuildRouteUsageParams(in RouteUsageParamsInput) (InsertTelemetryParams, int
 	}
 	promptTokens := catalog.PromptTokens(in.Usage.InputTokens, in.Usage.CachedWriteTokens, in.Usage.CachedReadTokens, in.ServedProvider)
 	warmPrefill := routeUsageWarmPrefill(in, tel, servedModel, baselineModel)
+	spanFields.WarmPrefill = warmPrefill
 	totalLatencyMs := max(in.Now.Sub(in.DecidedAt).Milliseconds(), tel.RouteLatencyMs)
 	return InsertTelemetryParams{
 		InstallationID:            in.InstallationID.String(),
@@ -154,7 +186,7 @@ func BuildRouteUsageParams(in RouteUsageParamsInput) (InsertTelemetryParams, int
 		PlannerPinCacheCold:       tel.PlannerPinCacheCold,
 		PolicyPinRequested:        tel.PolicyPinRequested,
 		PolicyPinHonoured:         tel.PolicyPinHonoured,
-	}, warmPrefill, true
+	}, spanFields, true
 }
 
 func routeUsageWarmPrefill(in RouteUsageParamsInput, tel RouteUsageTelemetry, servedModel, baselineModel string) int {
