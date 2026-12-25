@@ -73,7 +73,7 @@ func (c *NativeClient) proxyCloudCode(ctx context.Context, cancel context.Cancel
 	t.StampUpstreamRequest()
 	resp, err := c.http.Do(upstream)
 	if err != nil {
-		return fmt.Errorf("upstream call: %w", err)
+		return httputil.WrapTransportError("upstream call", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	t.StampUpstreamHeaders()

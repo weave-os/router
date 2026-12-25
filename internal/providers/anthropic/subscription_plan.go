@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/providers/httputil"
 )
 
 type organizationType string
@@ -34,7 +35,7 @@ func (c *Client) SubscriptionPlan(ctx context.Context, token []byte) (providers.
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return providers.SubscriptionPlanUnknown, err
+		return providers.SubscriptionPlanUnknown, httputil.RedactTransportError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {

@@ -32,7 +32,7 @@ func (c *Client) ForwardCodexImageRequest(ctx context.Context, operation string,
 	}
 	resp, err := c.imagesHTTP.Do(upstream)
 	if err != nil {
-		return fmt.Errorf("upstream Codex image call: %w", err)
+		return httputil.WrapTransportError("upstream Codex image call", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	providers.CopyUpstreamHeaders(w, resp)

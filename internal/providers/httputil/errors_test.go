@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -193,4 +194,25 @@ func TestLogUpstreamStatus_KeepsOnlyAllowlistedErrorTypeWhenContentLoggingDisall
 			}
 		})
 	}
+}
+
+func TestWrapTransportError(t *testing.T) {
+	assert.NoError(t, WrapTransportError("upstream call", nil))
+
+	raw := &url.Error{
+		Op:  "Post",
+		URL: "https://upstream.example/v1?api_key=sk-wrap-secret&alt=sse",
+		Err: context.Canceled,
+	}
+	wrapped := WrapTransportError("upstream call", raw)
+	require.Error(t, wrapped)
+	assert.ErrorIs(t, wrapped, context.Canceled)
+	assert.NotContains(t, wrapped.Error(), "sk-wrap-secret")
+	assert.Contains(t, wrapped.Error(), "upstream call:")
+	assert.Contains(t, wrapped.Error(), "api_key=%5BREDACTED%5D")
+	assert.Contains(t, wrapped.Error(), "alt=sse")
+
+	var urlErr *url.Error
+	require.ErrorAs(t, wrapped, &urlErr)
+	assert.NotContains(t, urlErr.URL, "sk-wrap-secret")
 }

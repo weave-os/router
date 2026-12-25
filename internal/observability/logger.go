@@ -2,12 +2,15 @@ package observability
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"weave-os/router/internal/trafficcapture"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -164,28 +167,62 @@ func ResolveServiceName(candidates ...string) string {
 const defaultServiceName = "router"
 
 func newHandler(cfg Config) slog.Handler {
+	return newHandlerTo(os.Stderr, cfg)
+}
+
+func newHandlerTo(writer io.Writer, cfg Config) slog.Handler {
 	level := cfg.Level
 	switch cfg.Format {
 	case "json":
-		return slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{
+		return slog.NewJSONHandler(writer, &slog.HandlerOptions{
 			Level:       level,
-			ReplaceAttr: sloggcp.ReplaceAttr,
+			ReplaceAttr: replaceJSONAttr,
 		})
 	case "text":
-		return slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})
+		return slog.NewTextHandler(writer, &slog.HandlerOptions{
+			Level:       level,
+			ReplaceAttr: redactErrorAttr,
+		})
 	case "tint":
-		return tint.NewHandler(os.Stderr, &tint.Options{Level: level, TimeFormat: time.Kitchen})
+		return tint.NewHandler(writer, &tint.Options{
+			Level:       level,
+			TimeFormat:  time.Kitchen,
+			ReplaceAttr: redactErrorAttr,
+		})
 	}
 	if useColor(cfg.Color) {
-		return tint.NewHandler(os.Stderr, &tint.Options{Level: level, TimeFormat: time.Kitchen})
+		return tint.NewHandler(writer, &tint.Options{
+			Level:       level,
+			TimeFormat:  time.Kitchen,
+			ReplaceAttr: redactErrorAttr,
+		})
 	}
 	if isTerminal() {
-		return slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})
+		return slog.NewTextHandler(writer, &slog.HandlerOptions{
+			Level:       level,
+			ReplaceAttr: redactErrorAttr,
+		})
 	}
-	return slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{
+	return slog.NewJSONHandler(writer, &slog.HandlerOptions{
 		Level:       level,
-		ReplaceAttr: sloggcp.ReplaceAttr,
+		ReplaceAttr: replaceJSONAttr,
 	})
+}
+
+func replaceJSONAttr(groups []string, attr slog.Attr) slog.Attr {
+	return sloggcp.ReplaceAttr(groups, redactErrorAttr(groups, attr))
+}
+
+func redactErrorAttr(_ []string, attr slog.Attr) slog.Attr {
+	if attr.Value.Kind() != slog.KindAny {
+		return attr
+	}
+	err, ok := attr.Value.Any().(error)
+	if !ok {
+		return attr
+	}
+	attr.Value = slog.AnyValue(trafficcapture.RedactURLError(err))
+	return attr
 }
 
 func ParseFormat(raw string) string {
