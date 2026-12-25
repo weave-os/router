@@ -11,7 +11,7 @@ version: "2"
 sql:
   - engine: "postgresql"
     queries: "queries"
-    schema: "migrations"
+    schema: ["migrations", "fixtures/router_service_settlements.sql"]
     gen:
       go:
         package: "sqlc"

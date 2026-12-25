@@ -1091,35 +1091,34 @@ func (s *Service) fireTelemetry(ctx context.Context, p turnrecord.InsertTelemetr
 	})
 }
 
-func (s *Service) emitBilling(ctx context.Context, requestID, externalID, requestedModel string, decision router.Decision, actPricing catalog.Pricing, routeRes routingpolicy.TurnRoute, in, out, cacheCreation, cacheRead int, usageMods catalog.UsageModifiers) subscriberSettlementState {
-	if s.billing == nil || externalID == "" {
+func (s *Service) emitBilling(ctx context.Context, f settlementBillingFacts) subscriberSettlementState {
+	if s.billing == nil || f.externalID == "" {
 		return captureSubscriberSettlementState(ctx)
 	}
-	hasOverride := billing.HasOverrideFromContext(ctx)
-	apiKeyID, _ := ctx.Value(requestcontext.APIKeyIDContextKey{}).(string)
 	debitResult := s.fireBilling(ctx, billing.DebitInferenceParams{
-		OrganizationID:     externalID,
-		RouterRequestID:    requestID,
-		Model:              decision.Model,
-		RequestedModel:     requestedModel,
-		Provider:           decision.Provider,
-		InputTokens:        in,
-		OutputTokens:       out,
-		CacheCreation:      cacheCreation,
-		CacheRead:          cacheRead,
-		Pricing:            actPricing,
-		UsageModifiers:     usageMods,
-		HasOverride:        hasOverride,
+		Selection:          serviceSelection(ctx, s, f),
+		OrganizationID:     f.externalID,
+		RouterRequestID:    f.requestID,
+		Model:              f.decision.Model,
+		RequestedModel:     f.requestedModel,
+		Provider:           f.decision.Provider,
+		InputTokens:        f.usage.in,
+		OutputTokens:       f.usage.out,
+		CacheCreation:      f.usage.cacheCreation,
+		CacheRead:          f.usage.cacheRead,
+		Pricing:            f.actPricing,
+		UsageModifiers:     f.usage.usageMods,
+		HasOverride:        billing.HasOverrideFromContext(ctx),
 		SubscriptionServed: credentials.ServedOnSubscription(ctx),
 		ByokServed:         credentials.ServedOnBYOK(ctx),
-		APIKeyID:           apiKeyID,
+		APIKeyID:           requestcontext.APIKeyIDFromContext(ctx),
 		RouterUserID:       auth.UserIDFrom(ctx),
 	})
 	settlement := captureSubscriberSettlementState(ctx)
 	settlement.billing = debitResult
 
-	if routeRes.Handover.Invoked && !routeRes.Handover.FallbackToFullHistory {
-		s.billAuxiliaryInference(ctx, requestID, auxSuffixHandoverSummary, externalID, routeRes.Handover.SummaryUsage)
+	if f.routeRes.Handover.Invoked && !f.routeRes.Handover.FallbackToFullHistory {
+		s.billAuxiliaryInference(ctx, f.requestID, auxSuffixHandoverSummary, f.externalID, f.routeRes.Handover.SummaryUsage)
 	}
 	return settlement
 }
