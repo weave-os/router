@@ -27,11 +27,10 @@ func (e *RequestEnvelope) StripHistoricalCommands() (int, error) {
 	default:
 		return 0, nil
 	}
-	msgs := gjson.GetBytes(e.body, "messages")
-	if !msgs.IsArray() {
+	msgs, ok := e.historicalCommandCandidateMessages()
+	if !ok {
 		return 0, nil
 	}
-	e.captureThreadDiscriminator()
 	messages := msgs.Array()
 	lastUserIdx := trailingUserTurnIndex(messages, func(msg gjson.Result) bool {
 		return msg.Get("role").String() == "user"
@@ -289,8 +288,8 @@ func stripDirectiveFromMessage(msg gjson.Result, textType string) (raw string, e
 }
 
 func StripHistoricalCommandsFromResponsesInput(body []byte) ([]byte, error) {
-	input := gjson.GetBytes(body, "input")
-	if !input.IsArray() {
+	input, ok := responsesHistoricalCandidateInput(body)
+	if !ok {
 		return body, nil
 	}
 	items := input.Array()
@@ -348,6 +347,29 @@ func StripHistoricalCommandsFromResponsesInput(body []byte) ([]byte, error) {
 		return nil, fmt.Errorf("strip historical router commands from Responses input: %w", err)
 	}
 	return out, nil
+}
+
+func (e *RequestEnvelope) historicalCommandCandidateMessages() (gjson.Result, bool) {
+	msgs := gjson.GetBytes(e.body, "messages")
+	if !msgs.IsArray() {
+		return gjson.Result{}, false
+	}
+	e.captureThreadDiscriminator()
+	if !bodyMayContainHistoricalDirective(e.body) {
+		return gjson.Result{}, false
+	}
+	return msgs, true
+}
+
+func responsesHistoricalCandidateInput(body []byte) (gjson.Result, bool) {
+	if !bodyMayContainHistoricalDirective(body) {
+		return gjson.Result{}, false
+	}
+	input := gjson.GetBytes(body, "input")
+	if !input.IsArray() {
+		return gjson.Result{}, false
+	}
+	return input, true
 }
 
 func responsesUserMessage(item gjson.Result) bool {
