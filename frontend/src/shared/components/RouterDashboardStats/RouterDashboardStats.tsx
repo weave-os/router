@@ -6,6 +6,7 @@ import {
   type DateRange,
   RouterMetricGroup,
   RouterMetricType,
+  type RouterReportSummary,
   RouterRoutingState,
   useRouterDrillDown,
 } from "../../data";
@@ -63,6 +64,23 @@ function savingsExplanation(comparisonModel: string) {
     `use and task success. Passthrough, forced, utility, subscription and unmeasured requests ` +
     `add no savings.`
   );
+}
+
+/**
+ * Explains what the Tokens card counts. Its total is input + output only, while the Individuals
+ * table also counts cache reads and writes, so without this the two can differ several times over
+ * for the same requests.
+ */
+export function tokensExplanation(
+  summary: Pick<RouterReportSummary, "cacheCreationTokens" | "cacheReadTokens">,
+) {
+  const base = "Input and output tokens. Cache reads and writes are not included";
+  const { cacheCreationTokens, cacheReadTokens } = summary;
+  const breakdown =
+    cacheReadTokens == null || cacheCreationTokens == null
+      ? ""
+      : ` (${formatBigDecimal(cacheReadTokens)} cache read, ${formatBigDecimal(cacheCreationTokens)} cache write in this range)`;
+  return `${base}${breakdown}. Per-person totals on the Individuals page include all four.`;
 }
 
 export interface RouterDashboardStatsProps {
@@ -229,6 +247,7 @@ export function RouterDashboardStats({
                     onClick={openSessions}
                     size={TypographyRole.Display}
                     sub={avgTokens == null ? undefined : `${formatBigDecimal(avgTokens)} avg / req`}
+                    tooltip={tokensExplanation(summary)}
                     value={formatBigDecimal(summary.totalTokens)}
                   />
                 )}
