@@ -146,6 +146,10 @@ non_interactive="false"
 quiet="false"
 attribution="true"
 router_key_header="X-Weave-Router-Key"
+# --profile NAME: the Hermes Agent profile --hermes configures (default: the
+# active one). Hermes-only.
+hermes_profile=""
+hermes_requested="false"
 # Target tool whose config we patch. "claude" (default) writes Claude Code
 # settings.json; "codex" writes ~/.codex/config.toml; "opencode" merges a
 # provider block into opencode.json. Each target carries its own
@@ -275,6 +279,8 @@ uninstall_cmd() {
     pi)       cmd="$cmd --pi" ;;
     copilot)  cmd="$cmd --copilot" ;;
     antigravity) cmd="$cmd --antigravity" ;;
+    hermes)   cmd="$cmd --hermes"
+              [ -n "$hermes_profile" ] && cmd="$cmd --profile $(printf '%q' "$hermes_profile")" ;;
     claude-desktop) cmd="$cmd --claude-desktop" ;;
   esac
   [ "$scope" = "project" ] && cmd="$cmd --scope project"
@@ -304,6 +310,7 @@ print_banner() {
     pi)       target_label="pi installer" ;;
     copilot)  target_label="GitHub Copilot CLI installer" ;;
     antigravity) target_label="Antigravity CLI installer" ;;
+    hermes)   target_label="Hermes Agent installer" ;;
     claude-desktop) target_label="Claude Desktop installer" ;;
     *)        target_label="Claude Code installer" ;;
   esac
@@ -427,6 +434,7 @@ Set up
   $npx setup --claude --codex   install for both (one key prompt)
   $npx --opencode | --pi        install for opencode or pi
   $npx --antigravity      install a router launcher for the Antigravity CLI (agy)
+  $npx --hermes [--profile NAME]  route Hermes Agent through the router
   $npx --copilot                add Weave Router to Copilot CLI's /model picker
   $npx --copilot --vscode       add Weave Router to VS Code Copilot Chat
   $npx --copilot --app          add Weave Router to the GitHub Copilot app
@@ -1937,6 +1945,14 @@ while [ $# -gt 0 ]; do
     --antigravity)
       target="antigravity"; target_explicit="true"; shift
       ;;
+    --hermes)
+      target="hermes"; target_explicit="true"; hermes_requested="true"; shift
+      ;;
+    --profile)
+      hermes_profile="${2:-}"
+      [ -n "$hermes_profile" ] || { err "--profile requires a Hermes profile name."; exit 2; }
+      shift 2 || { err "--profile requires a Hermes profile name."; exit 2; }
+      ;;
     --wire)
       copilot_wire="${2:-}"; shift 2
       [ "$copilot_wire" = "anthropic" ] || [ "$copilot_wire" = "openai" ] || { err "--wire must be 'anthropic' or 'openai'."; exit 2; }
@@ -2028,6 +2044,13 @@ if [ -n "$context_window" ]; then
 fi
 
 if [ "$mode" = "setup" ]; then
+  # setup only ever runs Claude Code and Codex CLI. --claude/--codex pick
+  # between them; --hermes or --profile here would be silently dropped, so
+  # refuse them instead of pretending Hermes was configured.
+  if [ "${hermes_requested:-false}" = "true" ] || [ -n "$hermes_profile" ]; then
+    err "setup configures Claude Code and Codex CLI only. Use --claude or --codex to pick one, or install --hermes for Hermes Agent."
+    exit 2
+  fi
   if [ "$setup_claude" != "true" ] && [ "$setup_codex" != "true" ]; then
     setup_claude="true"
     setup_codex="true"
@@ -2217,6 +2240,25 @@ if [ "$target" = "antigravity" ] && [ "$scope" = "project" ]; then
   err "--antigravity installs in user scope only. Drop --scope project, or use --dir for a throwaway install."
   exit 2
 fi
+# Hermes Agent keeps one config per profile under HERMES_HOME and has no
+# project-level config. off/on swap model.provider between custom:weave and the
+# parked direct model; `status` is the router-wide report, not a Hermes toggle.
+if [ "$target" = "hermes" ] && [ "$mode" != "install" ] && [ "$mode" != "update" ] && [ "$mode" != "off" ] && [ "$mode" != "on" ]; then
+  err "'$mode' isn't supported for --hermes. Use 'off --hermes' / 'on --hermes', or check with: hermes --profile <name> config get model.provider"
+  exit 2
+fi
+if [ "$target" = "hermes" ] && [ "$scope" = "project" ]; then
+  err "--hermes installs in user scope only (Hermes has no project-level config). Drop --scope project, or use --dir for a throwaway HERMES_HOME."
+  exit 2
+fi
+if [ -n "$hermes_profile" ] && [ "$target" != "hermes" ]; then
+  err "--profile only applies to --hermes."
+  exit 2
+fi
+if [ -n "$hermes_profile" ] && ! [[ "$hermes_profile" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+  err "--profile must be a Hermes profile name (letters, digits, '.', '_', '-')."
+  exit 2
+fi
 
 if [ "$copilot_wire_explicit" = "true" ] && [ "$target" != "copilot" ]; then
   err "--wire only applies to --copilot."
@@ -2291,7 +2333,7 @@ fi
 # they keep the user-scope default unless the caller explicitly selects a
 # project scope. Non-interactive installs (CI, `curl | sh --non-interactive`)
 # silently use the "user" default.
-if [ "$mode" = "install" ] && [ -z "$install_dir" ] && [ "$scope_explicit" = "false" ] && [ "$non_interactive" = "false" ] && [ "$target" != "copilot" ] && [ "$target" != "claude-desktop" ] && [ "$target" != "antigravity" ] && [ -r /dev/tty ]; then
+if [ "$mode" = "install" ] && [ -z "$install_dir" ] && [ "$scope_explicit" = "false" ] && [ "$non_interactive" = "false" ] && [ "$target" != "copilot" ] && [ "$target" != "claude-desktop" ] && [ "$target" != "antigravity" ] && [ "$target" != "hermes" ] && [ -r /dev/tty ]; then
   # Per-target paths so the prompt text matches what actually gets written.
   case "$target" in
     codex)
@@ -2382,8 +2424,12 @@ fi
 # payloads with jq regardless of which client's config supplied the endpoint,
 # so require it there too rather than dying mid-render on `jq: command not
 # found`. Installing Codex itself still needs no jq.
+#
+# Hermes builds its provider block as JSON with jq before handing it to
+# `hermes config set`; its off/on toggles only read and set scalars.
 if [ "$target" = "claude" ] || [ "$target" = "opencode" ] || [ "$target" = "pi" ] || [ "$target" = "copilot" ] || [ "$target" = "claude-desktop" ] \
-   || { [ "$mode" = "models" ] && [ "$target" = "codex" ]; }; then
+   || { [ "$mode" = "models" ] && [ "$target" = "codex" ]; } \
+   || { [ "$target" = "hermes" ] && { [ "$mode" = "install" ] || [ "$mode" = "update" ]; }; }; then
   ensure_jq
 fi
 # curl is used by the install/update paths' health/validate probes and by every
@@ -2434,6 +2480,11 @@ case "$target" in
   claude-desktop)
     require_cmd node    "the proxy runs on Node.js 18+: https://nodejs.org"
     require_cmd openssl "macOS: preinstalled; Linux: install openssl from your package manager"
+    ;;
+  hermes)
+    # Hermes owns its config.yaml schema; every write goes through `hermes
+    # config`, so unlike the file-writing targets there is nothing to do yet.
+    require_cmd hermes "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash (https://github.com/NousResearch/hermes-agent)"
     ;;
   antigravity)
     if ! command -v agy >/dev/null 2>&1; then
@@ -2565,6 +2616,226 @@ EOF
   return 1
 }
 # <<< weave-router registry lib <<<
+
+# ---------- hermes helpers ----------
+#
+# Hermes Agent (github.com/NousResearch/hermes-agent) reads OpenAI-compatible
+# providers from a `providers:` map in its config.yaml and their keys from the
+# profile's .env. The installer never parses or emits that YAML: structured
+# writes go through `hermes config set|get|unset`, which validates against the
+# running Hermes' schema and keeps the user's comments. Only the key line in
+# .env is written directly, so the key never appears on a command line.
+
+# hermes_cli runs hermes against this install's HERMES_HOME and --profile.
+hermes_cli() {
+  local args=()
+  [ -n "$hermes_profile" ] && args=(--profile "$hermes_profile")
+  HERMES_HOME="$hermes_home" command hermes "${args[@]+"${args[@]}"}" "$@"
+}
+
+# hermes_config_get prints a config value, or nothing when it is not set.
+hermes_config_get() {
+  local result
+  # A missing key is empty; any other read failure is loud, so a broken
+  # `hermes config get` is never mistaken for an unset value and parked over.
+  if ! result="$(hermes_cli config get "$1" 2>&1)"; then
+    [ "$result" = "Config key not set: $1" ] && return 0
+    err "Could not read $1 from ${hermes_config_file:-the Hermes config}."
+    return 1
+  fi
+  if [[ "$result" == *$'\n'* ]]; then
+    err "Ambiguous Hermes value for $1."
+    return 1
+  fi
+  printf '%s' "$result"
+}
+
+# hermes_unset_optional removes a config key, tolerating only the confirmed
+# not-set diagnostic; any other failure is loud so the caller can stop before
+# claiming success on a half-restored model.
+hermes_unset_optional() {
+  local result
+  if ! result="$(hermes_cli config unset "$1" 2>&1)"; then
+    [ "$result" = "Config key not set: $1" ] && return 0
+    err "Could not unset $1 in ${hermes_config_file:-the Hermes config}."
+    return 1
+  fi
+}
+
+read_hermes_key() {
+  [ -f "$hermes_env_file" ] || return 0
+  # tr also drops carriage returns, so a CRLF .env cannot seed a reused key
+  # with a stray CR.
+  sed -n 's/^WEAVE_ROUTER_API_KEY=//p' "$hermes_env_file" | tail -n 1 | tr -d "\"'\r"
+}
+
+# write_hermes_key replaces (or adds) WEAVE_ROUTER_API_KEY in the profile's
+# .env, leaving every other line as it was. Mode 0600, written atomically.
+write_hermes_key() {
+  local tmp rc
+  mkdir -p "$(dirname "$hermes_env_file")"
+  tmp="$(mktemp "$(dirname "$hermes_env_file")/.env.weave.XXXXXX")" || return 1
+  chmod 600 "$tmp"
+  # Rewrite, never clobber: an unreadable or failed read of the existing .env
+  # aborts with the file untouched instead of replacing every other key in it
+  # with just the router key.
+  if [ -f "$hermes_env_file" ]; then
+    if [ ! -r "$hermes_env_file" ]; then
+      rm -f "$tmp"
+      err "Cannot read $hermes_env_file; not replacing it. Move it aside and re-run."
+      return 1
+    fi
+    rc=0
+    grep -v '^WEAVE_ROUTER_API_KEY=' "$hermes_env_file" >"$tmp" 2>/dev/null || rc=$?
+    if [ "$rc" -gt 1 ]; then
+      rm -f "$tmp"
+      err "Could not read $hermes_env_file; leaving it untouched."
+      return 1
+    fi
+  fi
+  if [ -s "$tmp" ] && [ -n "$(tail -c 1 "$tmp")" ]; then
+    printf '\n' >>"$tmp"   # a seeded .env may lack a trailing newline
+  fi
+  printf 'WEAVE_ROUTER_API_KEY=%s\n' "$1" >>"$tmp" || { rm -f "$tmp"; return 1; }
+  mv "$tmp" "$hermes_env_file" || { rm -f "$tmp"; err "Could not write $hermes_env_file."; return 1; }
+}
+
+# hermes_park_model saves the model Hermes used before the router, beside the
+# profile's config, so --uninstall can put it back. A re-run never overwrites
+# the parked model with the router's own.
+hermes_park_model() {
+  local provider default tmp
+  [ -f "$hermes_parked_file" ] && return 0
+  provider="$(hermes_config_get model.provider)" || return 1
+  default="$(hermes_config_get model.default)" || return 1
+  [ "$provider" = "custom:weave" ] && return 0
+  # Every step is checked: this runs with errexit suppressed (its caller is
+  # invoked under ||), so a failure must return 1 to be noticed.
+  tmp="$(mktemp "$(dirname "$hermes_parked_file")/.weave-router-parked.XXXXXX")" || return 1
+  printf 'model.provider=%s\nmodel.default=%s\nrouter.default=auto\n' "$provider" "$default" >"$tmp" \
+    || { rm -f "$tmp"; return 1; }
+  mv "$tmp" "$hermes_parked_file" || { rm -f "$tmp"; return 1; }
+}
+
+# hermes_installer_owned: did the installer write this profile's weave
+# provider? Its marks are the ownership marker and the parked model. A
+# WEAVE_ROUTER_API_KEY line is not one: the top-level README suggests that
+# name, so a hand-wired provider may well use it.
+hermes_installer_owned() {
+  [ -f "$hermes_owned_file" ] || [ -f "$hermes_parked_file" ]
+}
+
+# hermes_parked_get prints one key from the parked file, or nothing.
+hermes_parked_get() {
+  [ -f "$hermes_parked_file" ] || return 0
+  awk -v k="$1" 'index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }' "$hermes_parked_file"
+}
+
+# hermes_write_parked rewrites the parked file from its three values: the
+# direct model.provider / model.default to restore, and the router model `on`
+# goes back to.
+hermes_write_parked() {
+  local tmp
+  tmp="$(mktemp "$(dirname "$hermes_parked_file")/.weave-router-parked.XXXXXX")" || return 1
+  printf 'model.provider=%s\nmodel.default=%s\nrouter.default=%s\n' "$1" "$2" "$3" >"$tmp" \
+    || { rm -f "$tmp"; return 1; }
+  mv "$tmp" "$hermes_parked_file" || { rm -f "$tmp"; return 1; }
+}
+
+# hermes_set_model points model.provider / model.default at $1 / $2, unsetting
+# an empty one so Hermes falls back to its own default.
+hermes_set_model() {
+  # The sets are checked (this runs under a || caller, so errexit is off).
+  # Write model.default before model.provider: the provider is the last field
+  # to move, so a retry after a partial write still sees the source provider
+  # and completes the pair instead of reporting "already" with a half-set
+  # model. Unsets tolerate only the confirmed not-set diagnostic; any other
+  # failure is loud so a locked config never yields a half-restored model.
+  if [ -n "$2" ]; then hermes_cli config set model.default "$2" >/dev/null \
+    || { err "Could not set model.default in ${hermes_config_file:-the Hermes config}."; return 1; }
+  else hermes_unset_optional model.default || return 1; fi
+  if [ -n "$1" ]; then hermes_cli config set model.provider "$1" >/dev/null \
+    || { err "Could not set model.provider in ${hermes_config_file:-the Hermes config}."; return 1; }
+  else hermes_unset_optional model.provider || return 1; fi
+}
+
+# toggle_hermes swaps the profile between the router and its direct model.
+# The weave provider and the key stay either way, so `/model custom:weave:auto`
+# still works for one session while off. Open Hermes chats keep the settings
+# they started with; the change lands in the next one.
+toggle_hermes() {
+  local provider default has_weave direct_provider direct_default router_default
+  provider="$(hermes_config_get model.provider)" || return 1
+  default="$(hermes_config_get model.default)" || return 1
+  has_weave="$(hermes_config_get providers.weave.api)" || return 1
+  direct_provider="$(hermes_parked_get model.provider)"
+  direct_default="$(hermes_parked_get model.default)"
+  router_default="$(hermes_parked_get router.default)"
+  # Only toggle state the installer wrote: a hand-written providers.weave (no
+  # ownership marker, no parked model) is the user's own; toggling it would
+  # park their model and let a later uninstall remove their provider.
+  if [ -n "$has_weave" ] && ! hermes_installer_owned; then
+    info "Hermes${hermes_profile:+ profile $hermes_profile} has a weave provider the installer didn't write; leaving it alone."
+    return 0
+  fi
+  if [ -z "$has_weave" ]; then
+    info "Hermes${hermes_profile:+ profile $hermes_profile} isn't configured for the router. Run the installer first."
+    return 0
+  fi
+  case "$mode" in
+    off)
+      if [ "$provider" != "custom:weave" ]; then ok "Hermes is already off (model.provider is ${provider:-unset}). Nothing to do."; return 0; fi
+      hermes_write_parked "$direct_provider" "$direct_default" "${default:-auto}" || return 1
+      hermes_set_model "$direct_provider" "$direct_default" || return 1
+      ok "Hermes${hermes_profile:+ profile $hermes_profile} is ${C_BOLD}off${C_RESET}: back to ${direct_provider:-the Hermes default}${direct_default:+ / $direct_default}. Start a new chat (/new) to use it."
+      report_client_event off
+      ;;
+    on)
+      if [ "$provider" = "custom:weave" ]; then ok "Hermes is already on. Nothing to do."; return 0; fi
+      # A model picked while off becomes the one `off` returns to next time.
+      hermes_write_parked "$provider" "$default" "${router_default:-auto}" || return 1
+      hermes_set_model custom:weave "${router_default:-auto}" || return 1
+      ok "Hermes${hermes_profile:+ profile $hermes_profile} is ${C_BOLD}on${C_RESET}: custom:weave / ${router_default:-auto}. Start a new chat (/new) to use it."
+      report_client_event on
+      ;;
+  esac
+}
+
+# write_hermes_config points the profile at the router: a `weave` custom
+# provider routed by `auto`. X-Weave-Model-Passthrough serves an explicit
+# model as asked, so `/model custom:weave:<catalog id>` pins one for a session
+# (Hermes handles slash commands itself, so the router's /force-model never
+# reaches it).
+write_hermes_config() {
+  local provider_json existing_api
+  provider_json="$(jq -cn --arg api "${base_url%/}/v1" '{
+    name: "Weave Router",
+    api: $api,
+    key_env: "WEAVE_ROUTER_API_KEY",
+    transport: "chat_completions",
+    default_model: "auto",
+    discover_models: false,
+    models: {auto: {}},
+    extra_headers: {"X-App": "hermes", "X-Weave-Model-Passthrough": "1"}
+  }')"
+  [ -n "$provider_json" ] || { err "Could not build the weave provider definition."; return 1; }
+  # A first install over a hand-written `weave` provider replaces it; say so,
+  # since the uninstall then removes it rather than restoring the old one.
+  existing_api="$(hermes_config_get providers.weave.api)" || return 1
+  if [ -n "$existing_api" ] && ! hermes_installer_owned; then
+    warn "Replacing the existing providers.weave in $hermes_config_file with the router's."
+  fi
+  # Each write is checked: this function is called under || (errexit is
+  # suppressed inside it), so without these the installer would report success
+  # after a failed config write.
+  hermes_park_model || return 1
+  hermes_cli config set providers.weave "$provider_json" >/dev/null || return 1
+  hermes_cli config set model.provider custom:weave >/dev/null || return 1
+  hermes_cli config set model.default auto >/dev/null || return 1
+  # Claim the provider only once it is written, so an interrupted install
+  # never marks a hand-written provider as the installer's.
+  printf 'installer=weave-router\n' >"$hermes_owned_file" || return 1
+}
 
 # Resolve the base directory. User scope always uses $HOME. Project scope uses
 # --dir if given, otherwise the CWD's git root. --dir alone (no --scope) is a
@@ -2730,6 +3001,49 @@ elif [ "$target" = "pi" ]; then
   fi
 
   mkdir -p "$pi_dir"
+elif [ "$target" = "hermes" ]; then
+  # Hermes reads HERMES_HOME (default ~/.hermes) and keeps each profile's
+  # config.yaml and .env under it. Ask Hermes where they are rather than
+  # guessing the profile layout. --dir is a self-contained sandbox HERMES_HOME.
+  if [ -n "$install_dir" ]; then
+    hermes_home="$install_dir/.hermes"
+  else
+    hermes_home="${HERMES_HOME:-$settings_base/.hermes}"
+  fi
+  refuse_if_symlink "$hermes_home"
+  mkdir -p "$hermes_home"
+  hermes_config_file="$(hermes_cli config path 2>/dev/null | tail -n 1)" || hermes_config_file=""
+  hermes_env_file="$(hermes_cli config env-path 2>/dev/null | tail -n 1)" || hermes_env_file=""
+  if [ -z "$hermes_config_file" ] || [ -z "$hermes_env_file" ]; then
+    err "Could not read Hermes' config paths${hermes_profile:+ for profile $hermes_profile} ('hermes config path' failed). Check that the profile exists: hermes profile list"
+    exit 1
+  fi
+  # A hermes launcher that pins its own HERMES_HOME or .env path would send a
+  # --dir sandbox install into the real one. Both paths Hermes reports must
+  # stay inside the sandbox; refuse instead of writing outside it.
+  if [ -n "$install_dir" ]; then
+    # Either file may be new. Resolve its existing parent physically, then
+    # check the leaf separately for symlinks before using the reported path.
+    hermes_root="$(cd -P -- "$hermes_home" && pwd -P)" || exit 1
+    for hermes_path in "$hermes_config_file" "$hermes_env_file"; do
+      case "$hermes_path" in
+        /*)
+          if [ -n "${hermes_path##*/}" ] && [ ! -d "$hermes_path" ] &&
+            hermes_parent="$(cd -P -- "$(dirname "$hermes_path")" 2>/dev/null && pwd -P)"; then
+            case "$hermes_parent" in "$hermes_root"|"$hermes_root"/*) continue ;; esac
+          fi
+          ;;
+      esac
+      err "Hermes reports $hermes_path outside the --dir sandbox or its parent could not be resolved."
+      exit 1
+    done
+  fi
+  hermes_parked_file="$(dirname "$hermes_config_file")/.weave-router-parked"
+  hermes_owned_file="$(dirname "$hermes_config_file")/.weave-router-owned"
+  refuse_if_symlink "$hermes_config_file"
+  refuse_if_symlink "$hermes_env_file"
+  refuse_if_symlink "$hermes_parked_file"
+  refuse_if_symlink "$hermes_owned_file"
 elif [ "$target" = "antigravity" ]; then
   # agy reads its Gemini API key and base URL only from the environment, so a
   # launcher named agy sets them per session and passes modelProvider through
@@ -3620,6 +3934,7 @@ read_installed_key() {
     pi)       read_pi_key ;;
     copilot)  read_copilot_key ;;
     antigravity) if [ -f "$antigravity_key_file" ]; then head -n 1 "$antigravity_key_file"; fi ;;
+    hermes)   read_hermes_key ;;
     claude-desktop) json_get "$desktop_shim_config" '.router_key' ;;
   esac
 }
@@ -3816,6 +4131,13 @@ resolve_installed_endpoint() {
         found="$(sed -n "s/^endpoint='\(.*\)'\$/\1/p" "$antigravity_launcher" | head -n 1)"
       fi
       found="${found%/antigravity}"
+      ;;
+    hermes)
+      # Fail rather than print nothing: an empty result sends `update` to the
+      # hosted default and would retarget a self-hosted install.
+      found="$(hermes_config_get providers.weave.api)" || return 1
+      found="${found%/}"
+      found="${found%/v1}"
       ;;
   esac
   printf '%s' "${found%/}"
@@ -5903,6 +6225,10 @@ if [ "$mode" != "install" ] && [ "$mode" != "update" ]; then
     codex)    toggle_codex ;;
     opencode) toggle_opencode ;;
     copilot)  toggle_copilot ;;
+    # toggle_hermes runs with errexit suppressed under ||, so its own writes
+    # are checked internally; a failure here must not exit 0 over a half-done
+    # provider switch.
+    hermes)   toggle_hermes || { err "Hermes toggle failed; the profile may be partially switched. Check it with: hermes config get model.provider"; exit 1; } ;;
   esac
   exit 0
 fi
@@ -5921,7 +6247,10 @@ fi
 installed_base=""
 installed_base_source=""
 if [ "$mode" = "update" ] && [ "$base_url_explicit" != "true" ]; then
-  installed_base="$(resolve_installed_endpoint)"
+  if ! installed_base="$(resolve_installed_endpoint)"; then
+    err "Could not read the installed router endpoint; not updating against a guessed one. Pass --base-url to choose it."
+    exit 1
+  fi
   if [ -n "$installed_base" ]; then
     base_url="${installed_base%/}"
     if [ "$target" = "claude" ]; then
@@ -6907,6 +7236,7 @@ rewrite_installed_key() {
       ;;
     copilot) write_copilot_providers "$copilot_providers_file" "$base_url" "$key" "$user_email" "$user_name" ;;
     antigravity) write_antigravity_key "$key" ;;
+    hermes)   write_hermes_key "$key" ;;
     claude-desktop)
       write_desktop_shim_config "$key" "$user_email" "$user_name"
       start_desktop_shim_service
@@ -6990,7 +7320,7 @@ announce_done() {
     rejected|unverified)
       printf "%s✗%s %sWeave Router is configured for %s, but not working yet:%s %s.\n" \
         "$C_RED" "$C_RESET" "$C_BOLD" "$1" "$C_RESET" "$(key_problem)"
-      printf "  Fix: %s\n" "$(key_fix_hint "--$target")"
+      printf "  Fix: %s\n" "$(key_fix_hint "--$target${hermes_profile:+ --profile $hermes_profile}")"
       # A script that asked for no prompts reads the exit status, not the
       # output, so a key the router refused is a failed install. An unreachable
       # router proves nothing about the key and stays a success.
@@ -8688,6 +9018,24 @@ if [ "$target" = "claude-desktop" ]; then
   announce_done "Claude Desktop"
   if [ "$mode" = "install" ] && [ "$quiet" != "true" ]; then
     printf "\n%sNext:%s quit and reopen Claude Desktop. New Code sessions, and Cowork tasks that run on this computer, go through Weave Router; Cowork tasks running in Anthropic's cloud do not. You stay signed in to Claude.\n" "$C_BOLD" "$C_RESET"
+  fi
+  [ "$mode" = "update" ] || print_uninstall_hint
+  exit 0
+fi
+
+# ---------- hermes install path (dispatch + exit before the Claude-only writes) ----------
+
+if [ "$target" = "hermes" ]; then
+  write_hermes_config || { err "hermes config set failed. Check $hermes_config_file, or re-run with --uninstall --hermes${hermes_profile:+ --profile $hermes_profile}${install_dir:+ --dir $install_dir} to put the previous model back."; exit 1; }
+  ok "Hermes${hermes_profile:+ profile $hermes_profile} routes through the router: model custom:weave (auto)"
+  if [ -n "$api_key" ]; then
+    write_hermes_key "$api_key"
+    ok "Router key written to $hermes_env_file"
+  fi
+  verify_install
+  announce_done "Hermes Agent"
+  if [ "$quiet" != "true" ] && [ "$mode" != "update" ]; then
+    printf "\n%sNext:%s start a new Hermes session. '/model custom:weave:<model id>' pins one model; '/model custom:weave:auto' goes back to routing.\n" "$C_BOLD" "$C_RESET"
   fi
   [ "$mode" = "update" ] || print_uninstall_hint
   exit 0
