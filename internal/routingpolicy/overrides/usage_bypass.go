@@ -34,6 +34,12 @@ func SubscriptionCoveredTarget(req router.Request, codexToken, anthropicToken st
 	if _, excluded := req.Candidates.SafetyExcludedModels[model]; excluded {
 		return "", "", false
 	}
+	if _, excluded := req.Candidates.ExcludedModels[model]; excluded {
+		return "", "", false
+	}
+	if _, excluded := req.Candidates.AutomaticExcludedModels[model]; excluded {
+		return "", "", false
+	}
 	if req.Candidates.AllowedModels != nil {
 		if _, allowed := req.Candidates.AllowedModels[model]; !allowed {
 			return "", "", false
