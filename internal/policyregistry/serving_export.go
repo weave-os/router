@@ -53,6 +53,7 @@ type SelfHostedExportRequest struct {
 	Worker                WorkerIdentity
 	ClassifierURL         string
 	ClassifierImageDigest string
+	RebindRouterDigest    bool
 	Dir                   string
 	PreviousDir           string
 }
@@ -69,6 +70,20 @@ type SelfHostedRouterEnv struct {
 	SelectionSetURI         string        `json:"ROUTER_SERVING_SELECTION_SET_URI"`
 	SelectionSetSHA256      string        `json:"ROUTER_SERVING_SELECTION_SET_SHA256"`
 	SelectionSetGeneration  string        `json:"ROUTER_SERVING_SELECTION_SET_GENERATION"`
+}
+
+type SelfHostedRouterProvenance struct {
+	ImageDigest      string    `json:"image_digest"`
+	RouterRevision   string    `json:"router_revision"`
+	WeaveRevision    string    `json:"weave_revision"`
+	BuildAttestation ObjectRef `json:"build_attestation"`
+}
+
+type SelfHostedRouterExport struct {
+	ImageDigest  string                      `json:"image_digest"`
+	Rebound      bool                        `json:"rebound"`
+	RebindReason string                      `json:"rebind_reason,omitempty"`
+	ReboundFrom  *SelfHostedRouterProvenance `json:"rebound_from,omitempty"`
 }
 
 type SelfHostedClassifierExport struct {
@@ -93,6 +108,7 @@ type SelfHostedExportSource struct {
 }
 
 type SelfHostedExport struct {
+	Router        SelfHostedRouterExport     `json:"router"`
 	RouterEnv     SelfHostedRouterEnv        `json:"router_env"`
 	Classifier    SelfHostedClassifierExport `json:"classifier"`
 	ClassifierEnv SelfHostedClassifierEnv    `json:"classifier_env"`
@@ -137,7 +153,7 @@ func ExportSelfHostedServingGraph(ctx context.Context, source SelfHostedExportSt
 	if err != nil {
 		return SelfHostedExport{}, err
 	}
-	pinned, err := readSelfHostedPinned(ctx, source, activation, request.Worker.ImageDigest)
+	pinned, err := readSelfHostedPinned(ctx, source, activation, request.Worker.ImageDigest, request.RebindRouterDigest)
 	if err != nil {
 		return SelfHostedExport{}, err
 	}
@@ -146,7 +162,7 @@ func ExportSelfHostedServingGraph(ctx context.Context, source SelfHostedExportSt
 	if err != nil {
 		return SelfHostedExport{}, err
 	}
-	copied, err := copySelfHostedObjects(ctx, source, &graph, pinned, request.ClassifierImageDigest)
+	copied, err := copySelfHostedObjects(ctx, source, &graph, pinned, request)
 	if err != nil {
 		return SelfHostedExport{}, err
 	}
@@ -173,6 +189,7 @@ type selfHostedActivationSource struct {
 type selfHostedPinnedObjects struct {
 	activation       Activation
 	selection        *SelectionSetV4
+	candidate        CandidateV3
 	release          *ClassifierReleaseManifestV1
 	candidatePayload []byte
 	releasePayload   []byte
@@ -181,6 +198,7 @@ type selfHostedPinnedObjects struct {
 type selfHostedCopied struct {
 	releasePayload []byte
 	rebound        bool
+	routerRebound  bool
 	imageDigest    string
 	candidate      ObjectRef
 	release        ObjectRef
@@ -225,7 +243,7 @@ func readSelfHostedActivation(ctx context.Context, source SelfHostedExportStore,
 	return selfHostedActivationSource{pinned: activation, selection: selection}, nil
 }
 
-func readSelfHostedPinned(ctx context.Context, source SelfHostedExportStore, activation selfHostedActivationSource, routerImageDigest string) (selfHostedPinnedObjects, error) {
+func readSelfHostedPinned(ctx context.Context, source SelfHostedExportStore, activation selfHostedActivationSource, routerImageDigest string, rebindRouterDigest bool) (selfHostedPinnedObjects, error) {
 	selection := activation.selection
 	candidateManifest, candidatePayload, err := readServingFamily(ctx, source, ServingCandidate, selection.Code.Candidate)
 	if err != nil {
@@ -235,7 +253,7 @@ func readSelfHostedPinned(ctx context.Context, source SelfHostedExportStore, act
 	if !isV3 {
 		return selfHostedPinnedObjects{}, errors.New("v4 selection set does not pin a v3 router candidate")
 	}
-	if candidate.RouterImageDigest != routerImageDigest {
+	if candidate.RouterImageDigest != routerImageDigest && !rebindRouterDigest {
 		return selfHostedPinnedObjects{}, fmt.Errorf("router image digest %s differs from the exported candidate's %s; self-hosted workers must run the exact candidate image", routerImageDigest, candidate.RouterImageDigest)
 	}
 	releaseManifest, releasePayload, err := readServingFamily(ctx, source, ServingClassifierReleases, selection.Classifier.Release)
@@ -254,7 +272,26 @@ func readSelfHostedPinned(ctx context.Context, source SelfHostedExportStore, act
 			return selfHostedPinnedObjects{}, fmt.Errorf("enabled classifier variant %q is a %q; the self-hosted classifier serves only %q variants", variantID, kind, ClassifierVariantKindHMMPackage)
 		}
 	}
-	return selfHostedPinnedObjects{activation: activation.pinned, selection: selection, release: release, candidatePayload: candidatePayload, releasePayload: releasePayload}, nil
+	return selfHostedPinnedObjects{activation: activation.pinned, selection: selection, candidate: *candidate, release: release, candidatePayload: candidatePayload, releasePayload: releasePayload}, nil
+}
+
+func selfHostedCandidatePayload(pinned selfHostedPinnedObjects, request SelfHostedExportRequest) ([]byte, bool, error) {
+	candidateRef := pinned.selection.Code.Candidate
+	if Digest(pinned.candidatePayload) != candidateRef.SHA256 {
+		return nil, false, fmt.Errorf("source object %s does not match its pinned digest", candidateRef.URI)
+	}
+	if !request.RebindRouterDigest || request.Worker.ImageDigest == pinned.candidate.RouterImageDigest {
+		return pinned.candidatePayload, false, nil
+	}
+	candidate := pinned.candidate
+	candidate.RouterImageDigest = request.Worker.ImageDigest
+	candidate.Rebound = true
+	candidate.Provenance = ServingProvenance{}
+	payload, err := CanonicalBytes(candidate)
+	if err != nil {
+		return nil, false, fmt.Errorf("encode re-bound router candidate: %w", err)
+	}
+	return payload, true, nil
 }
 
 func selfHostedReleasePayload(pinned selfHostedPinnedObjects, classifierImageDigest string) ([]byte, bool, error) {
@@ -270,13 +307,14 @@ func selfHostedReleasePayload(pinned selfHostedPinnedObjects, classifierImageDig
 	return payload, true, nil
 }
 
-func copySelfHostedObjects(ctx context.Context, source SelfHostedExportStore, graph *selfHostedGraph, pinned selfHostedPinnedObjects, classifierImageDigest string) (selfHostedCopied, error) {
+func copySelfHostedObjects(ctx context.Context, source SelfHostedExportStore, graph *selfHostedGraph, pinned selfHostedPinnedObjects, request SelfHostedExportRequest) (selfHostedCopied, error) {
 	selection := pinned.selection
-	candidateRef, err := graph.copyExact(ServingArtifactsNamespace, selection.Code.Candidate, pinned.candidatePayload)
+	candidatePayload, routerRebound, err := selfHostedCandidatePayload(pinned, request)
 	if err != nil {
 		return selfHostedCopied{}, err
 	}
-	releasePayload, rebound, err := selfHostedReleasePayload(pinned, classifierImageDigest)
+	candidateRef := graph.put(ServingArtifactsNamespace, candidatePayload)
+	releasePayload, rebound, err := selfHostedReleasePayload(pinned, request.ClassifierImageDigest)
 	if err != nil {
 		return selfHostedCopied{}, err
 	}
@@ -307,9 +345,9 @@ func copySelfHostedObjects(ctx context.Context, source SelfHostedExportStore, gr
 	}
 	imageDigest := pinned.release.RuntimeImageDigest
 	if rebound {
-		imageDigest = classifierImageDigest
+		imageDigest = request.ClassifierImageDigest
 	}
-	return selfHostedCopied{candidate: candidateRef, release: releaseRef, releasePayload: releasePayload, rebound: rebound, imageDigest: imageDigest, defaultPolicy: defaultPolicy, profiles: profiles, strategies: strategies}, nil
+	return selfHostedCopied{candidate: candidateRef, release: releaseRef, releasePayload: releasePayload, rebound: rebound, routerRebound: routerRebound, imageDigest: imageDigest, defaultPolicy: defaultPolicy, profiles: profiles, strategies: strategies}, nil
 }
 
 func copySelfHostedPolicy(ctx context.Context, source SelfHostedExportStore, graph *selfHostedGraph, reference PolicyObject) (PolicyObject, error) {
@@ -383,6 +421,13 @@ func rebindSelfHostedGraph(graph *selfHostedGraph, request SelfHostedExportReque
 	return selfHostedBoundRefs{selectionRef: selectionRef, configurationRef: configurationRef}, nil
 }
 
+func routerRebindReason(request SelfHostedExportRequest, pinned selfHostedPinnedObjects, copied selfHostedCopied) string {
+	if !copied.routerRebound {
+		return ""
+	}
+	return "router image " + request.Worker.ImageDigest + " differs from the candidate image " + pinned.candidate.RouterImageDigest + "; candidate re-bound to the customer image"
+}
+
 func rebindReason(copied selfHostedCopied, pinned selfHostedPinnedObjects) string {
 	if !copied.rebound {
 		return ""
@@ -393,7 +438,17 @@ func rebindReason(copied selfHostedCopied, pinned selfHostedPinnedObjects) strin
 func selfHostedExportDocument(request SelfHostedExportRequest, activation selfHostedActivationSource, pinned selfHostedPinnedObjects, copied selfHostedCopied, bound selfHostedBoundRefs) SelfHostedExport {
 	worker := request.Worker
 	primary := pinned.release.Variants[policy.ClassifierVariantPrimary]
+	router := SelfHostedRouterExport{
+		ImageDigest: worker.ImageDigest, Rebound: copied.routerRebound, RebindReason: routerRebindReason(request, pinned, copied),
+	}
+	if copied.routerRebound {
+		router.ReboundFrom = &SelfHostedRouterProvenance{
+			ImageDigest: pinned.candidate.RouterImageDigest, RouterRevision: pinned.candidate.Provenance.RouterRevision,
+			WeaveRevision: pinned.candidate.Provenance.WeaveRevision, BuildAttestation: pinned.candidate.Provenance.BuildAttestation,
+		}
+	}
 	return SelfHostedExport{
+		Router: router,
 		RouterEnv: SelfHostedRouterEnv{
 			Target: request.Target, Project: worker.Project, Region: worker.Region, Revision: worker.Revision, ImageDigest: worker.ImageDigest,
 			ConfigurationURI: bound.configurationRef.URI, ConfigurationSHA256: bound.configurationRef.SHA256, ConfigurationGeneration: fmt.Sprint(bound.configurationRef.Generation),

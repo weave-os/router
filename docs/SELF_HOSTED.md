@@ -34,9 +34,12 @@ binding for a worker identified as `project=selfhosted`, `region=local` and
 `revision=selfhosted-router`, then boots the result through the router's own
 `PrepareWorker` before it prints anything.
 
-The router runs the exact image digest the copied candidate names. Its boot
-check rejects any other image, so a self-hosted router can't run a build that
-production didn't serve.
+By default, the router runs the exact image digest the copied candidate names.
+Its boot check rejects any other image, so a self-hosted router can't silently
+run a build that production didn't serve. The opt-in `--rebind-router-digest`
+flag explicitly permits a custom build. The export then clears the replacement
+candidate's managed build provenance and records the original under
+`router.rebound_from`, alongside `router.rebound` and `router.rebind_reason`.
 
 ## Classifier service and the local release
 
