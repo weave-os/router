@@ -20,11 +20,13 @@ func TestPolicyDeadlineDefault(t *testing.T) {
 		want      router.Decision
 		wantFound bool
 	}{
-		"no default model configured": {served: served},
-		"request excludes the model":  {model: model, served: served, req: router.Request{Candidates: router.Candidates{ExcludedModels: map[string]struct{}{model: {}}}}},
-		"safety excludes the model":   {model: model, served: served, req: router.Request{Candidates: router.Candidates{SafetyExcludedModels: map[string]struct{}{model: {}}}}},
-		"provider not enabled":        {model: model, served: served, req: router.Request{EnabledProviders: map[string]struct{}{providers.ProviderFireworks: {}}}},
-		"no client serves the model":  {model: model},
+		"no default model configured":    {served: served},
+		"request excludes the model":     {model: model, served: served, req: router.Request{Candidates: router.Candidates{ExcludedModels: map[string]struct{}{model: {}}}}},
+		"safety excludes the model":      {model: model, served: served, req: router.Request{Candidates: router.Candidates{SafetyExcludedModels: map[string]struct{}{model: {}}}}},
+		"allowlist excludes the default": {model: model, served: served, req: router.Request{Candidates: router.Candidates{AllowedModels: map[string]struct{}{"other-model": {}}}}},
+		"automatic exclusion":            {model: model, served: served, req: router.Request{Candidates: router.Candidates{AutomaticExcludedModels: map[string]struct{}{model: {}}}}},
+		"provider not enabled":           {model: model, served: served, req: router.Request{EnabledProviders: map[string]struct{}{providers.ProviderFireworks: {}}}},
+		"no client serves the model":     {model: model},
 		"serves the default model": {model: model, served: served, wantFound: true, want: router.Decision{
 			Provider: providers.ProviderAnthropic, Model: model, Reason: candidates.PolicyDeadlineDefaultReason,
 		}},

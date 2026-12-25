@@ -11,10 +11,10 @@ func PolicyDeadlineDefault(model string, req router.Request, servedProviders []s
 	if model == "" {
 		return router.Decision{}, false
 	}
-	if _, excluded := req.Candidates.ExcludedModels[model]; excluded {
+	if _, excluded := req.Candidates.HardFilterViolation(model); excluded {
 		return router.Decision{}, false
 	}
-	if _, excluded := req.Candidates.SafetyExcludedModels[model]; excluded {
+	if req.Candidates.AutomaticallyExcludes(model) {
 		return router.Decision{}, false
 	}
 
