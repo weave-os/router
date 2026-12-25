@@ -129,6 +129,7 @@ run --dir "$work/isolated" --context-window 1m
 test "$(model "$work/isolated/.claude/settings.json")" = 'opus[1m]'
 uninstall --dir "$work/isolated"
 test "$(model "$work/isolated/.claude/settings.json")" = unset
+test ! -e "$work/isolated/.weave" || { echo '--dir uninstall left an empty .weave directory'; exit 1; }
 test "$(model "$settings")" = opus
 
 if run --codex --context-window 1m; then echo 'wrong target unexpectedly accepted'; exit 1; fi

@@ -1820,6 +1820,9 @@ if [ -f "$beta_launcher" ]; then
   if grep -Fq "# Weave Router beta launcher." "$beta_launcher"; then
     rm -f "$beta_launcher"
     ok "Removed $beta_launcher"
+    # Drop .weave/bin once empty so the .weave/ cleanup below can succeed;
+    # other launchers kept there leave it in place.
+    rmdir "$(dirname "$beta_launcher")" 2>/dev/null || true
   else
     warn "Leaving user-owned $beta_launcher untouched."
   fi
@@ -1848,6 +1851,12 @@ if [ "$statusline_file_owned" = "true" ]; then
     rm -f "$statusline_ownership_file"
     ok "Removed $statusline_ownership_file"
   fi
+  # Drop the .weave/ directory the installer created once it is empty. rmdir
+  # never removes a directory that still holds files, and the project-scope
+  # .claude/ location is left alone.
+  case "$statusline_file" in
+    */.weave/cc-statusline.sh) rmdir "$(dirname "$statusline_file")" 2>/dev/null || true ;;
+  esac
 elif [ -f "$statusline_file" ]; then
   warn "Leaving user-owned statusline at $statusline_file untouched."
 fi
