@@ -455,7 +455,8 @@
             "ModelCaches": {
               "deepseek/deepseek-v4-pro": {
                 "MessageCount": 13,
-                "PromptTokens": 12
+                "PromptTokens": 12,
+                "ServedProvider": "fireworks"
               }
             },
             "Provider": "fireworks",
