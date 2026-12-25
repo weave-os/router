@@ -32,7 +32,7 @@ check() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1" "$2" "$3"; fi; }
 
 printf 'packaging\n'
 
-node --test "$npm_dir/windows.test.js" "$npm_dir/vscode.test.js" "$npm_dir/copilot-app.test.js"
+node --test "$npm_dir/rewind.test.js" "$npm_dir/windows.test.js" "$npm_dir/vscode.test.js" "$npm_dir/copilot-app.test.js"
 
 tarball="$(cd "$npm_dir" && npm pack --pack-destination "$work" 2>/dev/null | tail -1)"
 [ -f "$work/$tarball" ] || { echo "npm pack produced no tarball" >&2; exit 1; }
@@ -43,9 +43,21 @@ root="$pkg/package"
 
 # The registry itself must ship: install.sh sources it at runtime, so a tarball
 # without it is an installer that cannot resolve a single directive.
-for asset in registry.sh directives.tsv install.sh uninstall.sh cc-statusline.sh codex-status.sh bin.js windows.js vscode.js copilot-app.js; do
+for asset in registry.sh directives.tsv install.sh uninstall.sh cc-statusline.sh codex-status.sh bin.js windows.js vscode.js copilot-app.js \
+  rewind.js rewind.html prices.generated.json; do
   if [ -f "$root/$asset" ]; then ok "the tarball ships $asset"; else no "the tarball ships $asset" "present" "missing"; fi
 done
+
+check "the package leaves the system weave command alone" "false" \
+  "$(node -p 'Object.hasOwn(require(process.argv[1]).bin, "weave")' "$root/package.json")"
+node "$root/bin.js" rewind --demo --out "$work/rewind.html" >/dev/null
+check "the packed CLI renders an offline replay" "yes" \
+  "$(grep -Fq '"demo":true' "$work/rewind.html" && echo yes || echo no)"
+
+printf '%s\n' '{"type":"assistant","message":{"model":"claude-opus-4-20250514","usage":{"input_tokens":1000,"output_tokens":100}}}' >"$work/opus.jsonl"
+node "$root/bin.js" rewind "$work/opus.jsonl" --out "$work/opus.html" >/dev/null
+check "the packed CLI resolves dated Opus 4 from the bundled catalog" "yes" \
+  "$(grep -Fq '"model":"claude-opus-4-0"' "$work/opus.html" && echo yes || echo no)"
 
 # Every registry-declared adapter is packaged, and nothing is packaged that the
 # registry does not declare. This is the check that keeps the two in lockstep.

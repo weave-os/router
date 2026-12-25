@@ -4,7 +4,7 @@
 // published tarball is self-contained. Keeps a single source of truth for
 // the shell installer.
 
-const { copyFileSync, cpSync, chmodSync, existsSync, mkdirSync, readdirSync, lstatSync, realpathSync } = require("node:fs");
+const { copyFileSync, writeFileSync, cpSync, chmodSync, existsSync, mkdirSync, readdirSync, lstatSync, realpathSync } = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
@@ -19,6 +19,11 @@ for (const f of files) {
   chmodSync(dst, 0o755);
   console.log(`Copied ${f}.`);
 }
+
+// Bundle benchmark rates and the exported aliases without shipping the full router catalog.
+const prices = require(path.join(repoRoot, "bench", "weave_bench", "prices.generated.json"));
+const { aliases } = require(path.join(repoRoot, "export", "model_catalog.json"));
+writeFileSync(path.join(root, "prices.generated.json"), JSON.stringify({ ...prices, aliases }));
 
 const registry = path.join(installDir, "directives.tsv");
 const registryText = require("node:fs").readFileSync(registry, "utf8");
