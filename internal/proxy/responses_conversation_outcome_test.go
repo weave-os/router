@@ -21,7 +21,7 @@ import (
 type conversationOutcomeCase struct {
 	name                                          string
 	conversation, accepted, appendFirst, rejected bool
-	committed, truncatedFailure                   bool
+	committed, truncatedFailure, cleanEOF         bool
 }
 
 type conversationOutcomeFixture struct {
@@ -81,6 +81,10 @@ func (f *conversationOutcomeFixture) dropConnection(w http.ResponseWriter) {
 				"event: response.output_text.delta\ndata: " + `{"type":"response.output_text.delta","sequence_number":1,"delta":"partial output"}` + "\n\n" + partial
 		}
 		w.Header().Set("Content-Type", contentType)
+		if f.mode.cleanEOF {
+			_, _ = io.WriteString(w, partial)
+			return
+		}
 		w.Header().Set("Content-Length", "4096")
 		_, _ = io.WriteString(w, partial)
 		err := http.NewResponseController(w).Flush()
@@ -104,6 +108,7 @@ func TestResponsesConversation_UnknownOutcome(t *testing.T) {
 			{name: "no_headers_after_append", conversation: true, appendFirst: true},
 			{name: "partial_terminal_before_append", conversation: true, accepted: true},
 			{name: "partial_terminal_after_append", conversation: true, accepted: true, appendFirst: true},
+			{name: "truncated_json_clean_eof", conversation: true, accepted: true, appendFirst: true, cleanEOF: true},
 			{name: "explicit_rejection", conversation: true, rejected: true},
 			{name: "stateless_drop"},
 		} {
@@ -117,6 +122,18 @@ func TestResponsesConversation_UnknownOutcome(t *testing.T) {
 func TestResponsesConversation_TruncatedFailureDoesNotReplay(t *testing.T) {
 	verifyConversationOutcome(t, false, conversationOutcomeCase{
 		conversation: true, accepted: true, appendFirst: true, truncatedFailure: true,
+	})
+}
+
+func TestResponsesConversation_TruncatedTerminalAfterOutputAtCleanEOF(t *testing.T) {
+	verifyConversationOutcome(t, true, conversationOutcomeCase{
+		conversation: true, accepted: true, appendFirst: true, cleanEOF: true, committed: true,
+	})
+}
+
+func TestResponsesConversation_TruncatedFailureAtCleanEOF(t *testing.T) {
+	verifyConversationOutcome(t, false, conversationOutcomeCase{
+		conversation: true, accepted: true, appendFirst: true, truncatedFailure: true, cleanEOF: true,
 	})
 }
 

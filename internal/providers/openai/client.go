@@ -378,9 +378,7 @@ func (c *Client) Proxy(callerCtx context.Context, decision router.Decision, prep
 		gjson.GetBytes(trailing, "status").String() == "failed" {
 		terminalResponseError = &providers.UpstreamErrorResponse{Status: responsesFailureStatus(trailing), Body: append([]byte(nil), trailing...)}
 	}
-	if streamErr == nil && terminalResponseError != nil {
-		streamErr = terminalResponseError
-	}
+	streamErr = conversationAttempt.terminalError(callerCtx, streamErr, responseFrames, body.n, terminalResponseError)
 	if streamErr == nil && collector != nil {
 		streamErr = collector.finish()
 	}
