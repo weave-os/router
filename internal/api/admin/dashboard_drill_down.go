@@ -109,6 +109,7 @@ func drillDownMatches(row turnrecord.TelemetryDrillDownRow, group dashboardMetri
 }
 
 func drillDownPeople(rows []turnrecord.TelemetryDrillDownRow) []dashboardDrillDownPerson {
+	rows = collapseTurnTypes(rows)
 	people := map[string]*dashboardDrillDownPerson{}
 	sessions := map[[2]string]*dashboardDrillDownSession{}
 	var order []string
@@ -170,5 +171,57 @@ func drillDownPeople(rows []turnrecord.TelemetryDrillDownRow) []dashboardDrillDo
 	slices.SortFunc(out, func(a, b dashboardDrillDownPerson) int {
 		return cmp.Compare(personCost(b), personCost(a))
 	})
+	return out
+}
+
+type drillDownRowKey struct {
+	personID               string
+	sessionID              string
+	clientApp              string
+	requestedModel         string
+	decisionModel          string
+	decisionType           string
+	comparisonRoutingModel string
+	linked                 bool
+	subscriptionServed     bool
+}
+
+func collapseTurnTypes(rows []turnrecord.TelemetryDrillDownRow) []turnrecord.TelemetryDrillDownRow {
+	index := map[drillDownRowKey]int{}
+	out := make([]turnrecord.TelemetryDrillDownRow, 0, len(rows))
+	for _, row := range rows {
+		key := drillDownRowKey{
+			personID: row.PersonID, sessionID: row.SessionID, clientApp: row.ClientApp,
+			requestedModel: row.RequestedModel, decisionModel: row.DecisionModel, decisionType: row.DecisionType,
+			comparisonRoutingModel: row.ComparisonRoutingModel, linked: row.Linked, subscriptionServed: row.SubscriptionServed,
+		}
+		i, ok := index[key]
+		if !ok {
+			row.TurnType = ""
+			row.Providers = slices.Clone(row.Providers)
+			index[key] = len(out)
+			out = append(out, row)
+			continue
+		}
+		merged := &out[i]
+		merged.RequestCount += row.RequestCount
+		merged.InputTokens += row.InputTokens
+		merged.OutputTokens += row.OutputTokens
+		merged.CacheCreationTokens += row.CacheCreationTokens
+		merged.CacheReadTokens += row.CacheReadTokens
+		merged.ActualCostUSD += row.ActualCostUSD
+		if row.StartedAt.Before(merged.StartedAt) {
+			merged.StartedAt = row.StartedAt
+		}
+		if row.FinishedAt.After(merged.FinishedAt) {
+			merged.FinishedAt = row.FinishedAt
+		}
+		for _, provider := range row.Providers {
+			if !slices.Contains(merged.Providers, provider) {
+				merged.Providers = append(merged.Providers, provider)
+			}
+		}
+		slices.Sort(merged.Providers)
+	}
 	return out
 }
