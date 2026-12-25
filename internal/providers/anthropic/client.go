@@ -387,15 +387,17 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 	providers.CopyUpstreamHeaders(w, resp)
 	w.WriteHeader(resp.StatusCode)
 
+	progress := &sseStreamProgress{pingsResetStall: gjson.GetBytes(body, "thinking.display").String() == "omitted"}
+
 	if arm, ok := w.(providers.OutputProgressArmer); ok {
 		outMark, outStop := httputil.StartIdleWatchdogCause(ctx, cancel, c.outputStallTimeout(), httputil.ErrUpstreamOutputStall)
 		tpWindow, tpMinElapsed, tpMinDeltas := c.throughputParams()
 		tpMark, tpStop := httputil.StartThroughputWatchdog(ctx, cancel, tpWindow, tpMinElapsed, tpMinDeltas, httputil.ErrUpstreamSlowThroughput)
-		combined := func() {
+		progress.markStall = outMark
+		if arm.ArmOutputProgress(timing.FirstOutputMark(ctx, func() {
 			outMark()
 			tpMark()
-		}
-		if arm.ArmOutputProgress(timing.FirstOutputMark(ctx, combined)) {
+		})) {
 			defer outStop()
 			defer tpStop()
 		} else {
@@ -404,7 +406,40 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 		}
 	}
 
-	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), streamBody, resp.StatusCode, w, t)
+	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), streamBody, resp.StatusCode, w, t,
+		httputil.WithOnChunk(progress.onChunk))
+}
+
+type sseStreamProgress struct {
+	markStall       func()
+	pingsResetStall bool
+	pending         []byte
+}
+
+const maxSSEPendingLine = 16 << 10
+
+func (p *sseStreamProgress) onChunk(chunk []byte, _ bool) {
+	data := append(p.pending, chunk...)
+	lines := bytes.Split(data, []byte("\n"))
+	p.pending = append([]byte(nil), lines[len(lines)-1]...)
+	if len(p.pending) > maxSSEPendingLine {
+		p.pending = p.pending[:0]
+	}
+	for _, line := range lines[:len(lines)-1] {
+		rest, ok := bytes.CutPrefix(line, []byte("event:"))
+		if !ok {
+			continue
+		}
+		if bytes.Equal(bytes.TrimSpace(rest), []byte("ping")) {
+			if p.pingsResetStall && p.markStall != nil {
+				p.markStall()
+			}
+			continue
+		}
+		if p.markStall != nil {
+			p.markStall()
+		}
+	}
 }
 
 func (c *Client) Passthrough(ctx context.Context, prep providers.PreparedRequest, w http.ResponseWriter, r *http.Request) error {

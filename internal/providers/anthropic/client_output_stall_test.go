@@ -159,3 +159,76 @@ func TestProxy_NotArmedWriterStillByteIdleGuarded(t *testing.T) {
 	assert.GreaterOrEqual(t, elapsed, byteIdle)
 	assert.Less(t, elapsed, outputStall, "byte-idle must fire well before the output-stall budget")
 }
+
+const messageStartFrame = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-5\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n"
+
+func thinkingPrep(display string) providers.PreparedRequest {
+	p := messagesPrep()
+	p.Body = []byte(`{"model":"claude-sonnet-5","stream":true,"thinking":{"type":"adaptive","display":` + `"` + display + `"` + `},"messages":[{"role":"user","content":"hi"}]}`)
+	return p
+}
+
+// message_start followed by pings must NOT keep the stall watchdog alive when
+// thinking is not omitted: the ping reset is gated on thinking.display=omitted.
+func TestProxy_MessageStartThenPingsAbortsWithoutOmittedThinking(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		f := assertAs[http.Flusher](t, w)
+		_, _ = io.WriteString(w, messageStartFrame)
+		f.Flush()
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(15 * time.Millisecond):
+			}
+			if _, err := io.WriteString(w, pingFrame); err != nil {
+				return
+			}
+			f.Flush()
+		}
+	}))
+	defer upstream.Close()
+
+	const byteIdle = 5 * time.Second
+	const outputStall = 120 * time.Millisecond
+	c := anthropic.NewClientWithStallTimeouts("test-key", upstream.URL, byteIdle, outputStall)
+	w := translate.NewAnthropicRoutingMarkerWriter(&flushRecorder{}, "claude-sonnet-5", "[routed]")
+	clientReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
+
+	err := c.Proxy(context.Background(), router.Decision{Model: "claude-sonnet-5"}, thinkingPrep("summarized"), w, clientReq)
+	require.ErrorIs(t, err, httputil.ErrUpstreamOutputStall)
+}
+
+// With thinking.display=omitted, pings alone keep the stall watchdog reset.
+func TestProxy_OmittedThinkingPingsResetStall(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		f := assertAs[http.Flusher](t, w)
+		_, _ = io.WriteString(w, messageStartFrame)
+		f.Flush()
+		for range 8 {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(30 * time.Millisecond):
+			}
+			if _, err := io.WriteString(w, pingFrame); err != nil {
+				return
+			}
+			f.Flush()
+		}
+	}))
+	defer upstream.Close()
+
+	const byteIdle = 5 * time.Second
+	const outputStall = 120 * time.Millisecond // total ping phase (240ms) exceeds it
+	c := anthropic.NewClientWithStallTimeouts("test-key", upstream.URL, byteIdle, outputStall)
+	w := translate.NewAnthropicRoutingMarkerWriter(&flushRecorder{}, "claude-sonnet-5", "[routed]")
+	clientReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(""))
+
+	err := c.Proxy(context.Background(), router.Decision{Model: "claude-sonnet-5"}, thinkingPrep("omitted"), w, clientReq)
+	require.NoError(t, err, "omitted-thinking keepalive pings must reset the stall watchdog")
+}
