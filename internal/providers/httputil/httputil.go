@@ -164,6 +164,11 @@ func NewTransportWithResponseHeaderTimeout(dialTimeout, tlsTimeout, responseHead
 	return newTransport(dialTimeout, tlsTimeout, responseHeaderTimeout, publicDestinationsOnly)
 }
 
+type dialTimeoutError struct{ error }
+
+func (dialTimeoutError) Timeout() bool   { return true }
+func (dialTimeoutError) Temporary() bool { return true }
+
 func newTransport(dialTimeout, tlsTimeout, responseHeaderTimeout time.Duration, publicOnly bool) *http.Transport {
 	dialer := &net.Dialer{
 		Timeout:   dialTimeout,
@@ -174,10 +179,19 @@ func newTransport(dialTimeout, tlsTimeout, responseHeaderTimeout time.Duration, 
 		dialer.Control = restrictDestination
 		proxy = nil
 	}
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dialer.DialContext(ctx, network, address)
+		if op, ok := err.(*net.OpError); ok && op.Timeout() && ctx.Err() == nil && errors.Is(op, context.DeadlineExceeded) {
+			dialErr := *op
+			dialErr.Err = dialTimeoutError{op.Err}
+			return nil, &dialErr
+		}
+		return conn, err
+	}
 	sendPingAfter, pingTimeout := h2KeepaliveFor(responseHeaderTimeout)
 	return &http.Transport{
 		Proxy:                 proxy,
-		DialContext:           dialer.DialContext,
+		DialContext:           dial,
 		MaxIdleConnsPerHost:   64,
 		MaxIdleConns:          256,
 		IdleConnTimeout:       90 * time.Second,
