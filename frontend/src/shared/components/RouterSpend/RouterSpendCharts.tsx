@@ -22,6 +22,7 @@ import { formatRouterModelName, formatUSD, formatUSDCompact } from "../../tools/
 import { LoadState } from "../../tools/LoadState";
 import { routerSavingsRate } from "../../tools/routerCost";
 import { addGranularity, formatInterval, formatTime } from "../../tools/timeGranularity";
+import { Icon } from "../atoms/Icon";
 import { Text } from "../atoms/Text";
 import {
   Chart,
@@ -36,6 +37,7 @@ import { type Granularity } from "../DashboardPageFilters/useDashboardFilters";
 import { ErrorCard } from "../ErrorCard";
 import { Listogram, ListogramSelector } from "../Listogram";
 import { LoadStateWrapper } from "../LoadStateWrapper";
+import { Button } from "../molecules/Button";
 import {
   displayGranularity,
   latestCompleteBucket,
@@ -45,18 +47,13 @@ import { TIME_KEY } from "../RouterCharts/pivotSeries";
 import { periodPercentChange, RouterChartHeadline } from "../RouterCharts/RouterChartHeadline";
 import { ROUTER_SOURCE_MARK } from "../RouterCharts/routerSourceMark";
 import { RouterConnectEmptyState } from "../RouterConnectEmptyState";
+import { Appearance } from "../types";
+import { downloadCostCsv, type CostBucket } from "./costCsv";
 
 interface SpendChartProps {
   className?: string;
   granularity: Granularity;
   range: DateRange;
-}
-
-interface CostBucket {
-  actual: number;
-  /** Null when the comparison model couldn't be priced, which is different from a $0 comparison. */
-  comparison: number | null;
-  time: number;
 }
 
 type ChartRows = ChartData<typeof TIME_KEY, string, number, number>;
@@ -332,6 +329,19 @@ export function RouterCostBreakdownChart({
   return (
     <ChartCard
       chartId="router_cost_breakdown"
+      menuExtraItems={
+        LoadState.isLoaded(buckets) && buckets.value.length > 0 ? (
+          <Button
+            size="sm"
+            appearance={Appearance.Hollow}
+            className="w-full justify-start"
+            onClick={() => downloadCostCsv(buckets.value)}
+          >
+            <Icon type="Download" />
+            Download costs as CSV
+          </Button>
+        ) : null
+      }
       sources={ROUTER_SOURCE_MARK}
       className={className}
       title="Router cost savings"
