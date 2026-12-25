@@ -1417,3 +1417,7 @@ func TestService_SetInstallationPreferredProvider(t *testing.T) {
 		assert.Empty(t, installRepo.preferredProviderByID["inst-1"])
 	})
 }
+
+func (f *fakeExternalAPIKeyRepo) ReplaceBearerKeys(ctx context.Context, id string, params auth.CreateExternalAPIKeyParams) (*auth.ExternalAPIKey, error) {
+	return nil, auth.ErrExternalAPIKeyNotFound
+}

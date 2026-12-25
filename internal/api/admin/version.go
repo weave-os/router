@@ -11,6 +11,7 @@ import (
 )
 
 type versionResponse struct {
+	SupportsBearerPool  bool           `json:"supports_bearer_pool"`
 	Commit              string         `json:"commit"`
 	CommitShort         string         `json:"commit_short"`
 	PR                  string         `json:"pr"`
@@ -40,11 +41,12 @@ type PolicyStatusSource interface {
 func VersionHandler(policy PolicyStatusSource, details VersionDetails) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		response := versionResponse{
-			Commit:      version.Commit,
-			CommitShort: version.ShortCommit(),
-			PR:          version.PR,
-			Display:     version.Display(),
-			BuildTime:   version.BuildTime,
+			SupportsBearerPool: true,
+			Commit:             version.Commit,
+			CommitShort:        version.ShortCommit(),
+			PR:                 version.PR,
+			Display:            version.Display(),
+			BuildTime:          version.BuildTime,
 		}
 		if policy != nil {
 			status := policy.Status()

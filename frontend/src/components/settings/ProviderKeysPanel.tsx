@@ -17,7 +17,7 @@ import { Appearance, Intent } from "@/shared/components/types";
 
 import { ChevronDown, Trash2 } from "lucide-react";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { EmptyHint, ErrorBanner } from "./shared";
 
@@ -276,6 +276,7 @@ export function ProviderKeysPanel() {
   const [error, setError] = useState<string | null>(null);
   const [pickedProvider, setPickedProvider] = useState<Provider | null>(null);
   const [keyValue, setKeyValue] = useState("");
+  const [backupKeys, setBackupKeys] = useState(["", ""]);
   const [name, setName] = useState("");
   const [federation, setFederation] = useState(EMPTY_FEDERATION);
   const [baseURL, setBaseURL] = useState("");
@@ -462,7 +463,11 @@ export function ProviderKeysPanel() {
     try {
       await api.providerKeys.upsert(
         provider,
-        usingWIF || usingFederation ? "" : keyValue.trim(),
+        usingWIF || usingFederation
+          ? ""
+          : effectiveAuthType === "bearer"
+            ? joinBearerKeys(keyValue, backupKeys)
+            : keyValue.trim(),
         name.trim() || undefined,
         usingFederation ? undefined : baseURL.trim() || undefined,
         aliasMapFrom(aliasRows),
@@ -487,6 +492,7 @@ export function ProviderKeysPanel() {
       );
       setFederation(EMPTY_FEDERATION);
       setKeyValue("");
+      setBackupKeys(["", ""]);
       setName("");
       setBaseURL("");
       setAuthType("bearer");
@@ -548,6 +554,7 @@ export function ProviderKeysPanel() {
                     setAuthType("bearer");
                     setBaseURL("");
                     setKeyValue("");
+                    setBackupKeys(["", ""]);
                     setFederation(EMPTY_FEDERATION);
                     setAliasRows([]);
                   }}
@@ -593,6 +600,9 @@ export function ProviderKeysPanel() {
                   />
                 )}
               </div>
+              {effectiveAuthType === "bearer" && (
+                <BackupFields backupKeys={backupKeys} setBackupKeys={setBackupKeys} />
+              )}
               {authTypeOffered ? (
                 <div className="flex flex-col gap-1.5">
                   <label
@@ -609,6 +619,7 @@ export function ProviderKeysPanel() {
                     onChange={e => {
                       setAuthType(e.target.value as ProviderAuthType);
                       setKeyValue("");
+                      setBackupKeys(["", ""]);
                     }}
                   >
                     <option value="bearer" disabled={deploymentAnthropicKey}>
@@ -857,6 +868,9 @@ export function ProviderKeysPanel() {
                       </Button>
                     </div>
                   </div>
+                  {(k.auth_type ?? "bearer") === "bearer" && (
+                    <ReplaceBearerKeys saved={k} onSaved={load} onError={setError} />
+                  )}
                   {editingAliases === k.id && (
                     <div className="mt-3 flex flex-col gap-2 border-t border-border pt-3">
                       <ModelAliasEditor
@@ -939,5 +953,99 @@ function ProviderPicker({
         </Popover.Content>
       </Popover>
     </div>
+  );
+}
+
+function joinBearerKeys(primary: string, backups: string[]) {
+  return [primary.trim(), ...backups.map(value => value.trim()).filter(Boolean)].join("\n");
+}
+
+function BackupFields({
+  backupKeys,
+  setBackupKeys,
+}: {
+  backupKeys: string[];
+  setBackupKeys: (values: string[]) => void;
+}) {
+  const groupId = useId();
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="text-xs text-muted-foreground">
+        Use keys with access to the same upstream project and stored responses. After a rate limit,
+        try backups in order. Saving replaces the entire set.
+      </p>
+      {backupKeys.map((value, index) => {
+        const label = `Backup API key ${index + 1} (optional)`;
+        return (
+          <Input
+            key={label}
+            label={label}
+            id={`${groupId}-${index}`}
+            name={`backup-api-key-${index}`}
+            type="password"
+            autoComplete="new-password"
+            data-1p-ignore
+            data-lpignore="true"
+            data-form-type="other"
+            value={value}
+            onChange={event =>
+              setBackupKeys(backupKeys.map((item, i) => (i === index ? event.target.value : item)))
+            }
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+function ReplaceBearerKeys({
+  saved,
+  onSaved,
+  onError,
+}: {
+  saved: ExternalKey;
+  onSaved: () => void;
+  onError: (message: string) => void;
+}) {
+  const [primary, setPrimary] = useState("");
+  const [backups, setBackups] = useState(["", ""]);
+  const [saving, setSaving] = useState(false);
+  return (
+    <details className="mt-2">
+      <summary className="cursor-pointer text-xs">Replace API keys</summary>
+      <form
+        autoComplete="off"
+        className="mt-2 space-y-2"
+        onSubmit={async event => {
+          event.preventDefault();
+          if (saving) return;
+          setSaving(true);
+          try {
+            await api.providerKeys.replaceBearerKeys(saved, joinBearerKeys(primary, backups));
+            setPrimary("");
+            setBackups(["", ""]);
+            onSaved();
+          } catch (err) {
+            onError(err instanceof Error ? err.message : "Failed to replace keys.");
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
+        <Input
+          id={`primary-${saved.id}`}
+          label="Primary API key"
+          name="primary-api-key"
+          type="password"
+          autoComplete="new-password"
+          value={primary}
+          onChange={event => setPrimary(event.target.value)}
+        />
+        <BackupFields backupKeys={backups} setBackupKeys={setBackups} />
+        <Button type="submit" disabled={saving || !primary.trim()}>
+          Replace keys
+        </Button>
+      </form>
+    </details>
   );
 }

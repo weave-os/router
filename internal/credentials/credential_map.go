@@ -1,7 +1,7 @@
 package credentials
 
 import (
-	"strings"
+	"bytes"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/providers"
@@ -19,8 +19,16 @@ func BuildCredentialsMap(keys []*auth.ExternalAPIKey) map[string]*requestcontext
 		if !usableExternalKey(key) {
 			continue
 		}
+		primary := key.Plaintext
+		var backups [][]byte
+		if key.AuthType == auth.AuthTypeBearer && bytes.Contains(key.Plaintext, []byte("\n")) {
+			lines := bytes.Split(key.Plaintext, []byte("\n"))
+			primary, backups = lines[0], lines[1:]
+		}
 		m[key.Provider] = &requestcontext.Credentials{
-			APIKey:       key.Plaintext,
+			APIKey:       primary,
+			BYOKProvider: key.Provider,
+			BackupKeys:   backups,
 			Source:       requestcontext.SourceBYOK,
 			BaseURL:      key.BaseURL,
 			ModelAliases: wireModelAliases(key.ModelAliases),
@@ -32,7 +40,7 @@ func BuildCredentialsMap(keys []*auth.ExternalAPIKey) map[string]*requestcontext
 			AuthType:               key.AuthType,
 			FundingPriority:        key.FundingPriority,
 			CredentialError:        key.CredentialError,
-			PrincipalID:            strings.Join([]string{"external-key", key.ID, key.AuthAccount, key.AuthUser}, ":"),
+			PrincipalID:            key.UpstreamPrincipal(),
 			ExternalKeyID:          key.ID,
 		}
 	}

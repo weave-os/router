@@ -20,15 +20,16 @@ type Attempt struct {
 }
 
 type Transport struct {
-	Attempt     AttemptFunc
-	Committed   func() bool
-	Reset       func()
-	Prepare     func(ctx context.Context, attempt Attempt) (context.Context, error)
-	Terminal    func(attempt Attempt, err error) bool
-	Bound       func(attempt Attempt, err error) bool
-	RetryDelay  func(attempt Attempt, err error, backoff time.Duration) (delay time.Duration, retry bool)
-	OperationID string
-	Describe    func(attempt Attempt, err error) inference.AttemptDiagnosis
+	FailedContext func(context.Context) context.Context
+	Attempt       AttemptFunc
+	Committed     func() bool
+	Reset         func()
+	Prepare       func(ctx context.Context, attempt Attempt) (context.Context, error)
+	Terminal      func(attempt Attempt, err error) bool
+	Bound         func(attempt Attempt, err error) bool
+	RetryDelay    func(attempt Attempt, err error, backoff time.Duration) (delay time.Duration, retry bool)
+	OperationID   string
+	Describe      func(attempt Attempt, err error) inference.AttemptDiagnosis
 }
 
 type AttemptSink interface {
@@ -166,6 +167,10 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 	var lastErr error
 	authorize := AuthorizationFromContext(ctx)
 	for i, target := range targets {
+		if maxAttempts > 0 && result.Outcome.AttemptCount >= maxAttempts {
+			transport.reset()
+			return fail(lastErr, failureReason(lastErr))
+		}
 		attempt := Attempt{Index: i, Target: target}
 		if i > 0 {
 			transport.reset()
@@ -188,13 +193,10 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 
 		retryDeadline := e.now().Add(sameBindingRetryBudget)
 		var attemptErr error
+		rotation := targetRetry{executor: e}
 		for sb := 0; ; sb++ {
 			attempt.SameBindingRetry = sb
-			attemptCtx := ctx
-			var prepErr error
-			if transport.Prepare != nil {
-				attemptCtx, prepErr = transport.Prepare(ctx, attempt)
-			}
+			attemptCtx, prepErr := rotation.prepare(ctx, transport, attempt)
 			callerErr := ctx.Err()
 			started := e.now()
 			retryExpired := sb > 0 && !started.Before(retryDeadline)
@@ -244,7 +246,7 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 				return fail(attemptErr, string(FailureReasonAuthorization))
 			}
 			hasAttempts := maxAttempts <= 0 || result.Outcome.AttemptCount < maxAttempts
-			delay, retry := e.sameBindingRetryDelay(transport, attempt, attemptErr, retryDeadline, len(targets) == 1 && hasAttempts)
+			delay, retry := rotation.retryDelay(attemptCtx, transport, attempt, attemptErr, retryDeadline, hasAttempts, len(targets) == 1)
 			if err := ctx.Err(); err != nil {
 				transport.reset()
 				return fail(err, FailureReasonCanceled)
@@ -262,16 +264,7 @@ func (e *Executor) Run(ctx context.Context, req inference.InvocationRequest, pla
 			}
 		}
 
-		canFailover := isRetryableDispatchFailure(attemptErr) ||
-			providers.IsUpstreamModelNotFound(attemptErr) ||
-			providers.IsUpstreamProviderBillingBlocked(attemptErr)
-		if transport.Terminal != nil && transport.Terminal(attempt, attemptErr) {
-			canFailover = false
-		}
-		if transport.Bound != nil && transport.Bound(attempt, attemptErr) {
-			canFailover = false
-		}
-		if !canFailover || i == len(targets)-1 {
+		if !transport.canFailover(attempt, attemptErr) || i == len(targets)-1 {
 			transport.reset()
 			err := cmp.Or(ctx.Err(), attemptErr)
 			return fail(err, failureReason(err))
@@ -387,4 +380,17 @@ func sleepWithContext(ctx context.Context, d time.Duration) error {
 	case <-t.C:
 		return nil
 	}
+}
+
+func (t Transport) canFailover(attempt Attempt, attemptErr error) bool {
+	canFailover := isRetryableDispatchFailure(attemptErr) ||
+		providers.IsUpstreamModelNotFound(attemptErr) ||
+		providers.IsUpstreamProviderBillingBlocked(attemptErr)
+	if t.Terminal != nil && t.Terminal(attempt, attemptErr) {
+		canFailover = false
+	}
+	if t.Bound != nil && t.Bound(attempt, attemptErr) {
+		canFailover = false
+	}
+	return canFailover
 }

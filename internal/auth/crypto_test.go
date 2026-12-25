@@ -71,3 +71,19 @@ func newTestEncryptor(t *testing.T) Encryptor {
 	require.NoError(t, err)
 	return enc
 }
+
+func TestBearerPoolIsolation(t *testing.T) {
+	enc := newTestEncryptor(t)
+	const keys = "synthetic-primary\nsynthetic-secondary"
+	sealed, err := encryptProviderSecret(enc, keys, "external", "openai", AuthTypeBearer)
+	require.NoError(t, err)
+	_, err = enc.Decrypt(sealed, "external", "openai")
+	require.Error(t, err)
+	_, err = DecryptProviderSecret(enc, sealed, "other", "openai", AuthTypeBearer)
+	require.Error(t, err)
+	_, err = DecryptProviderSecret(enc, sealed, "external", "anthropic", AuthTypeBearer)
+	require.Error(t, err)
+	plain, err := DecryptProviderSecret(enc, sealed, "external", "openai", AuthTypeBearer)
+	require.NoError(t, err)
+	require.Equal(t, keys, string(plain))
+}

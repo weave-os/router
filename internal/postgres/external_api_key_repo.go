@@ -97,7 +97,7 @@ func (r *ExternalAPIKeyRepo) GetForInstallation(ctx context.Context, installatio
 			return nil, err
 		}
 		if len(row.KeyCiphertext) > 0 {
-			plaintext, err := r.encryptor.Decrypt(row.KeyCiphertext, row.ExternalID, row.Provider)
+			plaintext, err := auth.DecryptProviderSecret(r.encryptor, row.KeyCiphertext, row.ExternalID, row.Provider, key.AuthType)
 			if err != nil {
 				return nil, err
 			}
@@ -225,6 +225,7 @@ func marshalModelAliases(aliases map[string]string) ([]byte, error) {
 func toExternalAPIKey(row sqlc.RouterModelRouterExternalAPIKey) (*auth.ExternalAPIKey, error) {
 	key := &auth.ExternalAPIKey{
 		ID:             row.ID.String(),
+		ExternalID:     row.ExternalID,
 		InstallationID: row.InstallationID.String(),
 		Provider:       row.Provider,
 		KeyPrefix:      row.KeyPrefix,
@@ -257,4 +258,32 @@ func toExternalAPIKey(row sqlc.RouterModelRouterExternalAPIKey) (*auth.ExternalA
 		}
 	}
 	return key, nil
+}
+
+func (r *ExternalAPIKeyRepo) ReplaceBearerKeys(ctx context.Context, id string, params auth.CreateExternalAPIKeyParams) (*auth.ExternalAPIKey, error) {
+	installationUUID, err := uuid.Parse(params.InstallationID)
+	if err != nil {
+		return nil, err
+	}
+	keyUUID, err := uuid.Parse(id)
+	if err != nil {
+		return nil, auth.ErrExternalAPIKeyNotFound
+	}
+	row, err := dbbudget.Queries(r.tx).UpdateExternalAPIKeyBearerSecrets(ctx, sqlc.UpdateExternalAPIKeyBearerSecretsParams{
+		ID:             keyUUID,
+		InstallationID: installationUUID,
+		ExternalID:     params.ExternalID,
+		Provider:       params.Provider,
+		KeyCiphertext:  params.KeyCiphertext,
+		KeyPrefix:      params.KeyPrefix,
+		KeySuffix:      params.KeySuffix,
+		KeyFingerprint: params.KeyFingerprint,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, auth.ErrExternalAPIKeyNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return toExternalAPIKey(row)
 }

@@ -132,6 +132,11 @@ export const api = {
     delete: (id: string) => request<void>(`/keys/${id}`, { method: "DELETE" }),
   },
   providerKeys: {
+    replaceBearerKeys: (saved: ExternalKey, key: string) =>
+      request<ExternalKey>(`/provider-keys/${saved.id}/bearer`, {
+        method: "PUT",
+        body: JSON.stringify({ provider: saved.provider, key }),
+      }),
     list: () => request<{ keys: ExternalKey[] }>("/provider-keys"),
     upsert: (
       provider: string,

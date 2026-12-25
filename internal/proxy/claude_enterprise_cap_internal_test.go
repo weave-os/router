@@ -109,3 +109,16 @@ func TestClaudeEnterpriseOverageCapBypassReroutesToPlanFirstKey(t *testing.T) {
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Equal(t, []string{parityAnthropicBYOK}, upstream.paidKeys)
 }
+
+func TestClaudeEnterpriseCapRescueRotatesRateLimitedPool(t *testing.T) {
+	ingress := parityAnthropicIngress()
+	upstream := enterpriseCapUpstream(ingress, enterpriseCapRefusalHeaders())
+	upstream.paidErr = upstreamErr(http.StatusTooManyRequests, `{"error":{"type":"rate_limit_error"}}`)
+	service := ingress.quotaService(upstream)
+	ctx := context.WithValue(enterpriseOnlyContext(ingress.subCtx()), credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{
+		{ID: "test-key", Provider: providers.ProviderAnthropic, AuthType: auth.AuthTypeBearer, Plaintext: []byte("synthetic-primary\nsynthetic-backup"), FundingPriority: auth.FundingPriorityPlanFirst},
+	})
+	recorder, request, body := ingress.request(t, false)
+	require.Error(t, ingress.call(service, ctx, body, recorder, request))
+	require.Equal(t, []string{"synthetic-primary", "synthetic-backup"}, upstream.paidKeys)
+}

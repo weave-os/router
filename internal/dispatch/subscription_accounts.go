@@ -13,7 +13,7 @@ type SubscriptionAccountPool interface {
 }
 
 type SubscriptionAccounts interface {
-	Serve(ctx, attemptCtx context.Context, attempt AccountAttempt) error
+	Serve(ctx, attemptCtx context.Context, attempt AccountAttempt) (context.Context, error)
 	Bound() bool
 }
 
