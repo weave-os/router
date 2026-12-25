@@ -200,3 +200,28 @@ func TestStripHistoricalCommands_SkillExecKeepsOtherContentAndTools(t *testing.T
 		})
 	}
 }
+
+func TestWeaveSubagentsInjectedReminder(t *testing.T) {
+	const reminder = "<system-reminder>keep this context</system-reminder>"
+	for _, action := range []string{"on", "off"} {
+		t.Run(action, func(t *testing.T) {
+			text := reminder + "\n/weave-subagents " + action
+			body, err := json.Marshal(map[string]any{"messages": []any{
+				map[string]any{"role": "user", "content": []any{map[string]string{"type": "text", "text": text}}},
+			}})
+			require.NoError(t, err)
+			env, err := ParseAnthropic(body)
+			require.NoError(t, err)
+			got, found := env.ExtractWeaveSubagents()
+			assert.True(t, found)
+			assert.Equal(t, action, got)
+			assert.Equal(t, reminder, gjson.GetBytes(env.body, "messages.0.content.0.text").String())
+
+			history, err := ParseAnthropic([]byte(`{"messages":[{"role":"user","content":"` + reminder + `\n/weave-subagents ` + action + `"},{"role":"assistant","content":"ok"},{"role":"user","content":"next"}]}`))
+			require.NoError(t, err)
+			_, err = history.StripHistoricalCommands(true)
+			require.NoError(t, err)
+			assert.Equal(t, reminder, gjson.GetBytes(history.body, "messages.0.content").String())
+		})
+	}
+}

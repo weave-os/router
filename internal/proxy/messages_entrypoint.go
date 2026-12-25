@@ -251,20 +251,16 @@ func parseMessagesAndRouteSubagents(ctx context.Context, s *Service, strategy ro
 		observability.FromContext(ctx).Error("Failed to parse Anthropic request", "err", err)
 		return ctx, parsed, "", fmt.Errorf("parse request: %w", err)
 	}
-	mode := auth.RoutingPolicyFrom(ctx).Mode
-	_, blindActive := auth.BlindExperimentFrom(ctx)
+	input := claudeSubagentPolicy(ctx)
 	marked := turntype.HasSubAgentMarker(parsed.Envelope.MetadataUserID(), parsed.Envelope.AnthropicBillingHeader())
 	routeChild := requestcontext.ClientIdentityFrom(ctx).ClientApp == requestcontext.ClientAppClaudeCode &&
 		auth.ClientModelPassthroughFrom(ctx) && claudeChild(headers, parsed.Envelope) &&
 		weaveSubagentsEnabled(ctx, s, parsed.Envelope)
-	if !routingpolicy.ShouldClearClientModelPassthrough(routingpolicy.StandInPassthroughInput{
-		ClientModelPassthrough:      auth.ClientModelPassthroughFrom(ctx),
-		PolicyPassthroughOrAssigned: mode == auth.RoutingPolicyPassthrough || mode == auth.RoutingPolicyAssigned,
-		BlindExperimentActive:       blindActive,
-		ModelID:                     parsed.Envelope.Model(),
-		ClaudeCodeSubAgent:          marked || routeChild,
-		RouteSubagents:              routeChild,
-	}) {
+	input.ClientModelPassthrough = auth.ClientModelPassthroughFrom(ctx)
+	input.ClaudeCodeSubAgent = marked || routeChild
+	input.RouteSubagents = routeChild
+	input.ModelID = parsed.Envelope.Model()
+	if !routingpolicy.ShouldClearClientModelPassthrough(input) {
 		return ctx, parsed, "", nil
 	}
 	observability.FromContext(ctx).Debug("Routing Claude Code subagent", "model", parsed.Envelope.Model())

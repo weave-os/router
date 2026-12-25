@@ -49,6 +49,15 @@ func weaveSubagentsEnabled(ctx context.Context, s *Service, env *translate.Reque
 	return enabled
 }
 
+func claudeSubagentPolicy(ctx context.Context) routingpolicy.StandInPassthroughInput {
+	mode := auth.RoutingPolicyFrom(ctx).Mode
+	_, blindActive := auth.BlindExperimentFrom(ctx)
+	return routingpolicy.StandInPassthroughInput{
+		PolicyPassthroughOrAssigned: mode == auth.RoutingPolicyPassthrough || mode == auth.RoutingPolicyAssigned,
+		BlindExperimentActive:       blindActive,
+	}
+}
+
 func claudeChild(headers http.Header, env *translate.RequestEnvelope) bool {
 	return headers.Get("X-Claude-Code-Agent-Id") != "" || headers.Get("X-Weave-Subagent-Type") != "" || turntype.HasSubAgentMarker(env.MetadataUserID(), env.AnthropicBillingHeader())
 }
@@ -72,6 +81,10 @@ func (c turnCommands) weaveSubagents(ctx context.Context, action string) error {
 	if c.s.pinStore == nil || !sessionpin.Enabled(ctx) || c.target.InstallationID == uuid.Nil || clientSessionIDForRequest(ctx, c.env) == "" || child {
 		ack.outcome.Disposition = translate.CommandRejected
 		return reply("Run " + command + " in a main chat with session storage enabled.")
+	}
+	if action == "on" && app == requestcontext.ClientAppClaudeCode && claudeSubagentPolicy(ctx).PolicyBlocksRouting() {
+		ack.outcome.Disposition = translate.CommandRejected
+		return reply("The current routing policy prevents automatic subagent routing.")
 	}
 	pins := routingpolicy.NewForceModelPins(c.s.pinStore, c.s.clock.Now)
 	if action == "off" {

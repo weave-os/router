@@ -18,6 +18,9 @@ func stripHistoricalDirective(text string, supportsSubagents bool) (stripped str
 			return struct{}{}, ok, rest
 		}
 		if _, ok, rest := parseInCursorQuery(text, parse); ok {
+			if !directive.subagentCommandOnly && isOnlyKnownInjectedText(rest) {
+				return "", true
+			}
 			return rest, true
 		}
 	}
@@ -236,7 +239,7 @@ func stripDirectiveFromMessage(msg gjson.Result, textType string, supportsSubage
 		if !found {
 			return msg.Raw, false, true, nil
 		}
-		if isOnlyKnownInjectedText(stripped) {
+		if stripped == "" {
 			return "", true, false, nil
 		}
 		out, err := sjson.Set(msg.Raw, "content", stripped)
@@ -265,7 +268,7 @@ func stripDirectiveFromMessage(msg gjson.Result, textType string, supportsSubage
 				continue
 			}
 			found = true
-			if isOnlyKnownInjectedText(stripped) {
+			if stripped == "" {
 				continue
 			}
 			hasBody = true

@@ -11,11 +11,15 @@ type StandInPassthroughInput struct {
 	RouteSubagents              bool
 }
 
+func (in StandInPassthroughInput) PolicyBlocksRouting() bool {
+	return in.PolicyPassthroughOrAssigned || in.BlindExperimentActive
+}
+
 func ShouldClearClientModelPassthrough(in StandInPassthroughInput) bool {
 	if !in.ClientModelPassthrough || !in.ClaudeCodeSubAgent {
 		return false
 	}
-	if in.PolicyPassthroughOrAssigned || in.BlindExperimentActive {
+	if in.PolicyBlocksRouting() {
 		return false
 	}
 	return in.RouteSubagents || in.ModelID == catalog.WeaveAutoSubagentStandInModel

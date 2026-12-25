@@ -2,19 +2,20 @@ package translate
 
 import "strings"
 
-func parseWeaveSubagents(text string) (string, bool) {
-	text = strings.TrimSpace(text)
-	if !strings.HasPrefix(text, "$weave-subagents") && !strings.HasPrefix(text, "/weave-subagents") {
-		return "", false
+func parseWeaveSubagents(text string) (action string, found bool, stripped string) {
+	prefixEnd := leadingInjectedPrefixEnd(text)
+	body := strings.TrimSpace(text[prefixEnd:])
+	if !strings.HasPrefix(body, "$weave-subagents") && !strings.HasPrefix(body, "/weave-subagents") {
+		return "", false, text
 	}
-	fields := strings.Fields(text)
+	fields := strings.Fields(body)
 	if fields[0] != "$weave-subagents" && fields[0] != "/weave-subagents" {
-		return "", false
+		return "", false, text
 	}
 	if len(fields) != 2 {
-		return "", true
+		return "", true, text[:prefixEnd]
 	}
-	return fields[1], true
+	return fields[1], true, text[:prefixEnd]
 }
 
 func (e *RequestEnvelope) ExtractWeaveSubagents() (string, bool) {
@@ -24,8 +25,9 @@ func (e *RequestEnvelope) ExtractWeaveSubagents() (string, bool) {
 			return false, text
 		}
 		var ok bool
-		action, ok = parseWeaveSubagents(text)
-		return ok, ""
+		var stripped string
+		action, ok, stripped = parseWeaveSubagents(text)
+		return ok, stripped
 	})
 	return action, found
 }

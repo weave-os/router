@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -58,4 +59,41 @@ func TestClaudeWeaveSubagents(t *testing.T) {
 	sendCommand("invalid", "Use /weave-subagents")
 	sendCommand("off", "weave-subagents off")
 	expectPicker(ctx, standInBillingMarker, standInForced)
+}
+
+func TestClaudeWeaveSubagentsRestrictedPolicy(t *testing.T) {
+	for _, policy := range []string{"assigned", "passthrough", "blind"} {
+		t.Run(policy, func(t *testing.T) {
+			h := standInHMMHarness()
+			store := newForceModelMapStore()
+			h.svc.pinStore = store
+			identity := requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppClaudeCode, SessionID: "parent"}
+			ctx := context.WithValue(auth.WithClientModelPassthrough(h.ctx), ClientIdentityContextKey{}, identity)
+			var restricted context.Context
+			switch policy {
+			case "assigned":
+				restricted = auth.WithRoutingPolicy(ctx, auth.RoutingPolicy{Mode: auth.RoutingPolicyAssigned, Revision: 1})
+			case "passthrough":
+				restricted = auth.WithRoutingPolicy(ctx, auth.RoutingPolicy{Mode: auth.RoutingPolicyPassthrough, Revision: 1})
+			case "blind":
+				restricted = context.WithValue(ctx, auth.BlindExperimentContextKey{}, auth.BlindExperimentState{Active: true, Arm: auth.BlindExperimentArmPassthrough})
+			}
+			send := func(ctx context.Context, command string) string {
+				t.Helper()
+				body := fmt.Sprintf(`{"model":"claude-sonnet-4-5","max_tokens":1024,"messages":[{"role":"user","content":%q}]}`, command)
+				rec := httptest.NewRecorder()
+				req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", nil)
+				require.NoError(t, h.svc.ProxyMessages(ctx, []byte(body), rec, req))
+				require.Empty(t, h.upstream.decisions)
+				return rec.Body.String()
+			}
+			require.Contains(t, send(ctx, "/fm "+standInForced), "force-model applied")
+			before := maps.Clone(store.pins)
+			require.NotEmpty(t, before)
+			require.Contains(t, send(restricted, "/weave-subagents on"), "routing policy")
+			require.Equal(t, before, store.pins)
+			require.Contains(t, send(ctx, "/weave-subagents on"), "weave-subagents on")
+			require.Contains(t, send(restricted, "/weave-subagents off"), "Normal routing restored")
+		})
+	}
 }
