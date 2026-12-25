@@ -74,7 +74,12 @@ opens a `tool_use` block for the first named call only; later calls and all
 arguments stay in the ledger, even when deltas interleave across indices. At
 the end of the turn the open block gets its arguments and `content_block_stop`,
 then each remaining call is emitted as start, arguments, stop in source-index
-order.
+order. Text or reasoning that streams after the first `tool_use` block opens is
+held, in arrival order, and emitted as `text` and `thinking` blocks after the
+last `tool_use` block closes. The first `tool_use` block still opens as soon as
+its name arrives, so a tool-only turn reaches the client at the same point.
+Held text and reasoning reach the client only at the end of the turn, so they
+are lost if the stream ends before a terminal event.
 
 Opaque provider state rides inside tool-call IDs because the ID survives every
 client SDK round trip. Gemini thought signatures and OpenAI encrypted reasoning
