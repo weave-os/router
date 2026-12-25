@@ -19,6 +19,7 @@ import (
 )
 
 type conversationOutcomeCase struct {
+	partialBody                                   string
 	name                                          string
 	conversation, accepted, appendFirst, rejected bool
 	committed, truncatedFailure, cleanEOF         bool
@@ -80,6 +81,9 @@ func (f *conversationOutcomeFixture) dropConnection(w http.ResponseWriter) {
 			partial = "event: response.created\ndata: " + `{"type":"response.created","sequence_number":0,"response":{"id":"resp_fixture","status":"in_progress"}}` + "\n\n" +
 				"event: response.output_text.delta\ndata: " + `{"type":"response.output_text.delta","sequence_number":1,"delta":"partial output"}` + "\n\n" + partial
 		}
+		if f.mode.partialBody != "" {
+			partial = f.mode.partialBody
+		}
 		w.Header().Set("Content-Type", contentType)
 		if f.mode.cleanEOF {
 			_, _ = io.WriteString(w, partial)
@@ -122,6 +126,17 @@ func TestResponsesConversation_UnknownOutcome(t *testing.T) {
 func TestResponsesConversation_TruncatedFailureDoesNotReplay(t *testing.T) {
 	verifyConversationOutcome(t, false, conversationOutcomeCase{
 		conversation: true, accepted: true, appendFirst: true, truncatedFailure: true,
+	})
+}
+
+func TestResponsesConversation_CleanEOFWithoutTerminal(t *testing.T) {
+	verifyConversationOutcome(t, true, conversationOutcomeCase{
+		conversation: true, accepted: true, appendFirst: true, cleanEOF: true, committed: true,
+		partialBody: "event: response.created\ndata: " + `{"type":"response.created","response":{"id":"resp_fixture","status":"in_progress"}}` + "\n\n",
+	})
+	verifyConversationOutcome(t, false, conversationOutcomeCase{
+		conversation: true, accepted: true, appendFirst: true, cleanEOF: true,
+		partialBody: `{"output":[{"text":"` + strings.Repeat("x", 2<<20) + `"}`,
 	})
 }
 
@@ -185,7 +200,11 @@ func verifyConversationOutcome(t *testing.T, stream bool, mode conversationOutco
 	if mode.committed {
 		assert.Equal(t, http.StatusOK, response.StatusCode)
 		assert.Equal(t, "text/event-stream", response.Header.Get("Content-Type"))
-		assert.Contains(t, rec.Body.String(), "partial output")
+		if mode.partialBody == "" {
+			assert.Contains(t, rec.Body.String(), "partial output")
+		} else {
+			assert.Contains(t, rec.Body.String(), "response.created")
+		}
 		assert.Equal(t, 1, strings.Count(rec.Body.String(), "event: response.failed"))
 		assert.Equal(t, "conversation_outcome_unknown", code)
 		assert.NotContains(t, rec.Body.String(), "response.completed")

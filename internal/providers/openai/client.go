@@ -16,7 +16,6 @@ import (
 	"weave-os/router/internal/providers/httputil"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
-	"weave-os/router/internal/sse"
 	"weave-os/router/internal/timing"
 
 	"github.com/tidwall/gjson"
@@ -336,31 +335,13 @@ func (c *Client) Proxy(callerCtx context.Context, decision router.Decision, prep
 	body := &progressReader{r: resp.Body}
 	debug := log.Enabled(ctx, slog.LevelDebug)
 	var opts []httputil.StreamOption
-	var responseFrames []byte
-	var terminalResponseError *providers.UpstreamErrorResponse
+	frames := responseFrames{stored: conversationAttempt != nil}
 	if prep.Endpoint == providers.EndpointResponses {
 		opts = append(opts, httputil.WithOnChunk(func(chunk []byte, first bool) {
 			if debug && first {
 				log.Debug("OpenAI upstream first chunk", "bytes", len(chunk))
 			}
-			if terminalResponseError != nil {
-				return
-			}
-			responseFrames = append(responseFrames, chunk...)
-			for {
-				event, eventByteCount := sse.SplitNext(responseFrames)
-				if eventByteCount == 0 {
-					break
-				}
-				responseFrames = responseFrames[eventByteCount:]
-				_, payload := sse.ParseJSONEvent(event)
-				if eventType := gjson.GetBytes(payload, "type").String(); eventType == "response.failed" || eventType == "error" {
-					terminalResponseError = &providers.UpstreamErrorResponse{Status: responsesFailureStatus(payload), Body: bytes.Clone(payload)}
-				}
-			}
-			if len(responseFrames) > 1024*1024 {
-				responseFrames = nil
-			}
+			frames.push(chunk)
 		}))
 	}
 
@@ -374,11 +355,8 @@ func (c *Client) Proxy(callerCtx context.Context, decision router.Decision, prep
 		}))
 	}
 	streamErr := httputil.StreamBody(ctx, cancel, idleTimeout, body, status, w, t, opts...)
-	if trailing := bytes.TrimSpace(responseFrames); terminalResponseError == nil && len(trailing) > 0 && trailing[0] == '{' &&
-		gjson.GetBytes(trailing, "status").String() == "failed" {
-		terminalResponseError = &providers.UpstreamErrorResponse{Status: responsesFailureStatus(trailing), Body: append([]byte(nil), trailing...)}
-	}
-	streamErr = conversationAttempt.terminalError(callerCtx, streamErr, responseFrames, body.n, terminalResponseError)
+	frames.finish()
+	streamErr = conversationAttempt.terminalError(callerCtx, streamErr, &frames)
 	if streamErr == nil && collector != nil {
 		streamErr = collector.finish()
 	}
@@ -392,7 +370,7 @@ func (c *Client) Proxy(callerCtx context.Context, decision router.Decision, prep
 	case debug:
 		log.Debug("OpenAI upstream stream complete", "bytes_total", body.n)
 	}
-	return conversationAttempt.bodyError(callerCtx, body.readErr, streamErr, terminalResponseError)
+	return conversationAttempt.bodyError(callerCtx, body.readErr, streamErr, frames.failure)
 }
 
 func responsesFailureStatus(failureBody []byte) int {

@@ -1,7 +1,6 @@
 package openai
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -11,7 +10,6 @@ import (
 
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/httputil"
-	"weave-os/router/internal/sse"
 
 	"github.com/tidwall/gjson"
 )
@@ -66,32 +64,15 @@ func (a *conversationAttempt) bodyError(ctx context.Context, readErr, err error,
 	return err
 }
 
-func (a *conversationAttempt) terminalError(ctx context.Context, err error, tail []byte, total int64, terminal *providers.UpstreamErrorResponse) error {
+func (a *conversationAttempt) terminalError(ctx context.Context, err error, frames *responseFrames) error {
 	if err != nil {
 		return err
 	}
-	if a != nil && ctx.Err() == nil && incompleteConversationTail(tail, total, terminal) {
+	if a != nil && ctx.Err() == nil && frames.incomplete() {
 		return providers.ConversationOutcomeUnknown(io.ErrUnexpectedEOF)
 	}
-	if terminal != nil {
-		return terminal
+	if frames.failure != nil {
+		return frames.failure
 	}
 	return nil
-}
-
-func incompleteConversationTail(tail []byte, total int64, terminal *providers.UpstreamErrorResponse) bool {
-	if terminal != nil {
-		return !gjson.ValidBytes(terminal.Body)
-	}
-	whole := int64(len(tail)) == total
-	tail = bytes.TrimSpace(tail)
-	if len(tail) == 0 {
-		return whole
-	}
-	if tail[0] == '{' {
-		return whole && !gjson.ValidBytes(tail)
-	}
-	_, data := sse.ParseEventWithMultilineData(tail)
-	data = bytes.TrimSpace(data)
-	return len(data) > 0 && data[0] == '{' && !gjson.ValidBytes(data)
 }

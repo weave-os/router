@@ -179,25 +179,3 @@ func TestConversationOutcomeFailureOnReadReset(t *testing.T) {
 		})
 	}
 }
-
-func TestConversationOutcome_CleanEOFTail(t *testing.T) {
-	const complete = `{"type":"response.completed","response":{"status":"completed"}}`
-	for _, tc := range []struct {
-		name, tail string
-		earlier    int64
-		unknown    bool
-	}{
-		{"empty body", "", 0, true},
-		{"valid JSON", complete, 0, false},
-		{"partial JSON", `{"id":"r"`, 0, true},
-		{"complete final event", "data: " + complete, 40, false},
-		{"multi-line data", "data: {\r\ndata: \"type\":\"response.completed\"}", 40, false},
-		{"partial event", "data: " + `{"type":"response.completed"`, 40, true},
-		{"done marker", "data: [DONE]", 40, false},
-		{"unavailable prefix", `{"nested":1}}`, 2 << 20, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.unknown, incompleteConversationTail([]byte(tc.tail), tc.earlier+int64(len(tc.tail)), nil))
-		})
-	}
-}
