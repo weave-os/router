@@ -1,13 +1,53 @@
 package translate
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/tidwall/gjson"
 )
 
+var ErrAmbiguousToolCallIndex = errors.New("upstream tool call delta omits index and cannot be associated with a single call")
+
+func (t *AnthropicSSETranslator) resolveUnindexedToolCall(id string) (int, error) {
+	entries := t.toolLedger.Entries()
+	if id != "" {
+		match := -1
+		for _, entry := range entries {
+			if entry.HasSourceID(id) {
+				if match >= 0 {
+					return 0, ErrAmbiguousToolCallIndex
+				}
+				match = entry.SourceIndex
+			}
+		}
+		if match >= 0 {
+			return match, nil
+		}
+		for _, entry := range entries {
+			if entry.SourceID != "" {
+				return 0, ErrAmbiguousToolCallIndex
+			}
+		}
+		return 0, nil
+	}
+	if len(entries) > 1 {
+		return 0, ErrAmbiguousToolCallIndex
+	}
+	return 0, nil
+}
+
 func (t *AnthropicSSETranslator) emitToolCallDelta(tc gjson.Result) error {
-	idx := int(tc.Get("index").Int())
+	indexField := tc.Get("index")
+	idx := int(indexField.Int())
+	if !indexField.Exists() || indexField.Type == gjson.Null {
+		var ambErr error
+		idx, ambErr = t.resolveUnindexedToolCall(tc.Get("id").String())
+		if ambErr != nil {
+			t.closed = true
+			return ambErr
+		}
+	}
 	entry := t.toolLedger.AppendArguments(idx, tc.Get("id").String(), tc.Get("function.name").String(), tc.Get("function.arguments").String())
 	if entry.Name == "" {
 		return nil
