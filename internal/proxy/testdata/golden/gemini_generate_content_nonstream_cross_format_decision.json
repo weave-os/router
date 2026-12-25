@@ -15,7 +15,7 @@
           "error": {
             "code": 503,
             "message": "No compatible provider is currently available for this request.",
-            "status": "UPSTREAM_ERROR"
+            "status": "UNAVAILABLE"
           }
         }
       }
