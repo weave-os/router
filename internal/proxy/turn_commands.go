@@ -22,9 +22,12 @@ type turnCommands struct {
 	headers              http.Header
 }
 
-func (c turnCommands) ApplyForceModel(ctx context.Context, cmd translate.ForceModelResult) (string, error) {
-	agentForceModel, _, err := (forceModelCommands{s: c.s, surface: c.surface, headers: c.headers}).apply(ctx, c.target.Strategy, cmd, c.target.InstallationID, c.target.SessionKey, c.forceModelSessionKey)
-	return agentForceModel, err
+func (c turnCommands) ApplyForceModel(ctx context.Context, cmd translate.ForceModelResult) (string, bool, error) {
+	agentForceModel, ack, err := (forceModelCommands{s: c.s, surface: c.surface, headers: c.headers}).apply(ctx, c.target.Strategy, cmd, c.target.InstallationID, c.target.SessionKey, c.forceModelSessionKey)
+	if err != nil || cmd.FromToolResult || ack.outcome.Disposition != translate.CommandRejected {
+		return agentForceModel, false, err
+	}
+	return "", true, writeCommandAcknowledgment(ctx, c.w, c.env, ack, c.inputTokens)
 }
 
 func (c turnCommands) AcknowledgeForceModel(ctx context.Context, cmd translate.ForceModelResult) error {

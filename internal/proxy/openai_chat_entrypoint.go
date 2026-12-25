@@ -90,7 +90,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 	if err != nil || outcome.Handled {
 		return err
 	}
-	agentForceModel, requestBodyChanged := outcome.AgentForceModel, outcome.BodyChanged
+	ctx, agentForceModel, requestBodyChanged := continueAfterCommand(ctx, outcome)
 
 	if coalesced := env.CoalesceDuplicateToolResults(); coalesced > 0 {
 		log.Info("Coalesced duplicate tool results before dispatch", "coalesced", coalesced)
