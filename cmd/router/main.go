@@ -1031,9 +1031,8 @@ func main() {
 	processCtx, stopProcess := startProcessWithDebitRecovery(billingSvc, pool)
 	defer stopProcess()
 	waitForKeepWarm := startSubscriptionKeepWarm(processCtx, subscriptionRuntime, logger)
-	egressProbe.prepare(processCtx, logger, providerMap, envKeyedProviders, initializedOrigins)
-	logger.Info("Router startup initialization complete")
 	serverFeatures := withContentCaptureMode(withRepositoryQueries(withVersionDetails(withCredentialPorts(withEnvServerConfig(withHMMAdminPorts(server.Features{
+		LivenessChecker:          egressProbe.prepare(processCtx, logger, providerMap, envKeyedProviders, initializedOrigins),
 		SeatUsage:                seatUsage,
 		SubscriptionLogins:       subscriptionLogins,
 		SubscriptionRefresh:      subscriptionRuntime,
@@ -1046,6 +1045,7 @@ func main() {
 		PolicyStatus:             policyStatus,
 		FeedbackLinks:            feedbackLinks,
 	}, servingAdmission, routingDistribution), defaultStrategy)), pool), repo), captureMode)
+	logger.Info("Router startup initialization complete")
 	serverFeatures.EscalationAdmin = &floor.Admin{Dashboard: escalationDashboardStore, Sessions: llmEscalationStore, Configuration: llmEscalationStore, InvalidateSelection: authSvc.InvalidateInstallation, SwitchyardJudge: escalationJudge, QwenJudge: qwenEscalationJudge, SwitchyardActive: escalationJudgeActiveEnabled, Clock: time.Now}
 	if trafficCapture != nil {
 		serverFeatures.TrafficCapture = trafficCapture
