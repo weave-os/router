@@ -40,7 +40,7 @@ async function main() {
   ({ patch: patchToml } = await import("@decimalturn/toml-patch"));
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
-    console.log("Usage: npx @weave-os/router [--claude|--codex|--opencode|--pi|--copilot|--antigravity] [--wire anthropic|openai] [--scope user|project] [--dir PATH] [--base-url URL] [--email EMAIL] [--return-url URL] [--non-interactive] [--no-attribution] [--uninstall]");
+    console.log("Usage: npx @weave-os/router [--claude|--codex|--opencode|--pi|--copilot|--antigravity] [--wire anthropic|openai] [--scope user|project] [--dir PATH] [--base-url URL] [--email EMAIL] [--return-url URL] [--non-interactive] [--require-ready] [--no-attribution] [--uninstall]");
     console.log("On Windows, install and uninstall run natively in Node.js; no Git Bash or jq is needed.");
     return;
   }
@@ -55,6 +55,16 @@ async function main() {
   if (options.target === "copilot" && options.scope === "project") throw new Error("--copilot installs in user scope only (Copilot CLI has no project-level providers.json).");
   if (options.target === "antigravity" && options.scope === "project") throw new Error("--antigravity installs in user scope only. Drop --scope project, or use --dir for a throwaway install.");
   if (options.wire && options.target !== "copilot") throw new Error("--wire only applies to --copilot.");
+  if (options.requireReady && options.target !== "codex") {
+    console.error("Weave Router: --require-ready only applies to --codex.");
+    process.exitCode = 2;
+    return;
+  }
+  if (options.requireReady && options.mode !== "install") {
+    console.error("Weave Router: --require-ready is supported only for install.");
+    process.exitCode = 2;
+    return;
+  }
   if (options.scope === "project" && !options.directory) {
     options.directory = findGitRoot(process.cwd());
     if (!options.directory) throw new Error("--scope project must run inside a git repo, or pass --dir <path>.");
@@ -91,10 +101,14 @@ async function main() {
   }
   if (!key) throw new Error("No key provided.");
 
-  const routerIsHealthy = await probe(`${baseUrl}/health`, {});
-  const keyStatus = await probeStatus(`${baseUrl}/validate`, { "X-Weave-Router-Key": key });
+  const rejectRedirects = options.requireReady && target === "codex";
+  const routerIsHealthy = await probe(`${baseUrl}/health`, {}, rejectRedirects);
+  const keyStatus = await probeStatus(`${baseUrl}/validate`, { "X-Weave-Router-Key": key }, rejectRedirects);
   const keyIsValid = keyStatus >= 200 && keyStatus < 300;
   const keyIsRejected = keyStatus === 401 || keyStatus === 403;
+  if (options.requireReady && target === "codex" && !(routerIsHealthy && keyIsValid)) {
+    throw new Error(`--require-ready: router validation failed (${baseUrl}); leaving the Codex provider unchanged.`);
+  }
   if (keyIsRejected) console.error("The router did not recognize this key. Copy the full key from the dashboard and re-run.");
   else if (!keyIsValid) console.warn("Warning: could not validate the key. Check the router URL and key if requests fail.");
 
@@ -138,13 +152,15 @@ function safeUrlProtocol(value) {
   }
 }
 
-function probe(url, headers) {
-  return probeStatus(url, headers).then((status) => status >= 200 && status < 300);
+function probe(url, headers, rejectRedirects = false) {
+  return probeStatus(url, headers, rejectRedirects).then((status) => status >= 200 && status < 300);
 }
 
 // Resolves to the HTTP status, or 0 when the router could not be reached.
-function probeStatus(url, headers) {
-  return fetch(url, { headers, signal: AbortSignal.timeout(5000) }).then((response) => response.status).catch(() => 0);
+function probeStatus(url, headers, rejectRedirects = false) {
+  const options = { headers, signal: AbortSignal.timeout(5000) };
+  if (rejectRedirects) options.redirect = "error";
+  return fetch(url, options).then((response) => response.status).catch(() => 0);
 }
 
 async function fetchCodexHideWeaveAuto(baseUrl, key, email) {
@@ -177,6 +193,7 @@ function parseArgs(args) {
     if (["--claude", "--codex", "--opencode", "--pi", "--copilot", "--antigravity"].includes(arg)) options.target = arg.slice(2);
     else if (arg === "--uninstall") options.mode = "uninstall";
     else if (arg === "--non-interactive") options.nonInteractive = true;
+    else if (arg === "--require-ready") options.requireReady = true;
     else if (arg === "--no-attribution") options.attribution = false;
     else if (arg === "--local") options.baseUrl = "http://localhost:8080";
     else if (arg === "-h" || arg === "--help") options.help = true;
