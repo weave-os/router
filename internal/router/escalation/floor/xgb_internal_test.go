@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -293,4 +294,25 @@ func TestActiveEscalationRemainsRestrictedToEmbeddingHMM(t *testing.T) {
 			require.Empty(t, observer.requests)
 		})
 	}
+}
+
+func TestEscalationOversizedObservationRetainsFloorAndResetsFeatures(t *testing.T) {
+	store := newEscalationTestStore()
+	observer := &escalationTestObserver{}
+	svc := newTestService().WithEscalation(store, observer)
+	ctx := escalationTestContext(true, false)
+	res := testResult{Strategy: router.StrategyHMMEmbedding, InstallationID: uuid.New(), TurnType: turntype.MainLoop}
+	turn := svc.beginEscalation(ctx, escalationTestEnvelope(t, 1), router.Request{}, &res)
+	turn.session.Floor = escalation.High
+	require.NoError(t, svc.finishEscalation(ctx, turn, &res))
+	observer.requests = nil
+
+	oversized, err := translate.ParseAnthropic([]byte(`{"model":"claude-opus-4-8","messages":[{"role":"user","content":"` + strings.Repeat("a", HistoryMaxBytes) + `"}]}`))
+	require.NoError(t, err)
+	turn = svc.beginEscalation(ctx, oversized, router.Request{}, &res)
+
+	require.NotNil(t, turn)
+	require.Equal(t, escalation.High, turn.constraint().Floor)
+	require.Zero(t, turn.session.FeatureTurns)
+	require.Empty(t, observer.requests)
 }
