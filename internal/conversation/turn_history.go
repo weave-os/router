@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/translate"
 )
 
@@ -23,7 +24,7 @@ func StripClientHistory(ctx context.Context, log *slog.Logger, env *translate.Re
 	if err := env.StripCommandOutcomes(); err != nil {
 		return ctx, fmt.Errorf("strip command outcomes: %w", err)
 	}
-	if removed, err := env.StripHistoricalCommands(); err != nil {
+	if removed, err := env.StripHistoricalCommands(requestcontext.ClientIdentityFrom(ctx).ClientApp == requestcontext.ClientAppCodex); err != nil {
 		return ctx, fmt.Errorf("strip historical router commands: %w", err)
 	} else if removed > 0 {
 		log.Info("Stripped historical router commands from "+provider+" history", "removed_messages", removed)

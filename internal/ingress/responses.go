@@ -11,15 +11,15 @@ import (
 
 type Responses struct{}
 
-func (Responses) DispatchBodies(body []byte, terminalResponses bool) (nativeBody, conversionBody []byte, err error) {
+func (Responses) DispatchBodies(body []byte, clientApp string) (nativeBody, conversionBody []byte, err error) {
 	nativeBody, err = translate.StripRouterReasoningFromResponsesInput(body)
 	if err != nil {
 		return nil, nil, err
 	}
-	if !terminalResponses {
+	if !requestcontext.SupportsResponsesTerminalSurfaces(clientApp) {
 		return nativeBody, body, nil
 	}
-	nativeBody, err = stripResponsesTerminalArtifacts(nativeBody)
+	nativeBody, err = stripResponsesTerminalArtifacts(nativeBody, clientApp == requestcontext.ClientAppCodex)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -76,12 +76,12 @@ func stripResponsesVisualArtifacts(body []byte) ([]byte, error) {
 	return stripped, nil
 }
 
-func stripResponsesTerminalArtifacts(body []byte) ([]byte, error) {
+func stripResponsesTerminalArtifacts(body []byte, codex bool) ([]byte, error) {
 	stripped, err := translate.StripRouterCommandsFromResponsesInput(body)
 	if err != nil {
 		return nil, fmt.Errorf("strip Responses router command: %w", err)
 	}
-	stripped, err = translate.StripHistoricalCommandsFromResponsesInput(stripped)
+	stripped, err = translate.StripHistoricalCommandsFromResponsesInput(stripped, codex)
 	if err != nil {
 		return nil, err
 	}

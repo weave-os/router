@@ -296,7 +296,7 @@ func TestStripHistoricalCommands_PreservesAvailableSkillsCatalog(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	out, err := translate.StripHistoricalCommandsFromResponsesInput(body)
+	out, err := translate.StripHistoricalCommandsFromResponsesInput(body, true)
 	require.NoError(t, err)
 	var decoded struct {
 		Input []struct {
@@ -335,7 +335,7 @@ func TestStripHistoricalCommands_AvailableSkillsBeforeSkillAttachmentDropsOnlySk
 		},
 	})
 	require.NoError(t, err)
-	out, err := translate.StripHistoricalCommandsFromResponsesInput(body)
+	out, err := translate.StripHistoricalCommandsFromResponsesInput(body, true)
 	require.NoError(t, err)
 	var decoded struct {
 		Input []struct {

@@ -32,7 +32,7 @@ func (s *Service) ProxyOpenAIResponses(ctx context.Context, body []byte, w http.
 		ctx = context.WithValue(ctx, responsesFooterEchoedContextKey{}, true)
 	}
 	ctx = withSubscriptionOnlyWarningEcho(ctx, body)
-	nativeBody, conversionBody, err := s.ingress.Responses.DispatchBodies(body, terminalResponses)
+	nativeBody, conversionBody, err := s.ingress.Responses.DispatchBodies(body, clientApp)
 	if err != nil {
 		return err
 	}

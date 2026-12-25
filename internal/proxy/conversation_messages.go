@@ -20,7 +20,7 @@ func withResponsesRoutingEnvelope(ctx context.Context, body []byte) (context.Con
 	if err := env.StripCommandOutcomes(); err != nil {
 		return ctx, fmt.Errorf("strip Responses routing outcomes: %w", err)
 	}
-	if _, err := env.StripHistoricalCommands(); err != nil {
+	if _, err := env.StripHistoricalCommands(requestcontext.ClientIdentityFrom(ctx).ClientApp == requestcontext.ClientAppCodex); err != nil {
 		return ctx, fmt.Errorf("strip Responses routing directives: %w", err)
 	}
 	env.StripRouterFeedbackArtifacts()

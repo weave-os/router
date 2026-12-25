@@ -74,7 +74,7 @@ func TestRouterDirectives_MatchInstallerRegistry(t *testing.T) {
 		}
 		for _, sigil := range sigils {
 			typed := sigil + d.name + directiveSampleArgs[d.name]
-			stripped, found := stripHistoricalDirective(typed)
+			stripped, found := stripHistoricalDirective(typed, true)
 			assert.True(t, found, "%s is declared in install/directives.tsv but no routerDirectives entry strips it; add one or list it in notRouterHandled", typed)
 			assert.Empty(t, strings.TrimSpace(stripped), "%s", typed)
 		}
