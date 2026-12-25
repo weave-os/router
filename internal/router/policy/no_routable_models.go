@@ -35,7 +35,9 @@ func IsPolicyRejection(err error) bool {
 }
 
 func emptyCandidateError(diagnostics []Diagnostic) error {
-	if slices.ContainsFunc(diagnostics, func(d Diagnostic) bool { return d.Reason == ExclusionContextWindow }) {
+	if slices.ContainsFunc(diagnostics, func(d Diagnostic) bool {
+		return d.Reason == ExclusionContextWindow || d.Reason == ExclusionInputCap
+	}) {
 		return ErrContextWindowExceeded
 	}
 	if slices.ContainsFunc(diagnostics, func(d Diagnostic) bool { return d.Reason == ExclusionImageLimit }) {

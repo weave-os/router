@@ -37,6 +37,7 @@ const (
 	ExclusionToolCapability      ExclusionReason = "tool_capability"
 	ExclusionAmbiguousRoster     ExclusionReason = "ambiguous_roster_id"
 	ExclusionContextWindow       ExclusionReason = "context_window"
+	ExclusionInputCap            ExclusionReason = "input_cap"
 	ExclusionImageLimit          ExclusionReason = "image_limit"
 	ExclusionUnsignedHistory     ExclusionReason = "unsigned_history"
 	ExclusionGatewayNotServed    ExclusionReason = "gateway_not_served"
@@ -285,8 +286,8 @@ func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 			continue
 		}
 		contextWindow := catalog.ContextWindowFor(id)
-		if exceedsContextWindow(req, id, contextWindow) {
-			diagnostics = append(diagnostics, Diagnostic{CatalogID: id, RosterID: rosterID, Reason: ExclusionContextWindow})
+		if reason, excluded := modelLimitExclusion(req, id, contextWindow); excluded {
+			diagnostics = append(diagnostics, Diagnostic{CatalogID: id, RosterID: rosterID, Reason: reason})
 			continue
 		}
 
