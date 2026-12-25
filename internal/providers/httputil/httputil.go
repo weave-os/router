@@ -262,15 +262,11 @@ func StartThroughputWatchdog(ctx context.Context, cancel context.CancelCauseFunc
 		return func() {}, func() {}
 	}
 	var count atomic.Int64
-	start := time.Now()
-	floorRate := float64(minDeltas) / window.Seconds()
+	measureFrom := time.Now().Add(max(minElapsed, 0))
 	done := make(chan struct{})
 	go func() {
-		interval := min(max(window/4, 50*time.Millisecond), 5*time.Second)
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		var windowStartCount int64
-		windowStart := start
+		timer := time.NewTimer(time.Until(measureFrom.Add(window)))
+		defer timer.Stop()
 		subFloorStreak := 0
 		for {
 			select {
@@ -278,21 +274,10 @@ func StartThroughputWatchdog(ctx context.Context, cancel context.CancelCauseFunc
 				return
 			case <-done:
 				return
-			case <-ticker.C:
-				now := time.Now()
-				if now.Sub(start) < minElapsed {
-					windowStartCount = count.Load()
-					windowStart = now
-					continue
-				}
-				elapsed := now.Sub(windowStart)
-				if elapsed < window {
-					continue
-				}
-				cur := count.Load()
-				marks := cur - windowStartCount
-				rate := float64(marks) / elapsed.Seconds()
-				if marks > 0 && rate < floorRate {
+			case <-timer.C:
+				marks := count.Swap(0)
+				timer.Reset(window)
+				if marks > 0 && marks < int64(minDeltas) {
 					subFloorStreak++
 					if subFloorStreak >= 2 {
 						cancel(cause)
@@ -301,13 +286,14 @@ func StartThroughputWatchdog(ctx context.Context, cancel context.CancelCauseFunc
 				} else {
 					subFloorStreak = 0
 				}
-				windowStartCount = cur
-				windowStart = now
 			}
 		}
 	}()
-	return func() { count.Add(1) },
-		sync.OnceFunc(func() { close(done) })
+	return func() {
+		if minElapsed <= 0 || time.Since(measureFrom) >= 0 {
+			count.Add(1)
+		}
+	}, sync.OnceFunc(func() { close(done) })
 }
 
 type StreamOption func(*streamConfig)
