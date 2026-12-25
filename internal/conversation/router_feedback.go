@@ -119,7 +119,7 @@ func (f RouterFeedback) Record(ctx context.Context, req RouterFeedbackRequest) (
 	f.recordSpan(ctx, rated)
 	observability.FromContext(ctx).Info("router.feedback.command",
 		"rating", rated.rating,
-		"feedback", rated.feedback,
+		"feedback_len", len(rated.feedback),
 		"served_model", rated.servedModel,
 		"requested_model", req.RequestedModel,
 		"role", req.Role,
