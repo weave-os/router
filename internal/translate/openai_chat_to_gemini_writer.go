@@ -294,7 +294,11 @@ func geminiResponseFromOpenAIChat(body []byte, model string, basis usage.OutputB
 	}
 	message := gjson.GetBytes(body, "choices.0.message")
 	var parts []any
-	if reasoning := message.Get("reasoning_content").String(); reasoning != "" {
+	reasoning := message.Get("reasoning_content").String()
+	if reasoning == "" {
+		reasoning = message.Get("reasoning").String()
+	}
+	if reasoning != "" {
 		parts = append(parts, map[string]any{"text": reasoning, "thought": true})
 	}
 	if text := message.Get("content").String(); text != "" {
