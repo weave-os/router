@@ -20,20 +20,25 @@ func codexChild(headers http.Header, body []byte) bool {
 		headers.Get("X-Weave-Subagent-Type") != "" || translate.CodexSubagentPath(body) != ""
 }
 
-func codexPickerContext(ctx context.Context, s *Service, headers http.Header, body []byte, conversion translate.ResponsesConversion) context.Context {
+func codexPickerContext(ctx context.Context, s *Service, r *http.Request, body []byte, conversion translate.ResponsesConversion) (context.Context, *http.Request) {
+	headers := r.Header
 	if requestcontext.ClientIdentityFrom(ctx).SessionID != "" && codexChild(headers, body) {
 		key := deriveForceModelSessionKeyForRequest(ctx, nil, requestcontext.APIKeyIDFromContext(ctx), [sessionpin.SessionKeyLen]byte{})
 		enabled, err := routingpolicy.NewForceModelPins(s.pinStore, s.clock.Now).WeaveSubagents(ctx, key)
 		if err != nil {
 			observability.FromContext(ctx).Error("weave-subagents lookup failed", "err", err)
 		} else if enabled {
-			return auth.WithoutClientModelPassthrough(ctx)
+			if headers.Get("X-Weave-Subagent-Type") == "" {
+				r = r.Clone(ctx)
+				r.Header.Set("X-Weave-Subagent-Type", "collab_spawn")
+			}
+			return auth.WithoutClientModelPassthrough(ctx), r
 		}
 	}
 	if ingress.CodexModelSwitched(headers, conversion) {
-		return requestcontext.WithCodexSelectedModel(ctx, conversion.Model, body)
+		return requestcontext.WithCodexSelectedModel(ctx, conversion.Model, body), r
 	}
-	return ctx
+	return ctx, r
 }
 
 func (c turnCommands) weaveSubagents(ctx context.Context, action string) error {

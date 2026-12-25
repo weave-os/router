@@ -57,7 +57,7 @@ func (s *Service) ProxyOpenAIResponses(ctx context.Context, body []byte, w http.
 			"native_only_reasons", ingress.NativeOnlyReasons(conversion.Report, conversionBody))
 	}
 	if portableCodex {
-		ctx = codexPickerContext(ctx, s, r.Header, nativeBody, conversion)
+		ctx, r = codexPickerContext(ctx, s, r, nativeBody, conversion)
 	}
 	ctx = conversation.WithCodexSkillTurn(ctx, conversion.CodexSkill)
 	codexNativeRequest := codexResponsesRequest(ctx, r.Header)
