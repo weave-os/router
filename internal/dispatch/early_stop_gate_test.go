@@ -51,7 +51,11 @@ func TestEarlyStopGate_ReleasesAtFirstToolUse(t *testing.T) {
 
 func TestEarlyStopGate_ReleasesAfterHoldMaxWithoutAnotherWrite(t *testing.T) {
 	rec := newSyncRecorder()
-	g := dispatch.NewEarlyStopGate(rec, slog.Default())
+	buf := dispatch.NewPreludeBuffer(rec)
+	buf.OnSuccessHeaders = func(h http.Header, model string) { h.Add("X-Served", model) }
+	buf.AttemptModel = "rescue"
+	buf.Seal()
+	g := dispatch.NewEarlyStopGate(buf, slog.Default())
 	g.SetHoldMax(10 * time.Millisecond)
 	g.Observe(true)
 	_, _ = g.Write([]byte("event: message_start\ndata: {\"type\":\"message_start\"}\n\n"))
@@ -59,6 +63,7 @@ func TestEarlyStopGate_ReleasesAfterHoldMaxWithoutAnotherWrite(t *testing.T) {
 		"a silent upstream must not hold the client past holdMax")
 	assert.Equal(t, "hold_timeout", g.ReleaseReason())
 	assert.Contains(t, rec.body(), "message_start")
+	assert.Equal(t, []string{"rescue"}, rec.Header().Values("X-Served"))
 }
 
 func TestEarlyStopGate_ReleasesAtHoldCap(t *testing.T) {

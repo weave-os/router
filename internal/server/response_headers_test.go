@@ -139,6 +139,8 @@ func TestResponseHeadersExposeRequestIDInCORS(t *testing.T) {
 
 	want := []string{
 		requestcontext.HeaderRouterDecision,
+		requestcontext.HeaderRouterSwitchReason,
+		requestcontext.HeaderRouterSwitchContext,
 		requestcontext.HeaderRouterForceModelSkipped,
 		requestcontext.HeaderRouterProvider,
 		requestcontext.HeaderRouterModel,

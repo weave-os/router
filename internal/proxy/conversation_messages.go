@@ -36,25 +36,31 @@ func routingEnvelopeForRequest(ctx context.Context, env *translate.RequestEnvelo
 	return env
 }
 
-func routingInputForRequest(ctx context.Context, env *translate.RequestEnvelope, promptText string) (string, []router.ConversationMessage) {
+func routingHistoryEnvelope(ctx context.Context, env *translate.RequestEnvelope) *translate.RequestEnvelope {
 	routingEnv := routingEnvelopeForRequest(ctx, env)
+	if requestcontext.ClientIdentityFrom(ctx).ClientApp == requestcontext.ClientAppDevinDesktop {
+		return routingEnv.WithoutDevinSkillsCatalogs()
+	}
+	return routingEnv
+}
+
+func routingInputForRequest(ctx context.Context, env *translate.RequestEnvelope, promptText string) (string, []router.ConversationMessage) {
+	_, prompt, messages := routingTurnInputForRequest(ctx, env, translate.RoutingFeatures{}, promptText)
+	return prompt, messages
+}
+
+func routingTurnInputForRequest(ctx context.Context, env *translate.RequestEnvelope, feats translate.RoutingFeatures, promptText string) (translate.RoutingFeatures, string, []router.ConversationMessage) {
+	routingEnv := routingHistoryEnvelope(ctx, env)
 	if routingEnv != env {
 		features := routingEnv.RoutingFeatures()
+		feats.LastKind = features.LastKind
 		promptText = features.PromptText
 		if features.OnlyUserMessageText != "" {
 			promptText = features.OnlyUserMessageText
 		}
 	}
 	promptText, messages := routingEnv.RoutingInput(routingHistoryProfile(ctx), promptText)
-	return promptText, routingConversationMessages(messages)
-}
-
-func routingTurnInputForRequest(ctx context.Context, env *translate.RequestEnvelope, feats translate.RoutingFeatures, promptText string) (translate.RoutingFeatures, string, []router.ConversationMessage) {
-	if routingEnv := routingEnvelopeForRequest(ctx, env); routingEnv != env {
-		feats.LastKind = routingEnv.RoutingFeatures().LastKind
-	}
-	routingPromptText, routingMessages := routingInputForRequest(ctx, env, promptText)
-	return feats, routingPromptText, routingMessages
+	return feats, promptText, routingConversationMessages(messages)
 }
 
 func routingHistoryProfile(ctx context.Context) translate.RoutingHistoryProfile {
@@ -69,7 +75,7 @@ func routingHistoryProfile(ctx context.Context) translate.RoutingHistoryProfile 
 }
 
 func routingEndsWithUserPrompt(ctx context.Context, env *translate.RequestEnvelope) bool {
-	return routingEnvelopeForRequest(ctx, env).RoutingEndsWithUserPrompt(routingHistoryProfile(ctx))
+	return routingHistoryEnvelope(ctx, env).RoutingEndsWithUserPrompt(routingHistoryProfile(ctx))
 }
 
 func conversationMessagesForRouting(env *translate.RequestEnvelope) []router.ConversationMessage {

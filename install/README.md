@@ -684,7 +684,9 @@ router-state directives (`$fm`, `$ufm`, `$rf`, `$router-session`,
 `$list-models` lists every model `$force-model` accepts, with the shorthands that
 resolve to each one. The router answers it from the request, judging each model
 with the same installation allowlist, exclusion and provider policy a force is
-checked against, so a model marked `[x]` is one a force will pin.
+checked against, so a model marked `[x]` is one a force will pin. Below the list,
+one line per refusal cause gives a count and what to do about it. When causes are
+mixed, each refused row also names its cause.
 
 `$router-help` prints a summary of how Weave Router works, all available skills,
 and a link to manage subscriptions and org model settings on the dashboard. The

@@ -103,6 +103,52 @@ func TestPrepareOpenAIResponses_PreservesMediumReasoningEffort(t *testing.T) {
 	assert.Equal(t, "medium", mustAs[map[string]any](t, out["reasoning"])["effort"])
 }
 
+func TestPrepare_MinimalReasoningEffortClampsToLowestOfferedLevel(t *testing.T) {
+	// "minimal" is the lowest level OpenAI exposes. A target that does not
+	// offer it must clamp DOWN to its own lowest offered level, never up.
+	// An unknown effort word keeps today's behavior and clamps UP to the top.
+	responsesEffort := func(t *testing.T, env *translate.RequestEnvelope, opts translate.EmitOptions) any {
+		t.Helper()
+		prep, err := env.PrepareOpenAIResponses(http.Header{}, opts)
+		require.NoError(t, err)
+		var out map[string]any
+		require.NoError(t, json.Unmarshal(prep.Body, &out))
+		return mustAs[map[string]any](t, out["reasoning"])["effort"]
+	}
+	geminiThinkingLevel := func(t *testing.T, env *translate.RequestEnvelope, opts translate.EmitOptions) any {
+		t.Helper()
+		prep, err := env.PrepareGemini(http.Header{}, opts)
+		require.NoError(t, err)
+		var out map[string]any
+		require.NoError(t, json.Unmarshal(prep.Body, &out))
+		config := mustAs[map[string]any](t, out["generationConfig"])
+		return mustAs[map[string]any](t, config["thinkingConfig"])["thinkingLevel"]
+	}
+
+	tests := []struct {
+		name    string
+		target  string
+		effort  string
+		want    string
+		prepare func(*testing.T, *translate.RequestEnvelope, translate.EmitOptions) any
+	}{
+		{name: "gpt-6-sol clamps to low", target: "gpt-6-sol", effort: "minimal", want: "low", prepare: responsesEffort},
+		{name: "gpt-5.5 clamps to low", target: "gpt-5.5", effort: "minimal", want: "low", prepare: responsesEffort},
+		{name: "gpt-5.4-pro clamps to medium", target: "gpt-5.4-pro", effort: "minimal", want: "medium", prepare: responsesEffort},
+		{name: "gemini clamps to low", target: "gemini-3.1-pro-preview", effort: "minimal", want: "low", prepare: geminiThinkingLevel},
+		{name: "unknown effort keeps highest", target: "gpt-5.5", effort: "banana", want: "high", prepare: responsesEffort},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := []byte(`{"reasoning_effort":"` + tt.effort + `","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"read","parameters":{"type":"object"}}}]}`)
+			env, err := translate.ParseOpenAI(body)
+			require.NoError(t, err)
+			opts := translate.EmitOptions{TargetModel: tt.target, Capabilities: router.Lookup(tt.target)}
+			assert.Equal(t, tt.want, tt.prepare(t, env, opts))
+		})
+	}
+}
+
 func TestAdaptiveReasoningDelegatesToCrossFormatTargetDefault(t *testing.T) {
 	env, err := translate.ParseAnthropic([]byte(`{"messages":[{"role":"user","content":"hi"}],"thinking":{"type":"adaptive"}}`))
 	require.NoError(t, err)

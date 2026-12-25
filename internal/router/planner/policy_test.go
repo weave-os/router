@@ -57,7 +57,7 @@ func TestDecide_UsesNamedProviderBindings(t *testing.T) {
 
 	base := planner.Inputs{
 		Pin: sessionpin.Pin{
-			Provider:        providers.ProviderMakora,
+			Provider:        providers.ProviderFireworks,
 			Model:           "deepseek/deepseek-v4.1-flash",
 			LastTurnEndedAt: time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC),
 		},
@@ -72,16 +72,16 @@ func TestDecide_UsesNamedProviderBindings(t *testing.T) {
 		},
 	}
 
-	makoraPin := planner.Decide(base, planner.EVConfig{ExpectedRemainingTurns: 3})
-	assert.InDelta(t, -0.087, makoraPin.ExpectedSavingsUSD, 1e-9)
-	assert.False(t, makoraPin.PinPriceFallback)
-	assert.False(t, makoraPin.FreshPriceFallback)
+	fireworksPin := planner.Decide(base, planner.EVConfig{ExpectedRemainingTurns: 3})
+	assert.InDelta(t, -0.084, fireworksPin.ExpectedSavingsUSD, 1e-9)
+	assert.False(t, fireworksPin.PinPriceFallback)
+	assert.False(t, fireworksPin.FreshPriceFallback)
 
 	openRouterPinInput := base
 	openRouterPinInput.Pin.Provider = providers.ProviderOpenRouter
 	openRouterPin := planner.Decide(openRouterPinInput, planner.EVConfig{ExpectedRemainingTurns: 3})
 	assert.InDelta(t, -0.075, openRouterPin.ExpectedSavingsUSD, 1e-9)
-	assert.NotEqual(t, makoraPin.ExpectedSavingsUSD, openRouterPin.ExpectedSavingsUSD,
+	assert.NotEqual(t, fireworksPin.ExpectedSavingsUSD, openRouterPin.ExpectedSavingsUSD,
 		"the pin's named provider must affect its cache economics")
 }
 

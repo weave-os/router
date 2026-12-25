@@ -80,6 +80,9 @@ func (e *RequestEnvelope) PrepareAnthropic(in http.Header, opts EmitOptions) (pr
 	if maxOutputTokens := modelOutputTokenCap(opts.TargetModel); maxOutputTokens > 0 {
 		body = clampFieldBytes(body, "max_tokens", int64(maxOutputTokens))
 	}
+	if opts.TargetProvider == providers.ProviderAnthropic || opts.TargetProvider == providers.ProviderAnthropicGateway {
+		body = fitAnthropicImages(body)
+	}
 	return providers.PreparedRequest{Body: body, Headers: deriveAnthropicHeaders(in, opts, body), ResponseToolNames: toolAliases}, nil
 }
 
@@ -559,31 +562,6 @@ func writeAnthropicContentValue(jw *jsonWriter, content gjson.Result) {
 		return true
 	})
 	jw.EndArr()
-}
-
-func buildAnthropicImageBlock(urlStr string) string {
-	jw := newJSONWriter()
-	jw.Obj()
-	jw.Key("type")
-	jw.Str("image")
-	jw.Key("source")
-	jw.Obj()
-	if mime, data, ok := parseDataURL(urlStr); ok {
-		jw.Key("type")
-		jw.Str("base64")
-		jw.Key("media_type")
-		jw.Str(mime)
-		jw.Key("data")
-		jw.Str(data)
-	} else {
-		jw.Key("type")
-		jw.Str("url")
-		jw.Key("url")
-		jw.Str(urlStr)
-	}
-	jw.EndObj()
-	jw.EndObj()
-	return string(jw.Bytes())
 }
 
 func writeAnthropicMaxTokens(jw *jsonWriter, body []byte, targetModel string, capabilities router.ModelSpec) {

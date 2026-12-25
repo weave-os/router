@@ -3,6 +3,8 @@ package otel
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cenkalti/backoff/v5"
 	"google.golang.org/protobuf/proto"
 
 	"weave-os/router/internal/telemetry"
@@ -52,6 +55,7 @@ type Emitter struct {
 	closed       atomic.Bool
 	exportCtx    context.Context
 	cancelExport context.CancelFunc
+	retryTraces  bool
 }
 
 func NewEmitter(cfg EmitterConfig) (*Emitter, error) {
@@ -91,6 +95,12 @@ func NewEmitter(cfg EmitterConfig) (*Emitter, error) {
 		resource:     buildResource(cfg.ServiceName, cfg.ResourceAttrs),
 		batchSz:      cfg.BatchSize,
 		flushInt:     cfg.FlushInterval,
+		retryTraces:  isManagedIngest(cfg),
+	}
+	if e.retryTraces {
+		e.client.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
 	}
 
 	e.wg.Add(cfg.Workers * 2)
@@ -254,6 +264,27 @@ func (e *Emitter) logWorker() {
 }
 
 func (e *Emitter) exportBatch(spans []*tracev1.Span) {
+	err := e.postSpans(spans)
+	if e.retryTraces && errors.Is(err, context.DeadlineExceeded) {
+		retry := reportingSpans(spans)
+		if len(retry) > 0 {
+			retryBackoff := backoff.NewExponentialBackOff()
+			retryBackoff.Reset()
+			select {
+			case <-e.exportCtx.Done():
+				return
+			case <-time.After(retryBackoff.NextBackOff()):
+			}
+			observability.Get().Warn("Retrying timed out OTLP reporting spans", "span_count", len(retry), "batch_size", len(spans))
+			err = e.postSpans(retry)
+		}
+	}
+	if err != nil {
+		observability.Get().Warn("OTLP export request failed", "err", err, "signal", "traces")
+	}
+}
+
+func (e *Emitter) postSpans(spans []*tracev1.Span) error {
 	req := &coltracepb.ExportTraceServiceRequest{
 		ResourceSpans: []*tracev1.ResourceSpans{{
 			Resource: e.resource,
@@ -266,10 +297,9 @@ func (e *Emitter) exportBatch(spans []*tracev1.Span) {
 
 	body, err := proto.Marshal(req)
 	if err != nil {
-		observability.Get().Warn("Failed to marshal OTLP export request", "err", err)
-		return
+		return fmt.Errorf("marshal OTLP export request: %w", err)
 	}
-	e.post(e.endpoint, body)
+	return e.post(e.endpoint, body)
 }
 
 func (e *Emitter) exportLogBatch(records []*logsv1.LogRecord) {
@@ -288,14 +318,15 @@ func (e *Emitter) exportLogBatch(records []*logsv1.LogRecord) {
 		observability.Get().Warn("Failed to marshal OTLP log export request", "err", err)
 		return
 	}
-	e.post(e.logEndpoint, body)
+	if err := e.post(e.logEndpoint, body); err != nil {
+		observability.Get().Warn("OTLP export request failed", "err", err, "signal", "logs")
+	}
 }
 
-func (e *Emitter) post(endpoint string, body []byte) {
+func (e *Emitter) post(endpoint string, body []byte) error {
 	httpReq, err := http.NewRequestWithContext(e.exportCtx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		observability.Get().Warn("Failed to create OTLP export HTTP request", "err", err)
-		return
+		return err
 	}
 	httpReq.Header.Set("Content-Type", "application/x-protobuf")
 	for k, v := range e.headers {
@@ -304,8 +335,7 @@ func (e *Emitter) post(endpoint string, body []byte) {
 
 	resp, err := e.client.Do(httpReq)
 	if err != nil {
-		observability.Get().Warn("OTLP export request failed", "err", err)
-		return
+		return err
 	}
 	defer func() {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
@@ -315,4 +345,5 @@ func (e *Emitter) post(endpoint string, body []byte) {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		observability.Get().Warn("OTLP export returned non-2xx status", "status", resp.StatusCode)
 	}
+	return nil
 }

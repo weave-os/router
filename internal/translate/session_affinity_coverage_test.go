@@ -47,7 +47,6 @@ var expectedSessionAffinityMechanism = map[string]sessionAffinityMechanism{
 var defaultMechanismProviders = map[string]struct{}{
 	providers.ProviderFireworks:   {},
 	providers.ProviderDeepInfra:   {},
-	providers.ProviderMakora:      {},
 	providers.ProviderMiniMax:     {},
 	providers.ProviderTogether:    {},
 	providers.ProviderMeta:        {},

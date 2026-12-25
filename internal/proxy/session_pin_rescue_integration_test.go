@@ -64,7 +64,7 @@ func TestProxyMessages_CrossModelRescueKeepsNextTurnOnPinnedBinding(t *testing.T
 		anthropicModels = append(anthropicModels, model)
 		attempt := len(anthropicModels)
 		mu.Unlock()
-		if attempt <= dispatch.MaxSameBindingRetries+1 {
+		if attempt != dispatch.MaxSameBindingRetries+2 {
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(statusOverloaded)
 			_, _ = io.WriteString(w, overloadedSSE)
@@ -115,6 +115,12 @@ func TestProxyMessages_CrossModelRescueKeepsNextTurnOnPinnedBinding(t *testing.T
 		gotAnthropic, gotFireworks)
 	assert.Equal(t, providers.ProviderAnthropic, second.Header().Get(requestcontext.HeaderRouterProvider))
 	assert.Equal(t, "claude-opus-4-8", second.Header().Get(requestcontext.HeaderRouterModel))
+	assert.Empty(t, first.Result().Header.Get("X-Router-Switch-Reason"))
+	assert.Equal(t, "session_pin", second.Result().Header.Get("X-Router-Switch-Reason"))
+
+	third := runRescueTurn(t, svc, []byte(`{"model":"claude-opus-4-8","stream":true,"messages":[{"role":"user","content":"resume this session"}]}`))
+	assert.Equal(t, "deepseek/deepseek-v4-pro", third.Result().Header.Get(requestcontext.HeaderRouterModel))
+	assert.Equal(t, "fallback", third.Result().Header.Get("X-Router-Switch-Reason"))
 }
 
 func runRescueTurn(t *testing.T, svc *proxy.Service, body []byte) *httptest.ResponseRecorder {

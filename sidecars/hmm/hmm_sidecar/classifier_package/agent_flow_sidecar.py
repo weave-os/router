@@ -333,12 +333,17 @@ class AgentFlowHMMSidecar:
         )
         return [vectors[text] for text in texts]
 
-    def _uncached_embedding_call_kwargs(self, model: str) -> dict[str, Any]:
+    def _uncached_embedding_call_kwargs(
+        self, model: str, rolling_concurrency: int | None = None
+    ) -> dict[str, Any]:
         """The exact kwargs the live ``embed_texts_uncached`` call uses."""
         kwargs = self._embedding_call_base_kwargs(model)
         # Only the uncached path: the replay-cache callers are offline and their
         # batches are paced on purpose.
-        kwargs["vertex_request_concurrency"] = self.embedding_request_concurrency
+        kwargs["vertex_request_concurrency"] = (
+            rolling_concurrency or self.embedding_request_concurrency
+        )
+        kwargs["vertex_fixed_batches"] = rolling_concurrency is None
         if self.embedding_request_timeout_seconds is not None:
             kwargs["vertex_request_timeout"] = self.embedding_request_timeout_seconds
         return kwargs
@@ -417,7 +422,7 @@ class AgentFlowHMMSidecar:
         return readout
 
     async def ainfer_turns_with_timings(
-        self, turns: list[LiveFlowTurn]
+        self, turns: list[LiveFlowTurn], *, rolling_concurrency: int | None = None
     ) -> tuple[AgentFlowHMMReadout, InferTimings | None]:
         """Same as :meth:`ainfer_turns`, plus the per-stage cost of producing it.
 
@@ -523,7 +528,9 @@ class AgentFlowHMMSidecar:
                     )
                 return await self._embed_uncached(
                     documents_to_fetch,
-                    **self._uncached_embedding_call_kwargs(embedding_model),
+                    **self._uncached_embedding_call_kwargs(
+                        embedding_model, rolling_concurrency
+                    ),
                 )
 
             single_flight = await self._embedding_single_flight.resolve(

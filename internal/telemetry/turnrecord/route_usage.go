@@ -74,19 +74,19 @@ type RouteUsageParamsInput struct {
 	Report           router.RouteUsageReport
 }
 
-func BuildRouteUsageParams(in RouteUsageParamsInput) (InsertTelemetryParams, bool) {
+func BuildRouteUsageParams(in RouteUsageParamsInput) (InsertTelemetryParams, int, bool) {
 	if in.InstallationID == uuid.Nil {
-		return InsertTelemetryParams{}, false
+		return InsertTelemetryParams{}, 0, false
 	}
 	var tel RouteUsageTelemetry
 	if len(in.TelemetryPayload) > 0 {
 		if err := json.Unmarshal(in.TelemetryPayload, &tel); err != nil {
-			return InsertTelemetryParams{}, false
+			return InsertTelemetryParams{}, 0, false
 		}
 	}
 	requestID := tel.RequestID
 	if requestID == "" {
-		return InsertTelemetryParams{}, false
+		return InsertTelemetryParams{}, 0, false
 	}
 	servedModel, _ := armid.SplitEffort(in.Usage.ServedModel)
 	baselineModel := cmp.Or(tel.BaselineModel, tel.RequestedModel)
@@ -154,7 +154,7 @@ func BuildRouteUsageParams(in RouteUsageParamsInput) (InsertTelemetryParams, boo
 		PlannerPinCacheCold:       tel.PlannerPinCacheCold,
 		PolicyPinRequested:        tel.PolicyPinRequested,
 		PolicyPinHonoured:         tel.PolicyPinHonoured,
-	}, true
+	}, warmPrefill, true
 }
 
 func routeUsageWarmPrefill(in RouteUsageParamsInput, tel RouteUsageTelemetry, servedModel, baselineModel string) int {

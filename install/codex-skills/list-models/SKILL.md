@@ -8,10 +8,11 @@ description: "List the models this Codex session can pin through the Weave Route
 # Weave Router forceable models
 
 A bare `$list-models` is answered by the Weave Router itself: it replies with every
-model `$force-model` accepts, grouped by provider, with `[x]` for models this
-installation lets you force and `[ ]` for ones its policy refuses, plus the
-shorthands (`opus`, `sol`, `luna`, …) that resolve to each one. When that reply is
-already in the conversation, just present it; there is nothing to run.
+model `$force-model` accepts, grouped by provider, with `[x]` for models you can
+force here and `[ ]` for refused ones, plus the shorthands (`opus`, `sol`, `luna`,
+…) that resolve to each one. Below the list, one line per refusal cause gives a
+count and what to do about it, and when causes are mixed each refused row also
+names its cause. If the reply is already in the conversation, present it directly.
 
 If you are reading this instead, the router did not answer the directive (an older
 router, or the directive was not the whole message). Run:
