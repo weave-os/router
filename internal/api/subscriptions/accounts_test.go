@@ -31,11 +31,15 @@ func (r keyRepo) GetActiveByHashWithInstallation(context.Context, string) (*auth
 	return apiKey, &auth.Installation{ID: "installation", ExternalID: "org-test"}, nil
 }
 
-func (keyRepo) MarkUsed(context.Context, string) (bool, error) { return false, nil }
+func (keyRepo) MarkUsed(context.Context, string) (bool, bool, error) { return false, true, nil }
+
+func (keyRepo) RefreshLastUsed(context.Context, string) (bool, error) { return true, nil }
 
 type installationRepo struct{ auth.InstallationRepository }
 
-func (installationRepo) MarkFirstRequestServed(context.Context, string) error { return nil }
+func (installationRepo) MarkFirstRequestServed(context.Context, string) (bool, error) {
+	return true, nil
+}
 
 type accountRepo struct {
 	auth.SubscriptionAccountRepository
