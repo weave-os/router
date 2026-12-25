@@ -327,7 +327,7 @@ cx_home="$work/codex-user"; mkdir -p "$cx_home"
 run_install "$cx_home" --codex --scope user
 codex_skills="$(cd "$cx_home/.codex/skills" && ls -d */ 2>/dev/null | tr -d '/' | grep -vx build | sort | tr '\n' ' ' | sed 's/ $//')"
 check "codex user install writes a skill per supported directive" \
-  "disable-routing fm force-model force-parent list-models rf router-feedback router-help router-off router-on router-session router-status ufm unforce-model" "$codex_skills"
+  "disable-routing fm force-model force-parent list-models rf router-feedback router-help router-off router-on router-session router-status ufm unforce-model weave-subagents" "$codex_skills"
 check "codex install writes no prompt wrappers" "" \
   "$(ls "$cx_home/.codex/prompts" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
 

@@ -23,9 +23,10 @@ var notRouterHandled = map[string]string{
 // directiveSampleArgs are arguments a directive needs before its parser
 // accepts it.
 var directiveSampleArgs = map[string]string{
-	"force-model":  " gpt-5",
-	"fm":           " gpt-5",
-	"force-parent": " gpt-5",
+	"force-model":     " gpt-5",
+	"fm":              " gpt-5",
+	"force-parent":    " gpt-5",
+	"weave-subagents": " on",
 }
 
 type installerDirective struct {

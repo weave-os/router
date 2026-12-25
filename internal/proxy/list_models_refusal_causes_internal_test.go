@@ -314,7 +314,7 @@ func TestForceModel_RefusalTextIsUnchanged(t *testing.T) {
 	svc := refusalCauseService(upstream, providers.ProviderAnthropic, providers.ProviderOpenRouter)
 	ctx := entitlement.WithProductScope(refusalCauseContext(requestcontext.ClientAppClaudeCode), entitlement.PlanMax)
 
-	reply := claudeCommandReply(t, ctx, svc, "/force-model opus")
+	reply := claudeCommandReply(t, ctx, svc, "/force-model claude-opus-5-5")
 
 	assert.Contains(t, reply, "force-model rejected: claude-opus-5-5 is excluded on this installation · keeping automatic routing.")
 	assert.NotContains(t, reply, "refused (", "cause labels belong to the list")

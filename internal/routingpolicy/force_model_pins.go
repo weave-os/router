@@ -13,6 +13,8 @@ import (
 	"weave-os/router/internal/translate"
 )
 
+const reasonWeaveSubagents = "weave_subagents"
+
 const ForceModelSessionRole = "force_model"
 
 type ForceModelPins struct {
@@ -87,7 +89,7 @@ func (fp ForceModelPins) Load(
 		observability.FromContext(ctx).Error("force-model session pin lookup failed", "err", err)
 		return sessionpin.Pin{}, false, false
 	}
-	if found && IsUserUnforcedPin(pin) {
+	if found && (IsUserUnforcedPin(pin) || pin.Reason == reasonWeaveSubagents) {
 		return pin, false, true
 	}
 	if !found || !pin.PinnedUntil.After(fp.now()) || !IsUserForcedReason(pin.Reason) || pin.Model == "" || pin.Provider == "" {
@@ -105,6 +107,22 @@ func (fp ForceModelPins) Clear(
 	installationID uuid.UUID,
 	sessionKey [sessionpin.SessionKeyLen]byte,
 ) error {
+	return fp.setControl(ctx, installationID, sessionKey, ReasonUserUnforced)
+}
+
+func (fp ForceModelPins) WeaveSubagents(ctx context.Context, key [sessionpin.SessionKeyLen]byte) (bool, error) {
+	if fp.store == nil {
+		return false, nil
+	}
+	pin, found, err := fp.store.Get(ctx, key, ForceModelSessionRole)
+	return found && pin.Reason == reasonWeaveSubagents && pin.PinnedUntil.After(fp.now()), err
+}
+
+func (fp ForceModelPins) EnableWeaveSubagents(ctx context.Context, installationID uuid.UUID, key [sessionpin.SessionKeyLen]byte) error {
+	return fp.setControl(ctx, installationID, key, reasonWeaveSubagents)
+}
+
+func (fp ForceModelPins) setControl(ctx context.Context, installationID uuid.UUID, sessionKey [sessionpin.SessionKeyLen]byte, reason string) error {
 	if fp.store == nil || installationID == uuid.Nil {
 		return nil
 	}
@@ -115,7 +133,7 @@ func (fp ForceModelPins) Clear(
 		SessionKey:     sessionKey,
 		Role:           ForceModelSessionRole,
 		InstallationID: installationID,
-		Reason:         ReasonUserUnforced,
+		Reason:         reason,
 		TurnCount:      1,
 		PinnedUntil:    PinNeverExpires,
 	}

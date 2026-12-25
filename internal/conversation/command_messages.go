@@ -32,6 +32,10 @@ func RouterHelpMessage(prefix string, format translate.Format) string {
 	if prefix == "" {
 		prefix = "/"
 	}
+	var codexHelp string
+	if prefix == "$" {
+		codexHelp = "  $weave-subagents on|off    Follow the picker in this chat and route subagents automatically\n"
+	}
 	body := fmt.Sprintf(
 		"Automatically picks the best model for each turn across your connected subscriptions and providers.\n\n"+
 			"Commands:\n"+
@@ -40,7 +44,7 @@ func RouterHelpMessage(prefix string, format translate.Format) string {
 			"  %slist-models                List models you can pin\n"+
 			"  %sforce-model <model> (%sfm) Pin this session to a model (optional :low/:medium/:high/:max)\n"+
 			"  %sforce-parent <model>       Pin only this parent thread while subagents route automatically\n"+
-			"  %sunforce-model (%sufm)       Clear an active pin and resume automatic routing\n"+
+			codexHelp+"  %sunforce-model (%sufm)       Clear an active pin and resume automatic routing\n"+
 			"  %srouter-feedback (%srf)     Rate or report a routing decision (e.g. %srf+ or %srf- too slow)\n"+
 			"  %srouter-session             Show this session's ID and dashboard link\n"+
 			"  %srouter-help                Show this help summary\n\n"+

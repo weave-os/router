@@ -10,6 +10,10 @@ var routerDirectives = [...]routerDirective{
 		_, found, stripped := parseForceModelCommandFromSource(text, false)
 		return found, stripped
 	}},
+	{names: []string{"weave-subagents"}, parse: func(text string) (bool, string) {
+		_, found := parseCodexSubagents(text)
+		return found, ""
+	}},
 	{names: []string{"router-feedback", "rf"}, parse: func(text string) (bool, string) {
 		_, found, stripped := parseRouterFeedbackCommand(text)
 		return found, stripped
