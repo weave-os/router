@@ -135,7 +135,7 @@ func mapStopReason(reason any) string {
 	switch s {
 	case "end_turn":
 		return "stop"
-	case "max_tokens":
+	case "max_tokens", "model_context_window_exceeded":
 		return "length"
 	case "stop_sequence":
 		return "stop"
