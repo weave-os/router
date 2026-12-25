@@ -39,7 +39,7 @@ func inspectSSEPrelude(
 
 			event, consumed := framing.Next(buffered.Bytes())
 			if consumed != 0 {
-				eventType, data := sse.ParseEvent(event)
+				eventType, data := sse.ParseJSONEvent(event)
 				if bytes.Equal(eventType, []byte("error")) {
 					return nil, &providers.UpstreamErrorResponse{
 						Status: anthropicSSEErrorStatus(data),

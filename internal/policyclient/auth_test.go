@@ -2,10 +2,13 @@ package policyclient
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -21,6 +24,37 @@ type staticTokenProvider struct{}
 
 func (staticTokenProvider) Token(context.Context) (*auth.Token, error) {
 	return &auth.Token{Value: "test-id-token", Type: "Bearer"}, nil
+}
+
+func TestGoogleIDTokenMetadataExpiry(t *testing.T) {
+	// The metadata SDK caches environment detection process-wide.
+	if os.Getenv("POLICYCLIENT_METADATA_TEST") == "" {
+		executable, err := os.Executable()
+		require.NoError(t, err)
+		cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestGoogleIDTokenMetadataExpiry$")
+		cmd.Env = []string{"POLICYCLIENT_METADATA_TEST=1", "HOME=" + t.TempDir()}
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+		return
+	}
+
+	const audience = "https://classifier.example"
+	expires := time.Now().Add(20 * time.Minute).Unix()
+	payload := fmt.Sprintf(`{"aud":%q,"exp":%d}`, audience, expires)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/computeMetadata/v1/instance/service-accounts/default/identity", r.URL.Path)
+		assert.Equal(t, audience, r.URL.Query().Get("audience"))
+		w.Header().Set("Metadata-Flavor", "Google")
+		_, _ = fmt.Fprintf(w, "e30.%s.synthetic", base64.RawURLEncoding.EncodeToString([]byte(payload)))
+	}))
+	defer server.Close()
+	t.Setenv("GCE_METADATA_HOST", server.Listener.Addr().String())
+
+	creds, err := newGoogleIDTokenCredentials(audience)
+	require.NoError(t, err)
+	token, err := creds.Token(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, expires, token.Expiry.Unix())
 }
 
 func TestGoogleIDTokenClientAuthenticatesEveryEndpoint(t *testing.T) {

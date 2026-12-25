@@ -321,3 +321,18 @@ func BenchmarkScannerOnly(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkProviderEvent(b *testing.B) {
+	for name, raw := range map[string]string{
+		"single": "event: message\ndata: {\"type\":\"message\",\"index\":1}",
+		"joined": "event: message\r\ndata: {\"type\":\"message\",\r\ndata: \"index\":1}",
+	} {
+		b.Run(name, func(b *testing.B) {
+			event := []byte(raw)
+			b.ReportAllocs()
+			for b.Loop() {
+				_, splitNextBufferedBenchmarkSink = sse.ParseJSONEvent(event)
+			}
+		})
+	}
+}

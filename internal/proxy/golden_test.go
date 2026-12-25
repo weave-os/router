@@ -336,7 +336,7 @@ func goldenClientResponse(rec *httptest.ResponseRecorder) goldenResponse {
 				event, n = body, len(body)
 			}
 			body = body[n:]
-			eventType, data := sse.ParseEvent(event)
+			eventType, data := sse.ParseJSONEvent(event)
 			if len(eventType) == 0 && len(data) == 0 {
 				continue
 			}
@@ -554,6 +554,7 @@ func TestGolden(t *testing.T) {
 	scenarios := append(goldenInferenceScenarios(), goldenInferenceExecutionScenarios()...)
 	scenarios = append(scenarios, goldenCredentialScenarios()...)
 	scenarios = append(scenarios, goldenUpstreamGatewayCredentialScenarios()...)
+	scenarios = append(scenarios, goldenClaudeBYOKRescues()...)
 	scenarios = append(scenarios, goldenBYOKProviderCredentialScenarios()...)
 	scenarios = append(scenarios, goldenRouterAtomScenarios()...)
 	scenarios = append(scenarios, goldenRoutingPolicyScenarios()...)

@@ -353,7 +353,7 @@ func (c *Client) Proxy(callerCtx context.Context, decision router.Decision, prep
 					break
 				}
 				responseFrames = responseFrames[eventByteCount:]
-				_, payload := sse.ParseEvent(event)
+				_, payload := sse.ParseJSONEvent(event)
 				if eventType := gjson.GetBytes(payload, "type").String(); eventType == "response.failed" || eventType == "error" {
 					terminalResponseError = &providers.UpstreamErrorResponse{Status: responsesFailureStatus(payload), Body: bytes.Clone(payload)}
 				}

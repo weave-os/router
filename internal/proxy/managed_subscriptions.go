@@ -11,6 +11,7 @@ import (
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/credentials/usage"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
@@ -252,7 +253,7 @@ func (s *Service) recordManagedSubscriptionFailure(ctx context.Context, provider
 	if provider == providers.ProviderAnthropic && credentials.AnthropicSubscriptionModelRejected(attemptErr) {
 		s.credentials.SubscriptionModels.DenyManaged("account:"+lease.AccountID, lease.AccountID, provider, model, s.clock.Now().Add(credentials.SubscriptionModelDenialTTL))
 		observability.FromContext(ctx).Warn("Managed subscription account cannot access model",
-			"provider", poolProvider, "account_id", lease.AccountID, "model", model)
+			"provider", poolProvider, "account_id", lease.AccountID, logsafe.Attr("model", model))
 		return true
 	}
 	if provider == providers.ProviderAnthropic && credentials.AnthropicClientAppRefused(ctx, attemptErr) {
@@ -266,7 +267,7 @@ func (s *Service) recordManagedSubscriptionFailure(ctx context.Context, provider
 	if provider == providers.ProviderOpenAI && credentials.CodexSubscriptionModelRejected(attemptErr) {
 		s.credentials.SubscriptionModels.DenyManaged("account:"+lease.AccountID, lease.AccountID, provider, model, s.clock.Now().Add(credentials.SubscriptionModelDenialTTL))
 		observability.FromContext(ctx).Warn("Managed subscription account cannot access model",
-			"provider", poolProvider, "account_id", lease.AccountID, "model", model)
+			"provider", poolProvider, "account_id", lease.AccountID, logsafe.Attr("model", model))
 		return true
 	}
 	if provider == providers.ProviderAnthropic && providers.IsUpstreamCredentialRefusal(attemptErr) {

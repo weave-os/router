@@ -21,7 +21,9 @@ import logging
 import os
 import time
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -34,6 +36,23 @@ INFER_DEADLINE_ENV = "HMM_INFER_DEADLINE_SECONDS"
 DEFAULT_MAX_PRIOR_AGE_SECONDS = 300.0
 MAX_PRIOR_AGE_ENV = "HMM_DEGRADED_PRIOR_MAX_AGE_SECONDS"
 LAST_READOUT_MAX_SESSIONS = 2048
+
+# Shielded inference inherits its caller's budget for entering shared queues.
+queue_deadline: ContextVar[float | None] = ContextVar("queue_deadline", default=None)
+
+
+@contextmanager
+def bound_queue_waits(deadline: float | None) -> Iterator[None]:
+    outer = queue_deadline.get()
+    if deadline is None or (outer is not None and outer <= deadline):
+        yield
+        return
+    token = queue_deadline.set(deadline)
+    try:
+        yield
+    finally:
+        queue_deadline.reset(token)
+
 
 # Process-local serving counters for inference that outran the deadline and
 # was left running instead of cancelled (see `_keep_warming` below). ``live``
@@ -198,7 +217,13 @@ async def infer_within_deadline(
     cold miss.
     """
     started_at = time.monotonic()
-    task = asyncio.ensure_future(infer())
+    deadline = (
+        asyncio.get_running_loop().time() + deadline_seconds
+        if deadline_seconds is not None
+        else None
+    )
+    with bound_queue_waits(deadline):
+        task = asyncio.ensure_future(infer())
     retain_inference_task(task)
     try:
         readout, timings = await asyncio.wait_for(

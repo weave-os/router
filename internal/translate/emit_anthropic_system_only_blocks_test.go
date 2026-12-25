@@ -312,7 +312,7 @@ func TestPrepareAnthropic_SystemToolDeltaAfterStrippedHistoricalDirective(t *tes
 	}`)
 	env, err := translate.ParseAnthropic(body)
 	require.NoError(t, err)
-	removed, err := env.StripHistoricalCommands()
+	removed, err := env.StripHistoricalCommands(false)
 	require.NoError(t, err)
 	require.Equal(t, 1, removed)
 	prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{TargetModel: "claude-opus-5-5"})

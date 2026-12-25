@@ -123,8 +123,8 @@ var (
 	anthropicAdaptiveFallbackAutoTools = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffBetweenTools}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback, CapAutoToolChoiceOnly, CapSamplingParamsUnsupported)
 	anthropicExtended                  = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high"}, SupportsBudget: true}, CapExtendedThinking, CapAssistantPrefill, CapTemperatureOrTopP)
 
-	anthropicFable5  = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffAdaptiveLowEffort}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback, CapSamplingParamsUnsupported)
-	anthropicFable52 = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffAdaptiveLowEffort}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback, CapAutoToolChoiceOnly, CapSamplingParamsUnsupported)
+	anthropicFable5            = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffAdaptiveLowEffort}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback, CapSamplingParamsUnsupported)
+	anthropicAlwaysOnAutoTools = NewSpecWithReasoning(ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffAdaptiveLowEffort}, CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback, CapAutoToolChoiceOnly, CapSamplingParamsUnsupported)
 )
 
 var (
@@ -150,13 +150,11 @@ var openAICompatBase = NewSpec()
 
 var registry = map[string]ModelSpec{
 	"claude-fable-5":    anthropicFable5,
-	"claude-fable-5-2":  anthropicFable52,
-	"claude-mythos-5-2": anthropicFable52,
-	"claude-opus-5-5": NewSpecWithReasoning(
-		ReasoningCapabilities{Levels: []string{"low", "medium", "high", "max", "xhigh"}, AlwaysOn: true, ThinkingOff: ThinkingOffAdaptiveLowEffort},
-		CapAdaptiveThinking, CapExtendedContext, CapXhighEffort, CapServerSideFallback,
-		CapAutoToolChoiceOnly, CapSamplingParamsUnsupported,
-	),
+	"claude-fable-5-2":  anthropicAlwaysOnAutoTools,
+	"claude-mythos-5-2": anthropicAlwaysOnAutoTools,
+	"claude-opus-5-5":   anthropicAlwaysOnAutoTools,
+	"claude-opus-5-6":   anthropicAlwaysOnAutoTools,
+	"claude-sonnet-5-6": anthropicAlwaysOnAutoTools,
 	"claude-sonnet-5-5": anthropicAdaptiveFallbackAutoTools,
 	"claude-opus-5":     anthropicAdaptiveFallback,
 	"claude-opus-4-8":   anthropicAdaptiveXhigh,
@@ -270,6 +268,7 @@ var registry = map[string]ModelSpec{
 	"qwen/qwen3-coder-next":            openAICompatBase,
 	"qwen/qwen3-next-80b-a3b-instruct": openAICompatBase,
 	"qwen/qwen3.8-max":                 openAICompatBase,
+	"qwen/qwen3.8-flash":               openAICompatBase,
 
 	"minimax/minimax-m3.1-flash": minimaxM31Flash,
 }

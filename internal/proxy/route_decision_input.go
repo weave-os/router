@@ -61,10 +61,13 @@ func (in routeInput) routingFeatures(env *translate.RequestEnvelope) translate.R
 	return features
 }
 
-func (in routeInput) parse(body []byte) (*translate.RequestEnvelope, router.TranslationRequirements, error) {
+func (in routeInput) parse(body []byte, compactClaude bool) (*translate.RequestEnvelope, router.TranslationRequirements, error) {
 	parse := translate.ParseOpenAI
 	if in.endpoint == router.EndpointAnthropicMessages {
 		parse = translate.ParseAnthropic
+		if compactClaude {
+			parse = translate.ParseClaudeCodeRoute
+		}
 	}
 	env, err := parse(body)
 	if err != nil {

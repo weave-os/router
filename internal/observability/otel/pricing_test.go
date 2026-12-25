@@ -18,11 +18,13 @@ var lookupTestCases = []struct {
 	{name: "claude-fable-5-2", model: "claude-fable-5-2", wantInput: 8.00, wantOutput: 40.00},
 	{name: "claude-fable-5", model: "claude-fable-5", wantInput: 10.00, wantOutput: 50.00},
 	{name: "claude-opus-5-5", model: "claude-opus-5-5", wantInput: 4.00, wantOutput: 20.00},
+	{name: "claude-opus-5-6", model: "claude-opus-5-6", wantInput: 4.00, wantOutput: 20.00},
 	{name: "claude-opus-5", model: "claude-opus-5", wantInput: 5.00, wantOutput: 25.00},
 	{name: "claude-opus-4-8", model: "claude-opus-4-8", wantInput: 5.00, wantOutput: 25.00},
 	{name: "claude-opus-4-7", model: "claude-opus-4-7", wantInput: 5.00, wantOutput: 25.00},
 	{name: "claude-opus-4-6", model: "claude-opus-4-6", wantInput: 5.00, wantOutput: 25.00},
 	{name: "claude-sonnet-5-5", model: "claude-sonnet-5-5", wantInput: 2.00, wantOutput: 10.00},
+	{name: "claude-sonnet-5-6", model: "claude-sonnet-5-6", wantInput: 2.00, wantOutput: 10.00},
 	{name: "claude-haiku-5-5", model: "claude-haiku-5-5", wantInput: 0.10, wantOutput: 0.50},
 	{name: "claude-sonnet-5", model: "claude-sonnet-5", wantInput: 2.00, wantOutput: 10.00},
 	{name: "claude-sonnet-4-5", model: "claude-sonnet-4-5", wantInput: 3.00, wantOutput: 15.00},
@@ -103,6 +105,11 @@ var lookupTestCases = []struct {
 
 	// ── Tencent ────────────────────────────────────────────
 	{name: "tencent/hy4-flash", model: "tencent/hy4-flash", wantInput: 0.07, wantOutput: 0.28},
+
+	// ── Open models (Concentrate) ──────────────────────────
+	{name: "qwen/qwen3.8-flash", model: "qwen/qwen3.8-flash", wantInput: 0.113, wantOutput: 0.382},
+	{name: "inclusionai/ling-3.2-flash", model: "inclusionai/ling-3.2-flash", wantInput: 0.30, wantOutput: 0.90},
+	{name: "deepseek/deepseek-v4.1-flash-1017", model: "deepseek/deepseek-v4.1-flash-1017", wantInput: 0.30, wantOutput: 1.20},
 
 	// ── Dated variants (8-digit suffix normalization) ──────
 	{name: "claude-haiku-4-5-20251001", model: "claude-haiku-4-5-20251001", wantInput: 1.00, wantOutput: 5.00},

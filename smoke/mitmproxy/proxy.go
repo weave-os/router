@@ -14,13 +14,15 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 type proxy struct {
-	cfg   config
-	ca    *ca
-	store *store
-	live  *http.Client
+	cfg                      config
+	ca                       *ca
+	store                    *store
+	live                     *http.Client
+	emptyThenSuccessAttempts atomic.Int32
 }
 
 func (p *proxy) handle(w http.ResponseWriter, r *http.Request) {
@@ -98,6 +100,11 @@ func (p *proxy) serveOne(conn net.Conn, host string) error {
 func (p *proxy) resolve(host string, req *http.Request, body []byte, key string) (*cassette, error) {
 	switch p.cfg.mode {
 	case modeReplayOnly:
+		if host == "api.openai.com" && req.Method == http.MethodPost && req.URL.Path == "/v1/responses" {
+			if c := p.responsesCut(body); c != nil {
+				return c, nil
+			}
+		}
 		c, ok := p.store.load(key)
 		if !ok {
 			return nil, fmt.Errorf("%w: %s %s (key=%s) — record a cassette first (SMOKE_PROXY_MODE=record or replay-or-record)",

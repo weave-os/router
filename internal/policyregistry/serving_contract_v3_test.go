@@ -360,6 +360,10 @@ func TestControllerAtomicallyTransitionsV3CandidateV2ToV4CandidateV3AndRetainsOl
 		return admitted
 	}
 
+	t.Run("benchmark retains assigned profile across inventory changes", func(t *testing.T) {
+		testBenchmarkProfile(t, store, rosterProposal, rosterSet, pinnedAt)
+	})
+
 	v3Pin := admit(nil, defaultProjection, activatedV3.Snapshot, pinnedAt)
 	v3Pin.RoutingModel = router.ModelQwen
 	activeV3 := admit(&v3Pin, defaultProjection, activatedV4.Snapshot, pinnedAt.Add(59*time.Minute))
@@ -406,12 +410,18 @@ func TestControllerAtomicallyTransitionsV3CandidateV2ToV4CandidateV3AndRetainsOl
 	_, err = policyregistry.SelectSessionRelease(nil, unassigned, activatedV4.Snapshot, selectionSetViews, testRegistryRoot, pinnedAt)
 	require.ErrorIs(t, err, policyregistry.ErrAssignedProfileUnserved)
 
+	checkClassifierRuntimeBinding(t, store, v3Set.Target, releaseRef, newSelection, oldSelection)
+}
+
+func checkClassifierRuntimeBinding(t *testing.T, store *servingMemoryStore, target policyregistry.ServingTarget, releaseRef policyregistry.ObjectRef, newSelection, oldSelection policyregistry.ServingSelection) {
+	t.Helper()
+	ctx := t.Context()
 	store.putRuntimeBinding(t, releaseRef.SHA256, testRuntimeBinding(policyregistry.EnvironmentStaging, releaseRef.SHA256))
-	_, err = policyregistry.ReadPreparedSelection(ctx, store, v3Set.Target, "", newSelection)
+	_, err := policyregistry.ReadPreparedSelection(ctx, store, target, "", newSelection)
 	require.ErrorContains(t, err, "classifier runtime binding", "a binding for another environment cannot serve this target")
 	store.deleteRuntimeBinding(policyregistry.EnvironmentProd, releaseRef.SHA256)
-	_, err = policyregistry.ReadPreparedSelection(ctx, store, v3Set.Target, "", newSelection)
+	_, err = policyregistry.ReadPreparedSelection(ctx, store, target, "", newSelection)
 	require.ErrorIs(t, err, policyregistry.ErrNotFound, "a v4 selection without a runtime binding fails closed")
-	_, err = policyregistry.ReadPreparedSelection(ctx, store, v3Set.Target, "", oldSelection)
+	_, err = policyregistry.ReadPreparedSelection(ctx, store, target, "", oldSelection)
 	require.NoError(t, err, "legacy selections never consult runtime bindings")
 }

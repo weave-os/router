@@ -165,7 +165,8 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 	if err != nil {
 		return applied, err
 	}
-	if params, ok := turnrecord.BuildRouteUsageParams(turnrecord.RouteUsageParamsInput{
+	now := s.clock.Now()
+	if params, warmPrefill, ok := turnrecord.BuildRouteUsageParams(turnrecord.RouteUsageParamsInput{
 		InstallationID:   routeDecision.InstallationID,
 		SessionKey:       routeDecision.SessionKey[:],
 		PinRole:          routeDecision.PinRole,
@@ -173,7 +174,7 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 		ServedProvider:   usage.ServedProvider,
 		PriorServedModel: routeDecision.PriorServedModel,
 		DecidedAt:        routeDecision.DecidedAt,
-		Now:              s.clock.Now(),
+		Now:              now,
 		FallbackAPIKeyID: caller.apiKeyID,
 		FallbackUserID:   caller.userID,
 		TelemetryPayload: routeDecision.Telemetry,
@@ -181,6 +182,11 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 		Report:           report,
 	}); ok {
 		s.fireTelemetry(ctx, params)
+		if recorder := s.newTelemetryRecorder(); recorder != nil {
+			externalID, _ := ctx.Value(requestcontext.ExternalIDContextKey{}).(string)
+			recorder.Record(routeUsageSpan(externalID, params, warmPrefill, now))
+			recorder.Flush()
+		}
 	}
 	return applied, nil
 }

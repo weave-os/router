@@ -207,11 +207,12 @@ for malformed_position in before after; do
   check_contains "malformed line $malformed_position acknowledgment preserves history" "$out" "last pin: claude-opus-4-7"
 done
 
-for transition in unchanged applied cleared malformed unsupported duplicate; do
+for transition in unchanged applied cleared subagents malformed unsupported duplicate; do
   head -n 1 "$c/pin.jsonl" > "$c/typed.jsonl"
   case "$transition" in
     applied) envelope='{"version":1,"id":"11111111-2222-4333-8444-555555555555","command":"force_model","disposition":"accepted","pin":{"transition":"applied","model":"synthetic-model","provider":"synthetic"}}' ;;
     cleared) envelope='{"version":1,"id":"11111111-2222-4333-8444-555555555555","command":"force_model","disposition":"accepted","pin":{"transition":"cleared"}}' ;;
+    subagents) envelope='{"version":1,"id":"11111111-2222-4333-8444-555555555555","command":"weave_subagents","disposition":"accepted","pin":{"transition":"cleared"}}' ;;
     malformed) envelope='{"version":1,"id":"bad","pin":{"transition":"cleared"}}' ;;
     unsupported) envelope='{"version":2,"id":"future","command":"force_model","disposition":"accepted","pin":{"transition":"cleared"}}' ;;
     *) envelope='{"version":1,"id":"11111111-2222-4333-8444-555555555555","command":"router_session","disposition":"accepted","pin":{"transition":"unchanged"}}' ;;
@@ -223,7 +224,7 @@ for transition in unchanged applied cleared malformed unsupported duplicate; do
   out="$(WEAVE_STATUSLINE_UPDATE=0 WEAVE_STATUSLINE_CONTEXT=0 render "$c/cc.sh" "$c/cache" "file://$upstream" claude-sonnet-4-5 "$c/typed.jsonl")"
   case "$transition" in
     applied) check_contains "structured apply ignores prose" "$out" "last pin: synthetic-model" ;;
-    cleared) check_not_contains "structured clear removes pin" "$out" "last pin:" ;;
+    cleared|subagents) check_not_contains "structured clear removes pin" "$out" "last pin:" ;;
     *) check_contains "$transition metadata preserves prior pin" "$out" "last pin: claude-opus-4-7" ;;
   esac
 done
@@ -321,15 +322,28 @@ c="$work/c-cache"; mkdir -p "$c/cache"; make_installed "$c/cc.sh"
 out="$(render "$c/cc.sh" "$c/cache" "file://$upstream" "gpt-5.4-pro" "$cache_transcript")"
 check_contains "cache reads use per-model multipliers" "$out" "saved ~\$29.75 this session"
 
-# The bug this path exists for: an unpriced selection renders $0.00, and the
-# script restores the missing comparison instead of waiting out the interval.
+# Default invocation must perform no background refresh and write no stamps.
+c="$work/c-default-off"; mkdir -p "$c/cache"; make_installed "$c/cc.sh" stale
+out="$(env -u WEAVE_STATUSLINE_UPDATE -u WEAVE_COMMANDS_UPDATE \
+  XDG_CACHE_HOME="$c/cache" WEAVE_STATUSLINE_URL="file://$upstream" \
+  bash "$c/cc.sh" <<< "{\"model\":{\"id\":\"$STALE_MODEL\"},\"transcript_path\":\"$transcript\"}" 2>&1)"
+sleep 0.5
+check "default invocation writes no stamps" "$(count_stamps "$c/cache")" 0
+if grep -q "\"$STALE_MODEL\":" "$c/cc.sh"; then
+  no "default invocation does not refresh the on-disk copy" "still stale" "refreshed"
+else
+  ok "default invocation does not refresh the on-disk copy"
+fi
+
+# The bug this path exists for: when opted in, an unpriced selection restores
+# the missing comparison instead of waiting out the interval.
 c="$work/c2"; mkdir -p "$c/cache"; make_installed "$c/cc.sh" stale
 seed_periodic_stamp "$c/cache" "$c/cc.sh"
-out="$(render "$c/cc.sh" "$c/cache" "file://$upstream" "$STALE_MODEL")"
+out="$(WEAVE_STATUSLINE_UPDATE=1 render "$c/cc.sh" "$c/cache" "file://$upstream" "$STALE_MODEL")"
 check_not_contains "unpriced selection does not invent a price comparison" "$out" "this session"
 if wait_for 20 grep -q "\"$STALE_MODEL\":" "$c/cc.sh"; then
   ok "unpriced selection refreshes the on-disk copy"
-  out="$(render "$c/cc.sh" "$c/cache" "file://$upstream" "$STALE_MODEL")"
+  out="$(WEAVE_STATUSLINE_UPDATE=1 render "$c/cc.sh" "$c/cache" "file://$upstream" "$STALE_MODEL")"
   check_contains "next turn reports the estimated difference" "$out" "saved ~\$0.08 this session"
 else
   no "unpriced selection refreshes the on-disk copy" "price entries restored" "still missing after 20s"
@@ -339,23 +353,45 @@ fi
 # Before the retry_on_fail flag this left the user on $0.00 for a full 7 days.
 c="$work/c3"; mkdir -p "$c/cache"; make_installed "$c/cc.sh" stale
 seed_periodic_stamp "$c/cache" "$c/cc.sh"
-render "$c/cc.sh" "$c/cache" "file://$work/does-not-exist.sh" "$STALE_MODEL" >/dev/null
+WEAVE_STATUSLINE_UPDATE=1 render "$c/cc.sh" "$c/cache" "file://$work/does-not-exist.sh" "$STALE_MODEL" >/dev/null
 if wait_for 20 stamp_count_is "$c/cache" .miss. 0; then
   ok "failed download does not consume the retry interval"
 else
   no "failed download does not consume the retry interval" "miss stamp removed" "stamp still present"
 fi
-out="$(render "$c/cc.sh" "$c/cache" "file://$upstream" "$STALE_MODEL")"
+out="$(WEAVE_STATUSLINE_UPDATE=1 render "$c/cc.sh" "$c/cache" "file://$upstream" "$STALE_MODEL")"
 if wait_for 20 grep -q "\"$STALE_MODEL\":" "$c/cc.sh"; then
   ok "retry after a failed download heals the copy"
 else
   no "retry after a failed download heals the copy" "price entries restored" "still missing"
 fi
 
+# A syntactically invalid payload must be rejected by bash -n and never replace
+# the installed script.
+c="$work/c3b"; mkdir -p "$c/cache"; make_installed "$c/cc.sh" stale
+bad_upstream="$c/bad-upstream.sh"
+{
+  printf '%s\n' '#!/usr/bin/env bash'
+  awk 'BEGIN { while (i++ < 40) print "# padding padding padding padding padding padding" }'
+  printf '%s\n' 'if then fi ('
+} > "$bad_upstream"
+seed_periodic_stamp "$c/cache" "$c/cc.sh"
+WEAVE_STATUSLINE_UPDATE=1 render "$c/cc.sh" "$c/cache" "file://$bad_upstream" "$STALE_MODEL" >/dev/null
+if wait_for 20 stamp_count_is "$c/cache" .miss. 0; then
+  ok "syntactically invalid payload fails validation and drops retry stamp"
+else
+  no "syntactically invalid payload fails validation and drops retry stamp" "miss stamp removed" "stamp still present"
+fi
+if bash -n "$c/cc.sh" 2>/dev/null && ! grep -Fq 'if then fi (' "$c/cc.sh"; then
+  ok "syntactically invalid payload does not replace the installed script"
+else
+  no "syntactically invalid payload does not replace the installed script" "original script intact" "corrupted"
+fi
+
 # Cost guardrail: a model nothing will ever price must not download per turn.
 c="$work/c4"; mkdir -p "$c/cache"; make_installed "$c/cc.sh"
 for _ in 1 2 3 4 5; do
-  render "$c/cc.sh" "$c/cache" "file://$upstream" "model-nobody-prices" >/dev/null
+  WEAVE_STATUSLINE_UPDATE=1 render "$c/cc.sh" "$c/cache" "file://$upstream" "model-nobody-prices" >/dev/null
 done
 sleep 1
 check "never-priced model refreshes at most once per interval" \
@@ -385,7 +421,7 @@ chmod +x "$c/bin/curl"
 curl_log="$c/targets.log"; : > "$curl_log"
 echo "{\"model\":{\"id\":\"$STALE_MODEL\"},\"transcript_path\":\"$transcript\"}" \
   | PATH="$c/bin:$PATH" WEAVE_TEST_CURL_LOG="$curl_log" WEAVE_TEST_REAL_CURL="$real_curl" \
-    XDG_CACHE_HOME="$c/cache" WEAVE_STATUSLINE_URL="file://$upstream" \
+    XDG_CACHE_HOME="$c/cache" WEAVE_STATUSLINE_UPDATE=1 WEAVE_STATUSLINE_URL="file://$upstream" \
     bash "$c/cc.sh" >/dev/null 2>&1
 wait_for 20 line_count_at_least "$curl_log" 2
 downloads="$(wc -l < "$curl_log" | tr -d ' ')"
@@ -408,7 +444,7 @@ fi
 
 # Malformed pricing must fail closed: no crash, no refresh loop.
 c="$work/c5"; mkdir -p "$c/cache"; make_installed_bad_prices "$c/cc.sh"
-out="$(render "$c/cc.sh" "$c/cache" "file://$upstream" "$STALE_MODEL")"
+out="$(WEAVE_STATUSLINE_UPDATE=1 render "$c/cc.sh" "$c/cache" "file://$upstream" "$STALE_MODEL")"
 check_contains "malformed prices still render the routed model" "$out" "deepseek/deepseek-v4-pro"
 check_not_contains "malformed prices do not invent a price comparison" "$out" "this session"
 sleep 1
@@ -416,10 +452,10 @@ check "malformed prices trigger no refresh" "$(count_stamps "$c/cache" .miss.)" 
 
 # Sentinels are not models and can never be priced; refreshing on them would
 # download once per sentinel forever.
-for sentinel in "?" "failure" "weave-router"; do
+for sentinel in "?" "failure" "weave-router" "weave-auto" "weave-auto[1m]"; do
   c="$work/c6-$(printf '%s' "$sentinel" | tr -c 'A-Za-z0-9' '_')"
   mkdir -p "$c/cache"; make_installed "$c/cc.sh" stale
-  render "$c/cc.sh" "$c/cache" "file://$upstream" "$sentinel" >/dev/null
+  WEAVE_STATUSLINE_UPDATE=1 render "$c/cc.sh" "$c/cache" "file://$upstream" "$sentinel" >/dev/null
   sleep 0.5
   check "sentinel '$sentinel' triggers no refresh" "$(count_stamps "$c/cache" .miss.)" 0
 done
@@ -472,14 +508,15 @@ make_command_install() { # make_command_install <root> <cache_home> [scope_args]
   done
 }
 
-# WEAVE_STATUSLINE_UPDATE=0 is a master kill switch that covers this path too,
-# so these cases can't use it to isolate the wrapper refresh. Point the script's
-# own refresh at the same offline fixture instead — it lands as a content no-op.
+# Background command sync is opt-in and requires both WEAVE_STATUSLINE_UPDATE=1
+# and WEAVE_COMMANDS_UPDATE=1. Point the script's own refresh at the same
+# offline fixture — it lands as a content no-op.
 sync_commands() { # sync_commands <root> <cache_home> <commands_url_base>
   local statusline="$1/.weave/cc-statusline.sh"
   [ ! -f "$1/.claude/cc-statusline.sh" ] || statusline="$1/.claude/cc-statusline.sh"
   echo "{\"model\":{\"id\":\"$STALE_MODEL\"},\"transcript_path\":\"$transcript\"}" \
-    | XDG_CACHE_HOME="$2" WEAVE_STATUSLINE_URL="file://$upstream" WEAVE_COMMANDS_URL_BASE="$3" \
+    | XDG_CACHE_HOME="$2" WEAVE_STATUSLINE_UPDATE=1 WEAVE_COMMANDS_UPDATE=1 \
+      WEAVE_STATUSLINE_URL="file://$upstream" WEAVE_COMMANDS_URL_BASE="$3" \
       bash "$statusline" >/dev/null 2>&1
 }
 
@@ -596,11 +633,25 @@ else
   ok "a removed wrapper is not resurrected"
 fi
 
+# Default invocation (neither flag set) must not refresh wrappers or write stamps.
+c="$work/cmd6-default"; mkdir -p "$c/cache"; make_command_install "$c/root" "$c/cache"
+before="$(cat "$c/root/.claude/commands/fm.md")"
+echo "{\"model\":{\"id\":\"$STALE_MODEL\"},\"transcript_path\":\"$transcript\"}" \
+  | env -u WEAVE_STATUSLINE_UPDATE -u WEAVE_COMMANDS_UPDATE \
+    XDG_CACHE_HOME="$c/cache" WEAVE_STATUSLINE_URL="file://$upstream" \
+    WEAVE_COMMANDS_URL_BASE="file://$commands_upstream" \
+    bash "$c/root/.weave/cc-statusline.sh" >/dev/null 2>&1
+sleep 1
+check "default invocation suppresses the wrapper refresh" \
+  "$(cat "$c/root/.claude/commands/fm.md")" "$before"
+check "default invocation writes no command sync stamps" \
+  "$(count_stamps "$c/cache")" 0
+
 # Opt-out has to cover this path too, not just the script's own refresh.
 c="$work/cmd6"; mkdir -p "$c/cache"; make_command_install "$c/root" "$c/cache"
 before="$(cat "$c/root/.claude/commands/fm.md")"
 echo "{\"model\":{\"id\":\"$STALE_MODEL\"},\"transcript_path\":\"$transcript\"}" \
-  | XDG_CACHE_HOME="$c/cache" WEAVE_STATUSLINE_URL="file://$upstream" WEAVE_COMMANDS_UPDATE=0 \
+  | XDG_CACHE_HOME="$c/cache" WEAVE_STATUSLINE_UPDATE=1 WEAVE_STATUSLINE_URL="file://$upstream" WEAVE_COMMANDS_UPDATE=0 \
     WEAVE_COMMANDS_URL_BASE="file://$commands_upstream" \
     bash "$c/root/.weave/cc-statusline.sh" >/dev/null 2>&1
 sleep 1
@@ -612,7 +663,7 @@ check "WEAVE_COMMANDS_UPDATE=0 suppresses the wrapper refresh" \
 c="$work/cmd7"; mkdir -p "$c/cache"; make_command_install "$c/root" "$c/cache"
 before="$(cat "$c/root/.claude/commands/fm.md")"
 echo "{\"model\":{\"id\":\"$STALE_MODEL\"},\"transcript_path\":\"$transcript\"}" \
-  | XDG_CACHE_HOME="$c/cache" WEAVE_STATUSLINE_UPDATE=0 \
+  | XDG_CACHE_HOME="$c/cache" WEAVE_STATUSLINE_UPDATE=0 WEAVE_COMMANDS_UPDATE=1 \
     WEAVE_COMMANDS_URL_BASE="file://$commands_upstream" \
     bash "$c/root/.weave/cc-statusline.sh" >/dev/null 2>&1
 sleep 1

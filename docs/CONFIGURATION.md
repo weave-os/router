@@ -748,6 +748,7 @@ Set `DATABASE_URL` directly, or compose it from the individual vars:
 - Inference routes accept a router key (`rk_` as a bearer token, `x-api-key` or the router key header) or a delegated session token, never the admin cookie. The deprecated `/v1/analytics/*` routes take only `ra_` analytics keys, and public discovery routes such as `/v1/version` need no key.
 - Read-only `/admin/v1/*` routes accept the admin cookie or a router key. A missing, stale or tampered cookie falls through to router-key auth.
 - Control-plane mutations (minting or rotating keys, provider credentials) require the admin cookie; a leaked router key is rejected.
+- State-changing admin routes guarded by the admin cookie enforce cross-origin protection (`Sec-Fetch-Site` / `Origin` matching the request host); cross-origin or same-site mutations from another origin are rejected with `403` (`admin_cross_origin_rejected`).
 - Login is throttled per immediate TCP peer, not `X-Forwarded-For`, so rotating that header cannot bypass the failure limit.
 - Router-key routes scope every lookup to the key's installation; an ID from another installation answers `404`, the same as an unknown ID.
 
@@ -1435,8 +1436,16 @@ The router exports per-request trace spans to any OTLP-compatible collector.
 Each proxied request emits two spans (`router.decision` and `router.upstream`)
 with routing decisions, token usage, cost estimates, and latency. Export is
 async/non-blocking; when `OTEL_EXPORTER_OTLP_ENDPOINT` is unset, OTel is
-fully disabled at zero runtime cost. Everything the router records leaves the
-process over OTLP only — there is no hardcoded analytics endpoint.
+fully disabled at zero runtime cost. The exporter has no fallback analytics
+destination.
+
+On a trace request timeout, managed workers using the authenticated Weave
+ingest endpoint wait 250–750 ms before retrying once to avoid synchronized
+retries. The retry sends only the original `router.decision`, `router.upstream`
+and `router.usage_bypass` spans that carry both `external_id` and `request_id`.
+Ingest deduplicates these reports by request ID and span type. Each attempt
+uses the configured HTTP timeout. Shutdown can cancel the wait or either attempt.
+Other collectors, other spans and logs get a single attempt.
 
 Router-originated provider calls that are not the client's turn (switch
 handover and pre-compaction summaries) are billed to the
@@ -1480,7 +1489,7 @@ asking for `full` under a `hashed` deployment still gets `hashed`.
 | -------------------------------- | ------------ | ------- |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`    | *(disabled)* | Collector base URL (e.g. `https://api.honeycomb.io`). Required to enable. |
 | `OTEL_EXPORTER_OTLP_HEADERS`     | *(none)*     | Comma-separated `key=value` headers (e.g. auth tokens). |
-| `OTEL_EXPORTER_OTLP_TIMEOUT`     | `10000`      | Per-export HTTP timeout in ms. |
+| `OTEL_EXPORTER_OTLP_TIMEOUT`     | `10000`      | Per-attempt HTTP timeout in ms. |
 | `OTEL_SERVICE_NAME`              | `router`     | `service.name` resource attribute. |
 | `OTEL_RESOURCE_ATTRIBUTES`       | *(none)*     | Comma-separated `key=value` resource attributes. |
 | `OTEL_BSP_MAX_QUEUE_SIZE`        | `1000`       | Span queue capacity. Spans drop when full. |

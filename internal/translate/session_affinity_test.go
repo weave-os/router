@@ -42,12 +42,9 @@ func TestSessionAffinity_FireworksSetsHeaderNotBody(t *testing.T) {
 	assert.False(t, hasBody, "Fireworks must not carry the OpenAI prompt_cache_key body field")
 }
 
-// Makora and Together are serverless OpenAI-compat upstreams that were missing
-// from the old literal affinity list, so their turns paid a cold-replica
-// prefill. Keying the header off the OpenAI-compat family gives them replica
-// stickiness with no per-provider edit.
-func TestSessionAffinity_MakoraAndTogetherSetHeader(t *testing.T) {
-	for _, provider := range []string{providers.ProviderMakora, providers.ProviderTogether} {
+// OpenAI-compatible upstreams use the affinity header for replica stickiness.
+func TestSessionAffinity_DeepInfraAndTogetherSetHeader(t *testing.T) {
+	for _, provider := range []string{providers.ProviderDeepInfra, providers.ProviderTogether} {
 		t.Run(provider, func(t *testing.T) {
 			env, err := translate.ParseAnthropic(anthropicSrc())
 			require.NoError(t, err)

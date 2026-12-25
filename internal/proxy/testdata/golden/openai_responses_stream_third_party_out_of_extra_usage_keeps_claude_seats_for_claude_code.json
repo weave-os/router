@@ -21,6 +21,7 @@
             "deepseek/deepseek-v4-pro-0813",
             "deepseek/deepseek-v4.1-flash",
             "deepseek/deepseek-v4.1-flash-1017",
+            "deepseek/deepseek-v4.1-flash-1214",
             "gemini-2.0-flash",
             "gemini-2.0-flash-lite",
             "gemini-2.5-flash",
@@ -76,7 +77,9 @@
             "grok-4.5",
             "grok-4.6",
             "grok-4.7",
+            "inclusionai/ling-3.2-air",
             "inclusionai/ling-3.2-flash",
+            "meta/muse-ember-1.1",
             "meta/muse-glimmer-30b",
             "meta/muse-spark-open",
             "minimax/minimax-m2.7",
@@ -103,8 +106,11 @@
             "qwen/qwen3.7-plus",
             "qwen/qwen3.8-27b",
             "qwen/qwen3.8-flash",
+            "qwen/qwen3.8-flash-next",
             "qwen/qwen3.8-max",
+            "qwen/qwen4-35b-a3b",
             "qwen/qwen4-max",
+            "stepfun/step-5",
             "tencent/hy4-flash",
             "xiaomi/mimo-v2.5-pro",
             "xiaomi/mimo-v2.6-flash",
@@ -113,7 +119,8 @@
             "z-ai/glm-5.1",
             "z-ai/glm-5.2",
             "z-ai/glm-5.3",
-            "z-ai/glm-5.3-flash"
+            "z-ai/glm-5.3-flash",
+            "z-ai/glm-5.4"
           ],
           "error": "hmm_embedding: arm selection: no eligible arm in any ranked group"
         }
@@ -246,7 +253,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
+            "RegistryRevision": "sha256:e90c6ee816e53c94c526f5b4a737ca85568b05f15d7d322bb594461bf76ddac8"
           },
           "Target": {
             "CatalogID": "claude-haiku-4-5",
@@ -264,7 +271,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
+            "RegistryRevision": "sha256:e90c6ee816e53c94c526f5b4a737ca85568b05f15d7d322bb594461bf76ddac8"
           },
           "Target": {
             "CatalogID": "claude-haiku-4-5",
@@ -692,7 +699,7 @@
             "PolicyID": "main-openai-responses",
             "PolicyRevision": "3",
             "Purpose": "openai_responses",
-            "RegistryRevision": "sha256:eb2207b8007bef836b83917800697d0fdd568e5239269a41af564e12e0eeef09"
+            "RegistryRevision": "sha256:e90c6ee816e53c94c526f5b4a737ca85568b05f15d7d322bb594461bf76ddac8"
           },
           "Target": {
             "CatalogID": "claude-haiku-4-5",

@@ -68,6 +68,9 @@ func (k *KeepaliveWriter) Write(p []byte) (n int, err error) {
 	defer k.mu.Unlock()
 
 	n, err = WriteJSONChunk(k.inner, p)
+	if !k.armed && StartsJSONBody(p) {
+		k.stopped = true
+	}
 	k.last = time.Now()
 	k.noteWritten(p[:n])
 	if !k.armed && !k.stopped && k.interval > 0 {

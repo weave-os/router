@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -10,7 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/observability"
@@ -123,6 +126,52 @@ func TestProviderSummarizer_SuccessReturnsAssistantText(t *testing.T) {
 	got, _, err := s.Summarize(context.Background(), env, router.Request{})
 	require.NoError(t, err)
 	assert.Equal(t, "Refactor in progress: step 1 done, step 2 pending.", got)
+}
+
+func TestHandoverPreservesHistoryOnSummaryCutoff(t *testing.T) {
+	tests := []struct {
+		reason   string
+		fallback bool
+	}{
+		{reason: "max_tokens", fallback: true},
+		{reason: "model_context_window_exceeded", fallback: true},
+		{reason: "end_turn"},
+		{reason: "stop_sequence"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.reason, func(t *testing.T) {
+			env, err := translate.ParseAnthropic([]byte(sampleConversation))
+			require.NoError(t, err)
+			opts := translate.EmitOptions{TargetModel: "fresh-model"}
+			before, err := env.PrepareAnthropic(nil, opts)
+			require.NoError(t, err)
+			beforeBody := bytes.Clone(before.Body)
+
+			response, err := sjson.Set(canonicalAnthropicResponse, "stop_reason", tc.reason)
+			require.NoError(t, err)
+			fake := &fakeHandoverProvider{respBody: response}
+			summarizer := newTestSummarizer(t, fake, "", time.Second).WithMaxTokens(17)
+			out, rewritten := (conversation.ModelSwitchSummary{
+				Summarizer: summarizer,
+				Access:     summarizerAccess{s: &Service{}},
+				Now:        time.Now,
+			}).Run(t.Context(), env, router.Request{}, "original-model", "fresh-model")
+			after, err := env.PrepareAnthropic(nil, opts)
+			require.NoError(t, err)
+			require.Equal(t, 1, fake.calls)
+			require.Equal(t, []int64{17}, fake.maxTokens)
+			require.True(t, out.Invoked)
+			require.Equal(t, tc.fallback, out.FallbackToFullHistory)
+			require.Equal(t, !tc.fallback, rewritten)
+			if tc.fallback {
+				require.Equal(t, beforeBody, after.Body)
+				require.Zero(t, out.SummaryUsage)
+			} else {
+				require.Contains(t, string(after.Body), "[handover summary]")
+				require.Equal(t, 17, out.SummaryUsage.OutputTokens)
+			}
+		})
+	}
 }
 
 func TestProviderSummarizer_TimeoutReturnsError(t *testing.T) {

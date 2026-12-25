@@ -129,6 +129,7 @@ func sanitizeGeminiToolsRaw(v any) (any, error) {
 	}
 	out := make([]any, 0, len(tools))
 	seen := make(map[string]any)
+	budget := newRequestSchemaInlineBudget()
 	for _, t := range tools {
 		tool, _ := t.(map[string]any)
 		if tool == nil {
@@ -153,11 +154,11 @@ func sanitizeGeminiToolsRaw(v any) (any, error) {
 			}
 			if params, ok := fdMap["parameters"]; ok && params != nil {
 				fdMap = copyMap(fdMap)
-				var err error
-				fdMap["parameters"], err = sanitizeSchemaForGemini(params)
+				clean, err := budget.geminiParameters(params, name)
 				if err != nil {
-					return nil, fmt.Errorf("function %q parameters: %w", name, err)
+					return nil, err
 				}
+				fdMap["parameters"] = clean
 			}
 			if previous, exists := seen[name]; exists {
 				if !semanticJSONEqual(previous, fdMap) {
@@ -522,35 +523,22 @@ func writeGeminiFromAnthropic(jw *jsonWriter, body []byte, opts EmitOptions) err
 		jw.EndObj()
 	}
 
-	msgs := gjson.GetBytes(body, "messages")
+	msgs := anthropicMessagesInCallOrder(body)
 
-	toolNames := make(map[string]string)
-	msgs.ForEach(func(_, msg gjson.Result) bool {
-		if msg.Get("role").String() != "assistant" {
-			return true
-		}
-		msg.Get("content").ForEach(func(_, block gjson.Result) bool {
-			if block.Get("type").String() == "tool_use" {
-				if id := block.Get("id").String(); id != "" {
-					toolNames[id] = block.Get("name").String()
-				}
-			}
-			return true
-		})
-		return true
-	})
+	var calls anthropicCalls
 	entries := make([]contentEntry, 0, 8)
 	msgs.ForEach(func(_, msg gjson.Result) bool {
 		role := msg.Get("role").String()
+		calls.beginMessage(role)
 		switch role {
 		case "user":
-			parts := anthropicUserPartsGJSON(msg.Get("content"), toolNames)
+			parts := anthropicUserPartsGJSON(msg.Get("content"), &calls)
 			if len(parts) == 0 {
 				return true
 			}
 			entries = append(entries, contentEntry{role: "user", parts: parts})
 		case "assistant":
-			parts := anthropicAssistantPartsGJSON(msg.Get("content"))
+			parts := anthropicAssistantPartsGJSON(msg.Get("content"), &calls)
 			if len(parts) == 0 {
 				return true
 			}
@@ -660,7 +648,7 @@ func geminiEmitsValidatedToolMode(body []byte, model string, format Format) bool
 	return kind == toolChoiceAbsent || kind == toolChoiceAuto
 }
 
-func anthropicUserPartsGJSON(content gjson.Result, toolNames map[string]string) []string {
+func anthropicUserPartsGJSON(content gjson.Result, calls *anthropicCalls) []string {
 	switch content.Type {
 	case gjson.String:
 		s := content.String()
@@ -701,7 +689,7 @@ func anthropicUserPartsGJSON(content gjson.Result, toolNames map[string]string) 
 				parts = append(parts, string(pw.Bytes()))
 			case "tool_result":
 				id := block.Get("tool_use_id").String()
-				name := toolNames[id]
+				name := calls.consume(id).name
 				if name == "" {
 					return true
 				}
@@ -715,7 +703,7 @@ func anthropicUserPartsGJSON(content gjson.Result, toolNames map[string]string) 
 	return nil
 }
 
-func anthropicAssistantPartsGJSON(content gjson.Result) []string {
+func anthropicAssistantPartsGJSON(content gjson.Result, calls *anthropicCalls) []string {
 	switch content.Type {
 	case gjson.String:
 		s := content.String()
@@ -751,6 +739,7 @@ func anthropicAssistantPartsGJSON(content gjson.Result) []string {
 				pw.EndObj()
 				parts = append(parts, string(pw.Bytes()))
 			case "tool_use":
+				calls.add(block)
 				name := block.Get("name").String()
 				inputRaw := block.Get("input").Raw
 				if !gjson.Parse(inputRaw).IsObject() {
@@ -1006,8 +995,8 @@ var geminiSupportedFormats = map[string]struct{}{
 	"int64":     {},
 }
 
-func sanitizeSchemaForGemini(v any) (any, error) {
-	inlined, err := inlineGeminiSchemaRefs(v)
+func sanitizeSchemaForGeminiWithBudget(v any, budget *schemaInlineBudget) (any, error) {
+	inlined, err := inlineGeminiSchemaRefs(v, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -1742,66 +1731,6 @@ func valueInEnum(value, enum any) bool {
 		}
 	}
 	return false
-}
-
-func inlineGeminiSchemaRefs(v any) (any, error) {
-	root, ok := v.(map[string]any)
-	if !ok {
-		return v, nil
-	}
-	defs := make(map[string]any)
-	for _, key := range []string{"$defs", "definitions"} {
-		if definitions, ok := root[key].(map[string]any); ok {
-			for name, value := range definitions {
-				defs[key+"/"+name] = value
-			}
-		}
-	}
-	return resolveGeminiSchemaRefs(v, defs, map[string]struct{}{}, "$")
-}
-
-func resolveGeminiSchemaRefs(v any, defs map[string]any, visiting map[string]struct{}, path string) (any, error) {
-	switch node := v.(type) {
-	case map[string]any:
-		if ref, ok := node["$ref"].(string); ok {
-			name := strings.TrimPrefix(ref, "#/")
-			target, exists := defs[name]
-			if !exists {
-				return nil, fmt.Errorf("%w at %s: unresolved reference %q", ErrGeminiSchemaIncompatible, path, ref)
-			}
-			if _, cycle := visiting[name]; cycle {
-				return nil, fmt.Errorf("%w at %s: cyclic reference %q", ErrGeminiSchemaIncompatible, path, ref)
-			}
-			visiting[name] = struct{}{}
-			resolved, err := resolveGeminiSchemaRefs(deepCopyJSON(target), defs, visiting, path)
-			delete(visiting, name)
-			return resolved, err
-		}
-		out := make(map[string]any, len(node))
-		for key, child := range node {
-			if key == "$defs" || key == "definitions" {
-				continue
-			}
-			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, path+"."+key)
-			if err != nil {
-				return nil, err
-			}
-			out[key] = resolved
-		}
-		return out, nil
-	case []any:
-		out := make([]any, len(node))
-		for i, child := range node {
-			resolved, err := resolveGeminiSchemaRefs(child, defs, visiting, fmt.Sprintf("%s[%d]", path, i))
-			if err != nil {
-				return nil, err
-			}
-			out[i] = resolved
-		}
-		return out, nil
-	default:
-		return deepCopyJSON(v), nil
-	}
 }
 
 func semanticJSONEqual(left, right any) bool {

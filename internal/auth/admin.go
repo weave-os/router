@@ -82,6 +82,8 @@ func (s *Service) VerifyAdminPasswordFromIP(remoteIP, password string) error {
 	if !s.AdminLoginEnabled() {
 		return ErrAdminPasswordNotConfigured
 	}
+	s.adminLoginMu.Lock()
+	defer s.adminLoginMu.Unlock()
 	if s.adminLoginFailures != nil && remoteIP != "" {
 		if count, ok := s.adminLoginFailures.Get(remoteIP); ok && count >= adminLoginMaxFailures {
 			return ErrAdminLoginRateLimited

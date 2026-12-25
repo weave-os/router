@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/translate"
 )
 
@@ -28,9 +29,14 @@ func RouterSessionMessage(sessionID, prefix string, format translate.Format) str
 	return fmt.Sprintf("✦ **Weave Router** → session id: `%s` · open it at %s · quote it in support requests; `%s` attaches feedback to this session\n\n", sessionID, sessionURL, hint)
 }
 
-func RouterHelpMessage(prefix string, format translate.Format) string {
+func RouterHelpMessage(clientApp string, format translate.Format) string {
+	prefix := requestcontext.DirectivePrefix(clientApp)
 	if prefix == "" {
 		prefix = "/"
+	}
+	var subagentHelp string
+	if supportsWeaveSubagents(clientApp, format) {
+		subagentHelp = "  " + prefix + "weave-subagents on|off    Follow the picker in this chat and route subagents automatically\n"
 	}
 	body := fmt.Sprintf(
 		"Automatically picks the best model for each turn across your connected subscriptions and providers.\n\n"+
@@ -40,7 +46,7 @@ func RouterHelpMessage(prefix string, format translate.Format) string {
 			"  %slist-models                List models you can pin\n"+
 			"  %sforce-model <model> (%sfm) Pin this session to a model (optional :low/:medium/:high/:max)\n"+
 			"  %sforce-parent <model>       Pin only this parent thread while subagents route automatically\n"+
-			"  %sunforce-model (%sufm)       Clear an active pin and resume automatic routing\n"+
+			subagentHelp+"  %sunforce-model (%sufm)       Clear an active pin and resume automatic routing\n"+
 			"  %srouter-feedback (%srf)     Rate or report a routing decision (e.g. %srf+ or %srf- too slow)\n"+
 			"  %srouter-session             Show this session's ID and dashboard link\n"+
 			"  %srouter-help                Show this help summary\n\n"+

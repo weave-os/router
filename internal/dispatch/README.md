@@ -20,8 +20,11 @@ eligibility (`Has`, `Names`) but `Client` refuses it with
 `Executor.Run` tries the selected target, then each policy alternative in order:
 
 - A target is retried in place only when it is the sole target and the error is
-  transient, at most `MaxSameBindingRetries` times and within a wall-clock
-  budget, so a hung upstream does not burn a full header timeout per attempt.
+  transient, at most `MaxSameBindingRetries` times. The 10-second wall-clock
+  budget for starting retries begins before the binding's initial preparation.
+- For each retry, the executor checks the deadline after `Transport.Prepare`
+  and before calling `Transport.Attempt`. An attempt that starts can finish
+  under the usual cancellation and provider timeouts.
 - Otherwise a retryable, model-not-found or billing-blocked error fails over to
   the next target, but only while nothing has reached the client
   (`Transport.Committed`).
@@ -32,9 +35,9 @@ eligibility (`Has`, `Names`) but `Client` refuses it with
 - `Transport.Bound` keeps the operation on the attempted target: transient
   errors may retry there but never fail over (a caller-bound credential served
   it).
-- `Transport.RetryDelay` picks the wait before a same-target retry; returning
-  `false` ends same-target retries so the operation moves on to failover. The
-  wall-clock budget still caps the delay.
+- `Transport.RetryDelay` picks the wait before a same-target retry. Returning
+  `false` ends same-target retries, after which normal failover rules apply.
+  The selected delay must leave time to start before the deadline.
 - An `AttemptFunc` must not fall back on its own; it returns the upstream error
   unmodified so the executor can apply these rules.
 - `AttemptSink` receives events in order and must not block dispatch on
@@ -59,18 +62,21 @@ fails with `ErrTargetMismatch` before any upstream I/O.
 `ThrottlePolicy` treats an upstream 429 as throttling, not a transient fault:
 
 - A `Retry-After` at or under the cap (`DefaultThrottleRetryAfterCap`, 10 s) is
-  honoured verbatim.
+  used as the requested delay when it fits the executor's remaining retry
+  budget.
 - A longer one ends same-target retries; the arm is dead for this turn and the
   turn goes to rescue.
-- A 429 without the header waits `DefaultThrottleBackoff` (500 ms, then 1.5 s,
-  the last step repeating), because a per-minute quota will not clear in the
-  executor's 250 ms default.
+- A 429 without the header requests a delay from `DefaultThrottleBackoff`
+  (500 ms, then 1.5 s, the last step repeating) to give the per-minute quota
+  time to clear. The delay must leave time to start the retry before the same
+  executor deadline.
 - Every other error keeps the executor's default schedule.
 
-`ThrottleLedger` is the per-turn record of those paths for the completion log
-line. It exists only while the `transient_rate_limit` flag is on; a nil ledger
-adds no log fields and returns a nil `RetryDelay`, so the executor keeps its
-default schedule.
+For `Retry-After`, `ThrottleLedger` records delays accepted by `ThrottlePolicy`
+for the per-turn completion log before the executor checks whether they fit the
+remaining retry budget. The ledger exists only while the `transient_rate_limit`
+flag is on. A nil ledger adds no log fields and returns a nil `RetryDelay`, so
+the executor keeps its default schedule.
 
 ## Response writers
 

@@ -26,11 +26,11 @@ func (f fakeForceResolver) Resolve(model string) (string, string, bool, string) 
 
 func (fakeForceResolver) Suggest(string) string { return "closest-model" }
 
-func (f fakeForceResolver) Binding(context.Context, string, string) (string, string, bool) {
+func (f fakeForceResolver) Binding(context.Context, string, string) (string, *conversation.ForceRefusal) {
 	if f.refusal != "" {
-		return "", f.refusal, true
+		return "", &conversation.ForceRefusal{Reason: f.refusal}
 	}
-	return "provider-b", "", false
+	return "provider-b", nil
 }
 
 type fakeForcePins struct {
