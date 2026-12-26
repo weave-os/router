@@ -5713,7 +5713,7 @@ run_router_status() {
       printf '  Subscriptions\n'
       printf '%s\n' "$models_http_body" | jq -r '.[] | "    " + .provider + "  " + .external_account_id + (if (.display_name // "") != "" then "  [" + .display_name + "]" else "" end) + "  " + (if .enabled then "enabled" else "disabled" end) + (if .cooldown_until then "  cooldown until " + .cooldown_until else "  ready" end)'
     fi
-  elif [ "$models_http_status" = "403" ] && { [ "$(models_api_error)" = "personal_identity_required" ] || [[ "$models_http_body" == *'"error":"personal_identity_required"'* ]]; }; then
+  elif [ "$models_http_status" = "403" ] && { [ "$(models_api_error)" = "personal_identity_required" ] || [[ "$models_http_body" =~ \"error\"[[:space:]]*:[[:space:]]*\"personal_identity_required\" ]]; }; then
     printf '\n  Subscriptions  not managed by this shared/team key\n'
   elif [ "$models_http_status" = "404" ]; then
     printf '\n  Subscriptions  not offered by this router\n'

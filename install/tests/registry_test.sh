@@ -456,9 +456,9 @@ assert_jq_subscription_status '[{"provider":"codex","external_account_id":"synth
   'codex  synthetic-account  enabled  ready'
 
 assert_shared_key_subscription_status() {
-  local status status_path="$1"
+  local status status_path="$1" status_body="$2"
   if status="$(HOME="$nojq_home" PATH="$status_path" WEAVE_ROUTER_KEY="rk_test_key" NO_COLOR=1 \
-      STATUS_ACCOUNTS_STATUS=403 STATUS_ACCOUNTS_BODY='{"error":"personal_identity_required"}' \
+      STATUS_ACCOUNTS_STATUS=403 STATUS_ACCOUNTS_BODY="$status_body" \
       bash "$installer" status --codex --scope user --non-interactive 2>&1)" &&
       [[ "$status" == *'Subscriptions  not managed by this shared/team key'* ]] &&
       [[ "$status" != *"couldn't load them just now"* ]] &&
@@ -469,8 +469,8 @@ assert_shared_key_subscription_status() {
       'Subscriptions  not managed by this shared/team key without an HTTP 403 error' "$status"
   fi
 }
-assert_shared_key_subscription_status "$nojq_bin:$PATH"
-assert_shared_key_subscription_status "$nojq_bin"
+assert_shared_key_subscription_status "$nojq_bin:$PATH" '{"error":"personal_identity_required"}'
+assert_shared_key_subscription_status "$nojq_bin" '{ "error" : "personal_identity_required" }'
 
 # Project scope renders the scope selector into the commands that shell out to
 # this installer, so they flip this install rather than the user-scope one.

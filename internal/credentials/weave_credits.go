@@ -17,7 +17,7 @@ type MissingSubscriberAllowanceError struct {
 }
 
 func (e *MissingSubscriberAllowanceError) Error() string {
-	return fmt.Sprintf("shared router key on the %s plan has no resolved member identity", e.Plan)
+	return e.UserMessage()
 }
 
 func (e *MissingSubscriberAllowanceError) Unwrap() error {
