@@ -416,7 +416,13 @@ done
 case "$url" in
   */validate) printf '{}' >"$out" ;;
   */validate/funding/responses) printf '{"servable":true}' >"$out" ;;
-  */v1/subscriptions/accounts) printf '%s' "${STATUS_ACCOUNTS:-[]}" >"$out" ;;
+  */v1/subscriptions/accounts)
+    if [ -n "${STATUS_ACCOUNTS_STATUS:-}" ]; then
+      printf '%s' "${STATUS_ACCOUNTS_BODY:-}" >"$out"
+      printf '%s' "$STATUS_ACCOUNTS_STATUS"
+      exit 0
+    fi
+    printf '%s' "${STATUS_ACCOUNTS:-[]}" >"$out" ;;
   *) exit 22 ;;
 esac
 printf '200'
@@ -448,6 +454,23 @@ assert_jq_subscription_status() {
 assert_jq_subscription_status '[]' 'Subscriptions  none enrolled'
 assert_jq_subscription_status '[{"provider":"codex","external_account_id":"synthetic-account","enabled":true}]' \
   'codex  synthetic-account  enabled  ready'
+
+assert_shared_key_subscription_status() {
+  local status status_path="$1"
+  if status="$(HOME="$nojq_home" PATH="$status_path" WEAVE_ROUTER_KEY="rk_test_key" NO_COLOR=1 \
+      STATUS_ACCOUNTS_STATUS=403 STATUS_ACCOUNTS_BODY='{"error":"personal_identity_required"}' \
+      bash "$installer" status --codex --scope user --non-interactive 2>&1)" &&
+      [[ "$status" == *'Subscriptions  not managed by this shared/team key'* ]] &&
+      [[ "$status" != *"couldn't load them just now"* ]] &&
+      [[ "$status" != *'HTTP 403'* ]]; then
+    ok "shared-key status explains subscriptions are not available (PATH=$status_path)"
+  else
+    no "shared-key status explains subscriptions are not available" \
+      'Subscriptions  not managed by this shared/team key without an HTTP 403 error' "$status"
+  fi
+}
+assert_shared_key_subscription_status "$nojq_bin:$PATH"
+assert_shared_key_subscription_status "$nojq_bin"
 
 # Project scope renders the scope selector into the commands that shell out to
 # this installer, so they flip this install rather than the user-scope one.
