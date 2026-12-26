@@ -18,7 +18,7 @@ func (r forceModelResolver) reachableForcedBinding(ctx context.Context, model, p
 	}
 	enabled, err := providersReachableIgnoringSessionStrikeOuts(ctx, r.s, r.surface, r.headers)
 	if err != nil {
-		return "", &ForcedModelExcludedError{Model: model, Reason: err.Error(), CreditsDisabled: errors.Is(err, credentials.ErrWeaveCreditsDisabled)}
+		return "", &ForcedModelExcludedError{Model: model, Reason: err.Error(), CreditsDisabled: errors.Is(err, credentials.ErrWeaveCreditsDisabled), FundingError: err}
 	}
 	if reachable, ok := r.reachableBinding(ctx, model, binding, enabled); ok {
 		return reachable, nil

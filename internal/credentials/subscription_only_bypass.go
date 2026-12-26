@@ -34,6 +34,9 @@ func subscriptionLaneRefusal(ctx context.Context, on subscriptionlane.Event) ref
 }
 
 func SubscriptionOnlyUnavailable(ctx context.Context) error {
+	if plan, missing := MissingCallerSubscriberPlan(ctx); missing {
+		return &MissingSubscriberAllowanceError{Plan: plan}
+	}
 	orgGate := subscriptionLaneOrgGates[subscriptionLaneRefusal(ctx, subscriptionlane.SubscriptionUnservable)]
 	if window, spent := entitlement.SpentWindowFromContext(ctx); spent {
 		return &IncludedAllowanceSpentError{Window: window, OrgGate: orgGate}

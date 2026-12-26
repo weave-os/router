@@ -21,6 +21,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/subscriptions/entitlement"
 )
 
 const compactRouteBody = `{"model":"weave-auto","messages":[{"role":"user","content":"hi"}],"max_tokens":4096}`
@@ -167,6 +168,19 @@ func TestRouteHandler_CompactWeaveCreditsDisabledIsRefusal(t *testing.T) {
 	errObj, ok := got["error"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "weave_credits_disabled", errObj["code"])
+}
+
+func TestRouteHandler_CompactMissingCallerSubscriberNamesMemberIdentity(t *testing.T) {
+	err := &credentials.MissingSubscriberAllowanceError{Plan: entitlement.PlanMax}
+	status, got := serveCompactRoute(t, &fakeRouter{err: err}, compactRouteBody)
+
+	require.Equal(t, http.StatusPaymentRequired, status)
+	errObj, ok := got["error"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "weave_credits_disabled", errObj["code"])
+	message, _ := errObj["message"].(string)
+	assert.Contains(t, message, "X-Weave-User-Email")
+	assert.Contains(t, message, "personal router key")
 }
 
 func TestRouteHandler_CompactInvalidKnobsIsInvalidRequest(t *testing.T) {

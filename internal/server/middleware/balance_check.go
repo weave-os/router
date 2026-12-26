@@ -70,7 +70,7 @@ func WithBalanceCheck(svc *billing.Service, minBalanceMicros int64, funding cred
 					return
 				}
 				log.Info("Balance check rejected: balance row missing", "organization_id", orgID)
-				abortRefusal(c, kind, gin.H{
+				abortBalanceRefusal(c, kind, gin.H{
 					"top_up_url":         TopUpURL,
 					"providers_url":      refusal.ProvidersURL,
 					"balance_usd_micros": 0,
@@ -109,7 +109,7 @@ func WithBalanceCheck(svc *billing.Service, minBalanceMicros int64, funding cred
 				"threshold_usd_micros", threshold,
 				"subscription_exempt", subscriptionExempt,
 			)
-			abortRefusal(c, kind, gin.H{
+			abortBalanceRefusal(c, kind, gin.H{
 				"top_up_url":         TopUpURL,
 				"providers_url":      refusal.ProvidersURL,
 				"balance_usd_micros": result.BalanceMicros,
@@ -134,4 +134,15 @@ func admittedWithoutCredits(c *gin.Context, svc *billing.Service, installation *
 	c.Request = c.Request.WithContext(ctx)
 	c.Next()
 	return true
+}
+
+func abortBalanceRefusal(c *gin.Context, kind refusal.Kind, fields gin.H) {
+	if plan, missing := credentials.MissingCallerSubscriberPlan(c.Request.Context()); missing {
+		abortRefusal(c, refusal.WeaveCreditsDisabled, gin.H{
+			"message":       (&credentials.MissingSubscriberAllowanceError{Plan: plan}).UserMessage(),
+			"providers_url": refusal.ProvidersURL,
+		})
+		return
+	}
+	abortRefusal(c, kind, fields)
 }
