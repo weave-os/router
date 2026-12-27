@@ -169,7 +169,7 @@ func writeOpenAIRouteError(c *gin.Context, status int, errType, message string) 
 }
 
 func readRouteBody(c *gin.Context, fail func(status int, errType string, code middleware.RouteErrorCode, message string)) ([]byte, bool) {
-	body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
+	body, err := requestcontext.ReadBody(c.Request.Body)
 	if err != nil {
 		observability.FromGin(c).Debug("Failed to read request body", "err", err)
 		fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Failed to read request body.")

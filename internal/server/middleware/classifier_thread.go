@@ -1,10 +1,8 @@
 package middleware
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"slices"
 
@@ -38,7 +36,7 @@ func WithClassifierThread(service ClassifierThreadAdmission, availability Strate
 			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": "invalid_classifier_thread"})
 			return
 		}
-		body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
+		body, err := requestcontext.ReadBody(c.Request.Body)
 		if err != nil || len(body) > requestcontext.MaxRequestBodyBytes {
 			observability.FromGin(c).Debug("Classifier request body read rejected", "path", c.FullPath(), "size_bytes", len(body), "max_body_bytes", requestcontext.MaxRequestBodyBytes, "err", err)
 			status := http.StatusBadRequest
@@ -65,7 +63,7 @@ func WithClassifierThread(service ClassifierThreadAdmission, availability Strate
 				return
 			}
 		}
-		c.Request.Body = io.NopCloser(bytes.NewReader(body))
+		c.Request.Body = requestcontext.BufferedBody(body)
 		c.Request.ContentLength = int64(len(body))
 		if threadToken != "" && slices.Contains(classifierThreadDecisionOnlyPaths, c.FullPath()) {
 			observability.FromGin(c).Debug("Classifier thread requires an inference endpoint", "path", c.FullPath())

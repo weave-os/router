@@ -58,7 +58,7 @@ func WithServingAdmission(cfg *ServingAdmissionConfig) gin.HandlerFunc {
 				return
 			}
 		}
-		c.Request.Body = io.NopCloser(bytes.NewReader(body))
+		c.Request.Body = requestcontext.BufferedBody(body)
 		if rejectMisdirectedChannelModel(c, cfg, body) {
 			return
 		}
