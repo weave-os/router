@@ -11,8 +11,10 @@ import (
 	"weave-os/router/internal/requestcontext"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials/usage"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/router"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,6 +33,36 @@ func observerWithSnapshot(token string, snap usage.Snapshot) *usage.Observer {
 
 func exhaustedSnapshot() usage.Snapshot {
 	return usage.Snapshot{Secondary: usage.Window{UsedPercent: 1.0, WindowMinutes: 10080}}
+}
+
+func TestExhaustedClaudeAutomaticFunding(t *testing.T) {
+	svc := newServiceWithProviders(t, nil).WithUsageObserver(observerWithSnapshot(exhaustedSubToken, exhaustedSnapshot()))
+	ctx := billing.WithSubscriptionOnly(t.Context(), billing.SubscriptionOnlyCreditsDepleted)
+	ctx = context.WithValue(ctx, credentials.AnthropicSubscriptionContextKey{}, exhaustedSubToken)
+	ctx = credentials.WithExternalKeys(ctx, []*auth.ExternalAPIKey{{Provider: providers.ProviderOpenAI, Plaintext: []byte("synthetic-openai")}}, nil)
+	enabled := map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenAI: {}}
+	req := router.Request{EnabledProviders: enabled}
+	req.TranslationRequirements.Endpoint = router.EndpointAnthropicMessages
+	headers := http.Header{"X-Api-Key": {"sk-ant-api-synthetic"}}
+	require.Contains(t, automaticFundedProviders(ctx, svc, req, headers, false), providers.ProviderAnthropic)
+	require.Contains(t, automaticFundedProviders(ctx, svc, req, nil, true), providers.ProviderAnthropic)
+	req.Candidates.AllowedModels = map[string]struct{}{"claude-haiku-4-5": {}}
+	require.Contains(t, automaticFundedProviders(ctx, svc, req, nil, false), providers.ProviderAnthropic)
+	req.Candidates.AllowedModels = map[string]struct{}{"gpt-5.5": {}}
+	req.TranslationRequirements.Endpoint = router.EndpointOpenAIChat
+	require.NotContains(t, automaticFundedProviders(ctx, svc, req, headers, false), providers.ProviderAnthropic)
+	require.Len(t, enabled, 2)
+}
+
+func TestUnfundedSiblingHonorsProviderExclusions(t *testing.T) {
+	svc := newServiceWithProviders(t, nil).WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderAnthropic: {}})
+	ctx := billing.WithSubscriptionOnly(t.Context(), billing.SubscriptionOnlyCreditsDepleted)
+	ctx = context.WithValue(ctx, requestcontext.CredentialsContextKey{}, requestcontext.SubscriptionCredsFromToken(exhaustedSubToken))
+	ctx = credentials.WithExternalKeys(ctx, []*auth.ExternalAPIKey{{Provider: providers.ProviderOpenAI, Plaintext: []byte("synthetic-openai")}}, nil)
+	require.Equal(t, map[string]struct{}{providers.ProviderOpenAI: {}}, rescueKeyedProviders(ctx, svc, ReasonSiblingFailover))
+	excluded := []string{providers.ProviderOpenAI}
+	require.Empty(t, rescueKeyedProviders(context.WithValue(ctx, requestcontext.InstallationExcludedProvidersContextKey{}, excluded), svc, ReasonSiblingFailover))
+	require.Empty(t, rescueKeyedProviders(context.WithValue(ctx, SessionDisabledProvidersContextKey{}, excluded), svc, ReasonSiblingFailover))
 }
 
 func TestResolveAndInjectCredentials_SuppressedSubscriptionFallsThroughToBYOK(t *testing.T) {

@@ -43,6 +43,7 @@ const (
 	FlagOverridesMalformed
 	UpstreamGatewaySurfaceRejected
 	UpstreamGatewayLoopDetected
+	AdminCrossOriginRejected
 	kindCount
 )
 
@@ -91,6 +92,7 @@ var contracts = [kindCount]Contract{
 	FlagOverridesMalformed:         {Status: http.StatusBadRequest, Code: "flag_overrides_malformed", Message: "The flag overrides header is malformed."},
 	UpstreamGatewaySurfaceRejected: {Status: http.StatusForbidden, Code: "upstream_gateway_surface_rejected", Message: "This gateway credential isn't enabled for this endpoint."},
 	UpstreamGatewayLoopDetected:    {Status: http.StatusForbidden, Code: "upstream_gateway_loop_detected", NoClientRetry: true, Message: "This request was already routed by this router; refusing to route it again."},
+	AdminCrossOriginRejected:       {Status: http.StatusForbidden, Code: "admin_cross_origin_rejected", Message: "Admin changes must come from the dashboard's own origin."},
 }
 
 func (k Kind) Contract() Contract {

@@ -24,6 +24,9 @@ func (s *Service) countTokens(ctx context.Context, body []byte, w http.ResponseW
 	if _, isUpstreamGateway := requestcontext.UpstreamGatewayFrom(ctx); isUpstreamGateway || router.IsRoutingModel(gjson.GetBytes(body, "model").String()) {
 		return writeLocalCountTokens(w, body)
 	}
+	if countTokensUpstreamRuledOut(s.gatewayProvidersForRequest(ctx), s.excludedProvidersForRequest(ctx)) {
+		return writeLocalCountTokens(w, body)
+	}
 	if !s.credentials.AnthropicCredentialReachable(ctx, r.Header, s.engine.Clients().Has) {
 		if err := writeLocalCountTokens(w, body); err == nil {
 			return nil
@@ -47,6 +50,14 @@ func (s *Service) countTokens(ctx context.Context, body []byte, w http.ResponseW
 		"upstream_err", upstreamErr,
 	)
 	return nil
+}
+
+func countTokensUpstreamRuledOut(gateways, excluded map[string]struct{}) bool {
+	if len(gateways) > 0 {
+		return true
+	}
+	_, anthropicExcluded := excluded[providers.ProviderAnthropic]
+	return anthropicExcluded
 }
 
 func countTokensShouldFallBack(err error, buf *bufferedResponse) bool {

@@ -18,32 +18,58 @@ type ExclusionSources struct {
 }
 
 func ExcludedModels(src ExclusionSources) map[string]struct{} {
-	if src.Override != nil {
-		return MergeExcludedModels(src.Override, src.ProductIneligible)
+	if src.Override != nil && len(src.ProductIneligible) == 0 {
+		return src.Override
 	}
-	out := make(map[string]struct{}, len(src.InstallationExcluded))
-	for _, m := range src.InstallationExcluded {
-		out[m] = struct{}{}
-	}
-	for m := range src.ProductIneligible {
-		out[m] = struct{}{}
-	}
-	if src.Allowed != nil {
-		for model := range RoutableUniverse(src.Available) {
-			if _, ok := src.Allowed[model]; !ok {
-				out[model] = struct{}{}
-			}
-		}
-	}
-	if src.GatewayUnserved != nil {
-		for model := range src.GatewayUnserved() {
-			out[model] = struct{}{}
-		}
-	}
+	out := make(map[string]struct{}, len(src.Override)+len(src.InstallationExcluded))
+	eachExcludedModel(src, func(model string, _ ExcludedBy) { out[model] = struct{}{} })
 	if len(out) == 0 {
 		return nil
 	}
 	return out
+}
+
+type ExcludedBy int
+
+const (
+	ExcludedByGateway ExcludedBy = iota + 1
+	ExcludedByAllowlist
+	ExcludedByInstallation
+	ExcludedByOverride
+	ExcludedByProduct
+)
+
+func ExcludedModelsBy(src ExclusionSources) map[string]ExcludedBy {
+	out := make(map[string]ExcludedBy)
+	eachExcludedModel(src, func(model string, by ExcludedBy) { out[model] = by })
+	return out
+}
+
+func eachExcludedModel(src ExclusionSources, visit func(model string, by ExcludedBy)) {
+	if src.Override != nil {
+		for model := range src.Override {
+			visit(model, ExcludedByOverride)
+		}
+	} else {
+		if src.GatewayUnserved != nil {
+			for model := range src.GatewayUnserved() {
+				visit(model, ExcludedByGateway)
+			}
+		}
+		if src.Allowed != nil {
+			for model := range RoutableUniverse(src.Available) {
+				if _, ok := src.Allowed[model]; !ok {
+					visit(model, ExcludedByAllowlist)
+				}
+			}
+		}
+		for _, model := range src.InstallationExcluded {
+			visit(model, ExcludedByInstallation)
+		}
+	}
+	for model := range src.ProductIneligible {
+		visit(model, ExcludedByProduct)
+	}
 }
 
 func RoutableUniverse(available map[string]struct{}) map[string]struct{} {

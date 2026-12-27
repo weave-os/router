@@ -7,6 +7,8 @@
 # interactive prompts run. Run directly or via `make test-install`.
 
 set -uo pipefail
+# The installer honours $BROWSER; keep these tests from launching a real browser.
+unset BROWSER
 unset WEAVE_ROUTER_KEY WEAVE_USER_EMAIL WEAVE_ROUTER_URL WEAVE_APP_URL XDG_CONFIG_HOME COPILOT_HOME
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

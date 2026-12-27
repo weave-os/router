@@ -32,6 +32,10 @@ func (subscriptionBudgetOwners) GetSubscriberForEmail(context.Context, string, s
 	return "", nil
 }
 
+func (subscriptionBudgetOwners) GetEmailForSubject(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
 type subscriptionBudgetAccounts struct {
 	auth.SubscriptionAccountRepository
 }

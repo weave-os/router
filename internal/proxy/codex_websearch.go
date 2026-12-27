@@ -151,7 +151,7 @@ func (b *nativeSearchBuffer) Write(p []byte) (int, error) {
 				break
 			}
 			b.scanOffset += consumed
-			_, data := sse.ParseEvent(event)
+			_, data := sse.ParseJSONEvent(event)
 			value := gjson.ParseBytes(data)
 			kind := value.Get("type").String()
 			if kind != "response.web_search_call.in_progress" && (kind != "response.output_item.added" || value.Get("item.type").String() != "web_search_call") {
@@ -178,7 +178,7 @@ func (b *nativeSearchBuffer) Write(p []byte) (int, error) {
 }
 
 func copyNativeSearchHeaders(w http.ResponseWriter, headers http.Header) {
-	for _, name := range []string{requestcontext.HeaderRouterDecision, requestcontext.HeaderRouterProvider, requestcontext.HeaderRouterModel, requestcontext.HeaderRouterContextWindow, requestcontext.HeaderRouterContextEstimate, requestcontext.HeaderRouterContextReserve, requestcontext.HeaderRouterContextEstimateKind, requestcontext.HeaderRouterContextVersion, requestcontext.HeaderRouterFallbackFrom, requestcontext.HeaderRouterFallbackAttempt, requestcontext.HeaderRouterCostUSD, requestcontext.HeaderRouterCostInputUSD, requestcontext.HeaderRouterCostOutputUSD, requestcontext.HeaderRouterCacheReadTokens, requestcontext.HeaderRouterCacheCreationTokens, "X-Request-Id", "Retry-After"} {
+	for _, name := range []string{requestcontext.HeaderRouterDecision, requestcontext.HeaderRouterSwitchReason, requestcontext.HeaderRouterSwitchContext, requestcontext.HeaderRouterProvider, requestcontext.HeaderRouterModel, requestcontext.HeaderRouterContextWindow, requestcontext.HeaderRouterContextEstimate, requestcontext.HeaderRouterContextReserve, requestcontext.HeaderRouterContextEstimateKind, requestcontext.HeaderRouterContextVersion, requestcontext.HeaderRouterFallbackFrom, requestcontext.HeaderRouterFallbackAttempt, requestcontext.HeaderRouterCostUSD, requestcontext.HeaderRouterCostInputUSD, requestcontext.HeaderRouterCostOutputUSD, requestcontext.HeaderRouterCacheReadTokens, requestcontext.HeaderRouterCacheCreationTokens, "X-Request-Id", "Retry-After"} {
 		if values := headers.Values(name); len(values) > 0 {
 			w.Header()[http.CanonicalHeaderKey(name)] = append([]string(nil), values...)
 		}

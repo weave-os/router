@@ -166,6 +166,76 @@ func TestSubmitHandler_RejectsOversizedBody(t *testing.T) {
 	assert.Empty(t, repo.upserts)
 }
 
+func TestSubmitHandler_CommentLengthLimit(t *testing.T) {
+	const commentByteLimit = 2048
+
+	gin.SetMode(gin.TestMode)
+	signer := feedback.NewSigner("secret", time.Hour)
+	token := signer.Mint("inst-1", "org-1", "req-1", "user-1")
+
+	cases := []struct {
+		name       string
+		rating     string
+		comment    string
+		wantStatus int
+		wantError  string
+		wantBytes  int
+	}{
+		{
+			name:       "accepts_ascii_at_limit_after_trim",
+			rating:     "up",
+			comment:    "  " + strings.Repeat("a", commentByteLimit) + "  ",
+			wantStatus: http.StatusOK,
+			wantBytes:  commentByteLimit,
+		},
+		{
+			name:       "accepts_multibyte_at_byte_limit",
+			rating:     "up",
+			comment:    strings.Repeat("😀", commentByteLimit/4),
+			wantStatus: http.StatusOK,
+			wantBytes:  commentByteLimit,
+		},
+		{
+			name:       "rejects_ascii_over_limit",
+			rating:     "down",
+			comment:    strings.Repeat("a", commentByteLimit+1),
+			wantStatus: http.StatusBadRequest,
+			wantError:  "comment_too_long",
+		},
+		{
+			name:       "rejects_multibyte_over_byte_limit",
+			rating:     "up",
+			comment:    strings.Repeat("😀", commentByteLimit/4+1),
+			wantStatus: http.StatusBadRequest,
+			wantError:  "comment_too_long",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeFeedbackRepo{}
+			engine := gin.New()
+			engine.POST("/v1/feedback/link", feedbackapi.SubmitHandler(newLinks(repo, signer)))
+
+			body := `{"token":"` + token + `","rating":"` + tc.rating + `","comment":"` + tc.comment + `"}`
+			rec := httptest.NewRecorder()
+			engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/feedback/link", strings.NewReader(body)))
+
+			require.Equal(t, tc.wantStatus, rec.Code)
+			if tc.wantError != "" {
+				var resp map[string]string
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+				assert.Equal(t, tc.wantError, resp["error"])
+				assert.Empty(t, repo.upserts)
+				return
+			}
+			require.Len(t, repo.upserts, 1)
+			require.NotNil(t, repo.upserts[0].Comment)
+			assert.Len(t, *repo.upserts[0].Comment, tc.wantBytes)
+		})
+	}
+}
+
 func TestSubmitHandler_BlankCommentIsStoredAsNoComment(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	signer := feedback.NewSigner("secret", time.Hour)

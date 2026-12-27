@@ -296,7 +296,7 @@ func TestRouterStrategyOverride_ManagedServingUnavailablePersistedStrategyFailsC
 	probe := probeStrategyOverride(t, installation, true, router.StrategyHMMEmbedding, router.StrategyHMMEmbedding)
 
 	assert.Equal(t, http.StatusServiceUnavailable, probe.status)
-	assert.JSONEq(t, `{"error":"routing_strategy_unavailable"}`, probe.body)
+	assert.JSONEq(t, `{"error":"routing_policy_unavailable"}`, probe.body)
 	assert.False(t, probe.reached)
 }
 
@@ -334,8 +334,44 @@ func TestRouterStrategyOverride_NonManagedUnavailableStrategyFailsClosed(t *test
 			probe := probeStrategyOverride(t, installation, false, tc.defaultStrategy, router.StrategyHMMEmbedding)
 
 			assert.Equal(t, http.StatusServiceUnavailable, probe.status)
-			assert.JSONEq(t, `{"error":"routing_strategy_unavailable"}`, probe.body)
+			assert.JSONEq(t, `{"error":"routing_policy_unavailable"}`, probe.body)
 			assert.False(t, probe.reached)
+		})
+	}
+}
+
+func TestRouterStrategyOverride_UnregisteredPersistedStrategyFailsClosedPerClientFormat(t *testing.T) {
+	const message = "Routing policy temporarily unavailable."
+	installation := &auth.Installation{ID: "inst-custom", RoutingStrategy: router.Strategy("quality-v2")}
+	for _, tc := range []struct {
+		path string
+		body string
+	}{
+		{path: "/v1/messages", body: `{"type":"error","error":{"type":"api_error","code":"routing_policy_unavailable","message":"` + message + `"}}`},
+		{path: "/v1/chat/completions", body: `{"error":{"type":"api_error","param":null,"code":"routing_policy_unavailable","message":"` + message + `"}}`},
+		{path: "/v1beta/models/gemini-2.5-pro:generateContent", body: `{"error":{"code":503,"status":"UNAVAILABLE","message":"` + message + `","details":[{"reason":"routing_policy_unavailable"}]}}`},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			engine := gin.New()
+			engine.Use(func(c *gin.Context) {
+				c.Set("router_installation", installation)
+				c.Next()
+			})
+			engine.Use(middleware.WithRouterStrategyDefault(router.StrategyHMMEmbedding, allRegisteredLive, router.StrategyHMMEmbedding))
+			reached := false
+			engine.POST(tc.path, func(c *gin.Context) {
+				reached = true
+				c.Status(http.StatusOK)
+			})
+
+			response := httptest.NewRecorder()
+			engine.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodPost, tc.path, nil))
+
+			assert.Equal(t, http.StatusServiceUnavailable, response.Code, "an unregistered persisted strategy must never be served")
+			assert.False(t, reached, "the handler must not run for an unregistered persisted strategy")
+			assert.JSONEq(t, tc.body, response.Body.String())
+			assert.Equal(t, "1", response.Header().Get("Retry-After"))
 		})
 	}
 }

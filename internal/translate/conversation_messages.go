@@ -63,15 +63,19 @@ func (e *RequestEnvelope) ClaudeCodeRoutingMessages() ([]ConversationMessage, bo
 func (e *RequestEnvelope) anthropicConversationMessages(includeClientText, claudeRouting bool) ([]ConversationMessage, bool) {
 	out := make([]ConversationMessage, 0)
 	changed := false
-	if text := strings.TrimSpace(systemTextGJSON(gjson.GetBytes(e.body, "system"))); text != "" {
+	if text := strings.TrimSpace(systemTextGJSON(gjson.GetBytes(e.structuralBody(), "system"))); text != "" {
 		out = append(out, ConversationMessage{Role: "system", Text: text})
 	}
-	gjson.GetBytes(e.body, "messages").ForEach(func(_, msg gjson.Result) bool {
+	gjson.GetBytes(e.structuralBody(), "messages").ForEach(func(index, msg gjson.Result) bool {
 		role := strings.TrimSpace(msg.Get("role").String())
 		if role == "" {
 			return true
 		}
 		content := msg.Get("content")
+		resultContent := content
+		if e.routeShape != nil {
+			resultContent = e.originalMessage(int(index.Int()), msg).Get("content")
+		}
 		text := textForRole(role, content)
 		if claudeRouting && role == string(EscalationRoleUser) {
 			routingText := strings.TrimSpace(userPromptTextWithClientWrappers(content, true))
@@ -85,7 +89,7 @@ func (e *RequestEnvelope) anthropicConversationMessages(includeClientText, claud
 			Role:        role,
 			Text:        text,
 			ToolCalls:   anthropicToolCalls(content),
-			ToolResults: anthropicToolResults(content),
+			ToolResults: anthropicToolResults(resultContent),
 		})
 		return true
 	})
@@ -122,6 +126,7 @@ func (e *RequestEnvelope) geminiConversationMessages() []ConversationMessage {
 		out = append(out, ConversationMessage{Role: "system", Text: text})
 	}
 	gjson.GetBytes(e.body, "contents").ForEach(func(_, msg gjson.Result) bool {
+		parts := msg.Get("parts")
 		role := msg.Get("role").String()
 		switch role {
 		case "model":
@@ -129,10 +134,14 @@ func (e *RequestEnvelope) geminiConversationMessages() []ConversationMessage {
 		case "":
 			role = "user"
 		}
-		parts := msg.Get("parts")
+		text := geminiPartsText(parts)
+		if role == "assistant" && geminiToolResultTurn(parts) {
+			role = "user"
+			text = geminiPartsTextWithoutThoughts(parts)
+		}
 		out = append(out, ConversationMessage{
 			Role:        role,
-			Text:        strings.TrimSpace(geminiPartsText(parts)),
+			Text:        strings.TrimSpace(text),
 			ToolCalls:   geminiToolCalls(parts),
 			ToolResults: geminiToolResults(parts),
 		})

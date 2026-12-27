@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -14,7 +13,7 @@ import (
 
 func TestOwnCodexReconnectNudgeShowsOncePerSession(t *testing.T) {
 	for _, nudge := range []string{ownCodexPlanSpentNudge, ownCodexCredentialRejectedNudge} {
-		ctx := withSubscriptionReconnectNudge(context.Background(), nudge)
+		ctx := withSubscriptionReconnectNudge(testHarnessCtx(), nudge)
 
 		first := withSubscriptionOnlyWarningEcho(ctx, []byte(`{"input":[{"role":"user","content":"hi"}]}`))
 		notice := routerNoticeForRequest(first, http.Header{}, subscriptions.ProviderCodex, "gpt-6", "✦ **Weave Router** → gpt-6\n\n")
@@ -35,7 +34,7 @@ func TestOwnCodexReconnectNudgeShowsOncePerSession(t *testing.T) {
 }
 
 func TestRoutingMarkerUnchangedWithoutReconnectNudge(t *testing.T) {
-	ctx := withSubscriptionOnlyWarningEcho(context.Background(), []byte(`{}`))
+	ctx := withSubscriptionOnlyWarningEcho(testHarnessCtx(), []byte(`{}`))
 	notice := routerNoticeForRequest(ctx, http.Header{}, subscriptions.ProviderCodex, "gpt-6", "marker")
 	require.Equal(t, translate.NoticeModelSelection, notice.Kind)
 	require.Equal(t, "marker", notice.Text)

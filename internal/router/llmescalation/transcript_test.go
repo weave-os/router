@@ -27,6 +27,15 @@ func TestTranscriptIncludesTaskAnchorsToolArgumentsAndResults(t *testing.T) {
 	require.Equal(t, "Conversation turn 2; showing the last 3 of 7 messages after the task framing.\n[system] Follow task constraints\n[developer] Use repository rules\n[user (task)] Environment\n[user (task)] Fix failing test\n[assistant] Verify tool_call shell({\"command\":\"pytest\"})\n[user] 1 failed\n[assistant] Retry", RenderTranscript(messages))
 }
 
+func TestTranscriptIncludesResponsesInputTextToolOutput(t *testing.T) {
+	messages := []translate.EscalationMessage{
+		transcriptMessage(translate.EscalationRoleUser, "fix build"),
+		{Role: translate.EscalationRoleAssistant, Blocks: []translate.EscalationBlock{{Type: translate.EscalationBlockToolCall, Name: "shell", ArgumentsJSON: `{"command":"make"}`}}},
+		{Role: translate.EscalationRoleTool, Blocks: []translate.EscalationBlock{{Type: translate.EscalationBlockToolResult, ContentJSON: `[{"type":"input_text","text":"make: *** [all] Error 2"}]`}}},
+	}
+	require.Contains(t, RenderTranscript(messages), "\n[tool] make: *** [all] Error 2")
+}
+
 func TestTranscriptCompactsToolJSONWithoutChangingNumbersOrHTML(t *testing.T) {
 	message := translate.EscalationMessage{Role: translate.EscalationRoleAssistant, Blocks: []translate.EscalationBlock{{
 		Type: translate.EscalationBlockToolCall, Name: "write",

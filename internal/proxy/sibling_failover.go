@@ -74,10 +74,10 @@ func (s *Service) rescueDecisions(ctx context.Context, failed router.Decision, c
 	if gw := s.gatewayProvidersForRequest(ctx); len(gw) > 0 {
 		return s.gatewayRescueDecisions(ctx, failed, candidates, reason, gw, est, sigSavings, outputReserve)
 	}
-	if s.credentials.KeyedProviders == nil {
+	available := rescueKeyedProviders(ctx, s, reason)
+	if len(available) == 0 {
 		return nil
 	}
-	available := s.keyedProvidersExcluding(s.excludedProvidersForRequest(ctx))
 	excludedModels := candidatefilter.MergeExcludedModels(s.excludedModelsForRequest(ctx), customToolExcludedModels(ctx))
 	var candidateProviders map[string]string
 	if failed.Metadata != nil {
@@ -85,8 +85,9 @@ func (s *Service) rescueDecisions(ctx context.Context, failed router.Decision, c
 	}
 	automaticExcluded := s.rescueExcludedModels(ctx)
 	imageCount := requestcontext.RequestImageCountFromContext(ctx)
+	preferredProvider, planProviders := preferredProviderForRequest(ctx), planProvidersForRequest(ctx, s, nil)
 	providerFor := func(id string) (string, bool) {
-		return siblingProvider(id, candidateProviders, available, imageCount, preferredProviderForRequest(ctx))
+		return siblingProvider(id, candidateProviders, available, imageCount, catalog.PreferredProviderFor(id, preferredProvider, planProviders))
 	}
 	return s.rescueWalkOrReadmitCooling(ctx, failed, candidates, reason, excludedModels, automaticExcluded, est, sigSavings, outputReserve, providerFor)
 }
@@ -116,7 +117,7 @@ func (s *Service) rescueWalkOrReadmitCooling(
 	if len(decisions) > 0 || reason != ReasonSiblingFailover {
 		return decisions
 	}
-	if overloaded := slices.Sorted(maps.Keys(s.throttling.Overload.OpenModels(ctx, overloadOrg(ctx)))); len(overloaded) > 0 {
+	if overloaded := slices.Sorted(maps.Keys(s.throttling.Overload.OpenModels(ctx, overloadOrg(ctx), overloadIsolated(ctx)))); len(overloaded) > 0 {
 		if decisions = s.readmissionWalk(ctx, failed, candidates, overloaded, reason, excludedModels, est, sigSavings, outputReserve, providerFor); len(decisions) > 0 {
 			return decisions
 		}
@@ -171,7 +172,7 @@ func (s *Service) readmissionWalk(
 		}
 	}
 	readmitExcluded = candidatefilter.MergeExcludedModels(readmitExcluded, s.controlPlaneExcludedModels(ctx))
-	for model := range s.throttling.Overload.OpenModels(ctx, overloadOrg(ctx)) {
+	for model := range s.throttling.Overload.OpenModels(ctx, overloadOrg(ctx), overloadIsolated(ctx)) {
 		if !slices.Contains(readmit, model) {
 			readmitExcluded[model] = struct{}{}
 		}
@@ -375,10 +376,10 @@ func siblingCandidateOrder(md *router.RoutingMetadata) []string {
 	return order
 }
 
-func siblingProvider(model string, resolved map[string]string, available map[string]struct{}, imageCount int, preferredProvider ...string) (string, bool) {
-	preferred := ""
-	if len(preferredProvider) > 0 {
-		preferred = preferredProvider[0]
+func siblingProvider(model string, resolved map[string]string, available map[string]struct{}, imageCount int, preferences ...catalog.Preference) (string, bool) {
+	var preferred catalog.Preference
+	if len(preferences) > 0 {
+		preferred = preferences[0]
 	}
 	if p, ok := resolved[model]; ok && p != "" {
 		if _, keyed := available[p]; keyed {
@@ -420,16 +421,34 @@ func rescueDecisionFor(failed router.Decision, model, provider, reason string) r
 	return out
 }
 
-func (s *Service) keyedProvidersExcluding(excluded map[string]struct{}) map[string]struct{} {
-	if s.credentials.KeyedProviders == nil {
+func rescueKeyedProviders(ctx context.Context, s *Service, reason string) map[string]struct{} {
+	var available map[string]struct{}
+	if reason == ReasonSiblingFailover && credentials.PaidCapacityUnfunded(ctx) && !subscriptionStateModelsEnabled(ctx) {
+		available = credentials.UsableBYOKProviders(ctx)
+	} else {
+		available = maps.Clone(s.credentials.KeyedProviders)
+	}
+	for provider := range s.excludedProvidersForRequest(ctx) {
+		delete(available, provider)
+	}
+	return available
+}
+
+func allowedSiblingDecisions(ctx context.Context, s *Service, primary router.Decision, candidates []router.Decision) []router.Decision {
+	if !credentials.PaidCapacityUnfunded(ctx) || subscriptionStateModelsEnabled(ctx) {
+		allowed := subscriptionStatePaidRescueDecisions(ctx, candidates)
+		if len(allowed) > 0 && s.siblingRescueAllowed(ctx, s.gatewaySiblingAllowed(ctx, allowed[0])) {
+			return allowed
+		}
 		return nil
 	}
-	out := make(map[string]struct{}, len(s.credentials.KeyedProviders))
-	for p := range s.credentials.KeyedProviders {
-		if _, drop := excluded[p]; drop {
-			continue
-		}
-		out[p] = struct{}{}
+	if credentials.ClaudeEnterpriseTurn(ctx) || !s.rescueConfig.SiblingFailoverEnabled(ctx) {
+		return nil
 	}
-	return out
+	if !credentials.ServedOnSubscription(ctx) && !credentials.ManagedSubscriptionCanServe(ctx, primary.Provider, primary.Model) {
+		return nil
+	}
+	return slices.DeleteFunc(candidates, func(d router.Decision) bool {
+		return paidFallbackForbiddenForModelOnProvider(ctx, d.Provider, d.Model)
+	})
 }

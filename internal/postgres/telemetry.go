@@ -202,7 +202,7 @@ func (r *TelemetryRepo) InsertRequestTelemetry(ctx context.Context, p turnrecord
 		PlanModel:                                inferenceSummaryString(p.Inference, func(s inference.OperationSummary) string { return s.PlanTarget.CatalogID }),
 		PlanProvider:                             inferenceSummaryString(p.Inference, func(s inference.OperationSummary) string { return s.PlanTarget.Provider }),
 		FallbackReason:                           inferenceSummaryString(p.Inference, func(s inference.OperationSummary) string { return s.FallbackReason }),
-		AccountingOutcome:                        inferenceSummaryString(p.Inference, func(s inference.OperationSummary) string { return string(s.AccountingOutcome) }),
+		AccountingOutcome:                        turnAccountingOutcome(p),
 		UsageKnown:                               inferenceUsageKnown(p.Inference),
 		EffortArm:                                stringPtrOrNil(p.EffortArm),
 		EffortSelected:                           stringPtrOrNil(p.EffortSelected),
@@ -226,21 +226,6 @@ func (r *TelemetryRepo) InsertRequestTelemetry(ctx context.Context, p turnrecord
 	}
 	applyServingTelemetryParams(&params, p)
 	return dbbudget.Queries(r.tx).InsertRequestTelemetry(ctx, params)
-}
-
-func inferenceSummaryString(summary *inference.OperationSummary, field func(inference.OperationSummary) string) *string {
-	if summary == nil {
-		return nil
-	}
-	return stringPtrOrNil(field(*summary))
-}
-
-func inferenceUsageKnown(summary *inference.OperationSummary) *bool {
-	if summary == nil {
-		return nil
-	}
-	known := summary.Usage.Known
-	return &known
 }
 
 func (r *TelemetryRepo) GetTelemetrySummary(ctx context.Context, installationID string, from, to time.Time) (turnrecord.TelemetrySummary, error) {

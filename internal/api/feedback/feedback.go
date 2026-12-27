@@ -16,7 +16,10 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const maxBodyBytes = 64 * 1024
+const (
+	maxBodyBytes    = 64 * 1024
+	maxCommentBytes = 2048
+)
 
 type LinkService interface {
 	VerifyFeedbackToken(token string) (feedback.Claims, error)
@@ -86,6 +89,11 @@ func SubmitHandler(svc LinkService) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_rating"})
 			return
 		}
+		comment := normalizeComment(req.Comment)
+		if comment != nil && len(*comment) > maxCommentBytes {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "comment_too_long"})
+			return
+		}
 
 		claims, err := svc.VerifyFeedbackToken(req.Token)
 		if err != nil {
@@ -99,7 +107,7 @@ func SubmitHandler(svc LinkService) gin.HandlerFunc {
 			RequestID:      claims.RequestID,
 			RouterUserID:   claims.RouterUserID,
 			Rating:         req.Rating,
-			Comment:        normalizeComment(req.Comment),
+			Comment:        comment,
 		})
 		if err != nil {
 			log.Error("Failed to submit feedback", "err", err, "rated_request_id", claims.RequestID)

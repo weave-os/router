@@ -85,7 +85,7 @@ check "a bare word is not a directive" \
 
 # The router answers these itself; a hook that also claimed them would
 # re-create the duplicate-path problem #1257 closed.
-for directive in '$fm astra' '$rf - too slow' '$router-session' '$router-models'; do
+for directive in '$fm astra' '$rf - too slow' '$router-session' '$list-models'; do
   check "router-owned $directive is left to the router" \
     "$passthrough" "$(run_hook "$directive")"
 done
@@ -113,6 +113,15 @@ case "$out" in
   *'next `codex` launch'*) printf '  FAIL router-status should not claim a restart is needed\n'; fails=$((fails + 1)) ;;
   *) printf '  ok   router-status omits the restart note\n' ;;
 esac
+
+: >"$work/npx.log"
+out="$(run_hook '$router-help')"
+contains "router-help blocks the turn" '"decision":"block"' "$out"
+contains "router-help lists active skills" '$router-status' "$out"
+contains "router-help links subscriptions settings" 'https://app.weaveos.com/home/router/settings/subscriptions' "$out"
+check "router-help does not invoke npx" "" "$(npx_log)"
+check "router-help with an argument passes through" \
+  "$passthrough" "$(run_hook '$router-help please')"
 
 echo
 echo "npx cannot be redirected by the session's repository"

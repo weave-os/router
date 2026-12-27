@@ -122,7 +122,6 @@ func TestCodexAgentRoutingIsolation(t *testing.T) {
 		WithIngress(responsesBroadFormats(true)).
 		WithPolicyStrategy(policy.StrategySpec{Strategy: router.StrategyHMM, Router: routing, Capabilities: capabilities}).
 		EditHMMConfig(func(c *hmm.Config) {
-			c.UpgradeSlidingThreshold = true
 			c.DowngradeGate = true
 			c.DowngradeHysteresisTurns = 2
 		})

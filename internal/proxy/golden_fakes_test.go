@@ -320,6 +320,9 @@ func (s *goldenPinStore) UpdateUsage(_ context.Context, key [sessionpin.SessionK
 	if !ok || p.Strategy != usage.Strategy {
 		return nil
 	}
+	if !usage.ReplacesTurnEndedAt.IsZero() && (!p.LastTurnEndedAt.Equal(usage.ReplacesTurnEndedAt) || p.LastServedModel != usage.ReplacesServedModel) {
+		return sessionpin.ErrUsageSuperseded
+	}
 	p.HasEverSwitched = p.HasEverSwitched || usage.SessionEverSwitched ||
 		(p.LastServedModel != "" && p.LastServedModel != usage.ServedModel) ||
 		(usage.PriorServedModel != "" && usage.PriorServedModel != usage.ServedModel)
@@ -330,6 +333,9 @@ func (s *goldenPinStore) UpdateUsage(_ context.Context, key [sessionpin.SessionK
 	p.LastInputTokens, p.LastCachedReadTokens = usage.InputTokens, usage.CachedReadTokens
 	p.LastCachedWriteTokens, p.LastOutputTokens = usage.CachedWriteTokens, usage.OutputTokens
 	p.LastTurnEndedAt, p.LastServedModel = usage.EndedAt, usage.ServedModel
+	if usage.ClearPolicyGroup && p.Model == "" {
+		p.PolicyGroup = ""
+	}
 	if model, state, ok := usage.ModelCache(usage.EndedAt); ok && !p.ModelCaches[model].ServedAt.After(state.ServedAt) {
 		caches := maps.Clone(p.ModelCaches)
 		if caches == nil {

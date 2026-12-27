@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/armid"
 	"weave-os/router/internal/router/candidates"
@@ -75,24 +74,28 @@ type RouteUsageParamsInput struct {
 	Report           router.RouteUsageReport
 }
 
-func BuildRouteUsageParams(in RouteUsageParamsInput) (InsertTelemetryParams, bool) {
+func BuildRouteUsageParams(in RouteUsageParamsInput) (InsertTelemetryParams, int, bool) {
 	if in.InstallationID == uuid.Nil {
-		return InsertTelemetryParams{}, false
+		return InsertTelemetryParams{}, 0, false
 	}
 	var tel RouteUsageTelemetry
 	if len(in.TelemetryPayload) > 0 {
 		if err := json.Unmarshal(in.TelemetryPayload, &tel); err != nil {
-			return InsertTelemetryParams{}, false
+			return InsertTelemetryParams{}, 0, false
 		}
 	}
 	requestID := tel.RequestID
 	if requestID == "" {
-		return InsertTelemetryParams{}, false
+		return InsertTelemetryParams{}, 0, false
 	}
 	servedModel, _ := armid.SplitEffort(in.Usage.ServedModel)
 	baselineModel := cmp.Or(tel.BaselineModel, tel.RequestedModel)
 	reqPricing, _ := catalog.PrimaryPriceFor(baselineModel)
-	actPricing, _ := catalog.PrimaryPriceFor(servedModel)
+	actPricing, ok := catalog.PriceFor(in.ServedProvider, servedModel)
+	if !ok {
+		actPricing, _ = catalog.PrimaryPriceFor(servedModel)
+		actPricing = actPricing.WithoutInferenceGeoPremium()
+	}
 	usageModifiers := catalog.UsageModifiers{
 		CacheCreation1h: in.Report.CacheCreation1hInputTokens,
 		InferenceGeo:    catalog.InferenceGeo(in.Report.InferenceGeo),
@@ -151,7 +154,7 @@ func BuildRouteUsageParams(in RouteUsageParamsInput) (InsertTelemetryParams, boo
 		PlannerPinCacheCold:       tel.PlannerPinCacheCold,
 		PolicyPinRequested:        tel.PolicyPinRequested,
 		PolicyPinHonoured:         tel.PolicyPinHonoured,
-	}, true
+	}, warmPrefill, true
 }
 
 func routeUsageWarmPrefill(in RouteUsageParamsInput, tel RouteUsageTelemetry, servedModel, baselineModel string) int {
@@ -165,7 +168,7 @@ func routeUsageWarmPrefill(in RouteUsageParamsInput, tel RouteUsageTelemetry, se
 	if !ok {
 		return 0
 	}
-	if in.DecidedAt.Sub(time.UnixMicro(tel.PriorServedEndedAtMicros)) >= providers.CacheTTLFor(baseline.PrimaryProvider()) {
+	if in.DecidedAt.Sub(time.UnixMicro(tel.PriorServedEndedAtMicros)) >= catalog.PromptCacheTTLFor(baseline.ID, baseline.PrimaryProvider()) {
 		return 0
 	}
 	return min(in.Usage.CachedWriteTokens, max(tel.PriorPromptTokens-in.Usage.CachedReadTokens, 0))

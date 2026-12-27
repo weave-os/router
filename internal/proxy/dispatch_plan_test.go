@@ -95,6 +95,28 @@ func TestDispatchPlanned_NoFailoverAfterCommit(t *testing.T) {
 	assert.True(t, buf.Committed())
 }
 
+func TestDispatchPlanned_CancellationBeforeProviderSkipsFailover(t *testing.T) {
+	primary := &fakeClient{name: providers.ProviderFireworks, outcomes: []fakeOutcome{{writeBytes: []byte("primary output")}}}
+	fallback := &fakeClient{name: providers.ProviderOpenRouter}
+	s := newServiceWithProviders(t, map[string]providers.Client{providers.ProviderFireworks: primary, providers.ProviderOpenRouter: fallback})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rec := httptest.NewRecorder()
+	buf := newPreludeBuffer(rec)
+	in := plannedInputs(ctx, rec, buf, []catalog.ProviderBinding{{Provider: providers.ProviderFireworks}, {Provider: providers.ProviderOpenRouter}}, nil)
+	attempt := in.Attempt
+	in.Attempt = func(ctx context.Context, decision router.Decision, upstream dispatch.Upstream) error {
+		cancel()
+		return attempt(ctx, decision, upstream)
+	}
+
+	_, err := fallbackFor(s).Dispatch(ctx, in)
+	assert.Zero(t, primary.calls, "cancellation before delegation prevents the primary provider call")
+	assert.Zero(t, fallback.calls)
+	assert.False(t, buf.Committed())
+	require.ErrorIs(t, err, context.Canceled)
+}
+
 func TestDispatchPlanned_WireModelMismatchNeverReachesProvider(t *testing.T) {
 	primary := &fakeClient{name: providers.ProviderFireworks, outcomes: []fakeOutcome{{writeBytes: []byte("ok")}}}
 	fallback := &fakeClient{name: providers.ProviderOpenRouter, outcomes: []fakeOutcome{{writeBytes: []byte("ok")}}}

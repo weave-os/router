@@ -26,7 +26,10 @@ func TestForceModelCommand_TypedForms(t *testing.T) {
 		wantModel  string
 		wantEffort string
 	}{
-		{"/fm opus", "claude-opus-5-5", ""},
+		{"/fm opus", "claude-opus-5-6", ""},
+		{"/fm opus 5.6", "claude-opus-5-6", ""},
+		{"/fm sonnet", "claude-sonnet-5-6", ""},
+		{"/fm sonnet 5.6", "claude-sonnet-5-6", ""},
 		{"/fm claude-opus-5.5", "claude-opus-5-5", ""},
 		{"/fm claude-opus-5-5", "claude-opus-5-5", ""},
 		{"/fm opus 5.5", "claude-opus-5-5", ""},
@@ -35,11 +38,11 @@ func TestForceModelCommand_TypedForms(t *testing.T) {
 		{"/model opus-4.8", "claude-opus-4-8", ""},
 		{"$fm sol", "gpt-6.2-sol", ""},
 		{"/fm sol:high", "gpt-6.2-sol", "high"},
-		{"/fm astra high", "gpt-6.2-astra", "high"},
+		{"/fm astra high", "gpt-6.3-astra", "high"},
 		{"/fm GPT 6 ASTRA Extra High", "gpt-6-astra", "xhigh"},
 		{"/fm gpt-6-astra extra-high", "gpt-6-astra", "xhigh"},
-		{"/fm astra x-high", "gpt-6.2-astra", "xhigh"},
-		{"/fm astra extra_high", "gpt-6.2-astra", "xhigh"},
+		{"/fm astra x-high", "gpt-6.3-astra", "xhigh"},
+		{"/fm astra extra_high", "gpt-6.3-astra", "xhigh"},
 		{"/fm claude-opus-5-5[1m]", "claude-opus-5-5", ""},
 		{"/fm qwen 3.8", "qwen/qwen3.8-max", ""},
 		{"<command-name>/fm</command-name>\n/fm claude-opus-5.5", "claude-opus-5-5", ""},

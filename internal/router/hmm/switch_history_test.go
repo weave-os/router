@@ -9,9 +9,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/continuity"
 	"weave-os/router/internal/router/hmm"
+	"weave-os/router/internal/router/planner"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/routingpolicy"
 )
@@ -42,9 +44,23 @@ func (s *historyPinStore) Upsert(_ context.Context, p sessionpin.Pin) error {
 	return nil
 }
 
-func (s *historyPinStore) UpdateUsage(_ context.Context, _ [sessionpin.SessionKeyLen]byte, role string, usage sessionpin.Usage) error {
+func (s *historyPinStore) UpdateUsage(_ context.Context, key [sessionpin.SessionKeyLen]byte, role string, usage sessionpin.Usage) error {
 	s.roles = append(s.roles, role)
 	s.usage = append(s.usage, usage)
+	// Simplified UpdateSessionPinUsage: writes the usage columns and
+	// last_served_model without turn-order checks, and clears the band on a
+	// history row only when ClearPolicyGroup is set and the write does not move
+	// the turn end backwards.
+	rowKey := historyRowKey{key, role}
+	if row, ok := s.pins[rowKey]; ok {
+		prevEnded := row.LastTurnEndedAt
+		row.LastInputTokens, row.LastCachedReadTokens, row.LastCachedWriteTokens, row.LastOutputTokens = usage.InputTokens, usage.CachedReadTokens, usage.CachedWriteTokens, usage.OutputTokens
+		row.LastTurnEndedAt, row.LastServedModel = usage.EndedAt, usage.ServedModel
+		if usage.ClearPolicyGroup && row.Model == "" && (prevEnded.IsZero() || !usage.EndedAt.Before(prevEnded)) {
+			row.PolicyGroup = ""
+		}
+		s.pins[rowKey] = row
+	}
 	return nil
 }
 
@@ -181,4 +197,156 @@ func TestRecordDecisionHistoryDropsPriorUsageOnAModelSwitch(t *testing.T) {
 	assert.Equal(t, "decided", got.ServedModel)
 	assert.Equal(t, []int{0, 0, 0, 0, 0}, []int{got.InputTokens, got.CachedReadTokens, got.CachedWriteTokens, got.OutputTokens, got.PromptTokens})
 	assert.False(t, got.OutputLimitReached)
+}
+
+func TestRecordTurnHistoryPreservesPolicyGroupForHistoryBackedBandUpgrades(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	store := newHistoryPinStore()
+	key := [sessionpin.SessionKeyLen]byte{11}
+	instID := uuid.New()
+	turn1 := router.Decision{
+		Provider: providers.ProviderAnthropic,
+		Model:    "claude-sonnet-5-5",
+		Reason:   "hmm_policy(group=medium)",
+		Metadata: &router.RoutingMetadata{Strategy: string(router.StrategyHMM), PolicyGroup: "medium", ChosenScore: 0.90},
+	}
+
+	role, recorded := hmm.RecordTurnHistory(context.Background(), historyRows(store, now), continuity.TurnHistoryRecord{
+		SessionKey: key, InstallationID: instID, PinRole: sessionpin.DefaultRole,
+		Fresh: turn1, Decision: turn1,
+		Usage: sessionpin.Usage{ServedModel: "claude-sonnet-5-5", ServedProvider: providers.ProviderAnthropic, InputTokens: 1000, OutputTokens: 100},
+	})
+	require.True(t, recorded)
+
+	// Simulate the usage columns persisted by UpdateUsage in production.
+	stored := store.pins[historyRowKey{key, role}]
+	stored.LastServedModel = "claude-sonnet-5-5"
+	stored.LastTurnEndedAt = now
+	store.pins[historyRowKey{key, role}] = stored
+
+	history := hmm.LoadHistory(context.Background(), historyRows(store, now.Add(time.Minute)), key, sessionpin.DefaultRole)
+	assert.Equal(t, "medium", history.PolicyGroup)
+
+	// A sticky stay on a low-confidence high-band pick must preserve the prior "medium" group.
+	lowConfHigh := router.Decision{
+		Provider: providers.ProviderOpenAI,
+		Model:    "gpt-6.1-terra",
+		Reason:   "hmm_policy(group=high)",
+		Metadata: &router.RoutingMetadata{Strategy: string(router.StrategyHMM), PolicyGroup: "high", ChosenScore: 0.35},
+	}
+	hmm.RecordTurnHistory(context.Background(), historyRows(store, now.Add(time.Minute)), continuity.TurnHistoryRecord{
+		SessionKey: key, InstallationID: instID, PinRole: sessionpin.DefaultRole,
+		Fresh: lowConfHigh, Decision: history.Decision(),
+		Usage: sessionpin.Usage{ServedModel: "claude-sonnet-5-5", ServedProvider: providers.ProviderAnthropic, InputTokens: 1200, OutputTokens: 120},
+	})
+	stored = store.pins[historyRowKey{key, role}]
+	stored.LastServedModel = "claude-sonnet-5-5"
+	stored.LastTurnEndedAt = now.Add(time.Minute)
+	store.pins[historyRowKey{key, role}] = stored
+
+	history = hmm.LoadHistory(context.Background(), historyRows(store, now.Add(2*time.Minute)), key, sessionpin.DefaultRole)
+	assert.Equal(t, "medium", history.PolicyGroup)
+
+	gate := hmm.CostGate{
+		RegisteredProviders: func() map[string]struct{} {
+			return map[string]struct{}{providers.ProviderAnthropic: {}, providers.ProviderOpenAI: {}}
+		},
+		UpgradeConfidenceThreshold: hmm.DefaultUpgradeConfidenceThreshold,
+	}
+	confidentHigh := router.Decision{
+		Provider: providers.ProviderOpenAI,
+		Model:    "gpt-6.1-terra",
+		Reason:   "hmm_policy(group=high)",
+		Metadata: &router.RoutingMetadata{Strategy: string(router.StrategyHMM), PolicyGroup: "high", ChosenScore: 0.75},
+	}
+	_, plan, sticky := gate.Decide(hmm.CostGateInput{
+		HMMHistory:           history,
+		Fresh:                confidentHigh,
+		EstimatedInputTokens: 10_000,
+		Now:                  now.Add(2 * time.Minute),
+	})
+	assert.False(t, sticky)
+	assert.Equal(t, planner.OutcomeSwitch, plan.Outcome)
+	assert.Equal(t, hmm.ReasonConfidentUpgrade, plan.Reason)
+}
+
+func TestRecordTurnHistoryDoesNotInheritBandOnFallbackModel(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	store := newHistoryPinStore()
+	key := [sessionpin.SessionKeyLen]byte{12}
+	decision := router.Decision{
+		Provider: providers.ProviderAnthropic,
+		Model:    "claude-haiku-5-5",
+		Reason:   "hmm_policy(group=low)",
+		Metadata: &router.RoutingMetadata{Strategy: string(router.StrategyHMM), PolicyGroup: "low", ChosenScore: 0.90},
+	}
+
+	role, recorded := hmm.RecordTurnHistory(context.Background(), historyRows(store, now), continuity.TurnHistoryRecord{
+		SessionKey: key, InstallationID: uuid.New(), PinRole: sessionpin.DefaultRole,
+		Fresh: decision, Decision: decision,
+		Usage: sessionpin.Usage{ServedModel: "claude-sonnet-5-5", ServedProvider: providers.ProviderAnthropic, InputTokens: 500, OutputTokens: 50},
+	})
+	require.True(t, recorded)
+	assert.Empty(t, store.pins[historyRowKey{key, role}].PolicyGroup)
+}
+
+func TestRecordRouteUsageDoesNotInheritBandOnFallbackModel(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	store := newHistoryPinStore()
+	key := [sessionpin.SessionKeyLen]byte{13}
+	decided := router.Decision{
+		Provider: providers.ProviderAnthropic,
+		Model:    "claude-haiku-5-5",
+		Reason:   "hmm_policy(group=low)",
+		Metadata: &router.RoutingMetadata{Strategy: string(router.StrategyHMM), PolicyGroup: "low", ChosenScore: 0.90},
+	}
+	require.True(t, hmm.RecordDecisionHistory(context.Background(), historyRows(store, now), continuity.TurnHistoryRecord{
+		SessionKey: key, InstallationID: uuid.New(), PinRole: sessionpin.DefaultRole,
+		Fresh: decided, Decision: decided,
+		Usage: sessionpin.Usage{ServedModel: "claude-haiku-5-5", ServedProvider: providers.ProviderAnthropic, EndedAt: now},
+	}))
+	role := hmm.HistoryRole(sessionpin.DefaultRole)
+	require.Equal(t, "low", store.pins[historyRowKey{key, role}].PolicyGroup)
+
+	applied, err := hmm.RecordRouteUsage(context.Background(), historyRows(store, now.Add(time.Minute)), continuity.RouteUsageRecord{
+		SessionKey: key, PinRole: sessionpin.DefaultRole,
+		DecidedModel: "claude-haiku-5-5", DecidedAt: now,
+		Usage: sessionpin.Usage{ServedModel: "claude-sonnet-5-5", ServedProvider: providers.ProviderAnthropic},
+	})
+	require.NoError(t, err)
+	require.True(t, applied)
+
+	row := store.pins[historyRowKey{key, role}]
+	assert.Equal(t, "claude-sonnet-5-5", row.LastServedModel)
+	assert.Empty(t, row.PolicyGroup, "the fallback model must not inherit the decided model's band")
+}
+
+func TestRecordRouteUsageKeepsBandForTheSameBaseModel(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	store := newHistoryPinStore()
+	key := [sessionpin.SessionKeyLen]byte{14}
+	decided := router.Decision{
+		Provider: providers.ProviderAnthropic,
+		Model:    "claude-haiku-5-5",
+		Reason:   "hmm_policy(group=low)",
+		Metadata: &router.RoutingMetadata{Strategy: string(router.StrategyHMM), PolicyGroup: "low", ChosenScore: 0.90},
+	}
+	require.True(t, hmm.RecordDecisionHistory(context.Background(), historyRows(store, now), continuity.TurnHistoryRecord{
+		SessionKey: key, InstallationID: uuid.New(), PinRole: sessionpin.DefaultRole,
+		Fresh: decided, Decision: decided,
+		Usage: sessionpin.Usage{ServedModel: "claude-haiku-5-5", ServedProvider: providers.ProviderAnthropic, EndedAt: now},
+	}))
+	role := hmm.HistoryRole(sessionpin.DefaultRole)
+
+	applied, err := hmm.RecordRouteUsage(context.Background(), historyRows(store, now.Add(time.Minute)), continuity.RouteUsageRecord{
+		SessionKey: key, PinRole: sessionpin.DefaultRole,
+		DecidedModel: "claude-haiku-5-5", DecidedAt: now,
+		Usage: sessionpin.Usage{ServedModel: "claude-haiku-5-5:high", ServedProvider: providers.ProviderAnthropic},
+	})
+	require.NoError(t, err)
+	require.True(t, applied)
+
+	row := store.pins[historyRowKey{key, role}]
+	assert.Equal(t, "claude-haiku-5-5:high", row.LastServedModel)
+	assert.Equal(t, "low", row.PolicyGroup, "the same base model keeps the decided band")
 }

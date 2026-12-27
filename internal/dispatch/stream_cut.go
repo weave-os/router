@@ -198,7 +198,7 @@ func (o *StreamCutObserver) scan(p []byte) {
 			break
 		}
 		o.frames++
-		eventType, data := sse.ParseEvent(event)
+		eventType, data := sse.ParseJSONEvent(event)
 		if len(eventType) > 0 {
 			o.lastEvent = string(eventType)
 		}

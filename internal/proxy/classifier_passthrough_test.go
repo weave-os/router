@@ -95,6 +95,7 @@ func TestClassifier_SubscriptionPassthrough_SkipsScorer(t *testing.T) {
 	assert.True(t, p.proxyCreds[0].OAuth, "the dispatch must carry the caller's own subscription credential")
 	assert.Equal(t, 1, store.getCalls, "only the force-model lookup may touch the pin store")
 	assertNoPinWrite(t, store)
+	assert.Empty(t, rec.Result().Header.Get("x-router-force-model-skipped"))
 }
 
 // Without a Claude subscription the classifier is billed API spend either
@@ -173,6 +174,7 @@ func TestClassifier_ForceModel_DoesNotApply(t *testing.T) {
 	assert.Equal(t, classifierRequestedMdl, rec.Header().Get(requestcontext.HeaderRouterModel))
 	require.Len(t, p.proxyBodies, 1)
 	assert.Contains(t, string(p.proxyBodies[0]), `"model":"`+classifierRequestedMdl+`"`)
+	assert.Equal(t, "classifier", rec.Result().Header.Get("x-router-force-model-skipped"))
 }
 
 // An observed-exhausted subscription would 429; the passthrough disengages and
@@ -266,4 +268,17 @@ func TestClassifier_PassthroughRetryable_FallsBackToRoutedDispatch_NoPin(t *test
 	assert.Equal(t, "cluster:v0.2", rec.Header().Get(requestcontext.HeaderRouterDecision))
 	assert.Equal(t, 1, store.getCalls, "the reroute must not load the conversation's pin for a classifier")
 	assertNoPinWrite(t, store)
+}
+
+func TestClassifier_ExplicitForceHeaderReportsSkip(t *testing.T) {
+	svc, _, _, _ := classifierPassthroughFixture(t, nil)
+	rec, req := classifierRequest(t.Context())
+	req.Header.Set(requestcontext.ForceModelHeader, "opus")
+	ctx := claudeCreditFallbackContext(authedCtx(uuid.New().String()))
+
+	require.NoError(t, svc.ProxyMessages(ctx, []byte(classifierBody), rec, req))
+
+	assert.Equal(t, "classifier", rec.Result().Header.Get("x-router-force-model-skipped"))
+	assert.Equal(t, classifierRequestedMdl, rec.Header().Get(requestcontext.HeaderRouterModel))
+	assert.Equal(t, classifierModelReason, rec.Header().Get(requestcontext.HeaderRouterDecision))
 }

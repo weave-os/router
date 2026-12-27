@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
 )
@@ -44,8 +45,17 @@ func SessionIDFromHeaders(headers http.Header) string {
 	return ""
 }
 
+func openCodeOwnSessionID(headers http.Header) string {
+	for _, name := range [...]string{OpenCodeSessionHeader, OpenCodeV1SessionHeader} {
+		if id := NormalizeClientIdentifier(headers.Get(name)); id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
 func OpenCodeSessionIDFromHeaders(headers http.Header) string {
-	session := NormalizeClientIdentifier(headers.Get(OpenCodeSessionHeader))
+	session := openCodeOwnSessionID(headers)
 	if session == "" {
 		return ""
 	}
@@ -56,7 +66,7 @@ func OpenCodeSessionIDFromHeaders(headers http.Header) string {
 }
 
 func IsOpenCodeSubagent(headers http.Header) bool {
-	return NormalizeClientIdentifier(headers.Get(OpenCodeSessionHeader)) != "" &&
+	return openCodeOwnSessionID(headers) != "" &&
 		NormalizeClientIdentifier(headers.Get(OpenCodeParentSessionHeader)) != ""
 }
 
@@ -111,7 +121,11 @@ func MetadataSessionID(raw string) string {
 	}
 	const legacyRawLimit = 64
 	if len(raw) > legacyRawLimit {
-		return raw[:legacyRawLimit]
+		limit := legacyRawLimit
+		for limit > 0 && !utf8.RuneStart(raw[limit]) {
+			limit--
+		}
+		return raw[:limit]
 	}
 	return raw
 }

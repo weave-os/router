@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -379,6 +380,91 @@ func TestProxy_CodexSubscriptionServesNonStreamingCaller(t *testing.T) {
 			assert.Equal(t, int64(2), gjson.GetBytes(body, "usage.output_tokens").Int())
 		})
 	}
+}
+
+func TestProxy_CodexNonStreamingFailureLeavesDownstreamHeadersUntouched(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{
+			name: "response failed",
+			body: "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\"}}\n\n",
+		},
+		{
+			name: "truncated stream",
+			body: "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"status\":\"in_progress\"}}\n\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if serveSyntheticCodexQuota(w, r) {
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.Header().Set("X-Request-Id", "upstream-request-id")
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer upstream.Close()
+
+			client := NewClient("deployment-key", upstream.URL)
+			client.codexBaseURL = upstream.URL
+			rec := httptest.NewRecorder()
+			err := client.Proxy(
+				codexCtx("eyJhbGciOiJ-codex-jwt", "acct-12345"),
+				router.Decision{Model: "gpt-5.6-sol", Provider: providers.ProviderOpenAI},
+				providers.PreparedRequest{
+					Body:     []byte(`{"model":"gpt-5.6-sol","input":"hi"}`),
+					Endpoint: providers.EndpointResponses,
+					Headers:  make(http.Header),
+				},
+				rec,
+				httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader("")),
+			)
+
+			require.Error(t, err)
+			assert.Empty(t, rec.Body.String())
+			assert.Empty(t, rec.Header())
+			assert.Empty(t, rec.Header().Get("Content-Type"))
+			assert.Empty(t, rec.Header().Get("X-Request-Id"))
+		})
+	}
+}
+
+func TestProxy_CodexNonStreamingSuccessForwardsCommittedHeaders(t *testing.T) {
+	const frames = "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[]}}\n\n"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveSyntheticCodexQuota(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("X-Request-Id", "upstream-request-id")
+		w.Header().Set("Content-Length", strconv.Itoa(len(frames)))
+		_, _ = io.WriteString(w, frames)
+	}))
+	defer upstream.Close()
+
+	client := NewClient("deployment-key", upstream.URL)
+	client.codexBaseURL = upstream.URL
+	rec := httptest.NewRecorder()
+	err := client.Proxy(
+		codexCtx("eyJhbGciOiJ-codex-jwt", "acct-12345"),
+		router.Decision{Model: "gpt-5.6-sol", Provider: providers.ProviderOpenAI},
+		providers.PreparedRequest{
+			Body:     []byte(`{"model":"gpt-5.6-sol","input":"hi"}`),
+			Endpoint: providers.EndpointResponses,
+			Headers:  make(http.Header),
+		},
+		rec,
+		httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader("")),
+	)
+
+	require.NoError(t, err)
+	headers := rec.Result().Header
+	assert.Equal(t, "application/json", headers.Get("Content-Type"))
+	assert.Empty(t, headers.Get("Content-Length"))
+	assert.Equal(t, "upstream-request-id", headers.Get("X-Request-Id"))
+	assert.True(t, gjson.ValidBytes(rec.Body.Bytes()))
 }
 
 func TestProxy_CodexSubscriptionStreamingCallerStillStreams(t *testing.T) {

@@ -15,7 +15,6 @@ import (
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/bandswap"
 	"weave-os/router/internal/router/continuity"
-	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/translate"
@@ -376,33 +375,42 @@ func routingPolicySelectionGateScenarios() []goldenScenario {
 		routingPolicyScenario("hmm_first_turn_routes_unpinned", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyLow, 0.9))}, first),
 		routingPolicyScenario("hmm_low_confidence_upgrade_stays", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyLow, 0.9), routingPolicyHMM(routingPolicyHigh, 0.3))}, first, next),
 		routingPolicyScenario("hmm_confident_upgrade_switches", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyLow, 0.9), routingPolicyHMM(routingPolicyHigh, 0.9))}, first, next),
-		routingPolicyScenario("hmm_cheaper_fresh_on_warm_history", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyHigh, 0.9), routingPolicyHMM(routingPolicyLow, 0.9))}, first, next),
+		{
+			name:    "routing_policy_hmm_equal_price_tier_upgrade_switches",
+			ingress: ingressAnthropic,
+			upstreams: map[string][]goldenStep{
+				providers.ProviderAnthropic: {anthropicOK(false, "ok")},
+				providers.ProviderOpenAI: {goldenOK("text/event-stream", []string{
+					goldenSSE("", `{"type":"response.created","response":{"id":"resp_golden","status":"in_progress"}}`),
+					goldenSSE("", `{"type":"response.output_text.delta","delta":"ok"}`),
+					goldenSSE("", `{"type":"response.completed","response":{"id":"resp_golden","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":12,"output_tokens":7}}}`),
+				})},
+			},
+			configure: routingPolicySetup{turns: routingPolicyTurns(
+				router.Decision{
+					Provider: providers.ProviderAnthropic,
+					Model:    "claude-sonnet-5-5",
+					Reason:   "hmm_policy",
+					Metadata: &router.RoutingMetadata{Strategy: string(router.StrategyHMMEmbedding), ChosenScore: 0.9, PolicyGroup: "medium"},
+				},
+				router.Decision{
+					Provider: providers.ProviderOpenAI,
+					Model:    "gpt-6.2-sol",
+					Reason:   "hmm_policy",
+					Metadata: &router.RoutingMetadata{Strategy: string(router.StrategyHMMEmbedding), ChosenScore: 0.75, PolicyGroup: "high"},
+				},
+			)}.configure,
+			requests: []goldenRequest{first, next},
+		},
+		routingPolicyScenario("hmm_cheaper_fresh_on_warm_history", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyHigh, 0.9), routingPolicyHMM(routingPolicyLow, 0.9), routingPolicyHMM(routingPolicyLow, 0.9))}, first, next, goldenRequest{body: routingPolicyFollowUp("Still simple")}),
+		routingPolicyScenario("hmm_low_confidence_downgrade_gated", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyHigh, 0.9), routingPolicyHMM(routingPolicyLow, 0.2))}, first, next),
 		routingPolicyScenario("hmm_tool_execution_phase_change_switches", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMMReason(routingPolicyLow, "hmm_policy:tool_execution", 0.9), routingPolicyHMM(routingPolicyHigh, 0.3))},
 			first, next),
 		routingPolicyScenario("hmm_excluded_history_model_not_reused", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyLow, 0.9), routingPolicyHMM(routingPolicyHigh, 0.3))}, first, excluded),
-		routingPolicyScenario("authoritative_first_turn_writes_pin", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyLow, 0.9)), caps: authoritative}, first),
-		routingPolicyScenario("authoritative_low_confidence_upgrade_keeps_pin", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyLow, 0.9), routingPolicyHMM(routingPolicyHigh, 0.3)), caps: authoritative},
-			first, next),
-		routingPolicyScenario("authoritative_confident_upgrade_served", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyLow, 0.9), routingPolicyHMM(routingPolicyHigh, 0.9)), caps: authoritative},
-			first, next),
-		routingPolicyScenario("authoritative_upgrade_gate_off_serves_low_confidence", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyLow, 0.9), routingPolicyHMM(routingPolicyHigh, 0.3)), caps: authoritative,
-			options: []func(*proxy.Service) *proxy.Service{func(s *proxy.Service) *proxy.Service {
-				return s.EditHMMConfig(func(c *hmm.Config) { c.UpgradeGate = false })
-			}}},
-			first, next),
-		routingPolicyScenario("authoritative_downgrade_vote_held_by_hysteresis", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyHigh, 0.9), routingPolicyHMM(routingPolicyLow, 0.9)), caps: authoritative},
-			first, next),
 		routingPolicyScenario("authoritative_non_hmm_step_down_serves_same_turn", routingPolicySetup{
 			strategy: router.StrategyDecisionModel, caps: authoritative,
 			turns: routingPolicyTurns(routingPolicyAnthropic(routingPolicyHigh), routingPolicyAnthropic(routingPolicyLow)),
 		}, routingPolicyRequest(first.body, decisionModel), routingPolicyRequest(next.body, decisionModel)),
-		routingPolicyScenario("authoritative_downgrade_served_on_second_vote", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyHigh, 0.9), routingPolicyHMM(routingPolicyLow, 0.9)), caps: authoritative},
-			first, next, goldenRequest{body: routingPolicyFollowUp("And once more")}),
-		routingPolicyScenario("authoritative_low_confidence_downgrade_gated", routingPolicySetup{turns: routingPolicyTurns(routingPolicyHMM(routingPolicyHigh, 0.9), routingPolicyHMM(routingPolicyLow, 0.2)), caps: authoritative,
-			options: []func(*proxy.Service) *proxy.Service{func(s *proxy.Service) *proxy.Service {
-				return s.EditHMMConfig(func(c *hmm.Config) { c.DowngradeGate = true })
-			}}},
-			first, next),
 	}
 }
 

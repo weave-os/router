@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/postgres/dbbudget"
 	"weave-os/router/internal/sqlc"
@@ -17,6 +18,7 @@ import (
 type Repository struct {
 	Installations             auth.InstallationRepository
 	APIKeys                   auth.APIKeyRepository
+	FirstRoutedPromptClaimer  conversation.FirstRoutedPromptClaimer
 	ExternalAPIKeys           auth.ExternalAPIKeyRepository
 	Users                     auth.UserRepository
 	ClusterModelLists         auth.ClusterModelListRepository
@@ -34,9 +36,11 @@ type Repository struct {
 }
 
 func NewRepository(tx sqlc.DBTX, encryptor auth.Encryptor) *Repository {
+	apiKeys := &apiKeyRepo{tx: tx}
 	return &Repository{
 		Installations:             &installationRepo{tx: tx},
-		APIKeys:                   &apiKeyRepo{tx: tx},
+		APIKeys:                   apiKeys,
+		FirstRoutedPromptClaimer:  apiKeys,
 		ExternalAPIKeys:           NewExternalAPIKeyRepo(tx, encryptor),
 		Users:                     NewUserRepository(tx),
 		ClusterModelLists:         NewClusterModelListRepo(tx),
@@ -446,6 +450,26 @@ func (r *apiKeyRepo) MarkUsed(ctx context.Context, id string) (bool, error) {
 		return updatedRows > 0, err
 	}
 	return false, queries.RefreshModelRouterAPIKeyLastUsed(ctx, parsed)
+}
+
+func (r *apiKeyRepo) ClaimFirstRoutedPrompt(ctx context.Context, id string) (bool, error) {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return false, err
+	}
+	updatedRows, err := dbbudget.Queries(r.tx).ClaimModelRouterAPIKeyFirstRoutedPrompt(ctx, parsed)
+	if err != nil {
+		return false, err
+	}
+	return updatedRows > 0, nil
+}
+
+func (r *apiKeyRepo) ReleaseFirstRoutedPrompt(ctx context.Context, id string) error {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return err
+	}
+	return dbbudget.Queries(r.tx).ReleaseModelRouterAPIKeyFirstRoutedPrompt(ctx, parsed)
 }
 
 func (r *apiKeyRepo) SoftDelete(ctx context.Context, installationID, id string) (int64, error) {

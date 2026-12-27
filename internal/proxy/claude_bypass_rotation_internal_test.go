@@ -64,7 +64,8 @@ func TestFundingBypassPartialStreamRecoversOnLinkedSubscription(t *testing.T) {
 				pool := &scriptedSubscriptionLeaser{leases: []subscriptions.Lease{{AccountID: "spent", AccessToken: "sk-ant-oat01-linked-spent"}, {AccountID: "healthy", AccessToken: "sk-ant-oat01-linked-healthy"}}}
 				svc := withHMMPorts(NewService(staticRouter{decision: router.Decision{Provider: providers.ProviderOpenAI, Model: codexCoveredModel, Reason: "test"}}, dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: anthropic.NewClient("synthetic-paid-key", upstream.URL)}), nil, nil, false, providers.ProviderAnthropic, model, nil)).
 					WithManagedSubscriptions(pool).WithUsageObserver(usage.NewObserver([]byte("salt"), time.Minute, time.Now)).WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderAnthropic: {}})
-				ctx := context.WithValue(managedSubscriptionContext(auth.SubscriptionProviderClaude), credentials.AnthropicSubscriptionContextKey{}, "sk-ant-oat01-direct-partial")
+				ctx := requestcontext.WithClientIdentity(managedSubscriptionContext(auth.SubscriptionProviderClaude), requestcontext.ClientIdentity{ClientApp: requestcontext.ClientAppClaudeCode})
+				ctx = context.WithValue(ctx, credentials.AnthropicSubscriptionContextKey{}, "sk-ant-oat01-direct-partial")
 				ctx = billing.WithSubscriptionOnly(ctx, reason)
 				if !classifier {
 					ctx = context.WithValue(ctx, requestcontext.InstallationUsageBypassContextKey{}, requestcontext.UsageBypassConfig{Enabled: true})

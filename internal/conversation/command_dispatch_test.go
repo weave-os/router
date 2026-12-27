@@ -13,7 +13,7 @@ type fakeCommandSource struct {
 	forceModel     *translate.ForceModelResult
 	feedback       *translate.RouterFeedbackResult
 	session        bool
-	models         bool
+	help           bool
 	listModels     bool
 	extractedForce bool
 }
@@ -34,7 +34,7 @@ func (f *fakeCommandSource) ExtractRouterFeedbackCommand() (translate.RouterFeed
 }
 
 func (f *fakeCommandSource) ExtractRouterSessionCommand() bool { return f.session }
-func (f *fakeCommandSource) ExtractRouterModelsCommand() bool  { return f.models }
+func (f *fakeCommandSource) ExtractRouterHelpCommand() bool    { return f.help }
 func (f *fakeCommandSource) ExtractListModelsCommand() bool    { return f.listModels }
 
 type recordingCommandHandlers struct {
@@ -63,7 +63,7 @@ func (r *recordingCommandHandlers) RecordRouterFeedback(_ context.Context, _ tra
 }
 
 func (r *recordingCommandHandlers) RouterSession(context.Context) error { return r.record("session") }
-func (r *recordingCommandHandlers) RouterModels(context.Context) error  { return r.record("models") }
+func (r *recordingCommandHandlers) RouterHelp(context.Context) error    { return r.record("help") }
 func (r *recordingCommandHandlers) ListModels(context.Context) error    { return r.record("list-models") }
 func (r *recordingCommandHandlers) GrantContinuation(context.Context) {
 	r.calls = append(r.calls, "grant")
@@ -112,12 +112,12 @@ func TestCommandDispatchStandaloneCommandEndsTheTurn(t *testing.T) {
 }
 
 func TestCommandDispatchRouterInfoOrder(t *testing.T) {
-	source := &fakeCommandSource{models: true, listModels: true}
+	source := &fakeCommandSource{help: true, listModels: true}
 	handlers := &recordingCommandHandlers{}
 	if _, err := dispatchFor(source, handlers).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	assertCalls(t, handlers.calls, "models", "grant")
+	assertCalls(t, handlers.calls, "help", "grant")
 }
 
 func TestCommandDispatchSkipsForceModelWhenDisabled(t *testing.T) {

@@ -30,7 +30,7 @@ func (b Buffered) Transport() Transport {
 			Model:    attempt.Target.CatalogID,
 			Reason:   b.Reason,
 		}
-		if err := client.Proxy(ctx, decision, prep, rec, req); err != nil {
+		if err := NewUpstream(client).Proxy(ctx, decision, prep, rec, req); err != nil {
 			return err
 		}
 		if err := ctx.Err(); err != nil {

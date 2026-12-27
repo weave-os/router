@@ -81,7 +81,7 @@ func (w *AnthropicRoutingFooterWriter) processUpstream(data []byte) (int, error)
 		if n == 0 {
 			break
 		}
-		eventType, eventData := sse.ParseEvent(event)
+		eventType, eventData := sse.ParseJSONEvent(event)
 
 		switch string(eventType) {
 		case "content_block_start":

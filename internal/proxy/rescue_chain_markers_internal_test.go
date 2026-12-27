@@ -35,7 +35,7 @@ func TestSubscriptionTargetMarker_SpentPlanNoticeIsNotRepeated(t *testing.T) {
 	markerFor := func(prior string, left func(context.Context, subscriptions.Provider) bool) string {
 		res := routingpolicy.TurnRoute{Decision: picked, PriorServedModel: prior}
 		markers := rescueMarkers{strategyPorts: hmm.ServingPorts(), header: http.Header{}, routeRes: res, sessionLeftPlan: left}
-		return markers.SubscriptionTarget(context.Background(), picked, target, routingMarkerFor(res))
+		return markers.SubscriptionTarget(testHarnessCtx(), picked, target, routingMarkerFor(res))
 	}
 
 	assert.Equal(t, "✦ **Weave Router** → gpt-6-luna · "+markerReasonBestPick+"\n\n", markerFor("gpt-6.1-terra", leftPlans(subscriptions.ProviderClaude)),

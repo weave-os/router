@@ -131,3 +131,56 @@ func TestResponsesRoutingEnvelopeDropsHistoricalDirectives(t *testing.T) {
 	require.NotNil(t, routingEnv)
 	assert.Equal(t, "now write the parser", routingEnv.FirstUserMessageText(), "a prior-turn directive must not shape model selection")
 }
+
+func TestDevinSkillsCatalogRoutingGolden(t *testing.T) {
+	const body = `{"model":"example","input":[
+		{"role":"user","content":"Investigate the failure"},
+		{"role":"user","content":"<available_skills>search</available_skills>"}
+	]}`
+	converted, err := translate.ConvertResponsesToChatCompletions([]byte(body))
+	require.NoError(t, err)
+	env, err := translate.ParseOpenAI(converted.Body)
+	require.NoError(t, err)
+	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppDevinDesktop})
+	prompt, messages := routingInputForRequest(ctx, env, env.RoutingFeatures().OnlyUserMessageText)
+	require.Len(t, messages, 1)
+	assert.Equal(t, "Investigate the failure", messages[0].Text)
+	assert.Equal(t, "Investigate the failure", prompt)
+	assert.True(t, routingEndsWithUserPrompt(ctx, env))
+	assert.Len(t, env.ConversationMessages(), 2)
+	_, generic := routingInputForRequest(context.Background(), env, "original")
+	assert.Len(t, generic, 2)
+}
+
+func TestDevinRoutingKeepsQuestionBetweenSkillCatalogs(t *testing.T) {
+	const question = "<available_skills>old</available_skills> What changed? <available_skills>new</available_skills>"
+	env, err := translate.ParseOpenAI([]byte(`{"messages":[
+		{"role":"user","content":` + strconv.Quote(question) + `},
+		{"role":"user","content":"<available_skills>refresh</available_skills>"}
+	]}`))
+	require.NoError(t, err)
+	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppDevinDesktop})
+	prompt, messages := routingInputForRequest(ctx, env, "original")
+	require.Len(t, messages, 1)
+	assert.Equal(t, question, messages[0].Text)
+	assert.Equal(t, question, prompt)
+}
+
+func TestDevinSkillsRefreshAfterToolResult(t *testing.T) {
+	const body = `{"messages":[
+		{"role":"user","content":"Explain <available_skills> here"},
+		{"role":"user","content":"<available_skills>old</available_skills>"},
+		{"role":"assistant","tool_calls":[{"id":"one","type":"function","function":{"name":"lookup","arguments":"{}"}}]},
+		{"role":"tool","tool_call_id":"one","content":"result"},
+		{"role":"user","content":[{"type":"text","text":"<available_skills>new</available_skills>"}]}
+	]}`
+	env, err := translate.ParseOpenAI([]byte(body))
+	require.NoError(t, err)
+	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppDevinDesktop})
+	features, prompt, messages := routingTurnInputForRequest(ctx, env, env.RoutingFeatures(), "original")
+	require.Len(t, messages, 3)
+	assert.Equal(t, "Explain <available_skills> here", prompt)
+	assert.Equal(t, "tool_result", features.LastKind)
+	assert.False(t, routingEndsWithUserPrompt(ctx, env))
+	assert.Len(t, env.ConversationMessages(), 5)
+}

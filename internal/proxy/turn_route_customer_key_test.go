@@ -40,7 +40,7 @@ func customerKeyRoute(mutate func(*routingpolicy.TurnRoute)) routingpolicy.TurnR
 
 func TestPreferCustomerKeyProviderMovesToBYOKProvider(t *testing.T) {
 	routeRes := customerKeyRoute(nil)
-	preferCustomerKeyProvider(customerKeyRouteContext(), slog.Default(), http.Header{}, &routeRes, nil)
+	preferCustomerKeyProvider(customerKeyRouteContext(), slog.Default(), http.Header{}, nil, &routeRes, nil)
 	assert.Equal(t, providers.ProviderConcentrateAnthropic, routeRes.Decision.Provider)
 }
 
@@ -62,7 +62,7 @@ func TestPreferCustomerKeyProviderRespectsRouteLimits(t *testing.T) {
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
 			routeRes := customerKeyRoute(mutate)
-			preferCustomerKeyProvider(customerKeyRouteContext(), slog.Default(), http.Header{}, &routeRes, nil)
+			preferCustomerKeyProvider(customerKeyRouteContext(), slog.Default(), http.Header{}, nil, &routeRes, nil)
 			assert.Equal(t, providers.ProviderAnthropic, routeRes.Decision.Provider)
 		})
 	}
@@ -76,7 +76,7 @@ func TestPreferCustomerKeyProviderSkipsTargetsTheSurfaceRefuses(t *testing.T) {
 		}
 		return errors.New("surface refuses provider")
 	}
-	preferCustomerKeyProvider(customerKeyRouteContext(), slog.Default(), http.Header{}, &routeRes, refuse)
+	preferCustomerKeyProvider(customerKeyRouteContext(), slog.Default(), http.Header{}, nil, &routeRes, refuse)
 	assert.Equal(t, providers.ProviderAnthropic, routeRes.Decision.Provider)
 }
 

@@ -3,6 +3,7 @@ package billing_test
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -40,12 +41,40 @@ func TestByokFeeRoundsHalfAMicroUp(t *testing.T) {
 	below, _ := byokLedgerRow(t, 0.05, 9)
 	assert.Equal(t, int64(9), below.NotionalCostMicros)
 	assert.Equal(t, int64(0), below.FeeUsdMicros, "a fee under half a micro rounds down to nothing")
+
+	decimalHalf, _ := byokLedgerRow(t, 0.29, 50)
+	assert.Equal(t, int64(-15), decimalHalf.FeeUsdMicros, "14.5 micros rounds up to 15")
+}
+
+func TestBYOKFeePreservesConfiguredFraction(t *testing.T) {
+	row, balance := byokLedgerRow(t, 0.01234, 100_000_000)
+	assert.Equal(t, int64(100_000_000), row.NotionalCostMicros)
+	assert.Equal(t, int64(-1_234_000), row.FeeUsdMicros)
+	assert.Equal(t, int64(-234_000), balance)
 }
 
 func TestNegativeByokFeeRateChargesNoFee(t *testing.T) {
 	row, balance := byokLedgerRow(t, -0.05, 1_000_000)
 	assert.Equal(t, int64(0), row.FeeUsdMicros, "a negative fee rate clamps to zero instead of crediting the organization")
 	assert.Equal(t, int64(1_000_000), balance)
+}
+
+func TestNonFiniteByokFeeRateIsRejected(t *testing.T) {
+	for _, rate := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		assert.Panics(t, func() {
+			billing.NewService(&fakeRepo{}).WithByokFeeRate(rate)
+		})
+	}
+}
+
+func TestByokFeeRateCannotExceed100Percent(t *testing.T) {
+	row, _ := byokLedgerRow(t, 1, 15)
+	assert.Equal(t, int64(-15), row.FeeUsdMicros)
+	for _, rate := range []float64{1.000001, math.MaxFloat64} {
+		assert.Panics(t, func() {
+			billing.NewService(&fakeRepo{}).WithByokFeeRate(rate)
+		})
+	}
 }
 
 func TestOverrideDebitReturnsTheUnchangedBalance(t *testing.T) {

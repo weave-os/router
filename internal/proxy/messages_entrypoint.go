@@ -9,7 +9,6 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
-	"weave-os/router/internal/flags"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
@@ -61,7 +60,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	if err != nil {
 		return err
 	}
-	ctx, parsed, parseErr := parseMessagesAndClearStandIn(ctx, s, strategy, body)
+	ctx, parsed, childHint, parseErr := parseMessagesAndRouteSubagents(ctx, s, strategy, body, r.Header)
 	if parseErr != nil {
 		return parseErr
 	}
@@ -110,14 +109,8 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	agentForceModel := ""
 	requestBodyChanged := false
 	if !agentShadowMode {
-		outcome, err := conversation.CommandDispatch{
-			Source:                  env,
-			Handlers:                turnCommands{s: s, w: w, env: env, target: routingpolicy.SessionTarget{Strategy: strategy, InstallationID: facts.InstallationID, SessionKey: sessionKey}, forceModelSessionKey: forceModelSessionKey, inputTokens: feats.Tokens, requestedModel: feats.Model, surface: providers.ProviderAnthropic, headers: r.Header},
-			Protocol:                "ProxyMessages",
-			ForceModelEnabled:       s.pinStore != nil,
-			ForceModelContinuesTurn: func(cmd translate.ForceModelResult) bool { return cmd.FromToolResult },
-			SyntheticFeedback:       func(cmd translate.RouterFeedbackResult) bool { return !cmd.FromToolResult },
-		}.Run(ctx)
+		commands := turnCommands{s: s, w: w, env: env, target: routingpolicy.SessionTarget{Strategy: strategy, InstallationID: facts.InstallationID, SessionKey: sessionKey}, forceModelSessionKey: forceModelSessionKey, inputTokens: feats.Tokens, requestedModel: feats.Model, surface: providers.ProviderAnthropic, headers: r.Header}
+		outcome, err := commands.dispatchMessages(ctx)
 		if err != nil || outcome.Handled {
 			return err
 		}
@@ -137,7 +130,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	inboundSpiralSignals, inboundSpiralReasons, inboundSpiralComputed := preRoute.inboundSpiralSignals, preRoute.inboundSpiralReasons, preRoute.inboundSpiralComputed
 	inboundLastUser, inboundUserPrompt, inboundLatestToolCalls := preRoute.inboundLastUser, preRoute.inboundUserPrompt, preRoute.inboundLatestToolCalls
 	routeRes, _, routeErr := routeTurn(ctx, s, s.clock, log, routeTurnRequest{
-		Request: req, Header: r.Header,
+		Request: req, Header: r.Header, ResponseHeader: w.Header(),
 		Started:        routeStart,
 		Failure:        routeFailureRequest{RequestID: facts.RequestID, RequestStart: requestStart, RequestedModel: feats.Model, Strategy: strategy},
 		FailureMessage: "Routing failed",
@@ -149,7 +142,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 		case agentShadowMode:
 			return s.runAgentShadowEvaluationRoute(routeCtx, env, feats, facts.InstallationID, req, agentShadowEval)
 		}
-		return taskArm.route(routeCtx, s.runTurnLoop)(env, feats, turnRequest{Strategy: strategy, APIKeyID: facts.APIKeyID, InstallationID: facts.InstallationID}, "", r.Header, req)
+		return taskArm.route(routeCtx, s.runTurnLoop)(env, feats, turnRequest{Strategy: strategy, APIKeyID: facts.APIKeyID, InstallationID: facts.InstallationID}, childHint, r.Header, req)
 	})
 	defer routeRes.ReleaseCooldownProbes()
 	var escalationCapture *capture.Writer
@@ -170,7 +163,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	ctx = withRouteSessionState(ctx, routeRes)
 
 	if routeRes.UsageBypass && routeRes.Decision.Provider == providers.ProviderAnthropic {
-		err := s.bypassToAnthropic(ctx, env, feats, routeRes.ModelSwitched(), requestStart, facts.RequestID, facts.ExternalID, routeRes.TurnType, routeRes.Decision.Reason, r, w)
+		err := s.bypassToAnthropic(ctx, env, feats, routeRes.StripsAllThinkingHistory(), requestStart, facts.RequestID, facts.ExternalID, routeRes.TurnType, routeRes.Decision.Reason, r, w)
 		if !errors.Is(err, errBypassRetryable) {
 			if !agentShadowMode {
 				s.firePolicyShadowForServingDecision(ctx, strategy, routeRes.Decision, req)
@@ -224,38 +217,18 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	}
 
 	reqPricing, _ := catalog.PrimaryPriceFor(s.baselineFor(ctx, feats.Model))
-	actPricing, _ := catalog.PrimaryPriceFor(decision.Model)
+	actPricing, _ := servedPricing(decision.Provider, decision.Model, false)
 	recordDecisionSpan(ctx, s.clock, decisionSpan{
 		surface: decisionSpanWithTaskArmAndSubscriber, facts: facts, feats: feats, decision: decision, routeRes: &routeRes, taskArm: taskArm,
 		sessionKey: sessionKey, embedInput: embedInput, routeMs: routeMs,
 		reqPricing: reqPricing, actPricing: actPricing, start: requestStart,
 	})
 
-	opts := translate.EmitOptions{
-		TargetModel:                       decision.Model,
-		TargetProvider:                    decision.Provider,
-		Capabilities:                      router.Lookup(decision.Model),
-		IncludeStreamUsage:                s.usageRequired(),
-		SessionAffinity:                   sessionAffinityHint(routeRes.SessionKey),
-		ModelSwitched:                     routeRes.ModelSwitched(),
-		EnableExtendedContext:             shouldEnableExtendedContext(env.FullTokenEstimate(), outputReserve),
-		EnableServerSideFallback:          s.rescueConfig.AnthropicServerSideFallbackEnabled(ctx),
-		KeepCrossVendorOrchestrationTools: flags.BoolOr(ctx, flags.KeyCCOrchToolsCrossVendor, s.ingress.CCOrchToolsCrossVendor),
-		KeepCrossVendorTaskTools:          s.ingress.TaskToolsCrossVendor(ctx),
-		AppendAutonomySystem:              s.autonomySystemAppendApplies(ctx, body, env, routeRes.TurnType),
-		AppendWorkspaceSystem:             s.workspaceSystemAppendApplies(ctx, body, env, routeRes.TurnType),
-	}
+	opts := messagesEmitOptions(ctx, s, body, env, routeRes, outputReserve)
 	effortServed := s.resolveEffort(ctx, decision, opts.Capabilities, routeRes.EscalateEffort)
 	effortServed.Apply(&opts)
 
-	if s.claudeSubscriptionExhausted(ctx, r.Header) {
-		ctx = credentials.WithSuppressedClaudeSubscription(ctx)
-		if s.credentials.LinkedSeatCanCover(ctx, decision.Provider, decision.Model) {
-			ctx = withDeferredReconnectNudge(ctx, claudeSubscriptionReconnectNudge(ctx, r.Header, s.credentials.UsageObserver))
-		} else {
-			ctx = withSubscriptionReconnectNudge(ctx, claudeSubscriptionReconnectNudge(ctx, r.Header, s.credentials.UsageObserver))
-		}
-	}
+	ctx = suppressExhaustedClaudePlan(ctx, s, r.Header, decision)
 	ctx = s.resolveCredentials(ctx, decision.Provider, decision.Model, r.Header)
 	opts.FastMode = fastModeForAttempt(ctx, decision.Model, decision.Provider)
 
@@ -272,25 +245,30 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	return err
 }
 
-func parseMessagesAndClearStandIn(ctx context.Context, s *Service, strategy router.Strategy, body []byte) (context.Context, ingress.MessagesRequest, error) {
+func parseMessagesAndRouteSubagents(ctx context.Context, s *Service, strategy router.Strategy, body []byte, headers http.Header) (context.Context, ingress.MessagesRequest, string, error) {
 	parsed, err := s.ingress.Anthropic.ParseMessages(ctx, body)
 	if err != nil {
 		observability.FromContext(ctx).Error("Failed to parse Anthropic request", "err", err)
-		return ctx, parsed, fmt.Errorf("parse request: %w", err)
+		return ctx, parsed, "", fmt.Errorf("parse request: %w", err)
 	}
-	mode := auth.RoutingPolicyFrom(ctx).Mode
-	_, blindActive := auth.BlindExperimentFrom(ctx)
-	if !routingpolicy.ShouldClearClientModelPassthrough(routingpolicy.StandInPassthroughInput{
-		ClientModelPassthrough:      auth.ClientModelPassthroughFrom(ctx),
-		PolicyPassthroughOrAssigned: mode == auth.RoutingPolicyPassthrough || mode == auth.RoutingPolicyAssigned,
-		BlindExperimentActive:       blindActive,
-		ModelID:                     parsed.Envelope.Model(),
-		ClaudeCodeSubAgent:          turntype.HasSubAgentMarker(parsed.Envelope.MetadataUserID(), parsed.Envelope.AnthropicBillingHeader()),
-	}) {
-		return ctx, parsed, nil
+	standInInput := subagentPolicy(ctx)
+	marked := turntype.HasSubAgentMarker(parsed.Envelope.MetadataUserID(), parsed.Envelope.AnthropicBillingHeader())
+	routeChild := requestcontext.ClientIdentityFrom(ctx).ClientApp == requestcontext.ClientAppClaudeCode &&
+		auth.ClientModelPassthroughFrom(ctx) && claudeChild(headers, parsed.Envelope) &&
+		weaveSubagentsEnabled(ctx, s, parsed.Envelope)
+	standInInput.ClientModelPassthrough = auth.ClientModelPassthroughFrom(ctx)
+	standInInput.ClaudeCodeSubAgent = marked || routeChild
+	standInInput.RouteSubagents = routeChild
+	standInInput.ModelID = parsed.Envelope.Model()
+	if !routingpolicy.ShouldClearClientModelPassthrough(standInInput) {
+		return ctx, parsed, "", nil
 	}
-	observability.FromContext(ctx).Debug("Routing Claude Code subagent stand-in model", "model", parsed.Envelope.Model())
+	observability.FromContext(ctx).Debug("Routing Claude Code subagent", "model", parsed.Envelope.Model())
 	ctx = auth.WithoutClientModelPassthrough(ctx)
 	ctx, err = s.withClassifierInput(ctx, strategy, parsed.Body, router.EndpointAnthropicMessages)
-	return ctx, parsed, err
+	hint := ""
+	if routeChild && !marked {
+		hint = requestcontext.ClientAppClaudeCode
+	}
+	return ctx, parsed, hint, err
 }

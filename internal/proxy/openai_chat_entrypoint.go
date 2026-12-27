@@ -77,16 +77,8 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 
 	forceModelSessionKey := deriveForceModelSessionKeyForRequest(ctx, env, facts.APIKeyID, sessionKey)
 
-	outcome, err := conversation.CommandDispatch{
-		Source:                  chatCommandSource{RequestEnvelope: env, routing: routingEnvelopeForRequest(ctx, env)},
-		Handlers:                turnCommands{s: s, w: w, env: env, target: routingpolicy.SessionTarget{Strategy: strategy, InstallationID: facts.InstallationID, SessionKey: sessionKey}, forceModelSessionKey: forceModelSessionKey, inputTokens: feats.Tokens, requestedModel: feats.Model, surface: providers.ProviderOpenAI, headers: r.Header},
-		Protocol:                "ProxyOpenAIChatCompletion",
-		ForceModelEnabled:       s.pinStore != nil,
-		ForceModelContinuesTurn: func(cmd translate.ForceModelResult) bool { return conversation.AgentForceModelContinuesTurn(ctx, cmd) },
-		SyntheticFeedback: func(cmd translate.RouterFeedbackResult) bool {
-			return !cmd.FromToolResult || conversation.CodexSkillTurnFrom(ctx) == translate.CodexSkillTurnFeedback
-		},
-	}.Run(ctx)
+	commands := turnCommands{s: s, w: w, env: env, target: routingpolicy.SessionTarget{Strategy: strategy, InstallationID: facts.InstallationID, SessionKey: sessionKey}, forceModelSessionKey: forceModelSessionKey, inputTokens: feats.Tokens, requestedModel: feats.Model, surface: providers.ProviderOpenAI, headers: r.Header}
+	outcome, err := commands.dispatchChat(ctx)
 	if err != nil || outcome.Handled {
 		return err
 	}
@@ -164,7 +156,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 		eligibility: eligibility, gatewayProviders: s.gatewayProvidersForRequest(ctx), header: r.Header, prefiltered: prefiltered,
 	})
 	routeRes, routeMs, err := routeTurn(ctx, s, s.clock, log, routeTurnRequest{
-		Request: routeRequest, Header: r.Header,
+		Request: routeRequest, Header: r.Header, ResponseHeader: w.Header(),
 		Started:        s.clock.Now(),
 		Failure:        routeFailureRequest{RequestID: facts.RequestID, RequestStart: requestStart, RequestedModel: feats.Model, Strategy: strategy},
 		FailureMessage: "Routing failed for OpenAI request",
@@ -205,7 +197,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 	s.setFeedbackLinkHeader(ctx, w, facts.InstallationID, facts.ExternalID, facts.RequestID, auth.UserIDFrom(ctx))
 
 	reqPricing, _ := catalog.PrimaryPriceFor(s.baselineFor(ctx, feats.Model))
-	actPricing, _ := catalog.PrimaryPriceFor(decision.Model)
+	actPricing, _ := servedPricing(decision.Provider, decision.Model, false)
 	recordDecisionSpan(ctx, s.clock, decisionSpan{
 		surface: decisionSpanWithTaskArmAndSubscriber, facts: facts, feats: feats, decision: decision, routeRes: &routeRes, taskArm: taskArm,
 		sessionKey: sessionKey, embedInput: embedInput, routeMs: routeMs,
@@ -219,21 +211,13 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 		IncludeStreamUsage:       s.usageRequired(),
 		SessionAffinity:          sessionAffinityHint(routeRes.SessionKey),
 		EnableServerSideFallback: s.rescueConfig.AnthropicServerSideFallbackEnabled(ctx),
-		ModelSwitched:            routeRes.ModelSwitched(),
+		StripThinkingHistory:     routeRes.StripsAllThinkingHistory(),
 		EnableExtendedContext:    shouldEnableExtendedContext(env.FullTokenEstimate(), outputReserveOAI),
 	}
 	effortServed := s.resolveEffort(ctx, decision, opts.Capabilities, routeRes.EscalateEffort)
 	effortServed.Apply(&opts)
 
-	if s.codexSubscriptionExhausted(ctx, r.Header) {
-		nudge := codexSubscriptionReconnectNudge(ctx, r.Header, s.credentials.UsageObserver)
-		ctx = credentials.WithSuppressedCodexSubscription(ctx)
-		if codexSeatsCoverOrThrottled(ctx, s.credentials.LinkedSeatCanCover(ctx, decision.Provider, decision.Model), s.clock.Now()) {
-			ctx = withDeferredReconnectNudge(ctx, nudge)
-		} else {
-			ctx = withSubscriptionReconnectNudge(ctx, nudge)
-		}
-	}
+	ctx = suppressExhaustedChatPlans(ctx, s, r.Header, decision)
 	resolvedCtx := s.resolveCredentials(ctx, decision.Provider, decision.Model, r.Header)
 	responsesEndpointKey := requestcontext.EffectiveBaseURL(resolvedCtx, decision.Provider)
 	openAIResponsesEndpoint := len(responsesBody) > 0

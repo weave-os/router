@@ -18,6 +18,8 @@ type LongContextPricing struct {
 	Above                *LongContextPricing
 }
 
+var opus55And56Price = Pricing{InputUSDPer1M: 4.00, OutputUSDPer1M: 20.00, CacheReadMultiplier: 0.05}
+
 const DefaultCacheReadMultiplier = 0.5
 
 const DefaultCacheWriteMultiplier = 1.25

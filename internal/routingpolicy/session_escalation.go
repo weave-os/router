@@ -33,5 +33,12 @@ func (t SessionTurn) RouteEscalated(ctx context.Context, helper *floor.Helper, f
 		res, routeErr = baselineTurn.Route(ctx, &res)
 		res.SetEscalation(escalationTurn)
 	}
+	if routeErr == nil && floor.RoutingApplied(res.Decision) {
+		if t.PinFound && t.Pin.Model == res.Decision.Model && t.Pin.Provider == res.Decision.Provider {
+			t.Pins.Refresh(ctx, t.InstallationID, res.SessionKey, t.Pin, res.PinRole, res.Decision)
+		} else {
+			t.Pins.WriteNew(ctx, t.InstallationID, res.SessionKey, res.PinRole, res.Decision)
+		}
+	}
 	return res, routeErr
 }

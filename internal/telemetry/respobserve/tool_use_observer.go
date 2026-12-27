@@ -130,7 +130,7 @@ func (o *ToolUseObserver) observe(p []byte) {
 }
 
 func (o *ToolUseObserver) observeEvent(event []byte) {
-	eventType, data := sse.ParseEvent(event)
+	eventType, data := sse.ParseJSONEvent(event)
 	switch string(eventType) {
 	case toolUseEventContentBlockStart:
 		if gjson.GetBytes(data, "content_block.type").String() != toolUseBlockType {

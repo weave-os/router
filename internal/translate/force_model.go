@@ -41,13 +41,21 @@ func (e *RequestEnvelope) extractLeadingCommand(parse func(text string) (found b
 		return parse(text)
 	})
 	if fromToolResult {
-		e.body = originalBody
+		e.setBody(originalBody)
 		return false
 	}
 	return found
 }
 
+func isTrailingSkillMetadata(msgs []gjson.Result, i int) bool {
+	return isSkillAttachment(msgs, i) || isTrailingUserTagBlock(msgs, i, "<available_skills>", "</available_skills>")
+}
+
 func isSkillAttachment(msgs []gjson.Result, i int) bool {
+	return isTrailingUserTagBlock(msgs, i, "<skill>", "</skill>")
+}
+
+func isTrailingUserTagBlock(msgs []gjson.Result, i int, openTag, closeTag string) bool {
 	if i <= 0 || msgs[i].Get("role").String() != "user" {
 		return false
 	}
@@ -58,7 +66,7 @@ func isSkillAttachment(msgs []gjson.Result, i int) bool {
 	if prev < 0 || msgs[prev].Get("role").String() != "user" {
 		return false
 	}
-	return isSkillInstructionsOnly(msgs[i].Get("content"))
+	return isWrappedTextOnly(msgs[i].Get("content"), openTag, closeTag)
 }
 
 func isInstructionMessage(msg gjson.Result) bool {
@@ -69,11 +77,15 @@ func isInstructionMessage(msg gjson.Result) bool {
 	return false
 }
 
-func isSkillInstructionsOnly(content gjson.Result) bool {
-	var text string
+func isWrappedTextOnly(content gjson.Result, openTag, closeTag string) bool {
+	text := trimmedTextOnly(content)
+	return strings.HasPrefix(text, openTag) && strings.HasSuffix(text, closeTag)
+}
+
+func trimmedTextOnly(content gjson.Result) string {
 	switch {
 	case content.Type == gjson.String:
-		text = content.String()
+		return strings.TrimSpace(content.String())
 	case content.IsArray():
 		var b strings.Builder
 		for _, part := range content.Array() {
@@ -81,16 +93,13 @@ func isSkillInstructionsOnly(content gjson.Result) bool {
 			case "text", "input_text":
 				b.WriteString(part.Get("text").String())
 			default:
-
-				return false
+				return ""
 			}
 		}
-		text = b.String()
+		return strings.TrimSpace(b.String())
 	default:
-		return false
+		return ""
 	}
-	text = strings.TrimSpace(text)
-	return strings.HasPrefix(text, "<skill>") && strings.HasSuffix(text, "</skill>")
 }
 
 type commandTextCandidate struct {
@@ -106,7 +115,7 @@ func (e *RequestEnvelope) extractLeadingCommandWithSource(parse func(text string
 	default:
 		return false, false
 	}
-	msgs := gjson.GetBytes(e.body, "messages")
+	msgs := gjson.GetBytes(e.structuralBody(), "messages")
 	if !msgs.IsArray() {
 		return false, false
 	}
@@ -118,12 +127,12 @@ func (e *RequestEnvelope) extractLeadingCommandWithSource(parse func(text string
 	for i := len(all) - 1; i >= 0; i-- {
 		role := all[i].Get("role").String()
 
-		if isSkillAttachment(all, i) {
+		if isTrailingSkillMetadata(all, i) {
 			continue
 		}
 		switch role {
 		case "user", "tool":
-			lastIdx, lastRole, lastContent = i, role, all[i].Get("content")
+			lastIdx, lastRole, lastContent = i, role, e.originalMessage(i, all[i]).Get("content")
 		}
 		if lastIdx >= 0 {
 			break
@@ -134,7 +143,7 @@ func (e *RequestEnvelope) extractLeadingCommandWithSource(parse func(text string
 	}
 
 	for i := lastIdx + 1; i < len(all); i++ {
-		if isSkillAttachment(all, i) {
+		if isTrailingSkillMetadata(all, i) {
 			continue
 		}
 		if isConversationTurn(all[i].Get("role").String()) {
@@ -190,12 +199,12 @@ func (e *RequestEnvelope) extractLeadingCommandWithSource(parse func(text string
 		}
 		if fromToolResult && stripped == "" && candidate.dropPath != "" {
 			if newBody, ok := dropCommandBlock(e.body, candidate.dropPath, lastIdx); ok {
-				e.body = newBody
+				e.setBody(newBody)
 				return true, fromToolResult
 			}
 		}
 		if newBody, err := sjson.SetBytes(e.body, candidate.path, stripped); err == nil {
-			e.body = newBody
+			e.setBody(newBody)
 		}
 		return true, fromToolResult
 	}

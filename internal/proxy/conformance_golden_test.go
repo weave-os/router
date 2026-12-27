@@ -88,7 +88,7 @@ func normalizeSSE(t *testing.T, raw []byte) []byte {
 			break
 		}
 		buf = buf[n:]
-		eventType, data := sse.ParseEvent(event)
+		eventType, data := sse.ParseJSONEvent(event)
 		if len(data) == 0 || bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
 			continue
 		}

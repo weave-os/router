@@ -193,9 +193,13 @@ both.
   then. ChatGPT sign-in needs no manual renewal but OpenAI can revoke it at any
   refresh. The access token's expiry is entered as a date and stored as the
   start of that day in UTC. `POST /v1/subscriptions/accounts` takes either
-  `refresh_token` with `external_account_id`, or `access_token` with
-  `expires_at`; a Codex access token's workspace comes from OpenAI's whoami
-  check, not the request.
+  `refresh_token` with `external_account_id` (Codex only), or `access_token`
+  with `expires_at`; a Codex access token's workspace comes from OpenAI's
+  whoami check, not the request. A Claude `refresh_token` is rejected there:
+  Claude enrolls through browser sign-in, whose identity comes from
+  Anthropic's token exchange, or an `access_token`, whose identity comes from
+  Anthropic's profile check. Each refresh rejects a token whose Claude
+  account or Codex workspace differs from the enrolled one.
 
 ## Subscription pass-through lanes
 

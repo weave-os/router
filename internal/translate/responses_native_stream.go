@@ -6,13 +6,23 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func (t *ResponsesWriter) PreserveNativeConversationCompletion() {
+	t.preserveConversationCompletion = true
+}
+
 func (t *ResponsesWriter) validateNativeResponsesEvent(event gjson.Result) error {
 	if nativeResponsesEventHasUsableOutput(event) {
 		t.hasUpstreamOutput = true
 	}
-	switch responsesEventType(event.Get("type").Str) {
+	switch eventType := responsesEventType(event.Get("type").Str); eventType {
 	case responsesCompleted, responsesIncomplete:
-		if !t.hasUpstreamOutput && nativeResponsesIsEmptyTerminal(event.Get("response")) {
+		resp := event.Get("response")
+		status := resp.Get("status")
+		if t.preserveConversationCompletion && eventType == responsesCompleted &&
+			(!status.Exists() || nativeResponsesStatus(status.Str) == nativeResponsesStatusCompleted) {
+			return nil
+		}
+		if !t.hasUpstreamOutput && nativeResponsesIsEmptyTerminal(resp) {
 			t.nativeEmptyRejected = true
 			return emptyCompletionOpenAIError()
 		}
@@ -48,7 +58,7 @@ func (t *ResponsesWriter) writeNativeResponsesFrame(event, delimiter []byte) err
 		return err
 	}
 	t.nativeStreamStarted = true
-	_, payload := sse.ParseEvent(event)
+	_, payload := sse.ParseJSONEvent(event)
 	if !gjson.ValidBytes(payload) {
 		return nil
 	}
@@ -80,4 +90,48 @@ func (t *ResponsesWriter) shouldHoldNativeEvent(eventType responsesEventType, it
 	default:
 	}
 	return false
+}
+
+func (t *ResponsesWriter) processFinalPassthroughSSETail() error {
+	if t.buf.Len() > 0 {
+		event := append([]byte(nil), t.buf.Bytes()...)
+		t.buf.Reset()
+		t.nativeStreamScanner.Reset()
+		if err := t.writeNativeResponsesEvent(event, nil); err != nil {
+			return err
+		}
+	} else {
+		t.nativeStreamScanner.Reset()
+	}
+	return t.flushNativeHeldEvents(t.footerText != "" && !t.sawToolCall)
+}
+
+func (t *ResponsesWriter) ResetUncommitted() {
+	if t.finalized {
+		return
+	}
+	t.bw.Reset(t.inner)
+	t.httpHeadersSent = false
+	t.statusCode = 0
+	t.streaming = false
+	t.headersEmitted = false
+	t.badgePrepended = false
+	t.seq = 0
+	t.outputIndexOffset = 0
+	t.textItem = nil
+	t.nativePreludeCreated = false
+	t.nativeSequenceShift = 0
+	t.nativeOutputIndexShift = 0
+	t.nativeSyntheticBadgeEmitted = false
+	t.nativeBadgeTargetSelected = false
+	t.nativeBadgeDeltaPrepended = false
+	t.nativeBadgeItemID = ""
+	t.nativeBadgeOutputIndex = 0
+	t.nativeBadgeHasOutputIndex = false
+	t.nativeBadgeContentIndex = 0
+	t.nativeBadgeHasContentIndex = false
+	t.nativeNoticeItems = nil
+	t.lifecycle = NewStreamLifecycle()
+	t.toolLedger = NewToolCallLedger()
+	t.ResetAttempt()
 }

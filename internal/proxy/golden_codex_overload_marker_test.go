@@ -16,6 +16,7 @@ import (
 // notice blames the overload, not missing subscription capacity.
 func goldenCodexOverloadedSiblingScenario() goldenScenario {
 	request := goldenCodexPoolRequest(goldenAutoChatBody, "seat-a", "seat-b")
+	request.headers = goldenCodexHeaders
 	request.decorateContext = chainCtx(goldenSubscriptionOnlyCtx, request.decorateContext)
 	return goldenScenario{
 		name: ingressOpenAI + "_stream_subscription_alternative_after_every_seat_overloaded", ingress: ingressOpenAI,

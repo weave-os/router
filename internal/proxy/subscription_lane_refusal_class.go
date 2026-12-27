@@ -8,6 +8,16 @@ import (
 	"weave-os/router/internal/refusal"
 )
 
+func weaveCreditsRefusalClass(err error) ingress.DispatchErrorClass {
+	message := "Weave credits are turned off for your organization, and none of your plans or provider API keys can serve this request. Connect a provider key or plan for this model, or allow Weave credits in settings. Provider keys: " + refusal.ProvidersURL
+	var allowanceSpent *credentials.IncludedAllowanceSpentError
+	if errors.As(err, &allowanceSpent) {
+		message = includedAllowanceSpentMessage(allowanceSpent)
+	}
+	return refusalClass(ingress.DispatchErrorWeaveCreditsDisabled, refusal.WeaveCreditsDisabled,
+		message, "warn", "Request refused: Weave credits disabled and no customer funding source")
+}
+
 func subscriptionLaneRefusalClass(err error) ingress.DispatchErrorClass {
 	var allowanceSpent *credentials.IncludedAllowanceSpentError
 	switch {

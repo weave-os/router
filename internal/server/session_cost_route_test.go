@@ -90,6 +90,10 @@ func (r readSubjectRepo) GetSubscriberForEmail(context.Context, string, string) 
 	return "", nil
 }
 
+func (r readSubjectRepo) GetEmailForSubject(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
 type costTelemetry struct {
 	turnrecord.TelemetryRepository
 	installationID string

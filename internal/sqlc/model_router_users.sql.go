@@ -90,61 +90,280 @@ func (q *Queries) ListModelRouterUsersForInstallation(ctx context.Context, insta
 }
 
 const upsertModelRouterUserByAccountUUID = `-- name: UpsertModelRouterUserByAccountUUID :one
-INSERT INTO router.model_router_users (
-    installation_id,
-    email,
-    claude_account_uuid,
-    display_name
+WITH matched_account AS (
+    SELECT id
+    FROM router.model_router_users
+    WHERE installation_id = $1::uuid
+      AND claude_account_uuid = $2::uuid
+      AND deleted_at IS NULL
+    ORDER BY
+        (email IS NOT NULL) DESC,
+        (credential_subject_id IS NOT NULL) DESC,
+        first_seen_at ASC,
+        id ASC
+    LIMIT 1
+),
+updated_account AS (
+    UPDATE router.model_router_users target
+    SET last_seen_at = CURRENT_TIMESTAMP,
+        display_name = COALESCE($3::text, target.display_name),
+        credential_subject_id = CASE
+            WHEN target.credential_subject_id IS NOT NULL THEN target.credential_subject_id
+            WHEN $4::uuid IS NULL THEN NULL
+            WHEN EXISTS (
+                SELECT 1
+                FROM router.model_router_users other
+                WHERE other.installation_id = $1::uuid
+                  AND other.credential_subject_id = $4::uuid
+                  AND other.email IS NULL
+                  AND other.deleted_at IS NULL
+                  AND other.id <> target.id
+            ) THEN NULL
+            ELSE $4::uuid
+        END
+    FROM matched_account
+    WHERE target.id = matched_account.id
+      AND target.deleted_at IS NULL
+    RETURNING target.id, target.installation_id, target.email, target.claude_account_uuid, target.first_seen_at, target.last_seen_at, target.deleted_at, target.display_name, target.credential_subject_id, target.unidentified_api_key_id
+),
+matched_subject AS (
+    SELECT id
+    FROM router.model_router_users
+    WHERE NOT EXISTS (SELECT 1 FROM updated_account)
+      AND $4::uuid IS NOT NULL
+      AND installation_id = $1::uuid
+      AND credential_subject_id = $4::uuid
+      AND deleted_at IS NULL
+    ORDER BY
+        (email IS NOT NULL) DESC,
+        (claude_account_uuid IS NOT NULL) DESC,
+        first_seen_at ASC,
+        id ASC
+    LIMIT 1
+),
+updated_subject AS (
+    UPDATE router.model_router_users target
+    SET last_seen_at = CURRENT_TIMESTAMP,
+        display_name = COALESCE($3::text, target.display_name),
+        claude_account_uuid = CASE
+            WHEN target.claude_account_uuid IS NOT NULL THEN target.claude_account_uuid
+            WHEN target.email IS NULL AND EXISTS (
+                SELECT 1
+                FROM router.model_router_users other
+                WHERE other.installation_id = $1::uuid
+                  AND other.claude_account_uuid = $2::uuid
+                  AND other.email IS NULL
+                  AND other.deleted_at IS NULL
+                  AND other.id <> target.id
+            ) THEN NULL
+            ELSE $2::uuid
+        END
+    FROM matched_subject
+    WHERE target.id = matched_subject.id
+      AND target.deleted_at IS NULL
+    RETURNING target.id, target.installation_id, target.email, target.claude_account_uuid, target.first_seen_at, target.last_seen_at, target.deleted_at, target.display_name, target.credential_subject_id, target.unidentified_api_key_id
+),
+inserted AS (
+    INSERT INTO router.model_router_users (
+        installation_id,
+        email,
+        claude_account_uuid,
+        credential_subject_id,
+        display_name
+    )
+    SELECT
+        $1::uuid,
+        NULL,
+        $2::uuid,
+        CASE
+            WHEN $4::uuid IS NULL THEN NULL
+            WHEN EXISTS (
+                SELECT 1
+                FROM router.model_router_users other
+                WHERE other.installation_id = $1::uuid
+                  AND other.credential_subject_id = $4::uuid
+                  AND other.email IS NULL
+                  AND other.deleted_at IS NULL
+            ) THEN NULL
+            ELSE $4::uuid
+        END,
+        $3::text
+    WHERE NOT EXISTS (SELECT 1 FROM updated_account)
+      AND NOT EXISTS (SELECT 1 FROM updated_subject)
+    ON CONFLICT (installation_id, claude_account_uuid)
+      WHERE email IS NULL AND claude_account_uuid IS NOT NULL AND deleted_at IS NULL
+    DO UPDATE SET
+        last_seen_at = CURRENT_TIMESTAMP,
+        display_name = COALESCE(EXCLUDED.display_name, router.model_router_users.display_name),
+        credential_subject_id = COALESCE(router.model_router_users.credential_subject_id, EXCLUDED.credential_subject_id)
+    RETURNING id, installation_id, email, claude_account_uuid, first_seen_at, last_seen_at, deleted_at, display_name, credential_subject_id, unidentified_api_key_id
 )
-VALUES (
-    $1::uuid,
-    NULL,
-    $2::uuid,
-    $3::text
-)
-ON CONFLICT (installation_id, claude_account_uuid)
-  WHERE email IS NULL AND claude_account_uuid IS NOT NULL AND deleted_at IS NULL
-DO UPDATE SET
-    last_seen_at = CURRENT_TIMESTAMP,
-    display_name = COALESCE(EXCLUDED.display_name, router.model_router_users.display_name)
-RETURNING id, installation_id, email, claude_account_uuid, first_seen_at, last_seen_at, deleted_at, display_name, credential_subject_id, unidentified_api_key_id
+SELECT id, installation_id, email, claude_account_uuid, first_seen_at, last_seen_at, deleted_at, display_name, credential_subject_id, unidentified_api_key_id FROM updated_account
+UNION ALL
+SELECT id, installation_id, email, claude_account_uuid, first_seen_at, last_seen_at, deleted_at, display_name, credential_subject_id, unidentified_api_key_id FROM updated_subject
+UNION ALL
+SELECT id, installation_id, email, claude_account_uuid, first_seen_at, last_seen_at, deleted_at, display_name, credential_subject_id, unidentified_api_key_id FROM inserted
 `
 
 type UpsertModelRouterUserByAccountUUIDParams struct {
-	InstallationID    uuid.UUID
-	ClaudeAccountUUID uuid.UUID
-	DisplayName       *string
+	InstallationID      uuid.UUID
+	ClaudeAccountUUID   uuid.UUID
+	DisplayName         *string
+	CredentialSubjectID pgtype.UUID
+}
+
+type UpsertModelRouterUserByAccountUUIDRow struct {
+	ID                   uuid.UUID
+	InstallationID       uuid.UUID
+	Email                *string
+	ClaudeAccountUUID    pgtype.UUID
+	FirstSeenAt          pgtype.Timestamp
+	LastSeenAt           pgtype.Timestamp
+	DeletedAt            pgtype.Timestamp
+	DisplayName          *string
+	CredentialSubjectID  pgtype.UUID
+	UnidentifiedAPIKeyID pgtype.UUID
 }
 
 // Upserts an end-user identity keyed on (installation_id, claude_account_uuid)
-// for inbound requests that carry no email. Claude CLI v2.1.x ships only
-// {device_id, account_uuid, session_id} in metadata.user_id, so the
-// email-keyed upsert above would silently drop attribution for every such
-// request. The CONFLICT target matches the partial unique index
-// model_router_users_installation_account_unique
-// (WHERE email IS NULL AND claude_account_uuid IS NOT NULL).
+// for inbound requests that carry no email (optionally carrying the personal
+// API key's credential_subject_id).
 //
-//	INSERT INTO router.model_router_users (
-//	    installation_id,
-//	    email,
-//	    claude_account_uuid,
-//	    display_name
-//	)
-//	VALUES (
-//	    $1::uuid,
-//	    NULL,
-//	    $2::uuid,
-//	    $3::text
-//	)
-//	ON CONFLICT (installation_id, claude_account_uuid)
-//	  WHERE email IS NULL AND claude_account_uuid IS NOT NULL AND deleted_at IS NULL
-//	DO UPDATE SET
-//	    last_seen_at = CURRENT_TIMESTAMP,
-//	    display_name = COALESCE(EXCLUDED.display_name, router.model_router_users.display_name)
-//	RETURNING id, installation_id, email, claude_account_uuid, first_seen_at, last_seen_at, deleted_at, display_name, credential_subject_id, unidentified_api_key_id
-func (q *Queries) UpsertModelRouterUserByAccountUUID(ctx context.Context, arg UpsertModelRouterUserByAccountUUIDParams) (RouterModelRouterUser, error) {
-	row := q.db.QueryRow(ctx, upsertModelRouterUserByAccountUUID, arg.InstallationID, arg.ClaudeAccountUUID, arg.DisplayName)
-	var i RouterModelRouterUser
+// Reuse order:
+//
+//  1. Any existing active row for (installation_id, claude_account_uuid),
+//     preferring an email-identified row, then a credential-subject row, then
+//     oldest first_seen_at/id. Backfills credential_subject_id when NULL and no
+//     other email-NULL active row owns that (installation_id, credential_subject_id).
+//
+//  2. Otherwise, when credential_subject_id is provided, any existing active row
+//     for (installation_id, credential_subject_id), backfilling claude_account_uuid
+//     when NULL and safe with respect to model_router_users_installation_account_unique.
+//
+//  3. Otherwise, insert a new email-NULL row with ON CONFLICT on
+//     model_router_users_installation_account_unique for concurrency safety.
+//
+//     WITH matched_account AS (
+//     SELECT id
+//     FROM router.model_router_users
+//     WHERE installation_id = $1::uuid
+//     AND claude_account_uuid = $2::uuid
+//     AND deleted_at IS NULL
+//     ORDER BY
+//     (email IS NOT NULL) DESC,
+//     (credential_subject_id IS NOT NULL) DESC,
+//     first_seen_at ASC,
+//     id ASC
+//     LIMIT 1
+//     ),
+//     updated_account AS (
+//     UPDATE router.model_router_users target
+//     SET last_seen_at = CURRENT_TIMESTAMP,
+//     display_name = COALESCE($3::text, target.display_name),
+//     credential_subject_id = CASE
+//     WHEN target.credential_subject_id IS NOT NULL THEN target.credential_subject_id
+//     WHEN $4::uuid IS NULL THEN NULL
+//     WHEN EXISTS (
+//     SELECT 1
+//     FROM router.model_router_users other
+//     WHERE other.installation_id = $1::uuid
+//     AND other.credential_subject_id = $4::uuid
+//     AND other.email IS NULL
+//     AND other.deleted_at IS NULL
+//     AND other.id <> target.id
+//     ) THEN NULL
+//     ELSE $4::uuid
+//     END
+//     FROM matched_account
+//     WHERE target.id = matched_account.id
+//     AND target.deleted_at IS NULL
+//     RETURNING target.id, target.installation_id, target.email, target.claude_account_uuid, target.first_seen_at, target.last_seen_at, target.deleted_at, target.display_name, target.credential_subject_id, target.unidentified_api_key_id
+//     ),
+//     matched_subject AS (
+//     SELECT id
+//     FROM router.model_router_users
+//     WHERE NOT EXISTS (SELECT 1 FROM updated_account)
+//     AND $4::uuid IS NOT NULL
+//     AND installation_id = $1::uuid
+//     AND credential_subject_id = $4::uuid
+//     AND deleted_at IS NULL
+//     ORDER BY
+//     (email IS NOT NULL) DESC,
+//     (claude_account_uuid IS NOT NULL) DESC,
+//     first_seen_at ASC,
+//     id ASC
+//     LIMIT 1
+//     ),
+//     updated_subject AS (
+//     UPDATE router.model_router_users target
+//     SET last_seen_at = CURRENT_TIMESTAMP,
+//     display_name = COALESCE($3::text, target.display_name),
+//     claude_account_uuid = CASE
+//     WHEN target.claude_account_uuid IS NOT NULL THEN target.claude_account_uuid
+//     WHEN target.email IS NULL AND EXISTS (
+//     SELECT 1
+//     FROM router.model_router_users other
+//     WHERE other.installation_id = $1::uuid
+//     AND other.claude_account_uuid = $2::uuid
+//     AND other.email IS NULL
+//     AND other.deleted_at IS NULL
+//     AND other.id <> target.id
+//     ) THEN NULL
+//     ELSE $2::uuid
+//     END
+//     FROM matched_subject
+//     WHERE target.id = matched_subject.id
+//     AND target.deleted_at IS NULL
+//     RETURNING target.id, target.installation_id, target.email, target.claude_account_uuid, target.first_seen_at, target.last_seen_at, target.deleted_at, target.display_name, target.credential_subject_id, target.unidentified_api_key_id
+//     ),
+//     inserted AS (
+//     INSERT INTO router.model_router_users (
+//     installation_id,
+//     email,
+//     claude_account_uuid,
+//     credential_subject_id,
+//     display_name
+//     )
+//     SELECT
+//     $1::uuid,
+//     NULL,
+//     $2::uuid,
+//     CASE
+//     WHEN $4::uuid IS NULL THEN NULL
+//     WHEN EXISTS (
+//     SELECT 1
+//     FROM router.model_router_users other
+//     WHERE other.installation_id = $1::uuid
+//     AND other.credential_subject_id = $4::uuid
+//     AND other.email IS NULL
+//     AND other.deleted_at IS NULL
+//     ) THEN NULL
+//     ELSE $4::uuid
+//     END,
+//     $3::text
+//     WHERE NOT EXISTS (SELECT 1 FROM updated_account)
+//     AND NOT EXISTS (SELECT 1 FROM updated_subject)
+//     ON CONFLICT (installation_id, claude_account_uuid)
+//     WHERE email IS NULL AND claude_account_uuid IS NOT NULL AND deleted_at IS NULL
+//     DO UPDATE SET
+//     last_seen_at = CURRENT_TIMESTAMP,
+//     display_name = COALESCE(EXCLUDED.display_name, router.model_router_users.display_name),
+//     credential_subject_id = COALESCE(router.model_router_users.credential_subject_id, EXCLUDED.credential_subject_id)
+//     RETURNING id, installation_id, email, claude_account_uuid, first_seen_at, last_seen_at, deleted_at, display_name, credential_subject_id, unidentified_api_key_id
+//     )
+//     SELECT id, installation_id, email, claude_account_uuid, first_seen_at, last_seen_at, deleted_at, display_name, credential_subject_id, unidentified_api_key_id FROM updated_account
+//     UNION ALL
+//     SELECT id, installation_id, email, claude_account_uuid, first_seen_at, last_seen_at, deleted_at, display_name, credential_subject_id, unidentified_api_key_id FROM updated_subject
+//     UNION ALL
+//     SELECT id, installation_id, email, claude_account_uuid, first_seen_at, last_seen_at, deleted_at, display_name, credential_subject_id, unidentified_api_key_id FROM inserted
+func (q *Queries) UpsertModelRouterUserByAccountUUID(ctx context.Context, arg UpsertModelRouterUserByAccountUUIDParams) (UpsertModelRouterUserByAccountUUIDRow, error) {
+	row := q.db.QueryRow(ctx, upsertModelRouterUserByAccountUUID,
+		arg.InstallationID,
+		arg.ClaudeAccountUUID,
+		arg.DisplayName,
+		arg.CredentialSubjectID,
+	)
+	var i UpsertModelRouterUserByAccountUUIDRow
 	err := row.Scan(
 		&i.ID,
 		&i.InstallationID,
@@ -161,22 +380,49 @@ func (q *Queries) UpsertModelRouterUserByAccountUUID(ctx context.Context, arg Up
 }
 
 const upsertModelRouterUserByCredentialSubject = `-- name: UpsertModelRouterUserByCredentialSubject :one
-INSERT INTO router.model_router_users (
-    installation_id,
-    credential_subject_id,
-    display_name
+WITH matched AS (
+    SELECT id
+    FROM router.model_router_users
+    WHERE installation_id = $1::uuid
+      AND credential_subject_id = $2::uuid
+      AND deleted_at IS NULL
+    ORDER BY
+        (email IS NOT NULL) DESC,
+        (claude_account_uuid IS NOT NULL) DESC,
+        first_seen_at ASC,
+        id ASC
+    LIMIT 1
+),
+updated AS (
+    UPDATE router.model_router_users target
+    SET last_seen_at = CURRENT_TIMESTAMP,
+        display_name = COALESCE($3::text, target.display_name)
+    FROM matched
+    WHERE target.id = matched.id
+      AND target.deleted_at IS NULL
+    RETURNING target.id, target.installation_id, target.email, target.claude_account_uuid, target.first_seen_at, target.last_seen_at, target.deleted_at, target.display_name, target.credential_subject_id, target.unidentified_api_key_id
+),
+inserted AS (
+    INSERT INTO router.model_router_users (
+        installation_id,
+        credential_subject_id,
+        display_name
+    )
+    SELECT
+        $1::uuid,
+        $2::uuid,
+        $3::text
+    WHERE NOT EXISTS (SELECT 1 FROM updated)
+    ON CONFLICT (installation_id, credential_subject_id)
+      WHERE email IS NULL AND claude_account_uuid IS NULL AND credential_subject_id IS NOT NULL AND deleted_at IS NULL
+    DO UPDATE SET
+        last_seen_at = CURRENT_TIMESTAMP,
+        display_name = COALESCE(EXCLUDED.display_name, router.model_router_users.display_name)
+    RETURNING id, installation_id, email, claude_account_uuid, first_seen_at, last_seen_at, deleted_at, display_name, credential_subject_id, unidentified_api_key_id
 )
-VALUES (
-    $1::uuid,
-    $2::uuid,
-    $3::text
-)
-ON CONFLICT (installation_id, credential_subject_id)
-  WHERE email IS NULL AND claude_account_uuid IS NULL AND credential_subject_id IS NOT NULL AND deleted_at IS NULL
-DO UPDATE SET
-    last_seen_at = CURRENT_TIMESTAMP,
-    display_name = COALESCE(EXCLUDED.display_name, router.model_router_users.display_name)
-RETURNING id, installation_id, email, claude_account_uuid, first_seen_at, last_seen_at, deleted_at, display_name, credential_subject_id, unidentified_api_key_id
+SELECT id, installation_id, email, claude_account_uuid, first_seen_at, last_seen_at, deleted_at, display_name, credential_subject_id, unidentified_api_key_id FROM updated
+UNION ALL
+SELECT id, installation_id, email, claude_account_uuid, first_seen_at, last_seen_at, deleted_at, display_name, credential_subject_id, unidentified_api_key_id FROM inserted
 `
 
 type UpsertModelRouterUserByCredentialSubjectParams struct {
@@ -185,32 +431,74 @@ type UpsertModelRouterUserByCredentialSubjectParams struct {
 	DisplayName         *string
 }
 
+type UpsertModelRouterUserByCredentialSubjectRow struct {
+	ID                   uuid.UUID
+	InstallationID       uuid.UUID
+	Email                *string
+	ClaudeAccountUUID    pgtype.UUID
+	FirstSeenAt          pgtype.Timestamp
+	LastSeenAt           pgtype.Timestamp
+	DeletedAt            pgtype.Timestamp
+	DisplayName          *string
+	CredentialSubjectID  pgtype.UUID
+	UnidentifiedAPIKeyID pgtype.UUID
+}
+
 // Upserts the key owner's identity for a request authenticated by a personal
 // API key that carries no client-asserted identity (GitHub Copilot, Cursor,
 // raw API calls send neither X-Weave-User-Email nor Claude Code metadata).
-// The CONFLICT target matches the partial unique index
+// Reuses any existing active row for (installation_id, credential_subject_id)
+// (including rows that already carry email or claude_account_uuid) before
+// falling back to INSERT ... ON CONFLICT on
 // model_router_users_installation_subject_unique (WHERE email IS NULL AND
 // claude_account_uuid IS NULL AND credential_subject_id IS NOT NULL).
 //
-//	INSERT INTO router.model_router_users (
-//	    installation_id,
-//	    credential_subject_id,
-//	    display_name
+//	WITH matched AS (
+//	    SELECT id
+//	    FROM router.model_router_users
+//	    WHERE installation_id = $1::uuid
+//	      AND credential_subject_id = $2::uuid
+//	      AND deleted_at IS NULL
+//	    ORDER BY
+//	        (email IS NOT NULL) DESC,
+//	        (claude_account_uuid IS NOT NULL) DESC,
+//	        first_seen_at ASC,
+//	        id ASC
+//	    LIMIT 1
+//	),
+//	updated AS (
+//	    UPDATE router.model_router_users target
+//	    SET last_seen_at = CURRENT_TIMESTAMP,
+//	        display_name = COALESCE($3::text, target.display_name)
+//	    FROM matched
+//	    WHERE target.id = matched.id
+//	      AND target.deleted_at IS NULL
+//	    RETURNING target.id, target.installation_id, target.email, target.claude_account_uuid, target.first_seen_at, target.last_seen_at, target.deleted_at, target.display_name, target.credential_subject_id, target.unidentified_api_key_id
+//	),
+//	inserted AS (
+//	    INSERT INTO router.model_router_users (
+//	        installation_id,
+//	        credential_subject_id,
+//	        display_name
+//	    )
+//	    SELECT
+//	        $1::uuid,
+//	        $2::uuid,
+//	        $3::text
+//	    WHERE NOT EXISTS (SELECT 1 FROM updated)
+//	    ON CONFLICT (installation_id, credential_subject_id)
+//	      WHERE email IS NULL AND claude_account_uuid IS NULL AND credential_subject_id IS NOT NULL AND deleted_at IS NULL
+//	    DO UPDATE SET
+//	        last_seen_at = CURRENT_TIMESTAMP,
+//	        display_name = COALESCE(EXCLUDED.display_name, router.model_router_users.display_name)
+//	    RETURNING id, installation_id, email, claude_account_uuid, first_seen_at, last_seen_at, deleted_at, display_name, credential_subject_id, unidentified_api_key_id
 //	)
-//	VALUES (
-//	    $1::uuid,
-//	    $2::uuid,
-//	    $3::text
-//	)
-//	ON CONFLICT (installation_id, credential_subject_id)
-//	  WHERE email IS NULL AND claude_account_uuid IS NULL AND credential_subject_id IS NOT NULL AND deleted_at IS NULL
-//	DO UPDATE SET
-//	    last_seen_at = CURRENT_TIMESTAMP,
-//	    display_name = COALESCE(EXCLUDED.display_name, router.model_router_users.display_name)
-//	RETURNING id, installation_id, email, claude_account_uuid, first_seen_at, last_seen_at, deleted_at, display_name, credential_subject_id, unidentified_api_key_id
-func (q *Queries) UpsertModelRouterUserByCredentialSubject(ctx context.Context, arg UpsertModelRouterUserByCredentialSubjectParams) (RouterModelRouterUser, error) {
+//	SELECT id, installation_id, email, claude_account_uuid, first_seen_at, last_seen_at, deleted_at, display_name, credential_subject_id, unidentified_api_key_id FROM updated
+//	UNION ALL
+//	SELECT id, installation_id, email, claude_account_uuid, first_seen_at, last_seen_at, deleted_at, display_name, credential_subject_id, unidentified_api_key_id FROM inserted
+func (q *Queries) UpsertModelRouterUserByCredentialSubject(ctx context.Context, arg UpsertModelRouterUserByCredentialSubjectParams) (UpsertModelRouterUserByCredentialSubjectRow, error) {
 	row := q.db.QueryRow(ctx, upsertModelRouterUserByCredentialSubject, arg.InstallationID, arg.CredentialSubjectID, arg.DisplayName)
-	var i RouterModelRouterUser
+	var i UpsertModelRouterUserByCredentialSubjectRow
 	err := row.Scan(
 		&i.ID,
 		&i.InstallationID,

@@ -54,3 +54,20 @@ func TestAdvisorRejectsModel(t *testing.T) {
 	assert.False(t, AdvisorRejectsModel(env, "claude-opus-5"))
 	assert.False(t, AdvisorRejectsModel(env, "gpt-5.5"))
 }
+
+func TestSonnet56AdvisorPairings(t *testing.T) {
+	for _, tc := range []struct {
+		advisor string
+		reject  bool
+	}{
+		{"claude-sonnet-5-5", true},
+		{"claude-sonnet-5-6", false},
+		{"claude-opus-5-5", false},
+	} {
+		env, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-5-6","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"advisor_20260301","name":"advisor","model":"` + tc.advisor + `"}]}`))
+		require.NoError(t, err)
+		assert.Equal(t, tc.reject, AdvisorRejectsModel(env, "claude-sonnet-5-6"), tc.advisor)
+		assert.False(t, AdvisorRejectsModel(env, "claude-sonnet-5-5"), tc.advisor)
+		assert.Equal(t, tc.advisor != "claude-opus-5-5", AdvisorRejectsModel(env, "claude-opus-5-6"), tc.advisor)
+	}
+}

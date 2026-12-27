@@ -232,13 +232,11 @@ func (e *RequestEnvelope) buildOpenAIFromAnthropic(opts EmitOptions) ([]byte, pr
 
 	writeOpenAISystemAndMessagesFromAnthropic(jw, body, opts)
 
-	if r := gjson.GetBytes(body, "stop_sequences"); r.Exists() &&
-		!opts.Capabilities.Supports(router.CapRejectsStopSequences) {
-		jw.Key("stop")
-		jw.Raw(r.Raw)
-	}
+	writeOpenAIStopSequencesFromAnthropic(jw, body, opts)
 
-	writeOpenAIToolsFromAnthropic(jw, body)
+	if err := writeOpenAIToolsFromAnthropic(jw, body); err != nil {
+		return nil, stats, err
+	}
 
 	writeOpenAIToolChoiceFromAnthropic(jw, body)
 	writeOpenAIParallelToolCallsFromAnthropic(jw, body)
@@ -396,16 +394,7 @@ func writeOpenAISystemAndMessagesFromAnthropic(jw *jsonWriter, body []byte, opts
 		jw.EndObj()
 	}
 
-	gjson.GetBytes(body, "messages").ForEach(func(_, msg gjson.Result) bool {
-		role := msg.Get("role").String()
-		switch role {
-		case "assistant":
-			writeOpenAIAssistantFromAnthropic(jw, msg)
-		default:
-			writeOpenAIUserFromAnthropic(jw, msg)
-		}
-		return true
-	})
+	writeOpenAIChatTurns(jw, anthropicMessagesInCallOrder(body))
 
 	jw.EndArr()
 }
@@ -535,13 +524,11 @@ func writeOpenAIUserFromAnthropic(jw *jsonWriter, msg gjson.Result) {
 		return
 	}
 
-	var toolResultRaws []string
 	var userPartRaws []string
 
 	content.ForEach(func(_, block gjson.Result) bool {
 		switch block.Get("type").String() {
 		case "tool_result":
-			toolResultRaws = append(toolResultRaws, buildOpenAIToolResultMessage(block))
 			block.Get("content").ForEach(func(_, inner gjson.Result) bool {
 				if inner.Get("type").String() == "image" {
 					if part := buildOpenAIImagePart(inner); part != "" {
@@ -566,10 +553,6 @@ func writeOpenAIUserFromAnthropic(jw *jsonWriter, msg gjson.Result) {
 		}
 		return true
 	})
-
-	for _, raw := range toolResultRaws {
-		jw.Raw(raw)
-	}
 
 	if len(userPartRaws) == 0 {
 		return
@@ -608,7 +591,7 @@ func buildOpenAIToolResultMessage(block gjson.Result) string {
 	inner.Key("tool_call_id")
 	inner.Str(clampOpenAIToolCallID(block.Get("tool_use_id").String()))
 	inner.Key("content")
-	inner.Str(toolResultContentGJSON(block.Get("content")))
+	inner.Str(markAnthropicToolResultError(block, toolResultContentGJSON(block.Get("content"))))
 	inner.EndObj()
 	return string(inner.Bytes())
 }
@@ -652,52 +635,6 @@ func buildOpenAIImagePart(block gjson.Result) string {
 
 const openAIMaxTools = 128
 
-func writeOpenAIToolsFromAnthropic(jw *jsonWriter, body []byte) {
-	tools := gjson.GetBytes(body, "tools")
-	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
-		return
-	}
-
-	jw.Key("tools")
-	jw.Arr()
-	count := 0
-	tools.ForEach(func(_, tool gjson.Result) bool {
-		if count >= openAIMaxTools {
-			return false
-		}
-		count++
-		var params any
-		if schema := tool.Get("input_schema"); schema.Exists() {
-			_ = json.Unmarshal([]byte(schema.Raw), &params)
-			params = inlineSchemaDefs(params)
-			sanitizeOpenAIToolSchema(params)
-		}
-		jw.Obj()
-		jw.Key("type")
-		jw.Str("function")
-		jw.Key("function")
-		jw.Obj()
-		jw.Key("name")
-		jw.Str(sanitizeResponsesToolAlias(tool.Get("name").String()))
-		if desc := tool.Get("description"); desc.Exists() {
-			jw.Key("description")
-			jw.Raw(desc.Raw)
-		}
-		paramBytes := emptyOpenAIToolParameters
-		if params != nil {
-			if marshaled, err := json.Marshal(params); err == nil {
-				paramBytes = marshaled
-			}
-		}
-		jw.Key("parameters")
-		jw.RawBytes(paramBytes)
-		jw.EndObj()
-		jw.EndObj()
-		return true
-	})
-	jw.EndArr()
-}
-
 func writeOpenAIMaxTokensFromAnthropic(jw *jsonWriter, body []byte, opts EmitOptions) {
 	reasoning := opts.Capabilities.Supports(router.CapReasoning)
 	effort := resolveReasoningEffortFor(opts)
@@ -714,79 +651,11 @@ func writeOpenAIMaxTokensFromAnthropic(jw *jsonWriter, body []byte, opts EmitOpt
 	jw.Int(val)
 }
 
-func inlineSchemaDefs(node any) any {
-	root, ok := node.(map[string]any)
-	if !ok {
-		return node
-	}
-	defs := map[string]any{}
-	for _, key := range []string{"$defs", "definitions"} {
-		d, ok := root[key].(map[string]any)
-		if !ok {
-			continue
-		}
-		for name, v := range d {
-			defs[key+"/"+name] = v
-		}
-	}
-	if len(defs) == 0 {
-		return node
-	}
-	resolved, _ := resolveSchemaRefs(node, defs, map[string]struct{}{}).(map[string]any)
-	delete(resolved, "$defs")
-	delete(resolved, "definitions")
-	return resolved
-}
-
-func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{}) any {
-	switch v := node.(type) {
-	case map[string]any:
-		if ref, ok := v["$ref"].(string); ok {
-			name := strings.TrimPrefix(ref, "#/")
-			if _, cycle := visited[name]; cycle {
-				return v
-			}
-			target, ok := defs[name]
-			if !ok {
-				return v
-			}
-			visited[name] = struct{}{}
-			out := resolveSchemaRefs(deepCopyJSON(target), defs, visited)
-			delete(visited, name)
-			return out
-		}
-		out := make(map[string]any, len(v))
-		for k, child := range v {
-			out[k] = resolveSchemaRefs(child, defs, visited)
-		}
-		return out
-	case []any:
-		out := make([]any, len(v))
-		for i, child := range v {
-			out[i] = resolveSchemaRefs(child, defs, visited)
-		}
-		return out
-	default:
-		return v
-	}
-}
-
-func deepCopyJSON(node any) any {
-	switch v := node.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(v))
-		for k, c := range v {
-			out[k] = deepCopyJSON(c)
-		}
-		return out
-	case []any:
-		out := make([]any, len(v))
-		for i, c := range v {
-			out[i] = deepCopyJSON(c)
-		}
-		return out
-	default:
-		return v
+func writeOpenAIStopSequencesFromAnthropic(jw *jsonWriter, body []byte, opts EmitOptions) {
+	if r := gjson.GetBytes(body, "stop_sequences"); r.Exists() &&
+		!opts.Capabilities.Supports(router.CapRejectsStopSequences) {
+		jw.Key("stop")
+		jw.Raw(r.Raw)
 	}
 }
 

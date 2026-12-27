@@ -2,12 +2,14 @@ package postgres
 
 import (
 	"context"
+	"errors"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/postgres/dbbudget"
 	"weave-os/router/internal/sqlc"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -28,7 +30,7 @@ func (r *userRepo) UpsertByEmail(ctx context.Context, params auth.UpsertUserPara
 	row, err := q.UpsertModelRouterUserByEmail(ctx, sqlc.UpsertModelRouterUserByEmailParams{
 		InstallationID:    installationID,
 		Email:             params.Email,
-		ClaudeAccountUUID: claudeAccountUUIDArg(params.ClaudeAccountUUID),
+		ClaudeAccountUUID: nullableUUIDArg(params.ClaudeAccountUUID),
 		DisplayName:       nullableTextArg(params.DisplayName),
 	})
 	if err != nil {
@@ -47,24 +49,38 @@ func (r *userRepo) UpsertByAccountUUID(ctx context.Context, params auth.UpsertUs
 		return nil, err
 	}
 	q := dbbudget.Queries(r.tx)
-	row, err := q.UpsertModelRouterUserByAccountUUID(ctx, sqlc.UpsertModelRouterUserByAccountUUIDParams{
-		InstallationID:    installationID,
-		ClaudeAccountUUID: accountUUID,
-		DisplayName:       nullableTextArg(params.DisplayName),
-	})
-	if err != nil {
-		return nil, err
+	queryParams := sqlc.UpsertModelRouterUserByAccountUUIDParams{
+		InstallationID:      installationID,
+		ClaudeAccountUUID:   accountUUID,
+		CredentialSubjectID: nullableUUIDArg(params.CredentialSubjectID),
+		DisplayName:         nullableTextArg(params.DisplayName),
 	}
-	return toAuthUser(row), nil
+	const maxUniqueConflictRetries = 3
+	var row sqlc.UpsertModelRouterUserByAccountUUIDRow
+	for range maxUniqueConflictRetries {
+		row, err = q.UpsertModelRouterUserByAccountUUID(ctx, queryParams)
+		if err == nil {
+			return toAuthUser(sqlc.RouterModelRouterUser(row)), nil
+		}
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != uniqueViolationCode {
+			return nil, err
+		}
+	}
+	return nil, err
 }
 
 func (r *userRepo) UpsertByCredentialSubject(ctx context.Context, params auth.UpsertUserByCredentialSubjectParams) (*auth.User, error) {
 	return upsertScopedUser(params.InstallationID, params.CredentialSubjectID, func(installationID, credentialSubjectID uuid.UUID) (sqlc.RouterModelRouterUser, error) {
-		return dbbudget.Queries(r.tx).UpsertModelRouterUserByCredentialSubject(ctx, sqlc.UpsertModelRouterUserByCredentialSubjectParams{
+		row, err := dbbudget.Queries(r.tx).UpsertModelRouterUserByCredentialSubject(ctx, sqlc.UpsertModelRouterUserByCredentialSubjectParams{
 			InstallationID:      installationID,
 			CredentialSubjectID: credentialSubjectID,
 			DisplayName:         nullableTextArg(params.DisplayName),
 		})
+		if err != nil {
+			return sqlc.RouterModelRouterUser{}, err
+		}
+		return sqlc.RouterModelRouterUser(row), nil
 	})
 }
 
@@ -138,6 +154,10 @@ func toAuthUser(row sqlc.RouterModelRouterUser) *auth.User {
 		s := uuid.UUID(row.ClaudeAccountUUID.Bytes).String()
 		user.ClaudeAccountUUID = &s
 	}
+	if row.CredentialSubjectID.Valid {
+		s := uuid.UUID(row.CredentialSubjectID.Bytes).String()
+		user.CredentialSubjectID = &s
+	}
 	if row.DisplayName != nil {
 		s := *row.DisplayName
 		user.DisplayName = &s
@@ -145,7 +165,7 @@ func toAuthUser(row sqlc.RouterModelRouterUser) *auth.User {
 	return user
 }
 
-func claudeAccountUUIDArg(s *string) pgtype.UUID {
+func nullableUUIDArg(s *string) pgtype.UUID {
 	if s == nil || *s == "" {
 		return pgtype.UUID{Valid: false}
 	}

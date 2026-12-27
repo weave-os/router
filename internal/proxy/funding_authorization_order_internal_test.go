@@ -15,12 +15,13 @@ import (
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
+	"weave-os/router/internal/subscriptions"
 
 	"github.com/stretchr/testify/require"
 )
 
 // Each case satisfies its own step and at least one later step, so the expected refusal pins
-// which step decides: credits denied → Claude Enterprise → quota-proof exemption → BYOK-first →
+// which step decides: credits denied → Claude Enterprise → quota-proof exemption → BYOK-first or preferred-provider key →
 // unverified plan → picked-model-on-own-plan → subscription API authorization.
 func TestSubscriptionFundingAuthorizationDecisionOrder(t *testing.T) {
 	resetAt := time.Now().Add(time.Hour)
@@ -34,6 +35,18 @@ func TestSubscriptionFundingAuthorizationDecisionOrder(t *testing.T) {
 		return []*auth.SubscriptionAccount{{ID: "seat", Provider: auth.SubscriptionProviderClaude, Enabled: true, State: state, CooldownUntil: &resetAt}}
 	}
 	creditFallback := func() context.Context { return withClaudeCreditFallback(context.Background()) }
+	openRouterOpus := inference.Target{Provider: providers.ProviderOpenRouter, CatalogID: claudeOpus.CatalogID}
+	openRouterHaiku := inference.Target{Provider: providers.ProviderOpenRouter, CatalogID: catalog.ModelIDClaudeHaiku55.String()}
+	preferringOpenRouter := func(ctx context.Context) context.Context {
+		ctx = context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{{Provider: providers.ProviderOpenRouter, Plaintext: []byte("synthetic-byok-key"), FundingPriority: auth.FundingPriorityPlanFirst}})
+		ctx = requestcontext.WithInstallationPreferredProvider(ctx, providers.ProviderOpenRouter)
+		return credentials.WithManagedSubscriptionCandidates(withClaudeCreditFallback(ctx), seat(auth.SubscriptionAccountStateActive))
+	}
+	preferringOpenRouterAfterPlanFailure := func() context.Context {
+		ctx := credentials.WithManagedSubscriptionUsage(preferringOpenRouter(context.Background()))
+		credentials.MarkSubscriptionPoolUnavailable(ctx, subscriptions.ProviderClaude, time.Now())
+		return ctx
+	}
 	unverifiedPlan := func() context.Context {
 		return context.WithValue(routerKeyedCtx(), credentials.AnthropicSubscriptionContextKey{}, parityAnthropicToken)
 	}
@@ -66,6 +79,14 @@ func TestSubscriptionFundingAuthorizationDecisionOrder(t *testing.T) {
 		{name: "BYOK-first admits a key-first rescue provider before the unverified-plan guard", ctx: unverifiedClaudeTurnWithKeyFirstGoogle(), target: gemini},
 		{name: "BYOK-first admits before the picked-model refusal", ctx: picked(withClaudeCreditFallback(ctxWithExternalKeys(keyFirstAnthropic))), target: claudeOpus},
 		{name: "BYOK-first admits before subscription API authorization", ctx: credentials.WithManagedSubscriptionCandidates(withClaudeCreditFallback(ctxWithExternalKeys(keyFirstAnthropic)), seat(auth.SubscriptionAccountStateActive)), target: claudeOpus},
+		{name: "the preferred provider's own key admits once the plan cannot serve", ctx: preferringOpenRouterAfterPlanFailure(), callCreds: byokCreds, target: openRouterOpus},
+		{name: "the preferred provider's own key admits for a model the plan refused", ctx: context.WithValue(preferringOpenRouter(context.Background()), credentials.SuppressClaudeModelContextKey{}, map[string]struct{}{claudeOpus.CatalogID: {}}), callCreds: byokCreds, target: openRouterOpus},
+		{name: "an explicit custom binding on the preferred provider funds ahead of a usable plan", ctx: context.WithValue(preferringOpenRouter(context.Background()), credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{{Provider: providers.ProviderOpenRouter, Plaintext: []byte("synthetic-byok-key"), FundingPriority: auth.FundingPriorityPlanFirst, ModelAliases: map[string]string{catalog.ModelIDClaudeHaiku55.String(): "synthetic/haiku"}}}), callCreds: byokCreds, target: openRouterHaiku},
+		{name: "without that custom binding a usable plan outranks the preferred key", ctx: preferringOpenRouter(context.Background()), callCreds: byokCreds, target: openRouterHaiku, wantIs: credentials.ErrSubscriptionPoolUnavailable, wantErr: "subscription account pool unavailable: included quota is available or unknown"},
+		{name: "a usable plan outranks the preferred provider's own key", ctx: preferringOpenRouter(context.Background()), callCreds: byokCreds, target: openRouterOpus, wantIs: credentials.ErrSubscriptionPoolUnavailable, wantErr: "subscription account pool unavailable: included quota is available or unknown"},
+		{name: "a preferred provider admits only its own key attempt", ctx: preferringOpenRouter(context.Background()), target: openRouterOpus, wantIs: credentials.ErrSubscriptionPoolUnavailable, wantErr: "subscription account pool unavailable: included quota is available or unknown"},
+		{name: "a preferred provider does not admit a key on another provider", ctx: preferringOpenRouter(context.Background()), callCreds: byokCreds, target: claudeOpus, wantIs: credentials.ErrSubscriptionPoolUnavailable, wantErr: "subscription account pool unavailable: included quota is available or unknown"},
+		{name: "plan-owned serving ignores the preferred provider's key", ctx: preferringOpenRouter(planOwnedContext()), callCreds: byokCreds, target: openRouterOpus, wantIs: credentials.ErrSubscriptionPoolUnavailable, wantErr: "subscription account pool unavailable: included quota is available or unknown"},
 		{name: "unverified plan refuses paid Claude", ctx: unverifiedPlan(), target: claudeOpus, wantIs: credentials.ErrSubscriptionPoolUnavailable, wantErr: "subscription account pool unavailable: Claude subscription plan could not be verified before paid fallback"},
 		{name: "unverified Claude turn refuses an incompatible provider", ctx: credentials.WithClaudeEnterpriseTurn(unverifiedPlan(), router.Decision{Provider: claudeOpus.Provider, Model: claudeOpus.CatalogID}), target: gemini, wantIs: credentials.ErrSubscriptionPoolUnavailable, wantErr: "subscription account pool unavailable: Claude subscription plan could not be verified before paid fallback"},
 		{name: "unverified plan refuses before the picked-model refusal", ctx: picked(unverifiedPlan()), target: claudeOpus, wantIs: credentials.ErrSubscriptionPoolUnavailable, wantErr: "subscription account pool unavailable: Claude subscription plan could not be verified before paid fallback"},
@@ -79,6 +100,7 @@ func TestSubscriptionFundingAuthorizationDecisionOrder(t *testing.T) {
 			svc := newServiceWithProviders(t, nil).WithClaudeSubscriptionPlanReader(subscriptionPlanReaderFunc(func(context.Context, []byte) (providers.SubscriptionPlan, error) {
 				return providers.SubscriptionPlanUnknown, errors.New("synthetic profile unavailable")
 			}))
+			svc.credentials.ManagedSubscriptions = &scriptedSubscriptionLeaser{}
 			authCtx := svc.withSubscriptionFundingAuthorization(tc.ctx, nil)
 			callCtx := authCtx
 			if tc.callCreds != nil {

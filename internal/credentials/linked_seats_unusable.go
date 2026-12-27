@@ -28,16 +28,20 @@ const (
 
 func linkedSeatAvailabilityOf(ctx context.Context, pool subscriptions.Provider, candidate ManagedSubscriptionCandidate, now time.Time) linkedSeatAvailability {
 	resetPending := candidate.ResetAt.IsZero() || candidate.ResetAt.After(now)
+	extraUsage := pool == subscriptions.ProviderClaude && requestcontext.SubscriptionExtraUsageFrom(ctx)
+	turn, _ := ctx.Value(ManagedSubscriptionUsageContextKey{}).(*ManagedSubscriptionUsage)
 	switch {
 	case !candidate.Enabled || candidate.State == auth.SubscriptionAccountStateDisabled || candidate.State == auth.SubscriptionAccountStateReconnectRequired:
 		return linkedSeatUnusable
-	case candidate.State == auth.SubscriptionAccountStateExhausted && pool == subscriptions.ProviderClaude && requestcontext.SubscriptionExtraUsageFrom(ctx):
-		return linkedSeatUsable
-	case candidate.State == auth.SubscriptionAccountStateExhausted && resetPending:
+	case candidate.State == auth.SubscriptionAccountStateExhausted && resetPending && !extraUsage:
 		return linkedSeatUnusable
 	case candidate.State == auth.SubscriptionAccountStateCooldown && resetPending && !candidate.CredentialRejected && !candidate.ResetAt.IsZero() && !candidate.ResetAt.After(now.Add(longestProviderThrottleCooldown)):
 		return linkedSeatThrottled
 	case candidate.State == auth.SubscriptionAccountStateCooldown && resetPending:
+		return linkedSeatUnusable
+	case turn != nil && turn.ThrottledAccounts[candidate.AccountID].After(now) && !turn.ThrottledAccounts[candidate.AccountID].After(now.Add(longestProviderThrottleCooldown)):
+		return linkedSeatThrottled
+	case turn != nil && turn.ThrottledAccounts[candidate.AccountID].After(now):
 		return linkedSeatUnusable
 	}
 	return linkedSeatUsable
@@ -56,13 +60,19 @@ func LinkedClaudeSeatConnected(ctx context.Context) bool {
 
 func linkedSeatsAvailability(ctx context.Context, pool subscriptions.Provider, now time.Time) linkedSeatAvailability {
 	candidates, _ := ctx.Value(ManagedSubscriptionCandidatesContextKey{}).([]ManagedSubscriptionCandidate)
+	turn, _ := ctx.Value(ManagedSubscriptionUsageContextKey{}).(*ManagedSubscriptionUsage)
 	availability := linkedSeatUsable
+	turnExhaustedOnly := false
 	for _, candidate := range candidates {
 		if candidate.Provider != auth.SubscriptionProvider(pool) {
 			continue
 		}
 		switch linkedSeatAvailabilityOf(ctx, pool, candidate, now) {
 		case linkedSeatUsable:
+			if turn != nil && turn.QuotaExhaustedAccounts[candidate.AccountID].After(now) {
+				turnExhaustedOnly = true
+				continue
+			}
 			return linkedSeatUsable
 		case linkedSeatThrottled:
 			availability = linkedSeatThrottled
@@ -71,6 +81,9 @@ func linkedSeatsAvailability(ctx context.Context, pool subscriptions.Provider, n
 				availability = linkedSeatUnusable
 			}
 		}
+	}
+	if turnExhaustedOnly && availability != linkedSeatThrottled {
+		return linkedSeatUsable
 	}
 	return availability
 }

@@ -468,12 +468,16 @@ func (forceModelResolver) Resolve(model string) (string, string, bool, string) {
 
 func (forceModelResolver) Suggest(input string) string { return suggestForceModel(input) }
 
-func (r forceModelResolver) Binding(ctx context.Context, model, provider string) (string, string, bool) {
+func (r forceModelResolver) Binding(ctx context.Context, model, provider string) (string, *conversation.ForceRefusal) {
 	binding, refusal := r.reachableForcedBinding(ctx, model, provider)
 	if refusal != nil {
-		return "", refusal.Reason, true
+		cause := refusal.Cause
+		if refusal.CreditsDisabled {
+			cause = conversation.RefusedUnfunded
+		}
+		return "", &conversation.ForceRefusal{Cause: cause, Reason: refusal.Reason}
 	}
-	return binding, "", false
+	return binding, nil
 }
 
 type forceModelControls struct {

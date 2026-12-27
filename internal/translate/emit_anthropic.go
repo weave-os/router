@@ -78,6 +78,9 @@ func (e *RequestEnvelope) PrepareAnthropic(in http.Header, opts EmitOptions) (pr
 	if maxOutputTokens := modelOutputTokenCap(opts.TargetModel); maxOutputTokens > 0 {
 		body = clampFieldBytes(body, "max_tokens", int64(maxOutputTokens))
 	}
+	if opts.TargetProvider == providers.ProviderAnthropic || opts.TargetProvider == providers.ProviderAnthropicGateway {
+		body = fitAnthropicImages(body)
+	}
 	return providers.PreparedRequest{Body: body, Headers: deriveAnthropicHeaders(in, opts, body), ResponseToolNames: toolAliases}, nil
 }
 
@@ -500,7 +503,7 @@ func buildAnthropicAssistantMessage(msg gjson.Result) string {
 		jw.Key("name")
 		jw.Str(name)
 		jw.Key("input")
-		if gjson.Valid(argsStr) {
+		if gjson.Valid(argsStr) && gjson.Parse(argsStr).IsObject() {
 			jw.Raw(argsStr)
 		} else {
 			jw.Raw("{}")
@@ -557,31 +560,6 @@ func writeAnthropicContentValue(jw *jsonWriter, content gjson.Result) {
 		return true
 	})
 	jw.EndArr()
-}
-
-func buildAnthropicImageBlock(urlStr string) string {
-	jw := newJSONWriter()
-	jw.Obj()
-	jw.Key("type")
-	jw.Str("image")
-	jw.Key("source")
-	jw.Obj()
-	if mime, data, ok := parseDataURL(urlStr); ok {
-		jw.Key("type")
-		jw.Str("base64")
-		jw.Key("media_type")
-		jw.Str(mime)
-		jw.Key("data")
-		jw.Str(data)
-	} else {
-		jw.Key("type")
-		jw.Str("url")
-		jw.Key("url")
-		jw.Str(urlStr)
-	}
-	jw.EndObj()
-	jw.EndObj()
-	return string(jw.Bytes())
 }
 
 func writeAnthropicMaxTokens(jw *jsonWriter, body []byte, targetModel string, capabilities router.ModelSpec) {
@@ -688,20 +666,6 @@ func writeAnthropicToolChoice(jw *jsonWriter, body []byte) {
 	tw.EndObj()
 	jw.Key("tool_choice")
 	jw.Raw(string(tw.Bytes()))
-}
-
-var anthropicSamplingParams = []string{"temperature", "top_p", "top_k"}
-
-func writeAnthropicSamplingParams(jw *jsonWriter, body []byte, capabilities router.ModelSpec) {
-	if capabilities.Supports(router.CapSamplingParamsUnsupported) {
-		return
-	}
-	for _, key := range anthropicSamplingParams {
-		if value := gjson.GetBytes(body, key); value.Exists() {
-			jw.Key(key)
-			jw.Raw(value.Raw)
-		}
-	}
 }
 
 func (e *RequestEnvelope) buildAnthropicFromAnthropic(opts EmitOptions) ([]byte, error) {
@@ -907,18 +871,6 @@ func hoistAnthropicSystemMessages(body []byte) ([]byte, error) {
 		return nil, fmt.Errorf("set system: %w", err)
 	}
 	return out, nil
-}
-
-func sanitizeAnthropicToolSchemasBytes(body []byte) ([]byte, error) {
-	tools := gjson.GetBytes(body, "tools")
-	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
-		return body, nil
-	}
-	raw, err := json.Marshal(sanitizeAnthropicTools(tools.Value()))
-	if err != nil {
-		return nil, err
-	}
-	return sjson.SetRawBytes(body, "tools", raw)
 }
 
 const maxAnthropicHistoricalToolNameChars = 200

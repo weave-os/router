@@ -24,6 +24,16 @@ spec Codex emits: `instructions`, input items (`message`, `function_call`,
   model: only from the first text part of an assistant message, never from
   user text. An assistant item left with no text and no non-text part is
   dropped rather than sent as an empty shell.
+- Only a non-empty string `previous_response_id` is a continuation: it names
+  conversation state that only the upstream which issued it holds. An absent,
+  empty, `null` or non-string value leaves the turn portable. The
+  `/v1/responses` serving conversion,
+  `translate.ConvertResponsesToChatCompletionsWithOptions`, marks a
+  continuation native-only (`responses_previous_response_native_only`) in
+  both projections, so it is never answered from the new input alone. The
+  `/v1/route/responses` decision conversion,
+  `translate.ConvertResponsesToChatCompletions`, does not mark it: that
+  caller serves the turn itself and holds the state.
 
 ### Portable Codex projection
 
@@ -67,6 +77,10 @@ bytes.
 `translate.ResponsesWriter` renders a Chat Completions upstream as a Responses
 stream, or in passthrough mode forwards a native Responses upstream.
 
+- When Chat Completions reports `content_filter` after emitting output,
+  the translated response has status `incomplete` with
+  `incomplete_details.reason: "content_filter"`. Streams end with
+  `response.incomplete`. The partial output and reported usage remain available.
 - The badge is prepended to the first non-empty assistant text delta; a
   text-free passthrough turn gets a synthetic assistant item to carry it.
 - Chat `reasoning_content` (or `reasoning`) becomes a `reasoning` item whose

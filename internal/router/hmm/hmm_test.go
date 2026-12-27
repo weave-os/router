@@ -186,7 +186,7 @@ func TestCatalogRoutingTargetsResolveCurrentHMMRosterArmsToProviders(t *testing.
 		providers.ProviderOpenRouter: {},
 		providers.ProviderFireworks:  {},
 		providers.ProviderBedrock:    {},
-		providers.ProviderMakora:     {},
+		providers.ProviderDeepInfra:  {},
 		providers.ProviderTogether:   {},
 		providers.ProviderXAI:        {},
 	}

@@ -20,14 +20,15 @@ func UserClusterModelListsFrom(ctx context.Context) map[string][]string {
 }
 
 type User struct {
-	ID                string
-	InstallationID    string
-	Email             string
-	ClaudeAccountUUID *string
-	DisplayName       *string
-	FirstSeenAt       time.Time
-	LastSeenAt        time.Time
-	DeletedAt         *time.Time
+	ID                  string
+	InstallationID      string
+	Email               string
+	ClaudeAccountUUID   *string
+	CredentialSubjectID *string
+	DisplayName         *string
+	FirstSeenAt         time.Time
+	LastSeenAt          time.Time
+	DeletedAt           *time.Time
 }
 
 type UpsertUserParams struct {
@@ -38,9 +39,10 @@ type UpsertUserParams struct {
 }
 
 type UpsertUserByAccountUUIDParams struct {
-	InstallationID    string
-	ClaudeAccountUUID string
-	DisplayName       *string
+	InstallationID      string
+	ClaudeAccountUUID   string
+	CredentialSubjectID *string
+	DisplayName         *string
 }
 
 type UpsertUserByCredentialSubjectParams struct {

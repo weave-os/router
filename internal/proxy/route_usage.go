@@ -100,12 +100,14 @@ func (r RouteUsageRecorder) RecordRouteUsage(ctx context.Context, token string, 
 	case !found:
 		return false, nil
 	}
-	applied, err := r.applyRouteUsage(ctx, routeDecision, report, routeUsageCaller{})
+	err = linkRouteResponseSession(withRouteDecisionGatewaySession(ctx, routeDecision), s.pinStore, routeDecision, report.ResponseID)
+	var applied bool
+	if err == nil {
+		applied, err = r.applyRouteUsage(ctx, routeDecision, report, routeUsageCaller{})
+	}
 	settle := decisions.CompleteRouteDecision
 	if err != nil {
 		settle = decisions.ReleaseRouteDecision
-	} else if applied {
-		linkRouteResponseSession(withRouteDecisionGatewaySession(ctx, routeDecision), s.pinStore, routeDecision, report.ResponseID)
 	}
 	if settleErr := settle(context.WithoutCancel(ctx), routeID, installationID); settleErr != nil {
 		observability.FromContext(ctx).Warn("Failed to settle route decision claim; it is retried after the claim lease", "err", settleErr)
@@ -141,7 +143,7 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 		return false, nil
 	}
 	ctx = withRouteDecisionGatewaySession(ctx, routeDecision)
-	servedModel, servedProvider := routeUsageServedBinding(ctx, s.routableUniverse(), s.enabledProvidersForRequest(ctx, providers.ProviderAnthropic, nil), routeDecision, report)
+	servedModel, servedProvider := routeUsageServedBinding(ctx, s.routableUniverse(), s.enabledProvidersForRequest(ctx, providers.ProviderAnthropic, nil), planProvidersForRequest(ctx, s, nil), routeDecision, report)
 	usage := sessionpin.Usage{
 		ServedModel: servedModel, ServedProvider: servedProvider,
 		InputTokens: routeUsageInputTokens(servedProvider, report), CachedReadTokens: report.CacheReadInputTokens, CachedWriteTokens: report.CacheCreationInputTokens, OutputTokens: report.OutputTokens,
@@ -163,7 +165,8 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 	if err != nil {
 		return applied, err
 	}
-	if params, ok := turnrecord.BuildRouteUsageParams(turnrecord.RouteUsageParamsInput{
+	now := s.clock.Now()
+	if params, warmPrefill, ok := turnrecord.BuildRouteUsageParams(turnrecord.RouteUsageParamsInput{
 		InstallationID:   routeDecision.InstallationID,
 		SessionKey:       routeDecision.SessionKey[:],
 		PinRole:          routeDecision.PinRole,
@@ -171,7 +174,7 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 		ServedProvider:   usage.ServedProvider,
 		PriorServedModel: routeDecision.PriorServedModel,
 		DecidedAt:        routeDecision.DecidedAt,
-		Now:              s.clock.Now(),
+		Now:              now,
 		FallbackAPIKeyID: caller.apiKeyID,
 		FallbackUserID:   caller.userID,
 		TelemetryPayload: routeDecision.Telemetry,
@@ -179,6 +182,11 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 		Report:           report,
 	}); ok {
 		s.fireTelemetry(ctx, params)
+		if recorder := s.newTelemetryRecorder(); recorder != nil {
+			externalID, _ := ctx.Value(requestcontext.ExternalIDContextKey{}).(string)
+			recorder.Record(routeUsageSpan(externalID, params, warmPrefill, now))
+			recorder.Flush()
+		}
 	}
 	return applied, nil
 }
@@ -193,9 +201,9 @@ func recordForcedRouteUsage(ctx context.Context, store sessionpin.Store, now tim
 	return err == nil, err
 }
 
-func routeUsageServedBinding(ctx context.Context, roster, enabled map[string]struct{}, routeDecision sessionpin.RouteDecision, report router.RouteUsageReport) (string, string) {
+func routeUsageServedBinding(ctx context.Context, roster, enabled, planProviders map[string]struct{}, routeDecision sessionpin.RouteDecision, report router.RouteUsageReport) (string, string) {
 	custom := credentials.CustomBindings(credentials.ExternalKeysFromContext(ctx))
-	model, provider, reportedModelKept := routeUsageReportedBinding(ctx, roster, enabled, custom, routeDecision, report.Model)
+	model, provider, reportedModelKept := routeUsageReportedBinding(ctx, roster, enabled, planProviders, custom, routeDecision, report.Model)
 	if !reportedModelKept || report.ServedBy == "" || report.ServedBy == provider {
 		return model, provider
 	}
@@ -203,13 +211,13 @@ func routeUsageServedBinding(ctx context.Context, roster, enabled map[string]str
 		return model, provider
 	}
 	base, _ := armid.SplitEffort(model)
-	if _, ok := catalog.ResolveBindingWithCustomPreferring(base, map[string]struct{}{report.ServedBy: {}}, custom, preferredProviderForRequest(ctx)); !ok {
+	if _, ok := catalog.ResolveBindingWithCustomPreferring(base, map[string]struct{}{report.ServedBy: {}}, custom, catalog.PreferredProviderFor(base, preferredProviderForRequest(ctx), planProviders)); !ok {
 		return model, provider
 	}
 	return model, report.ServedBy
 }
 
-func routeUsageReportedBinding(ctx context.Context, roster, enabled map[string]struct{}, custom map[string][]string, routeDecision sessionpin.RouteDecision, reported string) (string, string, bool) {
+func routeUsageReportedBinding(ctx context.Context, roster, enabled, planProviders map[string]struct{}, custom map[string][]string, routeDecision sessionpin.RouteDecision, reported string) (string, string, bool) {
 	decided, _ := armid.SplitEffort(routeDecision.DecidedModel)
 	aliases := requestcontext.RouteDecisionModelAliasesFromContext(ctx)
 	model := router.StripDateSuffix(returnedModelNameResolver(aliases, credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(ctx)))(strings.TrimSpace(reported)))
@@ -220,7 +228,7 @@ func routeUsageReportedBinding(ctx context.Context, roster, enabled map[string]s
 	if !slices.Contains(fallbacks, model) {
 		return routeDecision.DecidedModel, routeDecision.DecidedProvider, false
 	}
-	binding, ok := catalog.ResolveBindingPreferringInstallation(model, routeDecision.DecidedProvider, enabled, custom, preferredProviderForRequest(ctx))
+	binding, ok := catalog.ResolveBindingPreferringInstallation(model, routeDecision.DecidedProvider, enabled, custom, catalog.PreferredProviderFor(model, preferredProviderForRequest(ctx), planProviders))
 	if !ok {
 		return routeDecision.DecidedModel, routeDecision.DecidedProvider, false
 	}

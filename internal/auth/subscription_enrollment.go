@@ -40,6 +40,8 @@ func (s *Service) verifySubscriptionEnrollment(ctx context.Context, params Creat
 		return s.verifyAccessToken(ctx, params)
 	case params.Provider == SubscriptionProviderCodex:
 		return s.verifyCodexRefreshToken(ctx, params)
+	case params.Provider == SubscriptionProviderClaude && !params.VerifiedSignIn:
+		return params, errors.New("claude subscription refresh tokens enroll only through verified sign-in")
 	default:
 		return params, nil
 	}
