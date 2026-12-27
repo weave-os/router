@@ -1,0 +1,25 @@
+internal/proxy/stream_relay_differential_test.go
+  s_a017f32a97701d::t_015606722142cb 1-372
+internal/proxy/stream_relay_lab_test.go
+  s_a017f32a97701d::t_7deee12ba2f753 1-596
+internal/translate/responses.go
+  s_a017f32a97701d::t_e2b528a49a631a 1326,1328,1342
+internal/translate/responses_native_stream.go
+  s_a017f32a97701d::t_dae9630d9cbdd9 54-62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7ab2276eab6c9fe84d67738f18e68fa22439559c",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
