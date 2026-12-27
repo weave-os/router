@@ -108,6 +108,25 @@ func TestSelectionSetReuseIsBoundedAndNeverMutated(t *testing.T) {
 	require.False(t, exists, "an evicted selection set is read from the registry again")
 }
 
+func TestUsingAPreparedReleaseKeepsItsSelectionSet(t *testing.T) {
+	cache, err := NewServingRuntimeCache(&selectionSetStore{}, func(context.Context, Candidate) (map[router.Strategy]router.Router, error) { return nil, nil })
+	require.NoError(t, err)
+	hold := func(label string) SessionReleaseBinding {
+		ref, set := selectionSetFixture(t, label)
+		admission := SessionReleaseBinding{Target: set.Target, Selection: set.View(ref).Default}
+		cache.loaded.Add(servingSnapshotKeyOf(admission), &Snapshot{})
+		cache.ForRequest(t.Context()).holdSelectionSet(ref, set.View(ref))
+		return admission
+	}
+	inUse := hold("in use")
+	for index := range 2 * servingRuntimeCacheSize {
+		hold(strconv.Itoa(index))
+		require.True(t, cache.ForRequest(t.Context()).Prepared(inUse))
+	}
+	_, held := cache.ForRequest(t.Context()).heldSelectionSet(inUse.Selection.Binding)
+	require.True(t, held, "a release that is still prepared must not lose its selection set")
+}
+
 type liveStateStore struct {
 	*selectionSetStore
 	state ServingStateSnapshot

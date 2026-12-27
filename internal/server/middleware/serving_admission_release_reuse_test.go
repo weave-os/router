@@ -342,6 +342,17 @@ func TestWarmWorkerDoesNotReadItsReleaseAgain(t *testing.T) {
 	require.Equal(t, http.StatusAccepted, worker.uncached(t, "after deletion"), "withdrawal, not deletion, stops a warm worker")
 }
 
+func TestOneServedRequestWarmsAWorker(t *testing.T) {
+	worker := newReleaseWorker(t)
+	release := worker.release(t, "first")
+	worker.store.activate(t, release.set)
+	require.Equal(t, http.StatusAccepted, worker.uncached(t, "first conversation"))
+	worker.store.takeReads()
+	worker.store.remove(release.set, release.candidate, release.classifier)
+	require.Equal(t, http.StatusAccepted, worker.uncached(t, "second conversation"))
+	require.Empty(t, worker.store.takeReads())
+}
+
 func TestWorkerFailsClosedOnAReleaseItHasNotPrepared(t *testing.T) {
 	missing := map[string]func(publishedRelease) policyregistry.ObjectRef{
 		"selection set":      func(r publishedRelease) policyregistry.ObjectRef { return r.set },

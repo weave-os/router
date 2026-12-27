@@ -10,6 +10,7 @@ type RequestRelease struct {
 	ctxErr   func() error
 	key      servingSnapshotKey
 	snapshot *Snapshot
+	read     map[ObjectRef]SelectionSetView
 }
 
 func (c *ServingRuntimeCache) ForRequest(ctx context.Context) *RequestRelease {
@@ -27,6 +28,7 @@ func (r *RequestRelease) Prepared(admission SessionReleaseBinding) bool {
 	snapshot, exists := r.cache.loaded.Get(key)
 	if exists {
 		r.key, r.snapshot = key, snapshot
+		r.cache.selectionSets.Get(key.Binding)
 	}
 	return exists
 }
@@ -35,7 +37,14 @@ func (r *RequestRelease) Snapshot(ctx context.Context, admission SessionReleaseB
 	if r.snapshot != nil && r.key == servingSnapshotKeyOf(admission) {
 		return r.snapshot, nil
 	}
-	return r.cache.Snapshot(ctx, admission)
+	snapshot, err := r.cache.Snapshot(ctx, admission)
+	if err != nil {
+		return nil, err
+	}
+	if set, read := r.read[admission.Selection.Binding]; read {
+		r.cache.selectionSets.Add(admission.Selection.Binding, set)
+	}
+	return snapshot, nil
 }
 
 func (r *RequestRelease) heldSelectionSet(ref ObjectRef) (SelectionSetView, bool) {
@@ -51,5 +60,10 @@ func (r *RequestRelease) holdSelectionSet(ref ObjectRef, set SelectionSetView) {
 	}
 	if slices.ContainsFunc(r.cache.loaded.Keys(), func(key servingSnapshotKey) bool { return key.Binding == ref }) {
 		r.cache.selectionSets.Add(ref, set)
+		return
 	}
+	if r.read == nil {
+		r.read = make(map[ObjectRef]SelectionSetView, 1)
+	}
+	r.read[ref] = set
 }
