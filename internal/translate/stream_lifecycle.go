@@ -29,6 +29,8 @@ func NewStreamLifecycle() *StreamLifecycle { return &StreamLifecycle{} }
 
 func (l *StreamLifecycle) State() StreamState { return l.state }
 
+func streamTerminal(l *StreamLifecycle) bool { return l.State() == StreamTerminal }
+
 func (l *StreamLifecycle) OutputStarted() bool { return l.outputStarted }
 
 func (l *StreamLifecycle) Start() error {

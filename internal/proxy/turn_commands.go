@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 
+	"weave-os/router/internal/conversation"
+	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/routingpolicy"
@@ -39,8 +41,8 @@ func (c turnCommands) RouterSession(ctx context.Context) error {
 	return (routerInfoCommands{s: c.s}).session(ctx, c.w, c.env, c.inputTokens)
 }
 
-func (c turnCommands) RouterModels(ctx context.Context) error {
-	return (routerInfoCommands{s: c.s}).models(ctx, c.w, c.env, c.inputTokens)
+func (c turnCommands) RouterHelp(ctx context.Context) error {
+	return (routerInfoCommands{s: c.s}).help(ctx, c.w, c.env, c.inputTokens)
 }
 
 func (c turnCommands) ListModels(ctx context.Context) error {
@@ -70,4 +72,38 @@ func (c chatCommandSource) ExtractRouterFeedbackCommand() (translate.RouterFeedb
 		c.routing.ExtractRouterFeedbackCommand()
 	}
 	return cmd, hasCmd
+}
+
+func (c turnCommands) dispatchChat(ctx context.Context) (conversation.CommandOutcome, error) {
+	if requestcontext.ClientIdentityFrom(ctx).ClientApp == requestcontext.ClientAppCodex {
+		if action, found := c.env.ExtractWeaveSubagents(); found {
+			return conversation.CommandOutcome{Handled: true}, c.weaveSubagents(ctx, action)
+		}
+	}
+	return conversation.CommandDispatch{
+		Source:                  chatCommandSource{RequestEnvelope: c.env, routing: routingEnvelopeForRequest(ctx, c.env)},
+		Handlers:                c,
+		Protocol:                "ProxyOpenAIChatCompletion",
+		ForceModelEnabled:       c.s.pinStore != nil,
+		ForceModelContinuesTurn: func(cmd translate.ForceModelResult) bool { return conversation.AgentForceModelContinuesTurn(ctx, cmd) },
+		SyntheticFeedback: func(cmd translate.RouterFeedbackResult) bool {
+			return !cmd.FromToolResult || conversation.CodexSkillTurnFrom(ctx) == translate.CodexSkillTurnFeedback
+		},
+	}.Run(ctx)
+}
+
+func (c turnCommands) dispatchMessages(ctx context.Context) (conversation.CommandOutcome, error) {
+	if requestcontext.ClientIdentityFrom(ctx).ClientApp == requestcontext.ClientAppClaudeCode {
+		if action, found := c.env.ExtractWeaveSubagents(); found {
+			return conversation.CommandOutcome{Handled: true}, c.weaveSubagents(ctx, action)
+		}
+	}
+	return conversation.CommandDispatch{
+		Source:                  c.env,
+		Handlers:                c,
+		Protocol:                "ProxyMessages",
+		ForceModelEnabled:       c.s.pinStore != nil,
+		ForceModelContinuesTurn: func(cmd translate.ForceModelResult) bool { return cmd.FromToolResult },
+		SyntheticFeedback:       func(cmd translate.RouterFeedbackResult) bool { return !cmd.FromToolResult },
+	}.Run(ctx)
 }

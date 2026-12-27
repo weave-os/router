@@ -18,7 +18,21 @@ var ErrTargetMismatch = errors.New("prepared request does not match plan target"
 var ErrRoutingModelOnWire = errors.New("routing model must not be sent to an upstream provider")
 
 func ValidatePreparedTarget(prep providers.PreparedRequest, target inference.Target) error {
-	model := gjson.GetBytes(prep.Body, "model")
+	var model gjson.Result
+	modelCount := 0
+	gjson.ParseBytes(prep.Body).ForEach(func(key, value gjson.Result) bool {
+		if key.String() == "model" {
+			modelCount++
+			model = value
+			if modelCount > 1 {
+				return false
+			}
+		}
+		return true
+	})
+	if modelCount > 1 {
+		return fmt.Errorf("%w: duplicate top-level model key for target %s/%s", ErrTargetMismatch, target.Provider, target.CatalogID)
+	}
 	if !model.Exists() {
 		return nil
 	}

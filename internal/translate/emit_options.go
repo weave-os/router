@@ -15,6 +15,8 @@ type EmitOptions struct {
 
 	ModelSwitched bool
 
+	StripThinkingHistory bool
+
 	ForceReasoningEffort string
 
 	ForceEffort string

@@ -20,10 +20,11 @@ import (
 )
 
 const (
-	cacheSize       = 1024
-	refreshFraction = 0.8
-	maxErrorBody    = 4 * 1024
-	mintTimeout     = 30 * time.Second
+	cacheSize        = 1024
+	refreshFraction  = 0.8
+	maxErrorBody     = 4 * 1024
+	maxResponseBytes = 64 * 1024
+	mintTimeout      = 30 * time.Second
 )
 
 type cachedToken struct {
@@ -131,12 +132,16 @@ func (s *ClientCredentialsSource) mint(ctx context.Context, key *auth.ExternalAP
 	}
 	defer func() { _ = response.Body.Close() }()
 
-	body, readErr := io.ReadAll(io.LimitReader(response.Body, maxErrorBody))
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maxErrorBody))
+		return nil, fmt.Errorf("%w: token endpoint returned status %d", auth.ErrEntraUnavailable, response.StatusCode)
+	}
+	body, readErr := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
 	if readErr != nil {
 		return nil, fmt.Errorf("%w: read token response: %v", auth.ErrEntraUnavailable, readErr)
 	}
-	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return nil, fmt.Errorf("%w: token endpoint returned status %d", auth.ErrEntraUnavailable, response.StatusCode)
+	if len(body) > maxResponseBytes {
+		return nil, fmt.Errorf("%w: token response exceeds limit", auth.ErrEntraUnavailable)
 	}
 
 	var tokenResponse struct {

@@ -109,8 +109,15 @@ func (r *Runtime) refreshReason(op refreshOperation, credentials auth.Subscripti
 }
 
 func refreshIdentityChanged(account Account, credentials auth.SubscriptionCredentials, refreshed RefreshedToken) bool {
-	return account.Provider == ProviderCodex && ((refreshed.AccountID != "" && refreshed.AccountID != account.AccountID) ||
-		(credentials.ProviderUserID != "" && ((refreshed.UserID != "" && refreshed.UserID != credentials.ProviderUserID) || refreshed.AccountID != account.AccountID)))
+	switch account.Provider {
+	case ProviderClaude:
+		return refreshed.AccountID != "" && refreshed.AccountID != credentials.ExternalAccountID
+	case ProviderCodex:
+		return (refreshed.AccountID != "" && refreshed.AccountID != account.AccountID) ||
+			(credentials.ProviderUserID != "" && ((refreshed.UserID != "" && refreshed.UserID != credentials.ProviderUserID) || refreshed.AccountID != account.AccountID))
+	default:
+		return false
+	}
 }
 
 func (r *Runtime) exchangeAndPersist(ctx context.Context, op refreshOperation, holder refreshHolder, credentials auth.SubscriptionCredentials) (Account, error) {

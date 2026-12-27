@@ -1,6 +1,7 @@
 package routingpolicy
 
 import (
+	"cmp"
 	"strings"
 	"time"
 
@@ -10,8 +11,11 @@ import (
 	"weave-os/router/internal/router/sessionpin"
 )
 
-func HMMEffectiveInputUSDPer1M(model string, inputTokens int) (float64, bool) {
-	price, ok := catalog.PrimaryPriceFor(model)
+func HMMEffectiveInputUSDPer1M(provider, model string, inputTokens int) (float64, bool) {
+	price, ok := catalog.PriceFor(provider, model)
+	if !ok {
+		price, ok = catalog.PrimaryPriceFor(model)
+	}
 	if !ok {
 		return 0, false
 	}
@@ -29,7 +33,7 @@ func CacheablePrefixTokens(pin sessionpin.Pin, total int, prefixBroken bool) (in
 		return 0, false
 	}
 	share := min(1.0, float64(cached)/float64(prior))
-	return int(share * float64(total)), true
+	return min(prior, int(share*float64(total))), true
 }
 
 func PriorPromptTokens(pin sessionpin.Pin) int {
@@ -43,7 +47,11 @@ func CacheWarm(pin sessionpin.Pin, now time.Time) bool {
 	if pin.LastTurnEndedAt.IsZero() {
 		return false
 	}
-	return now.Sub(pin.LastTurnEndedAt) < providers.CacheTTLFor(pin.Provider)
+	return now.Sub(pin.LastTurnEndedAt) < catalog.PromptCacheTTLFor(lastTurnModel(pin), pin.Provider)
+}
+
+func lastTurnModel(pin sessionpin.Pin) string {
+	return sessionpin.BaseModelOf(cmp.Or(pin.LastServedModel, pin.Model))
 }
 
 func PinCacheCold(pin sessionpin.Pin, prefixBroken bool, now time.Time) bool {

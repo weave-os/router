@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import hashlib
+import logging
 import math
 import os
 import re
@@ -18,6 +19,7 @@ from hmm_sidecar.classifier_package.manifest import is_classifier_package_manife
 from hmm_sidecar.classifier_package.agent_flow_sidecar import (
     AgentFlowHMMReadout,
     AgentFlowHMMSidecar,
+    InferTimings,
 )
 from hmm_sidecar.classifier_package.complexity_classifier import ComplexityClassifier
 from hmm_sidecar.classifier_package import openai_compatible_embeddings
@@ -53,7 +55,10 @@ from hmm_sidecar.classifier_package.schemas import (
 from hmm_sidecar.classifier_package.serving_features import current_text_has_tool_intent
 from hmm_sidecar.inference_deadline import LastReadoutStore, infer_within_deadline
 
+log = logging.getLogger(__name__)
+
 EMBEDDING_BATCH_SIZE = 8
+CLAUDE_CODE_EMBEDDING_CONCURRENCY = 12
 EMBEDDING_PROBE_TEXT = "Weave Router embedding probe"
 REFERENCE_PROBE_MIN_COSINE = 0.999
 OPENAI_COMPATIBLE_PROVIDER = openai_compatible_embeddings.PROVIDER
@@ -69,6 +74,18 @@ class ServingOptions:
     vertex_location: str | None = None
     embedding_request_concurrency: int | None = None
     infer_deadline_seconds: float | None = None
+
+    def rolling_concurrency(
+        self, harness: RouterHarness, provider: EmbeddingProvider
+    ) -> int | None:
+        if (
+            harness is RouterHarness.CLAUDE_CODE
+            and provider is EmbeddingProvider.GEMINI
+        ):
+            return (
+                self.embedding_request_concurrency or CLAUDE_CODE_EMBEDDING_CONCURRENCY
+            )
+        return None
 
 
 class PackageError(ValueError):
@@ -163,6 +180,18 @@ def _posterior_diagnostics(readout: Any) -> dict[str, Any]:
     }
 
 
+def _log_inference_timing(route_id: str, timings: InferTimings) -> None:
+    # Avoid logging arbitrary payload strings in place of a router-generated UUID.
+    if not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", route_id):
+        route_id = "-"
+    log.info(
+        "hmm inference timing route_id=%s total_ms=%.1f %s",
+        route_id,
+        timings.total_ms,
+        timings.log_fields(),
+    )
+
+
 class PackageClassifier:
     """Raw-V5 live sequence -> package's embedding model -> HMM -> complexity classifier."""
 
@@ -192,6 +221,7 @@ class PackageClassifier:
             raise PackageError("raw-V5 stored-vector element lookback is not servable")
         profile = contract.resolved_profile()
         self.profile = profile
+        self.options = options
         self.interaction_state = interaction_state
         self.classifier = ComplexityClassifier.load(
             root / "classifier", profile=profile
@@ -355,8 +385,18 @@ class PackageClassifier:
             first_turn_index=omitted_user_turns,
         )
 
+        route_id = str(payload.get("route_id") or "")
+        harness = _harness(payload)
+
         async def infer():
-            hmm_readout, timings = await self.hmm.ainfer_turns_with_timings(turns)
+            hmm_readout, timings = await self.hmm.ainfer_turns_with_timings(
+                turns,
+                rolling_concurrency=self.options.rolling_concurrency(
+                    harness, self.profile.config.provider
+                ),
+            )
+            if timings is not None:
+                _log_inference_timing(route_id, timings)
             return _SessionReadout(hmm_readout, omitted_user_turns), timings
 
         inference = await infer_within_deadline(
@@ -369,14 +409,14 @@ class PackageClassifier:
         infer_timings = inference.timings
         has_tools = bool(payload.get("has_tools"))
         packet = CognitiveStatePacket(
-            request_id=str(payload.get("route_id") or ""),
+            request_id=route_id,
             action=CognitiveAction.ANSWER,
             action_confidence=readout.summary.posterior,
             latest_user_request=latest_user_text or "[missing latest user request]",
             recent_user_turns=_recent_user_turns(messages),
             hmm=readout.summary,
             context=ContextSignals(
-                harness=_harness(payload),
+                harness=harness,
                 input_token_estimate=int(payload.get("estimated_input_tokens") or 0),
                 has_tools=has_tools,
                 requires_tool_use=(

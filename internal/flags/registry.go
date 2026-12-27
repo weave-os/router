@@ -1,6 +1,6 @@
 package flags
 
-const RegistryVersion = 41
+const RegistryVersion = 42
 
 var Registry = []Definition{
 	{Key: KeyEscalationActiveClassifier, Kind: KindString, Description: "Active escalation classifier: none, xgb, switchyard_llm_v1, or llm_escalation. Absent preserves legacy XGB flags.", OrgOverridable: true},
@@ -57,12 +57,6 @@ var Registry = []Definition{
 		OrgOverridable: true,
 	},
 	{
-		Key:            KeyHMMToolResultHold,
-		Kind:           KindBool,
-		Description:    "Hold the user turn's first policy pick across its tool-result turns unless escalation constrains the request.",
-		OrgOverridable: true,
-	},
-	{
 		Key:            KeyPrefixTrimFreeSwitch,
 		EnvVar:         "ROUTER_PREFIX_TRIM_FREE_SWITCH",
 		Kind:           KindBool,
@@ -70,65 +64,23 @@ var Registry = []Definition{
 		OrgOverridable: true,
 	},
 	{
-		Key:            KeyAuthoritativeUpgradeGate,
-		EnvVar:         "ROUTER_HMM_UPGRADE_GATE",
-		Kind:           KindBool,
-		Description:    "Keep the confidence floor active for authoritative-per-turn policies.",
-		OrgOverridable: true,
-	},
-	{
-		Key:            KeyAuthoritativeUpgradePolicy,
-		EnvVar:         "ROUTER_HMM_UPGRADE_POLICY",
-		Kind:           KindString,
-		Description:    "Authoritative upgrade policy: score (default 0.85 floor) or off (verbatim fresh policy).",
-		OrgOverridable: true,
-	},
-	{
-		Key:            KeyAuthoritativeUpgradeVotes,
-		EnvVar:         "ROUTER_HMM_UPGRADE_VOTES",
-		Kind:           KindInt,
-		Description:    "Consecutive same-group expensive upgrade votes required before evidence mode switches. 0 disables vote hysteresis.",
-		OrgOverridable: true,
-	},
-	{
 		Key:            KeyAuthoritativeDowngradeGate,
 		EnvVar:         "ROUTER_HMM_DOWNGRADE_GATE",
 		Kind:           KindBool,
-		Description:    "Apply the upgrade gate's confidence floor to authoritative-per-turn downgrades too: a cheaper-than-pin pick below the threshold keeps the pin. Off by default.",
-		OrgOverridable: true,
-	},
-	{
-		Key:            KeyAuthoritativeUpgradeSlidingThreshold,
-		EnvVar:         "ROUTER_HMM_UPGRADE_SLIDING_THRESHOLD",
-		Kind:           KindBool,
-		Description:    "Upgrade a session pin by probability bands that bypass the confidence floor: from low/medium, maximum at 0.3-0.5 serves high and >=0.5 maximum; from low, high at 0.3-0.5 serves medium and >=0.5 high, medium >=0.3 serves medium; from medium, high needs >=0.4; from high, maximum needs >=0.5. Below a band the existing upgrade gates decide. Off by default.",
+		Description:    "Apply the confidence floor to HMM CostGate downgrades: a cheaper-than-pin pick below the threshold keeps the pin. On by default.",
 		OrgOverridable: true,
 	},
 	{
 		Key:            KeyHMMDowngradeHysteresisTurns,
 		EnvVar:         "ROUTER_HMM_DOWNGRADE_HYSTERESIS_TURNS",
 		Kind:           KindInt,
-		Description:    "Consecutive authoritative-per-turn classifier votes for a cheaper-than-pin model required before the downgrade is applied. 2 by default; 0 downgrades on the first vote.",
-		OrgOverridable: true,
-	},
-	{
-		Key:            KeyHMMDowngradeHysteresisShadowTurns,
-		EnvVar:         "ROUTER_HMM_DOWNGRADE_HYSTERESIS_SHADOW_TURNS",
-		Kind:           KindInt,
-		Description:    "Hysteresis threshold the served-downgrade shadow counts against: every applied authoritative-per-turn downgrade logs whether this many consecutive votes would have held it. Telemetry only, never changes routing. 0 disables the shadow; 2 by default.",
+		Description:    "Consecutive HMM classifier votes on CostGate for a cheaper-than-pin model required before the downgrade is applied. 2 by default; 0 downgrades on the first vote.",
 		OrgOverridable: true,
 	},
 	{
 		Key:            KeySwitchDecideShadow,
 		Kind:           KindBool,
-		Description:    "Experiment, expires 2026-12-21. Log what the eviction-cost switch rule (routingpolicy.DecideSwitch, downgrade horizon 10 turns, upgrade 25) would serve on HMM cost-gate turns, with its predicted rewrite cost. Observation only; never changes what is served.",
-		OrgOverridable: true,
-	},
-	{
-		Key:            KeyAuthorityCacheShadow,
-		EnvVar:         "ROUTER_HMM_AUTHORITY_CACHE_SHADOW",
-		Kind:           KindBool,
-		Description:    "Record the HMM cache gate's counterfactual verdict on authoritative-per-turn turns. Observation only; never changes what is served.",
+		Description:    "Experiment, expires 2026-12-21. Log what the eviction-cost switch rule (routingpolicy.DecideSwitch, downgrade horizon 2 turns, upgrade 25) would serve on HMM cost-gate turns, with its predicted rewrite cost. Observation only; never changes what is served.",
 		OrgOverridable: true,
 	},
 	{

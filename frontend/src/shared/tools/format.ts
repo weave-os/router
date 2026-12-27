@@ -430,6 +430,7 @@ export const ROUTER_MODEL_DISPLAY_NAMES = {
   "openai/gpt-6.1-terra": "GPT-6.1 Terra",
   "openai/gpt-6.2-astra": "GPT-6.2 Astra",
   "openai/gpt-6.2-sol": "GPT-6.2 Sol",
+  "openai/gpt-6.3-astra": "GPT-6.3 Astra",
   "openai/o3": "O3",
   "openai/o4-mini": "O4 Mini",
   "qwen/qwen3-coder-30b": "Qwen3 Coder 30B",
@@ -493,6 +494,7 @@ export const ROUTER_MODEL_SHORT_NAMES = {
   "GPT-6.1 Terra": "Terra 6.1",
   "GPT-6.2 Astra": "Astra 6.2",
   "GPT-6.2 Sol": "Sol 6.2",
+  "GPT-6.3 Astra": "Astra 6.3",
   "GPT-6 Astra": "Astra 6",
   "GPT-6 Luna": "Luna 6",
   "GPT-6 Sol": "Sol 6",
@@ -506,6 +508,7 @@ export const ROUTER_MODEL_SHORT_NAMES = {
 const ROUTER_MODEL_EFFORT_LABELS = {
   high: "high",
   low: "low",
+  max: "max",
   medium: "medium",
   xhigh: "extra high",
 } as const;

@@ -156,6 +156,10 @@ func NewTransport(dialTimeout, tlsTimeout time.Duration) *http.Transport {
 	return NewTransportWithResponseHeaderTimeout(dialTimeout, tlsTimeout, DefaultResponseHeaderTimeout)
 }
 
+func NewPublicOnlyTransport(dialTimeout, tlsTimeout time.Duration) *http.Transport {
+	return newTransport(dialTimeout, tlsTimeout, DefaultResponseHeaderTimeout, true)
+}
+
 func NewTransportWithResponseHeaderTimeout(dialTimeout, tlsTimeout, responseHeaderTimeout time.Duration) *http.Transport {
 	return newTransport(dialTimeout, tlsTimeout, responseHeaderTimeout, publicDestinationsOnly)
 }

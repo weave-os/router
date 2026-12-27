@@ -44,6 +44,9 @@ func TestGuardTarget_RejectsBeforeProviderIO(t *testing.T) {
 		"wire model differs":        {router.Decision{Model: primary.CatalogID, Provider: primary.Provider}, `{"model":"gpt-5.6-luna"}`},
 		"decision model differs":    {router.Decision{Model: "gpt-5.6-luna", Provider: primary.Provider}, `{"model":"kimi-k2.5"}`},
 		"decision provider differs": {router.Decision{Model: primary.CatalogID, Provider: backup.Provider}, `{"model":"kimi-k2.5"}`},
+		"duplicate model key":       {router.Decision{Model: primary.CatalogID, Provider: primary.Provider}, `{"model":"kimi-k2.5","model":"gpt-5.6-luna"}`},
+		"escaped duplicate model":   {router.Decision{Model: primary.CatalogID, Provider: primary.Provider}, `{"model":"kimi-k2.5","\u006dodel":"gpt-5.6-luna"}`},
+		"escaped mismatched model":  {router.Decision{Model: primary.CatalogID, Provider: primary.Provider}, `{"\u006dodel":"gpt-5.6-luna"}`},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

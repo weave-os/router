@@ -39,7 +39,9 @@ func WithServingAdmission(cfg *ServingAdmissionConfig) gin.HandlerFunc {
 		return func(c *gin.Context) { c.Next() }
 	}
 	return func(c *gin.Context) {
+		started := time.Now()
 		body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
+		bodyRead := time.Since(started)
 		if err != nil {
 			observability.FromGin(c).Debug("Worker admission body read failed", "method", c.Request.Method, "err", err)
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_request_body"})
@@ -66,13 +68,15 @@ func WithServingAdmission(cfg *ServingAdmissionConfig) gin.HandlerFunc {
 			abortRefusal(c, refusal.InvalidKey, nil)
 			return
 		}
-		assertion, err := directAssertion(c.Request.Context(), cfg, installation.ID, key.ID, c.Request, body)
+		assertion, decisionTime, bindingTime, err := directAssertion(c.Request.Context(), cfg, installation.ID, key.ID, c.Request, body)
 		if err != nil {
-			observability.FromGin(c).Warn("Worker admission rejected", "err", err)
+			observability.FromGin(c).Warn("Worker admission rejected", "err", err, "decision_ms", decisionTime.Milliseconds(), "resolve_binding_ms", bindingTime.Milliseconds())
 			abortAdmissionRejected(c, cfg, err)
 			return
 		}
+		snapshotStart := time.Now()
 		snapshot, err := cfg.Cache.Snapshot(c.Request.Context(), assertion.Admission)
+		snapshotTime := time.Since(snapshotStart)
 		if err != nil {
 			observability.FromGin(c).Error("Admitted worker snapshot unavailable", "target", assertion.Admission.Target, "activation_id", assertion.Admission.ActivationID, "release_sha256", assertion.Admission.Selection.Release.SHA256, "err", err)
 			abortRefusal(c, refusal.ServingSnapshotUnavailable, nil)
@@ -99,8 +103,17 @@ func WithServingAdmission(cfg *ServingAdmissionConfig) gin.HandlerFunc {
 			return
 		}
 		recordCtx, cancelRecord := context.WithTimeout(ctx, 5*time.Second)
+		recordStart := time.Now()
 		err = cfg.Attribution.RecordServingRequest(recordCtx, requestID, assertion)
 		cancelRecord()
+		log.Info("Worker admission timing",
+			"body_read_ms", bodyRead.Milliseconds(),
+			"decision_ms", decisionTime.Milliseconds(),
+			"resolve_binding_ms", bindingTime.Milliseconds(),
+			"snapshot_ms", snapshotTime.Milliseconds(),
+			"attribution_ms", time.Since(recordStart).Milliseconds(),
+			"total_ms", time.Since(started).Milliseconds(),
+		)
 		if err != nil {
 			log.Error("Managed worker request attribution failed", "err", err)
 			abortRefusal(c, refusal.ServingAttributionUnavailable, nil)

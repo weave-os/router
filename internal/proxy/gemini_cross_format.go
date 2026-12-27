@@ -12,6 +12,7 @@ import (
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/translate"
+	providerusage "weave-os/router/internal/usage"
 )
 
 type geminiAttempt struct {
@@ -74,6 +75,9 @@ func geminiAttemptTargetFor(env *translate.RequestEnvelope, headers http.Header,
 			return geminiAttemptTarget{}, fmt.Errorf("translate gemini request to openai: %w", err)
 		}
 		toGemini := translate.NewOpenAIChatToGeminiWriter(sink, d.Model)
+		if providers.OutputExcludesReasoning(d.Provider) {
+			toGemini.SetUsageOutputBasis(providerusage.OutputExcludesReasoning)
+		}
 		toolNameWriter := translate.NewOpenAIToolNameWriter(toGemini, prep.ResponseToolNames)
 		return geminiAttemptTarget{prep: prep, upstream: toolNameWriter, finalize: func() error {
 			return finalizeAfterProxy(toolNameWriter.Finalize(), toGemini.Finalize)

@@ -365,6 +365,14 @@ function InstallStep({
         </Text>
       )}
 
+      {(harnessID === "claude" || harnessID === "codex") && (
+        <InstalledCommandsCard
+          harnessID={harnessID}
+          harnessLabel={selected.label}
+          isPowerShell={shell === "powershell"}
+        />
+      )}
+
       <div className="flex items-center gap-2 text-muted-foreground">
         <Loader2 className="size-4 animate-spin text-brand" />
         <Text className="text-2xs">
@@ -385,6 +393,65 @@ function InstallStep({
           Skip to dashboard
         </Button>
       </div>
+    </div>
+  );
+}
+
+interface InstalledCommandsCardProps {
+  harnessID: "claude" | "codex";
+  harnessLabel: string;
+  isPowerShell: boolean;
+}
+
+function InstalledCommandsCard({
+  harnessID,
+  harnessLabel,
+  isPowerShell,
+}: InstalledCommandsCardProps) {
+  const prefix = harnessID === "codex" ? "$" : "/";
+  const kind = harnessID === "codex" ? "skills" : "commands";
+  const items = [
+    { command: `${prefix}router-help`, summary: `Show all router ${kind} and dashboard link` },
+    ...(isPowerShell
+      ? []
+      : [
+          {
+            command: `${prefix}router-status`,
+            summary: "Check if routing is on/off and session status",
+          },
+          {
+            command: `${prefix}router-on / ${prefix}router-off`,
+            summary: "Turn Weave Router on or off (next launch)",
+          },
+        ]),
+    {
+      command: `${prefix}force-model (${prefix}fm)`,
+      summary: `Pin a model (${prefix}ufm to clear)`,
+    },
+    { command: `${prefix}list-models`, summary: "List models you can pin" },
+    { command: `${prefix}router-feedback (${prefix}rf)`, summary: "Rate or report a routing turn" },
+  ];
+
+  return (
+    <div className="flex w-full flex-col gap-2 rounded-lg border border-border bg-card/50 p-4">
+      <div className="flex items-baseline justify-between gap-2">
+        <Text className="text-xs font-medium">Included {kind}</Text>
+        <Text className="text-2xs text-muted-foreground">Run inside {harnessLabel}</Text>
+      </div>
+      <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2">
+        {items.map(item => (
+          <div key={item.command} className="flex flex-col">
+            <dt className="font-mono text-2xs font-medium text-foreground">{item.command}</dt>
+            <dd className="text-2xs text-muted-foreground">{item.summary}</dd>
+          </div>
+        ))}
+      </dl>
+      {isPowerShell && (
+        <Text className="text-2xs text-muted-foreground">
+          {prefix}router-status, {prefix}router-on, and {prefix}router-off are also installed when
+          Git Bash is available.
+        </Text>
+      )}
     </div>
   );
 }

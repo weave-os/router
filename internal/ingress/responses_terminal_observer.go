@@ -79,7 +79,7 @@ func (o *ResponsesTerminalObserver) Finalize() {
 }
 
 func (o *ResponsesTerminalObserver) observeEvent(event []byte) {
-	eventType, payload := sse.ParseEvent(event)
+	eventType, payload := sse.ParseJSONEvent(event)
 	o.state.NoteFrame(event, eventType, payload)
 	if len(payload) == 0 {
 		payload = event

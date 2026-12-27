@@ -8,13 +8,15 @@ import (
 )
 
 func TestCustomToolInput_ErrorsAreTyped(t *testing.T) {
-	for _, arguments := range []string{`{"input":"a","extra":"b"}`, `{"other":"a"}`, `{"input":1}`} {
+	for _, arguments := range []string{`{"input":"a","extra":"b"}`, `{"other":"a"}`, `{"input":1}`, `{"input":null}`} {
 		_, err := customToolInput(arguments)
 		require.ErrorIs(t, err, ErrCustomToolArguments, arguments)
 	}
-	input, err := customToolInput(`{"input":"patch"}`)
-	require.NoError(t, err)
-	assert.Equal(t, "patch", input)
+	for _, want := range []string{"", "null", "patch"} {
+		input, err := customToolInput(`{"input":"` + want + `"}`)
+		require.NoError(t, err)
+		assert.Equal(t, want, input)
+	}
 }
 
 func TestCustomToolInput_PreservesNonObjectArguments(t *testing.T) {
@@ -26,6 +28,7 @@ func TestCustomToolInput_PreservesNonObjectArguments(t *testing.T) {
 		{arguments: "  raw input \n", want: "  raw input \n"},
 		{arguments: `[1,2]`, want: `[1,2]`},
 		{arguments: `true`, want: `true`},
+		{arguments: `null`, want: `null`},
 		{arguments: `"text(1);"`, want: "text(1);"},
 	} {
 		input, err := customToolInput(test.arguments)

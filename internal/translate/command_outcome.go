@@ -3,9 +3,10 @@ package translate
 type CommandKind string
 
 const (
+	CommandWeaveSubagents CommandKind = "weave_subagents"
 	CommandForceModel     CommandKind = "force_model"
 	CommandRouterSession  CommandKind = "router_session"
-	CommandRouterModels   CommandKind = "router_models"
+	CommandRouterHelp     CommandKind = "router_help"
 	CommandListModels     CommandKind = "list_models"
 	CommandRouterFeedback CommandKind = "router_feedback"
 )

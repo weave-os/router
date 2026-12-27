@@ -15,6 +15,7 @@ import (
 )
 
 func (s *Service) ProxyOpenAIResponses(ctx context.Context, body []byte, w http.ResponseWriter, r *http.Request) error {
+	ctx = ingress.ApplyCodexModelPassthrough(ctx, r.Header, gjson.GetBytes(body, "model").String())
 	w, finishBlindExperimentWriter := ingress.WithBlindExperimentWriter(ctx, w, body)
 	defer finishBlindExperimentWriter()
 	ctx = withAttemptTrace(ctx, body, r.Header)
@@ -31,7 +32,7 @@ func (s *Service) ProxyOpenAIResponses(ctx context.Context, body []byte, w http.
 		ctx = context.WithValue(ctx, responsesFooterEchoedContextKey{}, true)
 	}
 	ctx = withSubscriptionOnlyWarningEcho(ctx, body)
-	nativeBody, conversionBody, err := s.ingress.Responses.DispatchBodies(body, terminalResponses)
+	nativeBody, conversionBody, err := s.ingress.Responses.DispatchBodies(body, clientApp)
 	if err != nil {
 		return err
 	}
@@ -55,8 +56,8 @@ func (s *Service) ProxyOpenAIResponses(ctx context.Context, body []byte, w http.
 		observability.FromContext(ctx).Info("Responses request restricted to its native wire family",
 			"native_only_reasons", ingress.NativeOnlyReasons(conversion.Report, conversionBody))
 	}
-	if portableCodex && ingress.CodexModelSwitched(r.Header, conversion) {
-		ctx = requestcontext.WithCodexSelectedModel(ctx, model, nativeBody)
+	if portableCodex {
+		ctx, r = codexPickerContext(ctx, s, r, nativeBody, conversion)
 	}
 	ctx = conversation.WithCodexSkillTurn(ctx, conversion.CodexSkill)
 	codexNativeRequest := codexResponsesRequest(ctx, r.Header)

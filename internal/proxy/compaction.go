@@ -53,7 +53,8 @@ func (s *Service) routeCompaction(
 	}
 	decision, strikes, ok := session.decision(ctx, target.SessionKey, res.PinRole, req)
 	req = strikes.apply(req)
-	if ok {
+	req.EnabledProviders = automaticFundedProviders(ctx, s, req, reqHeaders, forceModelFound)
+	if _, funded := req.EnabledProviders[decision.Provider]; ok && (req.EnabledProviders == nil || funded) {
 		scoreReq := req
 		scoreReq.Session.PolicyTurnContext = buildPolicyTurnContext(req, res, sessionpin.Pin{}, sessionpin.Pin{}, s.clock.Now())
 		if fresh, err := s.routeFor(ctx, target.Strategy, scoreReq); err == nil {
@@ -140,7 +141,7 @@ func (c compactionSession) decision(ctx context.Context, sessionKey [sessionpin.
 	if providerSet == nil {
 		providerSet = c.providers
 	}
-	binding, bound := servedBindingPreferring(model, served.Provider, providerSet, req.CustomBindings, req.PreferredProvider)
+	binding, bound := servedBindingPreferring(model, served.Provider, providerSet, req.CustomBindings, catalog.PreferredProviderFor(model, req.PreferredProvider, req.PlanProviders))
 	if !bound {
 		return router.Decision{}, strikes, false
 	}
@@ -207,12 +208,12 @@ func latestServedPin(pins ...sessionpin.Pin) sessionpin.Pin {
 	return latest
 }
 
-func servedBindingPreferring(model, servedProvider string, providerSet map[string]struct{}, custom map[string][]string, preferredProvider string) (catalog.ProviderBinding, bool) {
+func servedBindingPreferring(model, servedProvider string, providerSet map[string]struct{}, custom map[string][]string, preference catalog.Preference) (catalog.ProviderBinding, bool) {
 	if _, enabled := providerSet[servedProvider]; enabled {
 		pinned := map[string]struct{}{servedProvider: {}}
-		if binding, valid := catalog.ResolveBindingWithCustomPreferring(model, pinned, custom, preferredProvider); valid {
+		if binding, valid := catalog.ResolveBindingWithCustomPreferring(model, pinned, custom, preference); valid {
 			return binding, true
 		}
 	}
-	return catalog.ResolveBindingWithCustomPreferring(model, providerSet, custom, preferredProvider)
+	return catalog.ResolveBindingWithCustomPreferring(model, providerSet, custom, preference)
 }

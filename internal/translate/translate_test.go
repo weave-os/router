@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 var (
@@ -305,6 +306,48 @@ func TestSSETranslator_NonStreamingResponse(t *testing.T) {
 	choice, _ := choices[0].(map[string]any)
 	message, _ := choice["message"].(map[string]any)
 	assert.Equal(t, "Hello!", message["content"])
+}
+
+// A turn can carry several text blocks, for example one per cited span. The
+// client must read the same answer whether or not it streams the turn.
+func TestSSETranslator_MultipleTextBlocksReadTheSameStreamedOrNot(t *testing.T) {
+	const want = "The capital of France is Paris."
+
+	nonStreamed := httptest.NewRecorder()
+	translator := translate.NewSSETranslator(nonStreamed, "claude-sonnet-4-5", nil)
+	translator.Header().Set("Content-Type", "application/json")
+	translator.WriteHeader(http.StatusOK)
+	_, err := translator.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"The capital of France is "},{"type":"text","text":"Paris."}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":7}}`))
+	require.NoError(t, err)
+	require.NoError(t, translator.Finalize())
+	assert.Equal(t, want, gjson.GetBytes(nonStreamed.Body.Bytes(), "choices.0.message.content").String())
+
+	streamed := httptest.NewRecorder()
+	translator = translate.NewSSETranslator(streamed, "claude-sonnet-4-5", nil)
+	translator.Header().Set("Content-Type", "text/event-stream")
+	translator.WriteHeader(http.StatusOK)
+	for _, event := range []string{
+		"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-5\",\"usage\":{\"input_tokens\":10,\"output_tokens\":0}}}\n\n",
+		"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+		"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"The capital of France is \"}}\n\n",
+		"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+		"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+		"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Paris.\"}}\n\n",
+		"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+		"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":7}}\n\n",
+		"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+	} {
+		_, err := translator.Write([]byte(event))
+		require.NoError(t, err)
+	}
+	require.NoError(t, translator.Finalize())
+	var streamedText strings.Builder
+	for _, line := range strings.Split(streamed.Body.String(), "\n") {
+		if data, ok := strings.CutPrefix(line, "data: "); ok {
+			streamedText.WriteString(gjson.Get(data, "choices.0.delta.content").String())
+		}
+	}
+	assert.Equal(t, want, streamedText.String())
 }
 
 func TestSSETranslator_TranslatesErrorBodyToOpenAIShape(t *testing.T) {

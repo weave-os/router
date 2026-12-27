@@ -8,7 +8,7 @@ import (
 	"weave-os/router/internal/router/catalog"
 )
 
-func CustomerKeyProvider(ctx context.Context, headers http.Header, model, routed string, enabled map[string]struct{}, preferredProvider string) (string, bool) {
+func CustomerKeyProvider(ctx context.Context, headers http.Header, model, routed string, enabled map[string]struct{}, preference catalog.Preference) (string, bool) {
 	keys := ExternalKeysFromContext(ctx)
 	if len(keys) == 0 || len(GatewayProviders(keys)) > 0 || customerFundsProvider(ctx, headers, routed, model) {
 		return "", false
@@ -18,7 +18,7 @@ func CustomerKeyProvider(ctx context.Context, headers http.Header, model, routed
 		return "", false
 	}
 	imageCount := requestcontext.RequestImageCountFromContext(ctx)
-	for _, binding := range catalog.RoutableBindingsPreferring(m, preferredProvider) {
+	for _, binding := range catalog.RoutableBindingsPreferring(m, preference) {
 		if _, on := enabled[binding.Provider]; !on || !binding.AcceptsImageCount(imageCount) {
 			continue
 		}

@@ -247,7 +247,7 @@ func TestClassifierInputRejectsControlBypasses(t *testing.T) {
 		_, err := svc.withClassifierInput(ctx, router.StrategyFromContext(ctx), []byte(body), router.EndpointAnthropicMessages)
 		require.Error(t, err, gjson.Get(body, "messages.0.content").String())
 	}
-	for _, command := range []string{"/force-model example", "/router-session", "/router-models"} {
+	for _, command := range []string{"/force-model example", "/router-session", "/router-help"} {
 		body := fmt.Sprintf(`{"model":"auto","input":[{"role":"user","content":%q}]}`, command)
 		err := svc.ProxyOpenAIResponses(ctx, []byte(body), httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", nil))
 		require.Error(t, err, command)

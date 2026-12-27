@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -49,30 +50,46 @@ func prepareDirectTest(c *gin.Context, svc *auth.Service, cfg *ServingAdmissionC
 	return assertion.TestPlan, nil
 }
 
-func directAssertion(ctx context.Context, cfg *ServingAdmissionConfig, installationID, keyID string, r *http.Request, body []byte) (policyregistry.ServingAssertion, error) {
+func directAssertion(ctx context.Context, cfg *ServingAdmissionConfig, installationID, keyID string, r *http.Request, body []byte) (policyregistry.ServingAssertion, time.Duration, time.Duration, error) {
 	if assertion := policyregistry.ServingAssertionFromContext(ctx); assertion != nil {
-		return *assertion, nil
+		return *assertion, 0, 0, nil
 	}
 	session := directConversationID(r, body)
+	pin, _ := ctx.Value(benchmarkKey{}).(*policyregistry.BenchmarkPin)
+	if pin != nil && session != "" {
+		session = "benchmark:" + pin.Activation.ID + ":" + session
+	}
 	decider := policyregistry.ServingAdmission{Store: cfg.Store}
+	decide := decider.Decide
+	if pin != nil {
+		decide = pin.Admission(decide)
+	}
 	var scope policyregistry.AdmissionScope
 	var binding policyregistry.SessionReleaseBinding
 	var err error
+	started := time.Now()
 	if model, selectsRouter := directRoutingModel(r, body); selectsRouter {
-		scope, binding, err = cfg.Decisions.AdmitRoutingModel(ctx, installationID, keyID, session, model, decider.Decide)
+		scope, binding, err = cfg.Decisions.AdmitRoutingModel(ctx, installationID, keyID, session, model, decide)
 	} else {
-		scope, binding, err = cfg.Decisions.Admit(ctx, installationID, keyID, session, decider.Decide)
+		scope, binding, err = cfg.Decisions.Admit(ctx, installationID, keyID, session, decide)
 	}
+	decisionTime := time.Since(started)
 	if err != nil {
-		return policyregistry.ServingAssertion{}, err
+		return policyregistry.ServingAssertion{}, decisionTime, 0, err
 	}
 	if binding.Target != cfg.Identity.Target {
-		return policyregistry.ServingAssertion{}, errServingFleetMismatch
+		return policyregistry.ServingAssertion{}, decisionTime, 0, errServingFleetMismatch
 	}
-	if _, err := policyregistry.ResolveAdmissionBinding(ctx, cfg.Store, binding); err != nil {
-		return policyregistry.ServingAssertion{}, err
+	if pin != nil && (binding.ActivationID != pin.Activation.ID || binding.Selection.Binding != pin.Activation.SelectionSet) {
+		return policyregistry.ServingAssertion{}, decisionTime, 0, errors.New("benchmark admission changed")
 	}
-	return policyregistry.ServingAssertion{APIKeyID: keyID, BodySHA256: policyregistry.Digest(body), Scope: scope, Admission: binding}, nil
+	started = time.Now()
+	_, err = policyregistry.ResolveAdmissionBinding(ctx, cfg.Store, binding)
+	bindingTime := time.Since(started)
+	if err != nil {
+		return policyregistry.ServingAssertion{}, decisionTime, bindingTime, err
+	}
+	return policyregistry.ServingAssertion{APIKeyID: keyID, BodySHA256: policyregistry.Digest(body), Scope: scope, Admission: binding}, decisionTime, bindingTime, nil
 }
 
 func directRoutingModel(r *http.Request, body []byte) (router.RoutingModel, bool) {

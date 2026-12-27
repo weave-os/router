@@ -40,3 +40,30 @@ func TestLatestToolOutcomeCoverageDistinguishesEmptyAndUnsupported(t *testing.T)
 	require.NoError(t, err)
 	require.Nil(t, latestToolCallCountsJSON(openai), "missing tool-error semantics must not appear as zero errors")
 }
+
+func TestApplyOrdinalTailShadowTelemetry(t *testing.T) {
+	params := turnrecord.InsertTelemetryParams{}
+	applyOrdinalTailShadowTelemetry(t.Context(), &params, routingpolicy.TurnRoute{})
+	require.Nil(t, params.OrdinalTailShadow)
+
+	var routed routingpolicy.TurnRoute
+	routed.SetOrdinalTailShadow(routingpolicy.ComputeOrdinalTailShadow(
+		"claude-sonnet-4-6",
+		"high",
+		router.Decision{Metadata: &router.RoutingMetadata{
+			PolicyGroup:              "medium",
+			ClassifierPredictedLabel: "low",
+			ClassifierProbabilities:  map[string]float64{"low": 0.40, "medium": 0.35, "high": 0.20, "maximum": 0.05},
+		}},
+	))
+	applyOrdinalTailShadowTelemetry(t.Context(), &params, routed)
+	require.JSONEq(t, `{
+		"pin_policy_group": "high",
+		"candidate_policy_group": "medium",
+		"classifier_predicted_label": "low",
+		"classifier_candidate_group_mismatch": true,
+		"upper_tail_prob": 0.05,
+		"candidate_lower_tail_computed": true,
+		"candidate_lower_tail_prob": 0.75
+	}`, string(params.OrdinalTailShadow))
+}

@@ -68,3 +68,38 @@ func TestHMMCostGateServeReportsTheUpgradeConfidenceVerdict(t *testing.T) {
 		})
 	}
 }
+
+func TestHMMCostGateServePreservesDowngradeVotesAcrossEVHold(t *testing.T) {
+	gate := hmmGate()
+	gate.UpgradeConfidenceThreshold = 0.5
+	gate.DowngradeGate = true
+	gate.DowngradeHysteresisTurns = 2
+
+	pin := hmmPin("hmm_policy", time.Minute)
+	pin.Model = "claude-opus-4-7"
+	pin.LastServedModel = "claude-opus-4-7"
+	pin.ConsecutiveDowngradeVotes = 1
+	pin.LastInputTokens = 100_000
+	pin.LastCachedReadTokens = 100_000
+
+	fresh := router.Decision{
+		Provider: providers.ProviderAnthropic,
+		Model:    "claude-haiku-4-5",
+		Reason:   "hmm_policy(classifier 'low' (p=0.80))",
+		Metadata: &router.RoutingMetadata{ChosenScore: 0.80},
+	}
+
+	input := costGateServeInput(fresh)
+	input.HMMHistory = pin
+	input.EstimatedInputTokens = 2_000
+	input.Planner = planner.EVConfig{
+		ExpectedRemainingTurns: 2,
+		ThresholdUSD:           10.0,
+	}
+
+	served := gate.Serve(input, "")
+	assert.True(t, served.Sticky, "EV check holds the downgrade")
+	assert.Equal(t, planner.OutcomeStay, served.Planner.Outcome)
+	assert.NotEqual(t, hmm.ReasonDowngradeHysteresis, served.Planner.Reason)
+	assert.Equal(t, 2, served.DowngradeVotes, "EV-held downgrade must preserve accumulated votes instead of resetting to 0")
+}

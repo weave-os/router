@@ -49,6 +49,19 @@ func TestEligibility_BYOKOnlyEnrollsOnlyUsableOrFailedKeys(t *testing.T) {
 	assert.True(t, got.UsesNonDeploymentCreds)
 }
 
+func TestEligibility_RetiredProviderCannotSupplyKeysOrAliases(t *testing.T) {
+	b := credentials.Brokerage{BYOKOnly: true, KeyedProviders: set(providers.ProviderFireworks)}
+	keys := []*auth.ExternalAPIKey{
+		{Provider: providers.ProviderMakora, Plaintext: []byte("retired"), ModelAliases: map[string]string{"gpt-5": "old"}},
+		{Provider: providers.ProviderDeepInfra, Plaintext: []byte("active"), ModelAliases: map[string]string{"gpt-5": "current"}},
+	}
+	got := b.Eligibility(t.Context(), credentials.EligibilityRequest{ExternalKeys: keys})
+	assert.Equal(t, set(providers.ProviderDeepInfra), got.EnabledProviders)
+	assert.Equal(t, map[string][]string{"gpt-5": {providers.ProviderDeepInfra}}, got.CustomBindings)
+	assert.Equal(t, got.CustomBindings, credentials.AliasedBindings(keys, true))
+	assert.NotContains(t, credentials.BuildCredentialsMap(keys), providers.ProviderMakora)
+}
+
 func TestEligibility_ClientKeyEnablesOnlyItsSurface(t *testing.T) {
 	b := credentials.Brokerage{KeyedProviders: set()}
 	req := credentials.EligibilityRequest{SurfaceProvider: providers.ProviderAnthropic, Headers: apiKeyHeaders("sk-ant-api-client")}

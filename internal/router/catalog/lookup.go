@@ -84,7 +84,7 @@ func ResolveBinding(id string, available map[string]struct{}) (ProviderBinding, 
 }
 
 func ResolveBindingPreferring(id, preferred string, available map[string]struct{}, custom map[string][]string) (ProviderBinding, bool) {
-	return ResolveBindingPreferringInstallation(id, preferred, available, custom, "")
+	return ResolveBindingPreferringInstallation(id, preferred, available, custom, Preference{})
 }
 
 func RoutableBindings(m Model) []ProviderBinding {
@@ -151,7 +151,7 @@ func BindingFor(id, provider string) (ProviderBinding, bool) {
 }
 
 func ResolveBindingWithCustom(id string, available map[string]struct{}, custom map[string][]string) (ProviderBinding, bool) {
-	return ResolveBindingWithCustomPreferring(id, available, custom, "")
+	return ResolveBindingWithCustomPreferring(id, available, custom, Preference{})
 }
 
 func CustomProviderFor(id string, available map[string]struct{}, custom map[string][]string) string {
@@ -187,7 +187,7 @@ func customProvidersFor(id string, available map[string]struct{}, custom map[str
 }
 
 func EnumerateBindingsWithCustom(id string, available map[string]struct{}, custom map[string][]string) []IndexedBinding {
-	return EnumerateBindingsWithCustomPreferring(id, available, custom, "")
+	return EnumerateBindingsWithCustomPreferring(id, available, custom, Preference{})
 }
 
 func AvailableBindings(id string, available map[string]struct{}) []ProviderBinding {
@@ -208,25 +208,25 @@ func EnumerateBindings(id string, available map[string]struct{}) []IndexedBindin
 	return enumerateBindings(id, available, false)
 }
 
-func EnumerateBindingsForTurn(id string, available map[string]struct{}, forced bool, preferredProvider ...string) []IndexedBinding {
-	return enumerateBindings(id, available, forced, preferredProvider...)
+func EnumerateBindingsForTurn(id string, available map[string]struct{}, forced bool, preference ...Preference) []IndexedBinding {
+	return enumerateBindings(id, available, forced, preference...)
 }
 
-func enumerateBindings(id string, available map[string]struct{}, includeForceModelOnly bool, preferred ...string) []IndexedBinding {
+func enumerateBindings(id string, available map[string]struct{}, includeForceModelOnly bool, preferences ...Preference) []IndexedBinding {
 	m, ok := ByID(id)
 	if !ok {
 		return nil
 	}
-	preferredProvider := ""
-	if len(preferred) > 0 {
-		preferredProvider = preferred[0]
+	var preference Preference
+	if len(preferences) > 0 {
+		preference = preferences[0]
 	}
 	out := make([]IndexedBinding, 0, len(m.Providers))
 	for index, b := range m.Providers {
 		if _, ok := available[b.Provider]; !ok {
 			continue
 		}
-		if b.SubscriptionOverflowOnly && b.Provider != preferredProvider {
+		if !preference.admits(b) {
 			continue
 		}
 		if b.ForceModelOnly && !includeForceModelOnly {
@@ -234,11 +234,7 @@ func enumerateBindings(id string, available map[string]struct{}, includeForceMod
 		}
 		out = append(out, IndexedBinding{Index: index, ProviderBinding: b})
 	}
-	if preferredProvider != "" {
-		sort.SliceStable(out, func(i, j int) bool {
-			return out[i].Provider == preferredProvider && out[j].Provider != preferredProvider
-		})
-	}
+	sortByPreference(out, preference)
 	return out
 }
 

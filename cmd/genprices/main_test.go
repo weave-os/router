@@ -161,6 +161,67 @@ func TestCatalogExportMarksOnlyCatalogModelsRoutable(t *testing.T) {
 	}
 }
 
+func TestCatalogExportGivesRetiredModelsTheirSuccessorTier(t *testing.T) {
+	encoded, err := buildCatalogExport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var export catalogExport
+	if err := json.Unmarshal(encoded, &export); err != nil {
+		t.Fatal(err)
+	}
+	tiers := map[string]string{}
+	for _, model := range export.Models {
+		tiers[model.ID] = model.Tier
+	}
+	ownTiers := map[string]catalog.Tier{}
+	for _, model := range catalog.SpendReportingModels {
+		ownTiers[model.ID] = model.Tier
+	}
+	for retired, successor := range catalog.RetiredModels {
+		retiredTier, exported := tiers[retired]
+		if !exported {
+			t.Fatalf("retired model %s is not exported", retired)
+		}
+		if ownTier := ownTiers[retired]; ownTier != catalog.TierUnknown {
+			if retiredTier != ownTier.String() {
+				t.Fatalf("retired model %s exports tier %q, want its own tier %q", retired, retiredTier, ownTier)
+			}
+			continue
+		}
+		if successorTier := tiers[successor]; retiredTier != successorTier {
+			t.Fatalf("retired model %s exports tier %q, want successor %s's tier %q", retired, retiredTier, successor, successorTier)
+		}
+	}
+}
+
+func TestCatalogExportNamesEachRetiredModelsRoutableSuccessor(t *testing.T) {
+	encoded, err := buildCatalogExport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var export catalogExport
+	if err := json.Unmarshal(encoded, &export); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]exportedModel{}
+	for _, model := range export.Models {
+		byID[model.ID] = model
+	}
+	for _, model := range export.Models {
+		want := catalog.RetiredModels[model.ID]
+		if model.Successor != want {
+			t.Fatalf("model %s exports successor %q, want %q", model.ID, model.Successor, want)
+		}
+		if want == "" {
+			continue
+		}
+		if successor := byID[want]; !successor.Routable || successor.RosterID == "" {
+			t.Fatalf("retired model %s names successor %s, which is not exported as a routable model with a roster ID", model.ID, want)
+		}
+	}
+}
+
 func TestCatalogExportLongContextUsesEffectiveCacheMultipliers(t *testing.T) {
 	model := catalog.Model{ID: "long-context-default-cache", Providers: []catalog.ProviderBinding{{
 		Provider: "anthropic",

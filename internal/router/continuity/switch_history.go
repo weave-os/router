@@ -17,12 +17,14 @@ type HistoryRows struct {
 }
 
 type TurnHistoryRecord struct {
-	SessionKey     [sessionpin.SessionKeyLen]byte
-	InstallationID uuid.UUID
-	PinRole        string
-	Fresh          router.Decision
-	Decision       router.Decision
-	Usage          sessionpin.Usage
+	SessionKey             [sessionpin.SessionKeyLen]byte
+	InstallationID         uuid.UUID
+	PinRole                string
+	Fresh                  router.Decision
+	Decision               router.Decision
+	Usage                  sessionpin.Usage
+	DowngradeVotes         int
+	PreserveDowngradeVotes bool
 }
 
 type RouteUsageRecord struct {

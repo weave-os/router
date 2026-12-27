@@ -72,15 +72,16 @@ func NormalizeEmail(s string) string {
 }
 
 const (
-	ClientAppClaudeCode  = "claude-code"
-	ClientAppCodex       = "codex"
-	ClientAppCopilot     = "copilot"
-	ClientAppCursor      = "cursor"
-	ClientAppGeminiCLI   = "gemini-cli"
-	ClientAppOpencode    = "opencode"
-	ClientAppPi          = "pi"
-	ClientAppAntigravity = "antigravity"
-	ClientAppFreeHand    = "freehand"
+	ClientAppClaudeCode   = "claude-code"
+	ClientAppCodex        = "codex"
+	ClientAppCopilot      = "copilot"
+	ClientAppCursor       = "cursor"
+	ClientAppGeminiCLI    = "gemini-cli"
+	ClientAppOpencode     = "opencode"
+	ClientAppPi           = "pi"
+	ClientAppAntigravity  = "antigravity"
+	ClientAppFreeHand     = "freehand"
+	ClientAppDevinDesktop = "devin-desktop"
 )
 
 var clientAppAliases = map[string]string{

@@ -13,9 +13,11 @@ serialization and client-wire presentation, below provider conversion.
 | Gemini | Leading model text part | Suppressed |
 
 All sinks use existing protocol encoders. Native and converted streams reach the
-same sink. Gemini ingress currently serves native Gemini; it has no converted
-upstream path. Unknown formats and hidden presentation suppress notices. Unknown
-harnesses receive only standard protocol text, never private SSE event names.
+same sink. Gemini ingress normally serves native Gemini. Antigravity requests can
+also use a converted upstream path unless the request requires native Gemini, as
+with explicit cached context. Unknown formats and hidden presentation suppress
+notices. Unknown harnesses receive only standard protocol text, never private SSE
+event names.
 
 A notice can be delivered before provider headers. `NoticeCapabilities.Eager`
 commits its prelude while holding the serialization lock, when the client writer

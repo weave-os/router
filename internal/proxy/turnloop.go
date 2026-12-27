@@ -12,13 +12,11 @@ import (
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/observability"
-	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/continuity"
-	"weave-os/router/internal/router/escalation"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/telemetry/turnrecord"
 
@@ -67,15 +65,6 @@ func (s *Service) plannerTokensFor(ctx context.Context, env *translate.RequestEn
 
 const policyPinTier = "policy_pin"
 
-func downgradeShadowLogFields(res routingpolicy.TurnRoute) []any {
-	return []any{
-		"authoritative_downgrade_served", res.DowngradeShadow.Served,
-		"downgrade_votes", res.DowngradeShadow.Votes,
-		"downgrade_shadow_hysteresis_would_hold", res.DowngradeShadow.HysteresisWouldHold,
-		"downgrade_shadow_confidence_would_hold", res.DowngradeShadow.ConfidenceWouldHold,
-	}
-}
-
 func baselineWarmPrefillTokens(r routingpolicy.TurnRoute, requestStart time.Time, cacheCreation, cacheRead int, servedModel, baselineModel string, historyTruncated bool) int {
 	if cacheCreation <= 0 || r.PriorServedModel == "" || r.PrefixTrimmed || historyTruncated {
 		return 0
@@ -87,7 +76,7 @@ func baselineWarmPrefillTokens(r routingpolicy.TurnRoute, requestStart time.Time
 	if !ok {
 		return 0
 	}
-	if requestStart.Sub(r.PriorServedEndedAt) >= providers.CacheTTLFor(baseline.PrimaryProvider()) {
+	if requestStart.Sub(r.PriorServedEndedAt) >= catalog.PromptCacheTTLFor(baseline.ID, baseline.PrimaryProvider()) {
 		return 0
 	}
 	return min(cacheCreation, max(r.PriorPromptTokens-cacheRead, 0))
@@ -140,7 +129,10 @@ func (s *Service) routeWithoutPin(
 	forceModelFound bool,
 	forceModelPin sessionpin.Pin,
 ) (routingpolicy.TurnRoute, error) {
-	if forceModelFound && res.TurnType != turntype.Classifier && candidates.ForcedPinEligible(forceModelPin, req) {
+	if forceModelFound && res.TurnType == turntype.Classifier {
+		res.MarkClassifierForcePinSkipped()
+	}
+	if forcePinBindsNonClassifierTurn(forceModelFound, res.TurnType) && candidates.ForcedPinEligible(forceModelPin, req) {
 		res.ServeForceModelPin(forceModelPin)
 		return res, nil
 	}
@@ -156,6 +148,7 @@ func (s *Service) routeWithoutPin(
 		res.Origin = policy.OverrideSourceDeployment
 		return res, nil
 	}
+	req.EnabledProviders = automaticFundedProviders(ctx, s, req, reqHeaders, forceModelFound)
 	decision, err := s.routeFor(ctx, strategy, req)
 	if err != nil {
 		return res, err
@@ -211,9 +204,6 @@ func (s *Service) runTurnLoop(
 	defer func() {
 		if routeErr == nil {
 			routeErr = policyPinServed(ctx, res)
-			if routeErr == nil {
-				logAuthoritativeUpgrade(ctx, res)
-			}
 		}
 		if routeErr != nil && agreementShadowEnabled(ctx) {
 			key := deriveSessionKeyForRequest(ctx, env, apiKeyID)
@@ -443,7 +433,7 @@ func (s *Service) runTurnLoop(
 
 	res.PrefixTrimmed = checkHistoryTrim(
 		ctx, s.lifecycle.Compaction(), sessionKey, installationID, res.PinRole,
-		feats.MessageCount, len(env.AssistantToolCallSignatures()),
+		feats.MessageCount, feats.AssistantToolCallCount,
 	)
 	prefixBroken := s.routing.ResolvePrefixTrimFreeSwitch(ctx) && res.PrefixTrimmed
 	res.PrefixBroken = prefixBroken
@@ -498,12 +488,7 @@ func (s *Service) runTurnLoop(
 		}
 		pin.Provider = binding
 	}
-	forcedProvider := ""
-	if forceModelFound {
-		forcedProvider = forceModelPin.Provider
-	} else if pinFound && routingpolicy.IsUserForcedReason(pin.Reason) {
-		forcedProvider = pin.Provider
-	}
+	forcedProvider := forcedPinProvider(forceModelPin, forceModelFound, pin, pinFound)
 	if disabledProviders := candidates.SessionDisabledProviders(pin.DisabledProviders, switchHistory.DisabledProviders, forcedProvider); len(disabledProviders) > 0 {
 		res.SessionDisabledProviders = disabledProviders
 		req.EnabledProviders = candidates.WithoutProviders(req.EnabledProviders, disabledProviders)
@@ -521,6 +506,7 @@ func (s *Service) runTurnLoop(
 	}
 	applySwitchHistory(&res, pin, switchHistory, forceHistory)
 	req, res.ObservedOverflowModels = s.excludeObservedOverflowModels(ctx, req, res, max(contextWindowOutputReserve, feats.MaxTokens))
+	req.EnabledProviders = automaticFundedProviders(ctx, s, req, reqHeaders, forcedProvider != "")
 	req.Session.PolicyTurnContext = buildPolicyTurnContext(req, res, pin, switchHistory, s.clock.Now())
 	res.EscalateEffort = pinFound && !pin.LastTurnEndedAt.IsZero() &&
 		(pin.LastOutputTokens == 0 || pin.ConsecutiveUpstreamErrors > 0)
@@ -608,10 +594,6 @@ func (s *Service) runTurnLoop(
 		return res, nil
 	}
 
-	if s.strategyPorts.Ownership.Owns(strategy) && pinFound && res.AuthoritativePerTurn && req.ForceCluster == "" &&
-		escalation.Rank(escalation.Group(s.strategyPorts.Facts.PinStateOf(pin).PolicyGroup)) >= 0 && s.hmmConfig.ResolveAuthoritativeUpgradeSlidingThreshold(ctx) {
-		req.Session.SlidingThresholdPinGroup = escalation.Group(s.strategyPorts.Facts.PinStateOf(pin).PolicyGroup)
-	}
 	return sessionTurnFor(ctx, s, sessionTurnInput{
 		env: env, feats: feats, strategy: strategy, req: req, pin: pin, pinFound: pinFound, switchHistory: switchHistory,
 		prefixBroken: prefixBroken, sessionPins: sessionPins, installationID: installationID, reqHeaders: reqHeaders,
@@ -627,7 +609,7 @@ func modelExcludedForRecoveryProbe(req router.Request, model string) bool {
 		if _, available := gatewayProviderFor(model, req.CustomBindings, req.GatewayProviders); !available {
 			return true
 		}
-	} else if req.EnabledProviders != nil && len(catalog.EnumerateBindingsWithCustomPreferring(model, req.EnabledProviders, req.CustomBindings, req.PreferredProvider)) == 0 {
+	} else if req.EnabledProviders != nil && len(catalog.EnumerateBindingsWithCustomPreferring(model, req.EnabledProviders, req.CustomBindings, catalog.PreferredProviderFor(model, req.PreferredProvider, req.PlanProviders))) == 0 {
 		return true
 	}
 	return req.HasImages && (!catalog.AcceptsImages(model) ||
@@ -730,8 +712,4 @@ func buildPolicyTurnContext(
 		SessionEverSwitched: res.SessionEverSwitched,
 		HistoryTruncated:    req.HistoryTruncated || res.PrefixTrimmed,
 	}
-}
-
-func forcePinBindsNonClassifierTurn(found bool, tt turntype.TurnType) bool {
-	return found && tt != turntype.Classifier
 }

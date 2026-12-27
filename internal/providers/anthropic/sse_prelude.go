@@ -35,15 +35,11 @@ func inspectSSEPrelude(
 		if n > 0 {
 			mark()
 			t.StampUpstreamFirstByte()
-			remaining := providers.MaxBufferedErrorBytes - buffered.Len()
-			if n > remaining {
-				n = remaining
-			}
 			_, _ = buffered.Write(readBuf[:n])
 
 			event, consumed := framing.Next(buffered.Bytes())
 			if consumed != 0 {
-				eventType, data := sse.ParseEvent(event)
+				eventType, data := sse.ParseJSONEvent(event)
 				if bytes.Equal(eventType, []byte("error")) {
 					return nil, &providers.UpstreamErrorResponse{
 						Status: anthropicSSEErrorStatus(data),

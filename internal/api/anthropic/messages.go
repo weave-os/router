@@ -11,6 +11,7 @@ import (
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
 
@@ -75,7 +76,7 @@ func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.Err
 				return
 			}
 			if c.Writer.Written() {
-				log.Error("Proxy failed mid-stream", "err", err)
+				log.Error("Proxy failed mid-stream", "err", logsafe.Error(err))
 				return
 			}
 			if ok {
@@ -89,7 +90,7 @@ func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.Err
 				writeAnthropicError(c, cls.Status, anthropicErrorType(cls), cls.Message)
 				return
 			}
-			log.Error("Proxy failed", "err", err)
+			log.Error("Proxy failed", "err", logsafe.Error(err))
 			writeAnthropicError(c, http.StatusBadGateway, "api_error", vocab.TerminalMessage(err))
 			return
 		}

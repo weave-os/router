@@ -55,3 +55,15 @@ func toolResultContentGJSON(content gjson.Result) string {
 		return ""
 	}
 }
+
+const toolResultErrorMarker = "[tool error]"
+
+func markAnthropicToolResultError(block gjson.Result, text string) string {
+	if !block.Get("is_error").Bool() {
+		return text
+	}
+	if text == "" {
+		return toolResultErrorMarker
+	}
+	return toolResultErrorMarker + " " + text
+}

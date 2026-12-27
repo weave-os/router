@@ -20,7 +20,7 @@ func newJSONWriter() *jsonWriter {
 	buf := &bytes.Buffer{}
 	return &jsonWriter{
 		buf:   buf,
-		bw:    bufio.NewWriterSize(buf, 8192),
+		bw:    bufio.NewWriterSize(buf, 512),
 		first: []bool{true},
 	}
 }

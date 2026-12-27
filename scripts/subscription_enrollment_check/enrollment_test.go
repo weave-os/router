@@ -329,3 +329,7 @@ func (lookup enrollmentSubjectLookup) GetCredentialSubject(ctx context.Context, 
 func (enrollmentSubjectLookup) GetSubscriberForEmail(context.Context, string, string) (string, error) {
 	return "", nil
 }
+
+func (enrollmentSubjectLookup) GetEmailForSubject(context.Context, string, string) (string, error) {
+	return "", nil
+}

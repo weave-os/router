@@ -32,7 +32,7 @@ If `.deployment.json` is missing, prompt the user for these details and walk the
 - **Correlate by `client_session_id`, not by time.** Codex 0.149+ sends the session ID as the `Session-Id` header (and `Thread-Id` with the same value on the main thread); `requestcontext.SessionIDFromHeaders` ([internal/requestcontext/conversation.go](../../../internal/requestcontext/conversation.go)) picks it up and `bindRequestLogger` binds it as `client_session_id` on every log line. So the Codex session ID from the transcript filename is a **direct** log filter. This is the big difference from the Claude skill, which has to correlate by time + model.
 - **The transcript does NOT record the served model.** `turn_context.model` and `thread_settings_applied.model` are the model Codex *requested* (e.g. `gpt-5.6-sol`). The router ignores the request's `model` field for routing. The **served** model appears only in (a) the injected Weave routing marker, when one was emitted, and (b) `decision_model` in cloud logs. Never report `turn_context.model` as the model that served the turn.
 - **Empty `summary: []` on a reasoning item is not lost thinking.** Native Codex reasoning items carry opaque `encrypted_content` (replay state for the next Responses request) and a *public* `summary` array. With `summary: "auto"` the upstream frequently returns zero summary text while still billing `reasoning_output_tokens`. Check `event_msg/token_count → info.total_token_usage.reasoning_output_tokens` before concluding thinking was dropped — nonzero tokens with empty summaries means the model reasoned and the upstream chose not to surface a summary.
-- **Codex subscription turns take the native passthrough path — the router does not translate them.** `codexResponsesRequest` ([internal/proxy/service.go](../../../internal/proxy/service.go)) detects a ChatGPT JWT + `ChatGPT-Account-ID`; the original Responses body is preserved and `ResponsesWriter.SetPassthrough()` / `SetPassthroughBadge()` ([internal/translate/responses.go](../../../internal/translate/responses.go)) forward upstream bytes verbatim. On that path, "the router dropped it" is almost never the answer — verify passthrough before blaming translation.
+- **Check the native Responses mode before attributing an item to upstream.** `codexResponsesRequest` in [service.go](../../../internal/proxy/service.go) checks subscription eligibility. For native streams, [responseProtocolSwitch.native](../../../internal/proxy/response_protocol_switch.go) selects plain `SetPassthrough()` or `SetPassthroughBadge()`. Badge mode can insert an assistant item and shift subsequent `sequence_number` and `output_index` values.
 - **`ProxyOpenAIChatCompletion` in the logs does not mean Codex used chat completions.** `ProxyOpenAIResponses` delegates into the shared chat proxy for routing/billing/telemetry, so the completion log line is named `ProxyOpenAIChatCompletion complete` and `ingress="openai_chat_completions"` even for `/v1/responses` traffic. Check `path` on the access-log line to see the real surface.
 - **Short base36 item ids are router-minted; long hex ids are upstream.** `newResponsesID` produces `msg_23aljo`-style ids, so a synthetic routing-badge assistant item looks like `msg_s6w20w`, while a genuine upstream assistant message looks like `msg_09cf01fda402...`. Same for `rs_`, `ctc_`, `fc_` prefixes. This is the fastest way to tell injected content from served content.
 - **The routing marker is a separate assistant item, and it is stripped on the way back up.** `StripRoutingBadgeFromResponsesInput` removes the badge from replayed input so router text never reaches the model. A missing marker on a turn is often expected (sticky same-model turns emit nothing) — see [test-codex-locally](../test-codex-locally/SKILL.md) for the `PriorServedModel == ServedIdentity()` rule.
@@ -165,7 +165,7 @@ for i, line in enumerate(open(F), 1):
 EOF
 ```
 
-The routing marker renders with invisible provenance characters (`⁣⁠`) prefixed by `EnableCodexBadgeProvenance` — that prefix is how the router recognizes and strips its own badge on replay. Seeing those codepoints confirms the marker came from the router, not the model.
+The routing marker renders with invisible provenance characters (`⁣⁠`) prefixed by `EnableTerminalBadgeProvenance` — that prefix is how the router recognizes and strips its own badge on replay. Seeing those codepoints confirms the marker came from the router, not the model.
 
 ### 5. Check token accounting before calling anything "missing"
 
@@ -242,17 +242,17 @@ What the logs then tell you: which model/provider actually served, whether a fal
 
 ### 8. Trace to the responses code path
 
-Codex traffic enters at [internal/api/openai/responses.go](../../../internal/api/openai/responses.go) → `proxy.Service.ProxyOpenAIResponses` ([internal/proxy/service.go](../../../internal/proxy/service.go)). From there the path forks:
+Codex traffic enters at [internal/api/openai/responses.go](../../../internal/api/openai/responses.go) → `proxy.Service.ProxyOpenAIResponses` ([internal/proxy/openai_responses_entrypoint.go](../../../internal/proxy/openai_responses_entrypoint.go)). From there the path forks:
 
 | Situation | Path | Code |
 |---|---|---|
-| ChatGPT subscription (JWT + `ChatGPT-Account-ID`) | native Responses passthrough, bytes forwarded verbatim | `codexResponsesRequest`, `ResponsesWriter.SetPassthrough` / `SetPassthroughBadge` in [internal/translate/responses.go](../../../internal/translate/responses.go) |
+| Native Codex subscription stream | plain or badge-enabled Responses passthrough | [mode selection](../../../internal/proxy/chat_responses_prelude.go), [ResponsesWriter](../../../internal/translate/responses.go) |
 | Prepaid / BYOK, OpenAI decision | Responses → chat completions → Responses re-emit | `ConvertResponsesToChatCompletionsWithOptions`, [emit_openai_responses.go](../../../internal/translate/emit_openai_responses.go) |
 | Non-OpenAI decision (Anthropic/Gemini/compat) | Responses → chat → provider format → Responses re-emit | [responses_to_openai_chat_writer.go](../../../internal/translate/responses_to_openai_chat_writer.go), [emit_openai_responses_from_openai.go](../../../internal/translate/emit_openai_responses_from_openai.go) |
-| Badge / marker injection + strip | synthetic assistant item, provenance-prefixed | `emitNativeBadgeBeforeOutput`, `StripRoutingBadgeFromResponsesInput` in [responses.go](../../../internal/translate/responses.go) |
+| Badge / marker injection + strip | synthetic assistant item, provenance-prefixed | [`emitNativeBadgeBeforeOutput`](../../../internal/translate/responses.go), [`StripRoutingBadgeFromResponsesInput`](../../../internal/translate/responses_badge_strip.go) |
 | Codex-specific item shapes | `custom_tool_call` vs `function_call` id prefixes | [responses_codex.go](../../../internal/translate/responses_codex.go), `toolCallItemIDPrefix` |
 
-Read backward from the emitter to the upstream event that triggered it. On the passthrough path there is no emitter — the bytes are the upstream's, so the answer lives upstream or in the request Codex built.
+For translated responses, trace the emitter back to the triggering upstream event. For native streams, follow `processPassthroughSSEBuffer` in [responses.go](../../../internal/translate/responses.go) and compare item IDs and content across any badge insertion.
 
 ## Example: "zero thinking is showing up"
 
@@ -262,12 +262,12 @@ Read backward from the emitter to the upstream event that triggered it. On the p
 4. Every reasoning item has `summary: []` and 1,400–4,600 chars of `encrypted_content` (step 4).
 5. Final `token_count`: ~8,300 `reasoning_output_tokens` — the model definitely reasoned (step 5).
 6. Cloud logs filtered by `client_session_id` show `decision_model=gpt-5.6-luna`, `decision_provider=openai`, HTTP 200s, no upstream errors (step 6).
-7. Path is native Codex passthrough: `SetPassthrough()` forwards upstream bytes unchanged (step 8).
-8. Verdict: not an inference bug (reasoning tokens produced), not a translation-loss bug (encrypted reasoning preserved verbatim). The upstream returned encrypted reasoning with an empty public `summary` under `summary: "auto"`, so Codex has no text to render. Synthesizing text from `encrypted_content` is impossible and would be wrong.
+7. Trace the native stream through the writer (step 8). In this example the upstream reasoning items already have empty summaries.
+8. The model used reasoning tokens but supplied no public summary under `summary: "auto"`. Codex has no reasoning text to render from `encrypted_content`.
 
 ## Notes
 
-- On the passthrough path the transcript records the **native Responses** shape — the same bytes the upstream sent, minus what Codex chose not to persist. On the translated path it records the router's re-emitted Responses shape, which is where translation artifacts live.
+- The transcript contains the items Codex persisted. Native streams can include router badges. Translated streams contain the router’s re-emitted Responses items.
 - `compacted` + `context_compacted` mark a mid-session context handover; items before it may not reflect what the model actually saw afterward. Check for them before reasoning about "the model ignored X".
 - `turn_aborted` with `reason: "interrupted"` is a user cancel, not a failure — don't chase it in the logs.
 - To reproduce a Codex-path artifact locally (without prod), use the sibling [test-codex-locally](../test-codex-locally/SKILL.md) skill.

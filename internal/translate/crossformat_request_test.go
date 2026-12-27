@@ -1353,6 +1353,156 @@ func TestCrossFormat_AnthropicToAnthropic_FableOmitsSamplingParams(t *testing.T)
 	assert.NotContains(t, doc, "top_k")
 }
 
+// Anthropic rejects temperature, top_p and top_k with a 400 on these models
+// (Sonnet 5, Sonnet 5.5 and Haiku 5.5 reject any non-default value, so leaving
+// the field out matches what they accept). A client's sampling knobs must not
+// reach them through either format.
+var claudeModelsWithoutSamplingParams = []string{
+	"claude-fable-5", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7",
+	"claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-5-5",
+}
+
+func TestCrossFormat_OpenAIToAnthropic_ClaudeOmitsRejectedSamplingParams(t *testing.T) {
+	body := []byte(`{
+		"model":"gpt-6-luna",
+		"messages":[{"role":"user","content":"hi"}],
+		"temperature":0.4,
+		"top_p":0.8,
+		"top_k":12
+	}`)
+	for _, model := range claudeModelsWithoutSamplingParams {
+		t.Run(model, func(t *testing.T) {
+			env, err := translate.ParseOpenAI(body)
+			require.NoError(t, err)
+			prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
+				TargetModel: model, Capabilities: router.Lookup(model), TargetProvider: "anthropic",
+			})
+			require.NoError(t, err)
+
+			doc := unmarshalBody(t, prep.Body)
+			assert.NotContains(t, doc, "temperature")
+			assert.NotContains(t, doc, "top_p")
+			assert.NotContains(t, doc, "top_k")
+		})
+	}
+}
+
+func TestCrossFormat_AnthropicToAnthropic_ClaudeOmitsRejectedSamplingParams(t *testing.T) {
+	for _, model := range claudeModelsWithoutSamplingParams {
+		t.Run(model, func(t *testing.T) {
+			body := []byte(`{
+				"model":"` + model + `",
+				"messages":[{"role":"user","content":"hi"}],
+				"temperature":0.4,
+				"top_p":0.8,
+				"top_k":12
+			}`)
+			env, err := translate.ParseAnthropic(body)
+			require.NoError(t, err)
+			prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
+				TargetModel: model, Capabilities: router.Lookup(model),
+			})
+			require.NoError(t, err)
+
+			doc := unmarshalBody(t, prep.Body)
+			assert.NotContains(t, doc, "temperature")
+			assert.NotContains(t, doc, "top_p")
+			assert.NotContains(t, doc, "top_k")
+		})
+	}
+}
+
+func TestCrossFormat_GeminiToAnthropic_ClaudeSamplingParams(t *testing.T) {
+	body := []byte(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"temperature":0.4,"topP":0.8,"topK":12}}`)
+	prepare := func(t *testing.T, model string) map[string]any {
+		t.Helper()
+		env, err := translate.ParseGemini(body)
+		require.NoError(t, err)
+		prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
+			TargetModel: model, Capabilities: router.Lookup(model), TargetProvider: "anthropic",
+		})
+		require.NoError(t, err)
+		return unmarshalBody(t, prep.Body)
+	}
+	for _, model := range claudeModelsWithoutSamplingParams {
+		t.Run(model, func(t *testing.T) {
+			doc := prepare(t, model)
+			assert.NotContains(t, doc, "temperature")
+			assert.NotContains(t, doc, "top_p")
+			assert.NotContains(t, doc, "top_k")
+		})
+	}
+	for _, model := range claudeModelsWithTemperatureOrTopP {
+		t.Run(model, func(t *testing.T) {
+			doc := prepare(t, model)
+			assert.InDelta(t, 0.4, doc["temperature"], 1e-9)
+			assert.NotContains(t, doc, "top_p")
+		})
+	}
+}
+
+// Earlier Claude 4 models still sample, but reject a request that sets both
+// temperature and top_p. Keep temperature, drop top_p, and leave a request
+// that sets only one of them as it is.
+var claudeModelsWithTemperatureOrTopP = []string{
+	"claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5", "claude-opus-4-5", "claude-sonnet-4-5",
+	"claude-opus-4-1", "claude-opus-4-0", "claude-sonnet-4-0",
+}
+
+func TestCrossFormat_ClaudeKeepsTemperatureOverTopP(t *testing.T) {
+	for _, model := range claudeModelsWithTemperatureOrTopP {
+		t.Run(model+"/openai", func(t *testing.T) {
+			env, err := translate.ParseOpenAI([]byte(`{"model":"gpt-6-luna","messages":[{"role":"user","content":"hi"}],"temperature":0.4,"top_p":0.8}`))
+			require.NoError(t, err)
+			prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
+				TargetModel: model, Capabilities: router.Lookup(model), TargetProvider: "anthropic",
+			})
+			require.NoError(t, err)
+
+			doc := unmarshalBody(t, prep.Body)
+			assert.InDelta(t, 0.4, doc["temperature"], 1e-9)
+			assert.NotContains(t, doc, "top_p")
+		})
+		t.Run(model+"/anthropic", func(t *testing.T) {
+			env, err := translate.ParseAnthropic([]byte(`{"model":"` + model + `","max_tokens":64,"messages":[{"role":"user","content":"hi"}],"temperature":0.4,"top_p":0.8,"top_k":12}`))
+			require.NoError(t, err)
+			prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
+				TargetModel: model, Capabilities: router.Lookup(model),
+			})
+			require.NoError(t, err)
+
+			doc := unmarshalBody(t, prep.Body)
+			assert.InDelta(t, 0.4, doc["temperature"], 1e-9)
+			assert.NotContains(t, doc, "top_p")
+			assert.InDelta(t, 12, doc["top_k"], 1e-9)
+		})
+		t.Run(model+"/top_p only", func(t *testing.T) {
+			env, err := translate.ParseAnthropic([]byte(`{"model":"` + model + `","max_tokens":64,"messages":[{"role":"user","content":"hi"}],"top_p":0.8}`))
+			require.NoError(t, err)
+			prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
+				TargetModel: model, Capabilities: router.Lookup(model),
+			})
+			require.NoError(t, err)
+
+			doc := unmarshalBody(t, prep.Body)
+			assert.InDelta(t, 0.8, doc["top_p"], 1e-9)
+			assert.NotContains(t, doc, "temperature")
+		})
+		t.Run(model+"/temperature only", func(t *testing.T) {
+			env, err := translate.ParseOpenAI([]byte(`{"model":"gpt-6-luna","messages":[{"role":"user","content":"hi"}],"temperature":0.4}`))
+			require.NoError(t, err)
+			prep, err := env.PrepareAnthropic(http.Header{}, translate.EmitOptions{
+				TargetModel: model, Capabilities: router.Lookup(model), TargetProvider: "anthropic",
+			})
+			require.NoError(t, err)
+
+			doc := unmarshalBody(t, prep.Body)
+			assert.InDelta(t, 0.4, doc["temperature"], 1e-9)
+			assert.NotContains(t, doc, "top_p")
+		})
+	}
+}
+
 func TestCrossFormat_AnthropicToOpenAI_ScalarFieldsCarriedThrough(t *testing.T) {
 	body := []byte(`{
 		"model": "claude-sonnet-4-20250514",

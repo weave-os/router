@@ -13,6 +13,8 @@ import (
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/observability/logsafe"
+	"weave-os/router/internal/refusal"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/armid"
@@ -39,14 +41,15 @@ type routeInputShape struct {
 	reasoningOffPath               string
 	reasoningOff                   string
 	writeError                     func(c *gin.Context, status int, errType, message string)
+	refusalErrorType               func(refusal.Contract) string
 	fullFormatRequiresConversation bool
 }
 
 var (
-	anthropicRouteInput = routeInputShape{conversationPath: "messages", conversationName: "message", reasoningOffPath: "thinking.type", reasoningOff: string(router.RouteThinkingDisabled), writeError: writeAnthropicError}
+	anthropicRouteInput = routeInputShape{conversationPath: "messages", conversationName: "message", reasoningOffPath: "thinking.type", reasoningOff: string(router.RouteThinkingDisabled), writeError: writeAnthropicError, refusalErrorType: refusal.Contract.AnthropicType}
 	openAIRouteInputs   = map[router.TranslationEndpoint]routeInputShape{
-		router.EndpointOpenAIChat:      {conversationPath: "messages", conversationName: "message", reasoningOffPath: "reasoning_effort", reasoningOff: "none", writeError: writeOpenAIRouteError, fullFormatRequiresConversation: true},
-		router.EndpointOpenAIResponses: {conversationPath: "input", conversationName: "input item", reasoningOffPath: "reasoning.effort", reasoningOff: "none", writeError: writeOpenAIRouteError, fullFormatRequiresConversation: true},
+		router.EndpointOpenAIChat:      {conversationPath: "messages", conversationName: "message", reasoningOffPath: "reasoning_effort", reasoningOff: "none", writeError: writeOpenAIRouteError, refusalErrorType: refusal.Contract.OpenAIType, fullFormatRequiresConversation: true},
+		router.EndpointOpenAIResponses: {conversationPath: "input", conversationName: "input item", reasoningOffPath: "reasoning.effort", reasoningOff: "none", writeError: writeOpenAIRouteError, refusalErrorType: refusal.Contract.OpenAIType, fullFormatRequiresConversation: true},
 	}
 )
 
@@ -140,6 +143,11 @@ func writeRouteFailure(c *gin.Context, compact bool, shape routeInputShape, fail
 	case errors.Is(routeErr, router.ErrPolicyPinUnavailable):
 		log.Warn("Policy pin unavailable on route", "err", routeErr)
 		fail(http.StatusServiceUnavailable, "api_error", middleware.RouteErrorNoDecision, router.PolicyPinUnavailableReason)
+	case errors.Is(routeErr, credentials.ErrWeaveCreditsDisabled):
+		log.Warn("Route refused: Weave credits disabled and no customer funding source", "err", routeErr)
+		contract := refusal.WeaveCreditsDisabled.Contract()
+		middleware.SetRefusalHeaders(c, contract)
+		fail(contract.Status, shape.refusalErrorType(contract), middleware.RouteErrorCode(contract.Code), contract.Message)
 	case compact:
 		log.Error("Routing failed", "err", routeErr)
 		middleware.AbortRouteError(c, http.StatusServiceUnavailable, middleware.RouteErrorNoDecision, "Routing failed.")
@@ -184,7 +192,7 @@ func compactRouteInputValid(c *gin.Context, shape routeInputShape, body []byte) 
 		middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, "Request body must include model.")
 	case !shape.hasConversation(body):
 		middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, "Request body must include at least one "+shape.conversationName+".")
-	case !router.IsRoutingModel(model):
+	case model != router.ModelAutomaticAlias && !router.IsRoutingModel(model):
 		observability.FromGin(c).Debug("Concrete model refused on compact route", "model", model)
 		middleware.AbortRouteError(c, http.StatusForbidden, middleware.RouteErrorRoutingModelNotPermitted, "Only weave-* routing models can be routed.")
 	default:
@@ -256,12 +264,19 @@ func PreviewRouteHandler(svc RoutePreviewer) gin.HandlerFunc {
 				writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "Invalid routing knobs supplied.")
 				return
 			}
+			if errors.Is(previewErr, credentials.ErrWeaveCreditsDisabled) {
+				log.Warn("Route preview refused: Weave credits disabled and no customer funding source", "err", logsafe.Error(previewErr))
+				contract := refusal.WeaveCreditsDisabled.Contract()
+				middleware.SetRefusalHeaders(c, contract)
+				writeAnthropicError(c, contract.Status, contract.AnthropicType(), contract.Message)
+				return
+			}
 			if errors.Is(previewErr, router.ErrPolicyPinUnavailable) {
-				log.Warn("Policy pin unavailable on route preview", "err", previewErr)
+				log.Warn("Policy pin unavailable on route preview", "err", logsafe.Error(previewErr))
 				writeAnthropicError(c, http.StatusServiceUnavailable, "api_error", router.PolicyPinUnavailableReason)
 				return
 			}
-			log.Error("Route preview failed", "err", previewErr)
+			log.Error("Route preview failed", "err", logsafe.Error(previewErr))
 			writeAnthropicError(c, http.StatusBadGateway, "api_error", "Route preview failed.")
 			return
 		}

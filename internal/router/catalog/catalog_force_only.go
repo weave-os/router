@@ -3,6 +3,22 @@ package catalog
 import "weave-os/router/internal/providers"
 
 var forceOnlyModels = []Model{
+	{ID: "meta/muse-ember-1.1", Source: SourceClosedSource, ForceModelOnly: true, ContextWindow: 1_048_576, MaxOutputTokens: 524_288, Providers: []ProviderBinding{
+		{Provider: providers.ProviderOpenRouter,
+			Price: Pricing{InputUSDPer1M: 0.07, OutputUSDPer1M: 0.35, CacheReadMultiplier: 0.002 / 0.07}},
+	}},
+	{ID: "inclusionai/ling-3.2-air", Source: SourceOpenSource, ForceModelOnly: true, ContextWindow: 262_144, MaxOutputTokens: 32_768, Providers: []ProviderBinding{
+		{Provider: providers.ProviderOpenRouter,
+			Price: Pricing{InputUSDPer1M: 0.50, OutputUSDPer1M: 1.00, CacheReadMultiplier: 0.05 / 0.50}},
+	}},
+	{ID: "z-ai/glm-5.4", Source: SourceOpenSource, ForceModelOnly: true, ContextWindow: 1_048_576, MaxOutputTokens: 131_072, Providers: []ProviderBinding{
+		{Provider: providers.ProviderOpenRouter,
+			Price: Pricing{InputUSDPer1M: 1.40, OutputUSDPer1M: 4.40, CacheReadMultiplier: 0.26 / 1.40}},
+	}},
+	{ID: "qwen/qwen3.8-flash-next", Source: SourceOpenSource, ForceModelOnly: true, ContextWindow: 262_144, MaxOutputTokens: 32_768, Providers: []ProviderBinding{
+		{Provider: providers.ProviderOpenRouter,
+			Price: Pricing{InputUSDPer1M: 0.15, OutputUSDPer1M: 0.50, CacheReadMultiplier: 0.03 / 0.15}},
+	}},
 	{ID: "qwen/qwen4-max", Source: SourceClosedSource, ForceModelOnly: true, ContextWindow: 1_000_000, MaxOutputTokens: 131_072, Providers: []ProviderBinding{
 		{Provider: providers.ProviderDeepInfra, UpstreamID: "Qwen/Qwen4-Max",
 			Price: Pricing{InputUSDPer1M: 1.413, OutputUSDPer1M: 4.240, CacheReadMultiplier: 0.071 / 1.413}},
@@ -14,23 +30,13 @@ var forceOnlyModels = []Model{
 				Above: &LongContextPricing{ThresholdTokens: 128_000, InputUSDPer1M: 6.250, OutputUSDPer1M: 18.500, CacheReadMultiplier: 0.20}},
 		}},
 	}},
-	{ID: "qwen/qwen3.8-flash", Source: SourceClosedSource, ForceModelOnly: true, ContextWindow: 1_000_000, MaxOutputTokens: 131_072, ImageInput: ImageInputUnsupported, Providers: []ProviderBinding{
-		{Provider: providers.ProviderDeepInfra, UpstreamID: "Qwen/Qwen3.8-Flash",
-			Price: Pricing{InputUSDPer1M: 0.113, OutputUSDPer1M: 0.382, CacheReadMultiplier: 0.0141 / 0.113}},
-	}},
 	{ID: "qwen/qwen3.8-27b", Source: SourceOpenSource, ForceModelOnly: true, ContextWindow: 262_144, MaxOutputTokens: 65_536, Providers: []ProviderBinding{
 		{Provider: providers.ProviderDeepInfra, UpstreamID: "Qwen/Qwen3.8-27B",
 			Price: Pricing{InputUSDPer1M: 0.200, OutputUSDPer1M: 2.500, CacheReadMultiplier: 0.25}},
 	}},
-	{ID: "minimax/minimax-m4", Source: SourceClosedSource, ForceModelOnly: true, ContextWindow: 1_000_000, MaxOutputTokens: 131_072, Providers: []ProviderBinding{
+	{ID: "minimax/minimax-m4", Source: SourceClosedSource, ForceModelOnly: true, ContextWindow: 1_000_000, MaxOutputTokens: 262_144, Providers: []ProviderBinding{
 		{Provider: providers.ProviderMiniMax, UpstreamID: "MiniMax-M4",
 			Price: Pricing{InputUSDPer1M: 0.800, OutputUSDPer1M: 3.100, CacheReadMultiplier: 0.05 / 0.800}},
-	}},
-	{ID: "deepseek/deepseek-v4.1-flash-1017", Source: SourceOpenSource, ForceModelOnly: true, ContextWindow: 1_048_576, MaxOutputTokens: 131_072, Providers: []ProviderBinding{
-		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/deepseek-v4p1-flash-1017",
-			Price: Pricing{InputUSDPer1M: 0.300, OutputUSDPer1M: 1.200, CacheReadMultiplier: 0.006 / 0.300}},
-		{Provider: providers.ProviderDeepInfra, UpstreamID: "deepseek-ai/DeepSeek-V4.1-Flash-1017",
-			Price: Pricing{InputUSDPer1M: 0.200, OutputUSDPer1M: 0.600, CacheReadMultiplier: 0.03}},
 	}},
 	{ID: "deepseek/deepseek-v4-flash-0731", Source: SourceOpenSource, ForceModelOnly: true, ContextWindow: 1_048_576, MaxOutputTokens: 131_072, ImageInput: ImageInputUnsupported, Providers: []ProviderBinding{
 		{Provider: providers.ProviderDeepInfra, UpstreamID: "deepseek-ai/DeepSeek-V4-Flash-0731",

@@ -51,6 +51,7 @@ type exportedModel struct {
 	Provider    string               `json:"provider"`
 	Vendor      string               `json:"vendor"`
 	RosterID    string               `json:"roster_id,omitempty"`
+	Successor   string               `json:"successor,omitempty"`
 	Price       *exportedPrice       `json:"price"`
 	FastPrice   *exportedFastPrice   `json:"fast_price,omitempty"`
 	LongContext *exportedLongContext `json:"long_context,omitempty"`
@@ -140,13 +141,14 @@ func exportModel(model catalog.Model, routable bool) (exportedModel, error) {
 	}
 	rosterID := armid.ForModel(model)
 	exported := exportedModel{
-		ID:       model.ID,
-		Routable: routable,
-		Tier:     model.Tier.String(),
-		Provider: primary.Provider,
-		Vendor:   modelVendor(model.ID, rosterID, primary.Provider),
-		RosterID: rosterID,
-		Price:    &price,
+		ID:        model.ID,
+		Routable:  routable,
+		Tier:      catalog.ReportingTier(model).String(),
+		Provider:  primary.Provider,
+		Vendor:    modelVendor(model.ID, rosterID, primary.Provider),
+		RosterID:  rosterID,
+		Successor: catalog.RetiredModels[model.ID],
+		Price:     &price,
 	}
 	if exported.LongContext, err = exportLongContext(primary.Price, primary.Provider); err != nil {
 		return exportedModel{}, fmt.Errorf("model %s long context: %w", model.ID, err)

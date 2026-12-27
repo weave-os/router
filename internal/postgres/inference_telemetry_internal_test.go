@@ -10,6 +10,7 @@ import (
 
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/telemetry/turnrecord"
 )
 
 func TestInferenceAttemptParamsUnknownUsageStaysNull(t *testing.T) {
@@ -111,4 +112,27 @@ func TestInferenceSummaryProjectionPopulatesColumns(t *testing.T) {
 	summary.FallbackReason = ""
 	assert.Nil(t, inferenceSummaryString(summary, func(s inference.OperationSummary) string { return s.FallbackReason }),
 		"no fallback leaves fallback_reason NULL")
+}
+
+func TestTurnAccountingOutcomePrefersTheExplicitTurnField(t *testing.T) {
+	p := turnrecord.InsertTelemetryParams{
+		AccountingOutcome: inference.AccountingOutcomeUnbilled,
+		Inference:         &inference.OperationSummary{AccountingOutcome: inference.AccountingOutcomeBilled},
+	}
+
+	got := turnAccountingOutcome(p)
+
+	require.NotNil(t, got)
+	assert.Equal(t, string(inference.AccountingOutcomeUnbilled), *got)
+}
+
+func TestTurnAccountingOutcomeFallsBackToTheInferenceSummary(t *testing.T) {
+	p := turnrecord.InsertTelemetryParams{
+		Inference: &inference.OperationSummary{AccountingOutcome: inference.AccountingOutcomeBilled},
+	}
+
+	got := turnAccountingOutcome(p)
+
+	require.NotNil(t, got)
+	assert.Equal(t, string(inference.AccountingOutcomeBilled), *got)
 }

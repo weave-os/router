@@ -29,6 +29,11 @@ type codexIncludedQuota struct {
 	Secondary    *codexQuotaWindow `json:"secondary_window"`
 }
 
+type codexModelRateLimit struct {
+	Model     string              `json:"normal_model_slug"`
+	RateLimit *codexIncludedQuota `json:"rate_limit"`
+}
+
 func (c *Client) checkCodexIncludedQuota(ctx context.Context, model string, allowExtraCredits bool) (quotaErr error) {
 	started := time.Now()
 	upstreamStatus := 0
@@ -40,16 +45,10 @@ func (c *Client) checkCodexIncludedQuota(ctx context.Context, model string, allo
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	log := observability.FromContext(ctx)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(strings.TrimRight(c.codexBaseURL, "/"), "/codex")+"/wham/usage", nil)
+	req, err := c.newCodexQuotaRequest(ctx, log)
 	if err != nil {
-		log.Warn("Codex quota preflight request build failed", "err", err)
-		return codexQuotaUnavailable(providers.QuotaVerificationFailureRequest, 0)
+		return err
 	}
-	creds := codexSubscriptionCreds(ctx)
-	req.Header.Set("Authorization", "Bearer "+string(creds.APIKey))
-	req.Header.Set(requestcontext.ChatGPTAccountIDHeader, string(creds.AccountID))
-	req.Header.Set(codexOriginatorHeader, codexOriginatorValue)
-	req.Header.Set(codexUserAgentHeader, codexUserAgentValue)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		log.Warn("Codex quota preflight transport failed", "err", err)
@@ -85,10 +84,7 @@ func (c *Client) checkCodexIncludedQuota(ctx context.Context, model string, allo
 		RateLimitReachedType *struct {
 			Type string `json:"type"`
 		} `json:"rate_limit_reached_type"`
-		AdditionalRateLimits []struct {
-			Model     string              `json:"normal_model_slug"`
-			RateLimit *codexIncludedQuota `json:"rate_limit"`
-		} `json:"additional_rate_limits"`
+		AdditionalRateLimits []codexModelRateLimit `json:"additional_rate_limits"`
 	}
 	if err := json.Unmarshal(body, &quotaStatus); err != nil {
 		log.Warn("Codex quota preflight decode failed", "err", err)
@@ -134,10 +130,32 @@ func (c *Client) checkCodexIncludedQuota(ctx context.Context, model string, allo
 		log.Info("Codex workspace limit preflight denied inference", "plan_type", quotaStatus.PlanType, "credit_reason", creditReason)
 		return codexQuotaExhausted(0)
 	}
-	for _, modelRateLimit := range quotaStatus.AdditionalRateLimits {
-		if modelRateLimit.Model == model {
-			if err = validateCodexIncludedQuota(modelRateLimit.RateLimit, planReported); err != nil {
-				logCodexQuotaDenial(log, err, "plan_type", quotaStatus.PlanType, "model", model, "has_rate_limit", modelRateLimit.RateLimit != nil)
+	return validateCodexAdditionalRateLimits(log, quotaStatus.PlanType, model, planReported, quotaStatus.AdditionalRateLimits)
+}
+
+func (c *Client) newCodexQuotaRequest(ctx context.Context, log *slog.Logger) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(strings.TrimRight(c.codexBaseURL, "/"), "/codex")+"/wham/usage", nil)
+	if err != nil {
+		log.Warn("Codex quota preflight request build failed", "err", err)
+		return nil, codexQuotaUnavailable(providers.QuotaVerificationFailureRequest, 0)
+	}
+	creds := codexSubscriptionCreds(ctx)
+	if creds == nil || len(creds.APIKey) == 0 {
+		log.Warn("Codex quota preflight missing subscription credentials")
+		return nil, codexQuotaUnavailable(providers.QuotaVerificationFailureRequest, 0)
+	}
+	req.Header.Set("Authorization", "Bearer "+string(creds.APIKey))
+	req.Header.Set(requestcontext.ChatGPTAccountIDHeader, string(creds.AccountID))
+	req.Header.Set(codexOriginatorHeader, codexOriginatorValue)
+	req.Header.Set(codexUserAgentHeader, codexUserAgentValue)
+	return req, nil
+}
+
+func validateCodexAdditionalRateLimits(log *slog.Logger, planType, model string, planReported bool, limits []codexModelRateLimit) error {
+	for _, modelRateLimit := range limits {
+		if model != "" && modelRateLimit.Model == model {
+			if err := validateCodexIncludedQuota(modelRateLimit.RateLimit, planReported); err != nil {
+				logCodexQuotaDenial(log, err, "plan_type", planType, "model", model, "has_rate_limit", modelRateLimit.RateLimit != nil)
 				var upstream *providers.UpstreamErrorResponse
 				if errors.As(err, &upstream) && upstream.Status == http.StatusTooManyRequests {
 					body, _ := json.Marshal(codexQuotaError{Error: codexQuotaErrorDetails{Type: codexQuotaErrorModelExhausted, Message: "Included Codex quota for the requested model is exhausted."}})

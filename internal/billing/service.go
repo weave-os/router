@@ -3,8 +3,13 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math/big"
+	"strconv"
+	"time"
 
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/subscriptions/entitlement"
 )
@@ -39,12 +44,14 @@ const EntryTypeByokFee = "byok_fee"
 
 const DefaultByokFeeRate = 0.0
 
+const MaxByokFeeRate = 1.0
+
 const MinBalanceMicros int64 = 0
 
 type Service struct {
 	repo           Repo
 	autopay        AutopayNotifier
-	byokFeeRate    float64
+	byokFeeRate    *big.Rat
 	allowances     SubscriberAllowanceSettler
 	prepaid        *PrepaidBooks
 	delegatedSpend DelegatedSpendReader
@@ -53,7 +60,7 @@ type Service struct {
 func NewService(repo Repo) *Service {
 	books := newPrepaidBooks()
 	books.register(OwnerKindOrganization, OrganizationBook(repo))
-	return &Service{repo: repo, byokFeeRate: DefaultByokFeeRate, prepaid: books}
+	return (&Service{repo: repo, prepaid: books}).WithByokFeeRate(DefaultByokFeeRate)
 }
 
 func (s *Service) PrepaidBalance(ctx context.Context, owner Owner) (int64, error) {
@@ -65,10 +72,17 @@ func (s *Service) DebitPrepaid(ctx context.Context, debit PrepaidDebit) (int64, 
 }
 
 func (s *Service) WithByokFeeRate(rate float64) *Service {
-	if rate < 0 {
-		rate = 0
+	decimal, ok := new(big.Rat).SetString(strconv.FormatFloat(rate, 'g', -1, 64))
+	if !ok {
+		panic("billing: BYOK fee rate must be finite")
 	}
-	s.byokFeeRate = rate
+	if rate > MaxByokFeeRate {
+		panic("billing: BYOK fee rate must not exceed 1 (100%)")
+	}
+	if decimal.Sign() <= 0 {
+		decimal = nil
+	}
+	s.byokFeeRate = decimal
 	return s
 }
 
@@ -192,6 +206,8 @@ type DebitInferenceParams struct {
 	DelegatedTaskID    string
 	RouterUserID       string
 	RequestedModel     string
+	IdempotencyKey     string
+	ServedAt           time.Time
 }
 
 func (p DebitInferenceParams) requestedModel() string {
@@ -212,20 +228,29 @@ func (s *Service) DebitForInference(ctx context.Context, p DebitInferenceParams)
 
 	delta := -notional
 	var fee int64
+	allowanceSettled := false
 	switch {
 	case p.HasOverride, p.SubscriptionServed:
 		delta = 0
 	case p.ByokServed:
 		delta = 0
-		fee = -s.byokFeeMicros(notional)
+		feeMicros, err := s.byokFeeMicros(notional)
+		if err != nil {
+			return 0, err
+		}
+		fee = -feeMicros
 	case subscriberCovered:
 		held, err := s.meterSubscriberAllowance(ctx, p, coverage, notional)
 		if err != nil {
+			if held {
+				return 0, fmt.Errorf("%w: %w", ErrAllowanceHoldStands, err)
+			}
 			return 0, err
 		}
 		if !held {
 			return 0, errors.New("subscriber allowance settlement recorded no hold")
 		}
+		allowanceSettled = true
 		delta = 0
 	}
 	balanceAfter, err := s.DebitPrepaid(ctx, PrepaidDebit{
@@ -241,9 +266,18 @@ func (s *Service) DebitForInference(ctx context.Context, p DebitInferenceParams)
 		RouterUserID:       p.RouterUserID,
 		DelegatedSessionID: p.DelegatedSessionID,
 		DelegatedTaskID:    p.DelegatedTaskID,
+		IdempotencyKey:     p.IdempotencyKey,
+		ServedAt:           p.ServedAt,
 	})
+	if errors.Is(err, ErrDebitReplayed) {
+		return balanceAfter, nil
+	}
 	if err != nil {
-		return balanceAfter, err
+		wrapped := fmt.Errorf("%w: %w", ErrPrepaidDebitFailed, err)
+		if allowanceSettled {
+			wrapped = fmt.Errorf("%w: %w", wrapped, ErrAllowanceSettledBeforeDebit)
+		}
+		return balanceAfter, wrapped
 	}
 	s.maybeSignalRecharge(ctx, OrganizationOwner(p.OrganizationID), delta+fee, balanceAfter)
 	return balanceAfter, nil
@@ -273,7 +307,7 @@ func (s *Service) meterSubscriberAllowance(ctx context.Context, p DebitInference
 		"err", err,
 		"hold_stands", held,
 		"subscriber_id", string(coverage.SubscriberID),
-		"router_request_id", p.RouterRequestID,
+		logsafe.Attr("router_request_id", p.RouterRequestID),
 		"retail_usd_micros", retailMicros,
 	)
 	if held {
@@ -291,7 +325,7 @@ func (s *Service) maybeSignalRecharge(ctx context.Context, owner Owner, delta, b
 	if err != nil {
 		log := observability.FromContext(ctx).With("owner_kind", owner.Kind)
 		if owner.Kind == OwnerKindOrganization {
-			log = log.With("organization_id", owner.OrganizationID)
+			log = log.With(logsafe.Attr("organization_id", owner.OrganizationID))
 		}
 		log.Warn("Autopay crossing check skipped: config read failed", "err", err)
 		return
@@ -318,8 +352,8 @@ func warnOnUnknownPricing(p DebitInferenceParams) {
 	observability.Get().Error("Billing debit resolved zero-value catalog pricing for a real turn — add the model to internal/router/catalog/catalog.go's Models table",
 		"model", p.Model,
 		"provider", p.Provider,
-		"organization_id", p.OrganizationID,
-		"router_request_id", p.RouterRequestID,
+		logsafe.Attr("organization_id", p.OrganizationID),
+		logsafe.Attr("router_request_id", p.RouterRequestID),
 		"input_tokens", p.InputTokens,
 		"output_tokens", p.OutputTokens,
 		"cache_creation_tokens", p.CacheCreation,
@@ -333,11 +367,10 @@ func computeNotionalMicros(p DebitInferenceParams) int64 {
 	return catalog.USDToMicros(inUSD + outUSD)
 }
 
-func (s *Service) byokFeeMicros(notionalMicros int64) int64 {
-	if notionalMicros <= 0 {
-		return 0
+func (s *Service) byokFeeMicros(notionalMicros int64) (int64, error) {
+	if notionalMicros <= 0 || s.byokFeeRate == nil {
+		return 0, nil
 	}
-	const scale = 10_000
-	rate := int64(s.byokFeeRate * scale)
-	return (notionalMicros*rate + scale/2) / scale
+	fee := new(big.Rat).Mul(big.NewRat(notionalMicros, 1), s.byokFeeRate)
+	return strconv.ParseInt(fee.FloatString(0), 10, 64)
 }

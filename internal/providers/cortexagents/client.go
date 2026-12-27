@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
 
@@ -37,7 +38,11 @@ func WithRole(role string) Option {
 }
 
 func WithHostSuffix(suffix string) Option {
-	return func(c *Client) { c.hostSuffix = strings.ToLower(strings.TrimSpace(suffix)) }
+	return func(c *Client) {
+		if suffix := strings.TrimSpace(suffix); suffix != "" {
+			c.hostSuffix = strings.ToLower(suffix)
+		}
+	}
 }
 
 func WithTimeout(d time.Duration) Option {
@@ -126,16 +131,22 @@ func (c *Client) Search(ctx context.Context, q websearch.Query) (websearch.Respo
 }
 
 func (c *Client) checkHost(baseURL string) error {
-	if c.hostSuffix == "" {
-		return nil
-	}
-	u, err := url.Parse(baseURL)
+	u, err := url.Parse(providers.CortexRESTRoot(baseURL))
 	if err != nil {
-		return fmt.Errorf("cortexagents: parse base URL: %w", err)
+		return fmt.Errorf("cortexagents: invalid gateway URL")
 	}
 	host := strings.ToLower(u.Hostname())
 	if host != c.hostSuffix && !strings.HasSuffix(host, "."+c.hostSuffix) {
 		return fmt.Errorf("cortexagents: gateway host %q is not %s", host, c.hostSuffix)
+	}
+	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return fmt.Errorf("cortexagents: invalid gateway URL")
+	}
+	if u.Path != "" && u.Path != "/api/v2/cortex" {
+		return fmt.Errorf("cortexagents: unsupported gateway path")
+	}
+	if u.Scheme != "https" || (u.Port() != "" && u.Port() != "443") {
+		return fmt.Errorf("cortexagents: expected an HTTPS gateway on port 443")
 	}
 	return nil
 }
@@ -246,11 +257,11 @@ func firstString(obj gjson.Result, keys ...string) string {
 	return ""
 }
 
-func truncate(s string, max int) string {
-	if len(s) <= max {
+func truncate(s string, maxChars int) string {
+	if utf8.RuneCountInString(s) <= maxChars {
 		return s
 	}
-	return strings.TrimSpace(s[:max]) + "…"
+	return strings.TrimSpace(string([]rune(s)[:maxChars])) + "…"
 }
 
 var _ websearch.Executor = (*Client)(nil)

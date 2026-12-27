@@ -17,12 +17,14 @@ func (e *RequestEnvelope) TranslationRequirements(endpoint router.TranslationEnd
 	}
 	switch e.format {
 	case FormatAnthropic:
+		body := e.structuralBody()
 		req.SourceFormat = router.WireFormatAnthropic
-		req.ReasoningReplay = gjson.GetBytes(e.body, "thinking").Exists() || hasContentType(e.body, "thinking")
-		req.ReasoningSignature = gjson.GetBytes(e.body, "messages.#(content.#.signature!=\"\")").Exists()
+		req.RestrictedToolCallers = anthropicRestrictedToolCallers(body)
+		req.ReasoningReplay = gjson.GetBytes(body, "thinking").Exists() || hasContentType(body, "thinking")
+		req.ReasoningSignature = gjson.GetBytes(body, "messages.#(content.#.signature!=\"\")").Exists()
 		req.PromptCacheControl = containsKey(e.body, "cache_control")
-		req.StructuredOutput = gjson.GetBytes(e.body, "output_config.format").Exists()
-		req.Audio, req.Files = anthropicMediaRequirements(e.body)
+		req.StructuredOutput = gjson.GetBytes(body, "output_config.format").Exists()
+		req.Audio, req.Files = anthropicMediaRequirements(body)
 		req.CitationsOrSearch = len(e.NativeServerTools()) > 0
 	case FormatOpenAI:
 		req.SourceFormat = router.WireFormatOpenAI
@@ -33,6 +35,7 @@ func (e *RequestEnvelope) TranslationRequirements(endpoint router.TranslationEnd
 		req.CitationsOrSearch = len(e.NativeServerTools()) > 0
 	case FormatGemini:
 		req.SourceFormat = router.WireFormatGemini
+		req.NativeOnly = geminiReferencesCachedContent(gjson.ParseBytes(e.body))
 		req.ReasoningSignature = containsKey(e.body, "thoughtSignature") || containsKey(e.body, "thought_signature")
 		req.StructuredOutput = geminiStructuredOutput(e.body)
 		req.CitationsOrSearch = len(e.NativeServerTools()) > 0
@@ -76,12 +79,17 @@ func anthropicMediaRequirements(body []byte) (audio, files bool) {
 	return audio, files
 }
 
+const maxOpenAIMediaDepth = 8
+
 func openAIMediaRequirements(body []byte) (audio, files bool) {
-	visitOpenAIMedia(gjson.ParseBytes(body), &audio, &files)
+	visitOpenAIMedia(gjson.ParseBytes(body), 0, &audio, &files)
 	return audio, files
 }
 
-func visitOpenAIMedia(value gjson.Result, audio, files *bool) {
+func visitOpenAIMedia(value gjson.Result, depth int, audio, files *bool) {
+	if depth > maxOpenAIMediaDepth {
+		return
+	}
 	if value.IsObject() {
 		typ := value.Get("type").String()
 		switch typ {
@@ -91,14 +99,14 @@ func visitOpenAIMedia(value gjson.Result, audio, files *bool) {
 			*files = true
 		}
 		value.ForEach(func(_, nested gjson.Result) bool {
-			visitOpenAIMedia(nested, audio, files)
+			visitOpenAIMedia(nested, depth+1, audio, files)
 			return !*audio || !*files
 		})
 		return
 	}
 	if value.IsArray() {
 		value.ForEach(func(_, nested gjson.Result) bool {
-			visitOpenAIMedia(nested, audio, files)
+			visitOpenAIMedia(nested, depth+1, audio, files)
 			return !*audio || !*files
 		})
 	}
@@ -135,6 +143,16 @@ func geminiMediaRequirements(body []byte) (audio, files bool) {
 		return !audio || !files
 	})
 	return audio, files
+}
+
+func geminiReferencesCachedContent(root gjson.Result) bool {
+	for _, field := range [...]string{"cachedContent", "cached_content"} {
+		value := root.Get(field)
+		if value.Type != gjson.Null && (value.Type != gjson.String || value.Str != "") {
+			return true
+		}
+	}
+	return false
 }
 
 func geminiStructuredOutput(body []byte) bool {

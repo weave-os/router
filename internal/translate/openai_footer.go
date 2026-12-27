@@ -74,7 +74,7 @@ func (w *OpenAIRoutingFooterWriter) processUpstream(data []byte) (int, error) {
 		if n == 0 {
 			break
 		}
-		_, payload := sse.ParseEvent(event)
+		_, payload := sse.ParseJSONEvent(event)
 
 		if chunkHasToolCall(payload) {
 			w.sawToolCall = true
@@ -134,7 +134,7 @@ func (w *OpenAIRoutingFooterWriter) emitCoalescedWithFooter(finishChunk []byte) 
 
 func (w *OpenAIRoutingFooterWriter) writeData(payload []byte) {
 	w.bw.WriteString("data: ")
-	w.bw.Write(payload)
+	w.bw.Write(sse.EncodeDataValue(payload))
 	w.bw.WriteString("\n\n")
 }
 

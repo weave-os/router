@@ -2,6 +2,7 @@ package toolcheck
 
 import (
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 
@@ -97,8 +98,8 @@ func coerceValue(document *argumentDocument, path []string, k *kind.Type) (actio
 						return "coerce_string_to_number", true
 					}
 				}
-			} else if f, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil {
-				if document.replace(path, strconv.FormatFloat(f, 'f', -1, 64)) {
+			} else if number, ok := finiteNumberLiteral(s); ok {
+				if document.replace(path, number) {
 					return "coerce_string_to_number", true
 				}
 			}
@@ -122,6 +123,14 @@ func coerceValue(document *argumentDocument, path []string, k *kind.Type) (actio
 		}
 	}
 	return "", false
+}
+
+func finiteNumberLiteral(s string) (string, bool) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return "", false
+	}
+	return strconv.FormatFloat(f, 'f', -1, 64), true
 }
 
 func collectLeaves(verr *jsonschema.ValidationError, acc []*jsonschema.ValidationError) []*jsonschema.ValidationError {

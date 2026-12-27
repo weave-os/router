@@ -100,6 +100,7 @@ func summarizerRequest(scope router.Request, env *translate.RequestEnvelope) rou
 		GatewayProviders:  scope.GatewayProviders,
 		CustomBindings:    scope.CustomBindings,
 		PreferredProvider: scope.PreferredProvider,
+		PlanProviders:     scope.PlanProviders,
 	}
 	if env != nil {
 		request.EstimatedInputTokens = env.ContextOverflowTokenEstimate()
@@ -192,6 +193,10 @@ func summaryFromResponse(resp *http.Response, target inference.Target) (string, 
 	text := extractAnthropicAssistantText(respBody)
 	if text == "" {
 		return "", handover.Usage{}, ErrEmptySummary
+	}
+	switch reason := gjson.GetBytes(respBody, "stop_reason").Str; reason {
+	case "max_tokens", "model_context_window_exceeded":
+		return "", handover.Usage{}, fmt.Errorf("handover: summary truncated by %s", reason)
 	}
 	usage := extractAnthropicUsage(respBody)
 	usage.Model = target.CatalogID

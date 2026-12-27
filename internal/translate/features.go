@@ -20,13 +20,14 @@ const imageTokenEstimate = 1600
 var signatureFieldMarker = []byte(`"signature":"`)
 
 type RoutingFeatures struct {
-	Tokens       int
-	Model        string
-	HasTools     bool
-	HasImages    bool
-	ImageCount   int
-	PromptText   string
-	MessageCount int
+	Tokens                 int
+	Model                  string
+	HasTools               bool
+	HasImages              bool
+	ImageCount             int
+	PromptText             string
+	MessageCount           int
+	AssistantToolCallCount int
 
 	MaxTokens int
 
@@ -40,17 +41,13 @@ type RoutingFeatures struct {
 }
 
 func (e *RequestEnvelope) FullTokenEstimate() int {
-
-	imgBytes, imgCount := e.base64ImageStats()
-	signatureBytes, idBytes := e.routerReasoningTransportBytes()
-	return (len(e.body)-imgBytes-signatureBytes-idBytes)/fullBytesPerToken + imgCount*imageTokenEstimate
+	stats := e.bodyStats()
+	return (len(e.body)-stats.imageBytes-stats.signatureBytes-stats.carrierIDBytes)/fullBytesPerToken + stats.imageCount*imageTokenEstimate
 }
 
 func (e *RequestEnvelope) ContextOverflowTokenEstimate() int {
-
-	imgBytes, imgCount := e.base64ImageStats()
-	signatureBytes, idBytes := e.routerReasoningTransportBytes()
-	return (len(e.body)-imgBytes-signatureBytes-idBytes)/contentBytesPerToken + imgCount*imageTokenEstimate
+	stats := e.bodyStats()
+	return (len(e.body)-stats.imageBytes-stats.signatureBytes-stats.carrierIDBytes)/contentBytesPerToken + stats.imageCount*imageTokenEstimate
 }
 
 func (e *RequestEnvelope) SignatureTokenSavings() int {
@@ -58,8 +55,8 @@ func (e *RequestEnvelope) SignatureTokenSavings() int {
 		return 0
 	}
 
-	routerSignatureBytes, _ := e.routerReasoningTransportBytes()
-	return max(0, base64SignatureBytes(e.body)-routerSignatureBytes) / contentBytesPerToken
+	stats := e.bodyStats()
+	return max(0, stats.base64SignatureBytes-stats.signatureBytes) / contentBytesPerToken
 }
 
 func (e *RequestEnvelope) routerReasoningTransportBytes() (signatureBytes, idBytes int) {
@@ -72,7 +69,7 @@ func (e *RequestEnvelope) routerReasoningTransportBytes() (signatureBytes, idByt
 		}
 		return 0
 	}
-	gjson.GetBytes(e.body, "messages").ForEach(func(_, message gjson.Result) bool {
+	gjson.GetBytes(e.structuralBody(), "messages").ForEach(func(_, message gjson.Result) bool {
 		message.Get("content").ForEach(func(_, block gjson.Result) bool {
 			switch block.Get("type").String() {
 			case "thinking":
@@ -125,22 +122,27 @@ func (e *RequestEnvelope) RoutingFeatures() RoutingFeatures {
 
 func (e *RequestEnvelope) anthropicRoutingFeatures() RoutingFeatures {
 	var b strings.Builder
-	appendText(&b, systemTextGJSON(gjson.GetBytes(e.body, "system")))
+	appendText(&b, systemTextGJSON(gjson.GetBytes(e.structuralBody(), "system")))
 
-	msgs := gjson.GetBytes(e.body, "messages")
+	msgs := gjson.GetBytes(e.structuralBody(), "messages")
 	var (
-		msgCount  int
-		lastMsg   gjson.Result
-		onlyUserB strings.Builder
+		msgCount               int
+		assistantToolCallCount int
+		lastMsg                gjson.Result
+		onlyUserB              strings.Builder
 	)
 	msgs.ForEach(func(_, msg gjson.Result) bool {
 		msgCount++
-		appendText(&b, contentTextGJSON(msg.Get("content")))
+		content := msg.Get("content")
+		appendText(&b, contentTextGJSON(content))
 		lastMsg = msg
-		if msg.Get("role").String() == "user" {
-			if text := userPromptTextGJSON(msg.Get("content")); text != "" {
+		switch msg.Get("role").String() {
+		case "user":
+			if text := userPromptTextWithPolicy(content, keepTextAfterLeadingClientWrappers); text != "" {
 				appendText(&onlyUserB, text)
 			}
+		case "assistant":
+			assistantToolCallCount += countAnthropicAssistantToolCalls(content)
 		}
 		return true
 	})
@@ -148,65 +150,20 @@ func (e *RequestEnvelope) anthropicRoutingFeatures() RoutingFeatures {
 
 	imageCount := e.ImageCount()
 	feats := RoutingFeatures{
-		Tokens:       len(text) / 4,
-		Model:        e.Model(),
-		HasTools:     e.HasTools(),
-		HasImages:    imageCount > 0,
-		ImageCount:   imageCount,
-		PromptText:   text,
-		MessageCount: msgCount,
-		MaxTokens:    intGJSON(gjson.GetBytes(e.body, "max_tokens")),
+		Tokens:                 len(text) / 4,
+		Model:                  e.Model(),
+		HasTools:               e.HasTools(),
+		HasImages:              imageCount > 0,
+		ImageCount:             imageCount,
+		PromptText:             text,
+		MessageCount:           msgCount,
+		AssistantToolCallCount: assistantToolCallCount,
+		MaxTokens:              intGJSON(gjson.GetBytes(e.structuralBody(), "max_tokens")),
 	}
 
 	if msgCount > 0 {
 		feats.LastKind = classifyLastMessageGJSON(lastMsg.Get("role").String(), lastMsg.Get("content"))
 		feats.LastPreview = previewGJSON(lastMsg.Get("content"))
-	}
-
-	if onlyUserB.Len() > 0 {
-		feats.OnlyUserMessageText = onlyUserB.String()
-	}
-
-	return feats
-}
-
-func (e *RequestEnvelope) openAIRoutingFeatures() RoutingFeatures {
-	msgs := gjson.GetBytes(e.body, "messages")
-
-	var b strings.Builder
-	var (
-		msgCount  int
-		lastMsg   gjson.Result
-		onlyUserB strings.Builder
-	)
-	msgs.ForEach(func(_, msg gjson.Result) bool {
-		msgCount++
-		appendText(&b, openAIContentTextGJSON(msg.Get("content")))
-		lastMsg = msg
-		if msg.Get("role").String() == "user" {
-			if text := openAIContentTextGJSON(msg.Get("content")); text != "" {
-				appendText(&onlyUserB, text)
-			}
-		}
-		return true
-	})
-	text := b.String()
-
-	imageCount := e.ImageCount()
-	feats := RoutingFeatures{
-		Tokens:       len(text) / 4,
-		Model:        e.Model(),
-		HasTools:     e.HasTools(),
-		HasImages:    imageCount > 0,
-		ImageCount:   imageCount,
-		PromptText:   text,
-		MessageCount: msgCount,
-		MaxTokens:    openAIMaxTokens(e.body),
-	}
-
-	if msgCount > 0 {
-		feats.LastKind = classifyLastMessageOpenAI(lastMsg.Get("role").String())
-		feats.LastPreview = previewText(openAIContentTextGJSON(lastMsg.Get("content")))
 	}
 
 	if onlyUserB.Len() > 0 {
@@ -252,15 +209,15 @@ func previewText(text string) string {
 	return observability.Preview(strings.Join(strings.Fields(text), " "), previewMaxChars)
 }
 
-func anthropicLastUserMessage(body []byte) LastUserMessageInfo {
-	msgs := gjson.GetBytes(body, "messages")
+func (e *RequestEnvelope) anthropicLastUserMessage() LastUserMessageInfo {
+	msgs := gjson.GetBytes(e.structuralBody(), "messages")
 	if !msgs.IsArray() {
 		return LastUserMessageInfo{}
 	}
 	var lastUser gjson.Result
-	msgs.ForEach(func(_, msg gjson.Result) bool {
+	msgs.ForEach(func(index, msg gjson.Result) bool {
 		if msg.Get("role").String() == "user" {
-			lastUser = msg
+			lastUser = e.originalMessage(int(index.Int()), msg)
 		}
 		return true
 	})
@@ -415,50 +372,6 @@ func previewGJSON(content gjson.Result) string {
 	return previewText(contentTextGJSON(content))
 }
 
-func userPromptTextGJSON(content gjson.Result) string {
-	return userPromptTextWithClientWrappers(content, false)
-}
-
-func userPromptTextWithClientWrappers(content gjson.Result, normalizeKnownWrappers bool) string {
-	if !content.Exists() {
-		return ""
-	}
-	if content.Type == gjson.String {
-		if normalizeKnownWrappers {
-			return WithoutLeadingClientInjectedText(content.String())
-		}
-		return content.String()
-	}
-	if !content.IsArray() {
-		return ""
-	}
-	var b strings.Builder
-	content.ForEach(func(_, block gjson.Result) bool {
-		if block.Get("type").String() == "tool_result" {
-			return true
-		}
-		text := block.Get("text").String()
-		if text == "" {
-			return true
-		}
-		if isClaudeCodeInjectedBlock(text) {
-			if !normalizeKnownWrappers {
-				return true
-			}
-			text = WithoutLeadingClientInjectedText(text)
-			if text == "" {
-				return true
-			}
-		}
-		if b.Len() > 0 {
-			b.WriteByte('\n')
-		}
-		b.WriteString(text)
-		return true
-	})
-	return b.String()
-}
-
 var claudeCodeInjectedBlockPrefixes = []string{
 	"<system-reminder>",
 	"<command-name>",
@@ -553,6 +466,11 @@ func appendText(b *strings.Builder, s string) {
 
 func anthropicImageCount(body []byte) int {
 	count := 0
+	forEachAnthropicImage(body, func(gjson.Result) { count++ })
+	return count
+}
+
+func forEachAnthropicImage(body []byte, visit func(gjson.Result)) {
 	gjson.GetBytes(body, "messages").ForEach(func(_, msg gjson.Result) bool {
 		content := msg.Get("content")
 		if !content.IsArray() {
@@ -561,11 +479,11 @@ func anthropicImageCount(body []byte) int {
 		content.ForEach(func(_, block gjson.Result) bool {
 			switch block.Get("type").String() {
 			case "image":
-				count++
+				visit(block)
 			case "tool_result":
 				block.Get("content").ForEach(func(_, inner gjson.Result) bool {
 					if inner.Get("type").String() == "image" {
-						count++
+						visit(inner)
 					}
 					return true
 				})
@@ -574,7 +492,6 @@ func anthropicImageCount(body []byte) int {
 		})
 		return true
 	})
-	return count
 }
 
 func openAIImageCount(body []byte) int {

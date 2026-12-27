@@ -28,7 +28,14 @@ func TestCacheablePrefixUsesMeasuredRatioNotCurrentEstimate(t *testing.T) {
 	// that is 45k, even though 90k cached exceeds this turn's whole estimate.
 	got, known := routingpolicy.CacheablePrefixTokens(pin, 50_000, false)
 	assert.True(t, known)
-	assert.Equal(t, 45_000, got, "share is scale-free; it must not clamp to the current total")
+	assert.Equal(t, 45_000, got)
+
+	// The projected prefix can grow beyond the previous cache hit, up to the prior prompt length.
+	got, _ = routingpolicy.CacheablePrefixTokens(pin, 105_000, false)
+	assert.Equal(t, 94_500, got)
+
+	got, _ = routingpolicy.CacheablePrefixTokens(pin, 120_000, false)
+	assert.Equal(t, 100_000, got)
 }
 
 // input_tokens is fresh-only on Anthropic but already cache-inclusive on

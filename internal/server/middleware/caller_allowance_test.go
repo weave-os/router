@@ -45,6 +45,15 @@ func (projectedEmails) GetCredentialSubject(_ context.Context, subjectID, _ stri
 	return &auth.CredentialSubject{ID: subjectID, ProjectionComplete: true, AccessEnabled: true}, nil
 }
 
+func (p projectedEmails) GetEmailForSubject(_ context.Context, installationID, subjectID string) (string, error) {
+	for email, id := range p[installationID] {
+		if id == subjectID {
+			return email, nil
+		}
+	}
+	return "", sql.ErrNoRows
+}
+
 type unavailableEmails struct{ projectedEmails }
 
 func (unavailableEmails) GetSubscriberForEmail(context.Context, string, string) (string, error) {
