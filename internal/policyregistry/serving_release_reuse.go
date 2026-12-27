@@ -6,11 +6,11 @@ import (
 )
 
 type RequestRelease struct {
-	cache    *ServingRuntimeCache
-	ctxErr   func() error
-	key      servingSnapshotKey
-	snapshot *Snapshot
-	read     map[ObjectRef]SelectionSetView
+	cache             *ServingRuntimeCache
+	ctxErr            func() error
+	key               servingSnapshotKey
+	snapshot          *Snapshot
+	selectionSetsRead map[ObjectRef]SelectionSetView
 }
 
 func (c *ServingRuntimeCache) ForRequest(ctx context.Context) *RequestRelease {
@@ -41,7 +41,7 @@ func (r *RequestRelease) Snapshot(ctx context.Context, admission SessionReleaseB
 	if err != nil {
 		return nil, err
 	}
-	if set, read := r.read[admission.Selection.Binding]; read {
+	if set, wasRead := r.selectionSetsRead[admission.Selection.Binding]; wasRead {
 		r.cache.selectionSets.Add(admission.Selection.Binding, set)
 	}
 	return snapshot, nil
@@ -62,8 +62,8 @@ func (r *RequestRelease) holdSelectionSet(ref ObjectRef, set SelectionSetView) {
 		r.cache.selectionSets.Add(ref, set)
 		return
 	}
-	if r.read == nil {
-		r.read = make(map[ObjectRef]SelectionSetView, 1)
+	if r.selectionSetsRead == nil {
+		r.selectionSetsRead = make(map[ObjectRef]SelectionSetView, 1)
 	}
-	r.read[ref] = set
+	r.selectionSetsRead[ref] = set
 }
