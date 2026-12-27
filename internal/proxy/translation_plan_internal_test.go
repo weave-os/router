@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"weave-os/router/internal/auth"
 	"weave-os/router/internal/dispatch"
 
 	"weave-os/router/internal/providers"
@@ -91,6 +92,26 @@ func TestTranslationPlan_ImageConstraintShadowsBeforeEnforcement(t *testing.T) {
 	assert.False(t, shadowReported)
 	_, enforced := enforce.ExcludedModels["z-ai/glm-5"]
 	assert.True(t, enforced, "known text-only models are hard excluded in enforce mode")
+}
+
+func TestClientPickPastEstimateKeepsCustomToolExclusion(t *testing.T) {
+	ctx := auth.WithClientModelPassthrough(context.Background())
+	svc := compatibilityService(TranslationCompatibilityOff)
+	const model = catalog.ModelMiMoV26Pro
+	req, err := svc.applyTranslationPlan(ctx, router.Request{
+		RequestedModel: model,
+		Candidates: router.Candidates{
+			ExcludedModels:              map[string]struct{}{model: {}},
+			ContextWindowExcludedModels: map[string]struct{}{model: {}},
+		},
+		TranslationRequirements: router.TranslationRequirements{
+			SourceFormat: router.WireFormatOpenAI, Endpoint: router.EndpointOpenAIResponses,
+			FunctionTools: true, CustomTools: true,
+		},
+	})
+	require.NoError(t, err)
+	_, err = svc.callerModelPassthroughDecision(ctx, req)
+	require.ErrorIs(t, err, router.ErrNoEligibleProvider)
 }
 
 func TestTranslationPlan_CustomToolsExcludeUnsupportedModelsInEveryMode(t *testing.T) {
