@@ -9,6 +9,7 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+const maxSummaryNesting = 10000
 const responseFrameLimit = 1 << 20
 
 type responseFrames struct {
@@ -125,7 +126,8 @@ func (f *responseFrames) incomplete() bool {
 type frameSummary struct {
 	data                            []byte
 	total                           int64
-	start, arrayDepth               int
+	start                           int
+	closers                         []byte
 	quoted, escaped, skipping, full bool
 }
 
@@ -136,12 +138,12 @@ func (s *frameSummary) scan(chunk []byte) {
 			return
 		}
 		switch {
-		case s.arrayDepth > 0:
+		case len(s.closers) > 0:
 			s.arrayByte(b)
 		case s.quoted:
 			s.stringByte(b)
 		case b == '[':
-			s.arrayDepth = 1
+			s.closers = append(s.closers, ']')
 			s.data = append(s.data, b)
 		case b == '"':
 			s.quoted = true
@@ -168,11 +170,26 @@ func (s *frameSummary) arrayByte(b byte) {
 		s.escaped = true
 	case b == '"':
 		s.quoted = !s.quoted
-	case !s.quoted && b == '[':
-		s.arrayDepth++
-	case !s.quoted && b == ']':
-		s.arrayDepth--
-		if s.arrayDepth == 0 {
+	case s.quoted:
+		return
+	case b == '[' || b == '{':
+		if len(s.closers) >= maxSummaryNesting {
+			s.full, s.data = true, nil
+			return
+		}
+		closer := byte(']')
+		if b == '{' {
+			closer = '}'
+		}
+		s.closers = append(s.closers, closer)
+	case b == ']' || b == '}':
+		last := len(s.closers) - 1
+		if s.closers[last] != b {
+			s.full, s.data = true, nil
+			return
+		}
+		s.closers = s.closers[:last]
+		if last == 0 {
 			s.data = append(s.data, b)
 		}
 	}

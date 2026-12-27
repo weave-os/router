@@ -152,6 +152,9 @@ func TestConversationOutcome_ManyOutputItems(t *testing.T) {
 		{"event", `data: {"response":{"output":` + output + `},"type":"response.completed"}` + "\r\n\r\n", false, false},
 		{"failure", `{"output":` + output + `,"status":"failed","error":{"code":"context_length_exceeded"}}`, true, false},
 		{"event_failure", `data: {"response":{"output":` + output + `,"error":{"code":"context_length_exceeded"}},"type":"response.failed"}`, true, false},
+		{"unclosed_object", `{"status":"completed","output":` + output[:len(output)-2] + `]}`, false, true},
+		{"crossed_delimiters", `data: {"type":"response.completed","response":{"output":` + output[:len(output)-1] + `,{[}] ]}}` + "\n\n", false, true},
+		{"excess_depth", `{"status":"completed","output":` + output[:len(output)-1] + "," + strings.Repeat("[", 10000) + strings.Repeat("]", 10000) + `]}`, false, true},
 		{"cut", `data: {"type":"response.completed","response":{"output":` + output[:len(output)-1], false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
