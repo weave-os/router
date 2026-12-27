@@ -216,3 +216,36 @@ func verifyConversationOutcome(t *testing.T, stream bool, mode conversationOutco
 	assert.Equal(t, "conversation_outcome_unknown", code)
 	assert.NotContains(t, rec.Body.String(), "resp_interrupted")
 }
+
+func TestResponsesConversation_LargeCompletedTurnSettlesOnce(t *testing.T) {
+	const part = `{"type":"output_text","text":"complete","annotations":[]}`
+	parts := strings.Repeat(part+",", 20000) + part
+	response := `{"id":"resp_large","object":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[` + parts + `]}],"usage":{"input_tokens":128,"output_tokens":9}}`
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream_%t", stream), func(t *testing.T) {
+			payload := response
+			if stream {
+				payload = "event: response.completed\ndata: " + `{"type":"response.completed","response":` + response + "}\n\n"
+			}
+			fixture := &conversationOutcomeFixture{t: t, stream: stream, mode: conversationOutcomeCase{
+				conversation: true, accepted: true, cleanEOF: true, appendFirst: true, partialBody: payload,
+			}}
+			server := httptest.NewServer(http.HandlerFunc(fixture.serve))
+			defer server.Close()
+			repo := &capturingBillingRepo{}
+			svc := proxy.WithDeps(openAIChatService(openai.NewClient("fixture-only", server.URL)), proxy.Deps{
+				Telemetry: proxy.TelemetryDeps{Billing: billing.NewService(repo)},
+			})
+			body := fmt.Sprintf(`{"model":"gpt-5.6-luna","stream":%t,"input":"one logical turn","conversation":"conv_outcome_fixture"}`, stream)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader(body))
+			rec := httptest.NewRecorder()
+			err := svc.ProxyOpenAIResponses(proxyContextWithExternalID(t, "large-completion"), []byte(body), rec, req)
+			calls, appends := fixture.counts()
+			require.Equal(t, 1, calls)
+			require.Equal(t, 1, appends)
+			require.NoError(t, err)
+			require.Len(t, repo.recordedDebits(), 1)
+			require.Equal(t, 20001, strings.Count(rec.Body.String(), part))
+		})
+	}
+}

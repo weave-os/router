@@ -125,7 +125,7 @@ func (f *responseFrames) incomplete() bool {
 type frameSummary struct {
 	data                            []byte
 	total                           int64
-	start                           int
+	start, arrayDepth               int
 	quoted, escaped, skipping, full bool
 }
 
@@ -135,22 +135,45 @@ func (s *frameSummary) scan(chunk []byte) {
 		if s.full {
 			return
 		}
-		if s.quoted {
+		switch {
+		case s.arrayDepth > 0:
+			s.arrayByte(b)
+		case s.quoted:
 			s.stringByte(b)
-		} else {
-			if b == '"' {
-				s.quoted = true
-				s.start = len(s.data)
-			}
-			if (b == ' ' || b == '\t') && len(s.data) > 0 && s.data[len(s.data)-1] == ' ' {
-				continue
-			}
+		case b == '[':
+			s.arrayDepth = 1
+			s.data = append(s.data, b)
+		case b == '"':
+			s.quoted = true
+			s.start = len(s.data)
+			s.data = append(s.data, b)
+		case (b == ' ' || b == '\t') && len(s.data) > 0 && s.data[len(s.data)-1] == ' ':
+			continue
+		default:
 			s.data = append(s.data, b)
 		}
 		if len(s.data) > responseFrameLimit {
 			s.full = true
 			s.data = nil
 			return
+		}
+	}
+}
+
+func (s *frameSummary) arrayByte(b byte) {
+	switch {
+	case s.escaped:
+		s.escaped = false
+	case s.quoted && b == '\\':
+		s.escaped = true
+	case b == '"':
+		s.quoted = !s.quoted
+	case !s.quoted && b == '[':
+		s.arrayDepth++
+	case !s.quoted && b == ']':
+		s.arrayDepth--
+		if s.arrayDepth == 0 {
+			s.data = append(s.data, b)
 		}
 	}
 }

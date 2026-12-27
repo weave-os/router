@@ -140,3 +140,36 @@ func TestConversationOutcome_OversizedFailureAcrossChunks(t *testing.T) {
 		})
 	}
 }
+
+func TestConversationOutcome_ManyOutputItems(t *testing.T) {
+	const item = `{"type":"message","content":[{"text":"escaped \" ] } ["}]}`
+	output := "[" + strings.Repeat(item+",", 40000) + item + "]"
+	for _, tc := range []struct {
+		name, body      string
+		failed, partial bool
+	}{
+		{"raw", `{"output":` + output + `,"status":"completed"}`, false, false},
+		{"event", `data: {"response":{"output":` + output + `},"type":"response.completed"}` + "\r\n\r\n", false, false},
+		{"failure", `{"output":` + output + `,"status":"failed","error":{"code":"context_length_exceeded"}}`, true, false},
+		{"event_failure", `data: {"response":{"output":` + output + `,"error":{"code":"context_length_exceeded"}},"type":"response.failed"}`, true, false},
+		{"cut", `data: {"type":"response.completed","response":{"output":` + output[:len(output)-1], false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frames := responseFrames{stored: true}
+			body := []byte(tc.body)
+			for len(body) > 0 {
+				n := min(32768, len(body))
+				frames.push(body[:n])
+				body = body[n:]
+			}
+			frames.finish()
+			require.Equal(t, tc.partial, frames.incomplete())
+			if tc.failed {
+				require.NotNil(t, frames.failure)
+				require.Equal(t, http.StatusBadRequest, frames.failure.Status)
+			} else {
+				require.Nil(t, frames.failure)
+			}
+		})
+	}
+}
