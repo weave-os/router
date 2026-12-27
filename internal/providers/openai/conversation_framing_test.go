@@ -17,10 +17,15 @@ func TestConversationOutcome_ResponseFraming(t *testing.T) {
 	const failure = "event: response.failed\r\ndata: " + `{"type":"response.failed",` + "\r\ndata: " + `"response":{"error":{"code":"context_length_exceeded"}}}`
 	const created = "event: response.created\ndata: " + `{"type":"response.created","response":{"status":"in_progress"}}` + "\n\n"
 	const complete = "data: " + `{"type":"response.completed","response":{"status":"completed"}}`
+	bigFailure := `{"status":"failed","error":{"code":"context_length_exceeded","message":"` + strings.Repeat("x", 2<<20) + `"}}`
+	bigEvent := "data: " + `{"type":"response.failed","response":` + bigFailure + "}"
 	for _, tc := range []struct {
 		name, contentType, body string
 		status                  int
 	}{
+		{"big_failure_json", "application/json", bigFailure, 400},
+		{"big_failure_event_eof", "text/event-stream", bigEvent, 400},
+		{"big_failure_event_delimited", "text/event-stream", bigEvent + "\n\n", 400},
 		{"large_complete", "application/json", large + "]}", 200},
 		{"large_missing_outer_brace", "application/json", large + "]", 502},
 		{"large_nested_object_only", "application/json", large, 502},
@@ -100,5 +105,38 @@ func TestConversationOutcome_OversizedTerminal(t *testing.T) {
 				require.Equal(t, truncated, frames.incomplete(), "prefix=%q suffix=%q", prefix, suffix)
 			}
 		}
+	}
+}
+
+func TestConversationOutcome_OversizedFailureAcrossChunks(t *testing.T) {
+	for _, tc := range []struct{ name, prefix, suffix string }{
+		{"json", "", ""},
+		{"sse", "data: " + `{"type":"response.failed","response":`, "}\r\n\r\n"},
+		{"sse_eof", "data: " + `{"type":"response.failed","response":`, "}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			start := tc.prefix + `{"error":{"message":"`
+			first := start + strings.Repeat("x", responseFrameLimit-len(start)-1) + `\`
+			frames := responseFrames{stored: true}
+			frames.push([]byte(first))
+			frames.push([]byte(`"}\\"`))
+			frames.push([]byte(`,"code":"context_length_exceeded"},"status":"failed"`))
+			require.Nil(t, frames.failure)
+			partial := frames
+			if frames.overflow != nil {
+				snapshot := *frames.overflow
+				partial.overflow = &snapshot
+			}
+			partial.finish()
+			require.True(t, partial.incomplete())
+			frames.push([]byte("}" + tc.suffix))
+			frames.finish()
+			require.False(t, frames.incomplete())
+			require.NotNil(t, frames.failure)
+			require.Equal(t, http.StatusBadRequest, frames.failure.Status)
+			require.True(t, frames.failure.BodyCapped)
+			require.Less(t, len(frames.failure.Body), 4096)
+			require.Contains(t, string(frames.failure.Body), "context_length_exceeded")
+		})
 	}
 }

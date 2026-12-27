@@ -16,7 +16,7 @@ type responseFrames struct {
 	pending                         []byte
 	scanner                         sse.Scanner
 	failure                         *providers.UpstreamErrorResponse
-	overflow                        *jsonBoundary
+	overflow                        *frameSummary
 }
 
 func (f *responseFrames) push(chunk []byte) {
@@ -40,12 +40,17 @@ func (f *responseFrames) push(chunk []byte) {
 		if n == 0 {
 			break
 		}
-		f.event(event, true)
+		f.event(event)
 		f.pending = f.pending[n:]
 	}
 	if len(f.pending) > responseFrameLimit {
 		split := len(f.pending) - 3
-		f.event(f.pending[:split], false)
+		if f.stored {
+			if f.overflow == nil {
+				f.overflow = &frameSummary{}
+			}
+			f.overflow.scan(f.pending[:split])
+		}
 		f.pending = bytes.Clone(f.pending[split:])
 		f.scanner.Reset()
 	}
@@ -57,88 +62,116 @@ func (f *responseFrames) pushJSON(chunk []byte) {
 		return
 	}
 	if f.overflow == nil {
-		f.overflow = &jsonBoundary{}
+		f.overflow = &frameSummary{}
 		f.overflow.scan(f.pending)
 		f.pending = nil
 	}
 	f.overflow.scan(chunk)
 }
 
-func (f *responseFrames) event(event []byte, complete bool) {
+func (f *responseFrames) event(event []byte) {
 	if f.overflow != nil {
 		f.overflow.scan(event)
-		if complete {
-			f.completed = f.overflow.closed()
-			f.overflow = nil
-		}
-		return
+		event = f.overflow.data
+		defer func() { f.overflow = nil }()
 	}
 	_, payload := sse.ParseJSONEvent(event)
 	kind := gjson.GetBytes(payload, "type").Str
 	if f.stored && (kind == "response.completed" || kind == "response.incomplete") {
-		if complete {
-			f.completed = gjson.ValidBytes(payload)
-		} else {
-			f.overflow = &jsonBoundary{}
-			f.overflow.scan(payload)
-		}
+		f.completed = gjson.ValidBytes(payload)
 	}
-	if complete && (kind == "response.failed" || kind == "error") {
+	if kind == "response.failed" || kind == "error" {
 		f.fail(payload)
 	}
 }
 
 func (f *responseFrames) fail(payload []byte) {
 	f.failure = &providers.UpstreamErrorResponse{Status: responsesFailureStatus(payload), Body: bytes.Clone(payload)}
+	if f.overflow != nil {
+		f.failure.BodyCapped = true
+		f.failure.BodyBytes = f.overflow.total
+	}
 }
 
 func (f *responseFrames) finish() {
 	if f.failure != nil {
 		return
 	}
+	if f.stored && !f.raw {
+		if !f.completed {
+			f.event(f.pending)
+		}
+		return
+	}
+	if f.overflow != nil {
+		f.pending = f.overflow.data
+	}
 	tail := bytes.TrimSpace(f.pending)
 	if len(tail) > 0 && tail[0] == '{' && gjson.GetBytes(tail, "status").Str == "failed" {
 		f.fail(tail)
-	} else if f.stored && !f.raw && !f.completed {
-		f.event(tail, true)
 	}
 }
 
 func (f *responseFrames) incomplete() bool {
-	switch {
-	case f.failure != nil:
+	if f.failure != nil {
 		return !gjson.ValidBytes(f.failure.Body)
-	case f.completed:
-		return false
-	case f.overflow != nil:
-		return !f.overflow.closed()
-	case f.raw:
-		return !gjson.ValidBytes(f.pending)
-	default:
-		return true
 	}
+	if f.raw {
+		return !gjson.ValidBytes(f.pending)
+	}
+	return !f.completed
 }
 
-type jsonBoundary struct {
-	depth           int
-	quoted, escaped bool
+type frameSummary struct {
+	data                            []byte
+	total                           int64
+	start                           int
+	quoted, escaped, skipping, full bool
 }
 
-func (f *jsonBoundary) closed() bool { return f.depth == 0 && !f.quoted }
-
-func (f *jsonBoundary) scan(chunk []byte) {
+func (s *frameSummary) scan(chunk []byte) {
+	s.total += int64(len(chunk))
 	for _, b := range chunk {
-		switch {
-		case f.escaped:
-			f.escaped = false
-		case f.quoted && b == '\\':
-			f.escaped = true
-		case b == '"':
-			f.quoted = !f.quoted
-		case !f.quoted && (b == '{' || b == '['):
-			f.depth++
-		case !f.quoted && (b == '}' || b == ']'):
-			f.depth--
+		if s.full {
+			return
+		}
+		if s.quoted {
+			s.stringByte(b)
+		} else {
+			if b == '"' {
+				s.quoted = true
+				s.start = len(s.data)
+			}
+			if (b == ' ' || b == '\t') && len(s.data) > 0 && s.data[len(s.data)-1] == ' ' {
+				continue
+			}
+			s.data = append(s.data, b)
+		}
+		if len(s.data) > responseFrameLimit {
+			s.full = true
+			s.data = nil
+			return
 		}
 	}
+}
+
+func (s *frameSummary) stringByte(b byte) {
+	switch {
+	case s.escaped:
+		s.escaped = false
+	case b == '\\':
+		s.escaped = true
+	case b == '"':
+		s.quoted = false
+		s.skipping = false
+	}
+	if s.skipping {
+		return
+	}
+	if s.quoted && len(s.data)-s.start >= 4096 {
+		s.data = append(s.data[:s.start+1], "[truncated]"...)
+		s.skipping = true
+		return
+	}
+	s.data = append(s.data, b)
 }
