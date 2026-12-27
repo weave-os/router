@@ -388,7 +388,7 @@ func findGeminiTextBounds(parts []gjson.Result) textBlockBounds {
 }
 
 func decorateGeminiNonStreamingBody(body []byte, prefix, suffix string) ([]byte, bool) {
-	partsRes := gjson.GetBytes(body, "candidates.0.content.parts")
+	partsRes := gjson.GetBytes(body, "candidates").Get("0").Get("content").Get("parts")
 	if !partsRes.IsArray() {
 		return body, false
 	}

@@ -260,7 +260,7 @@ func stripTaskToolReminders(body []byte) (out []byte, removed int, err error) {
 		edits = append(edits, reminderEdit{path: path, text: s, drop: empty})
 		removed += n
 	}
-	gjson.GetBytes(body, "messages").ForEach(func(mi, msg gjson.Result) bool {
+	listOnly(gjson.GetBytes(body, "messages")).ForEach(func(mi, msg gjson.Result) bool {
 		role := msg.Get("role").String()
 		if role != "user" && role != "system" {
 			return true

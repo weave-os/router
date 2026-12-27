@@ -111,6 +111,13 @@ func rewriteContentBlocks(
 	return kept, walkErr
 }
 
+func listOnly(value gjson.Result) gjson.Result {
+	if value.IsArray() {
+		return value
+	}
+	return gjson.Result{}
+}
+
 func rewriteMessageBlocks(
 	body []byte,
 	needsRewrite func(block gjson.Result) bool,

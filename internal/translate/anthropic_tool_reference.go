@@ -21,7 +21,7 @@ func rewriteAnthropicToolReferences(body []byte, aliases map[string]string) ([]b
 	}
 	var edits []anthropicToolNameEdit
 	collectAnthropicToolNameEdits(gjson.GetBytes(body, "system"), "system", aliases, false, &edits)
-	for i, message := range gjson.GetBytes(body, "messages").Array() {
+	for i, message := range listOnly(gjson.GetBytes(body, "messages")).Array() {
 		collectAnthropicToolNameEdits(message.Get("content"), fmt.Sprintf("messages.%d.content", i), aliases, false, &edits)
 	}
 	return applyAnthropicToolNameEdits(body, edits)

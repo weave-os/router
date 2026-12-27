@@ -40,27 +40,29 @@ func openAIToolNameAliases(body []byte, paths []string) map[string]string {
 
 func restoreOpenAIResponseToolNames(body []byte, names map[string]string) ([]byte, error) {
 	var paths []string
-	collect := func(path string) {
-		if _, ok := names[gjson.GetBytes(body, path).String()]; ok {
+	collect := func(path string, name gjson.Result) {
+		if _, ok := names[name.String()]; ok {
 			paths = append(paths, path)
 		}
 	}
-	gjson.GetBytes(body, "choices").ForEach(func(choiceIndex, choice gjson.Result) bool {
+	listOnly(gjson.GetBytes(body, "choices")).ForEach(func(choiceIndex, choice gjson.Result) bool {
 		for _, field := range []string{"delta", "message"} {
-			choice.Get(field + ".tool_calls").ForEach(func(callIndex, _ gjson.Result) bool {
-				collect(fmt.Sprintf("choices.%d.%s.tool_calls.%d.function.name", choiceIndex.Int(), field, callIndex.Int()))
+			listOnly(choice.Get(field).Get("tool_calls")).ForEach(func(callIndex, call gjson.Result) bool {
+				collect(fmt.Sprintf("choices.%d.%s.tool_calls.%d.function.name", choiceIndex.Int(), field, callIndex.Int()), call.Get("function").Get("name"))
 				return true
 			})
 		}
 		return true
 	})
-	collect("item.name")
-	for _, output := range []string{"output", "response.output"} {
-		gjson.GetBytes(body, output).ForEach(func(outputIndex, _ gjson.Result) bool {
-			collect(fmt.Sprintf("%s.%d.name", output, outputIndex.Int()))
+	collect("item.name", gjson.GetBytes(body, "item").Get("name"))
+	collectOutput := func(path string, output gjson.Result) {
+		listOnly(output).ForEach(func(outputIndex, item gjson.Result) bool {
+			collect(fmt.Sprintf("%s.%d.name", path, outputIndex.Int()), item.Get("name"))
 			return true
 		})
 	}
+	collectOutput("output", gjson.GetBytes(body, "output"))
+	collectOutput("response.output", gjson.GetBytes(body, "response").Get("output"))
 	var err error
 	for _, path := range paths {
 		body, err = sjson.SetBytes(body, path, names[gjson.GetBytes(body, path).String()])

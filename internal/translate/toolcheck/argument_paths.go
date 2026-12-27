@@ -83,13 +83,73 @@ func argumentMutationPath(path []string) string {
 		}
 		for _, r := range token {
 			switch r {
-			case '.', '*', '?', '\\', '|', '#', '@':
+			case '.', '*', '?', '\\', '|', '#', '@', '!', '[', '{':
 				encoded.WriteByte('\\')
 			}
 			encoded.WriteRune(r)
 		}
 	}
 	return encoded.String()
+}
+
+func (document *argumentDocument) editPath(location []string) []string {
+	if len(location) == 1 && location[0] == "" {
+		return nil
+	}
+	node := document.root
+	path := make([]string, len(location))
+	for i, name := range location {
+		path[i] = name
+		if node.kind == argumentObject {
+			path[i] = memberToken(name)
+		}
+		if node = document.child(node, path[i]); node == nil {
+			return nil
+		}
+	}
+	return path
+}
+
+func (document *argumentDocument) nodeAt(path []string) *argumentNode {
+	if path == nil || document.libraryEdits {
+		return nil
+	}
+	node := document.root
+	for _, token := range path {
+		if node = document.child(node, token); node == nil {
+			return nil
+		}
+	}
+	return node
+}
+
+func (document *argumentDocument) child(node *argumentNode, token string) *argumentNode {
+	if !document.expandChildren(node) {
+		return nil
+	}
+	switch node.kind {
+	case argumentObject:
+		name := strings.TrimPrefix(token, ":")
+		if memberToken(name) != token {
+			return nil
+		}
+		if index := node.firstMember(name); index >= 0 && node.nextMember(index, name) < 0 {
+			return node.memberNode(index)
+		}
+	case argumentArray:
+		if index, ok := argumentArrayIndex(token); ok && index < len(node.arrayElements) {
+			return node.arrayElements[index].value
+		}
+	default:
+	}
+	return nil
+}
+
+func memberToken(name string) string {
+	if name == "" || name[0] > ':' {
+		return name
+	}
+	return ":" + name
 }
 
 func (document *argumentDocument) mutationParent(path []string) (*argumentNode, string) {

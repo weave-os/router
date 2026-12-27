@@ -208,10 +208,11 @@ func (w *AnthropicRoutingMarkerWriter) mergeUpstreamUsage(event, eventData []byt
 	}
 	merged := eventData
 	for _, f := range w.upstreamUsage {
-		if gjson.GetBytes(merged, "usage."+f.key).Exists() {
+		key := gjson.Escape(f.key)
+		if gjson.GetBytes(merged, "usage."+key).Exists() {
 			continue
 		}
-		out, err := sjson.SetRawBytes(merged, "usage."+f.key, []byte(f.raw))
+		out, err := sjson.SetRawBytes(merged, "usage.:"+key, []byte(f.raw))
 		if err != nil {
 			return event
 		}

@@ -30,20 +30,8 @@ func responsesToAnthropicResponse(body []byte, requestModel, reasoningScope stri
 	model := clientFacingModel(requestModel, root.Get("model").String())
 
 	ledger := NewToolCallLedger()
-	accepted := make(map[int]AcceptedToolCall)
-	var issues []toolcheck.Issue
-	hasToolCall := false
-	for index, item := range root.Get("output").Array() {
-		if responsesItemType(item.Get("type").String()) != responsesFunctionCallItem {
-			continue
-		}
-		call := ledger.Close(index, item.Get("call_id").String(), item.Get("name").String(), item.Get("arguments").String()).Accept(toolValidator)
-		accepted[index] = call
-		if call.Issue != nil {
-			issues = append(issues, *call.Issue)
-		}
-		hasToolCall = hasToolCall || call.Suppression == ToolCallNotSuppressed
-	}
+	output := outputItems(root.Get("output"))
+	accepted, issues, hasToolCall := acceptOutputCalls(output, ledger, toolValidator)
 
 	stopReason := "end_turn"
 	if hasToolCall {
@@ -66,7 +54,7 @@ func responsesToAnthropicResponse(body []byte, requestModel, reasoningScope stri
 	jw.Key("content")
 	jw.Arr()
 	pendingReasoningSignature := ""
-	root.Get("output").ForEach(func(index, item gjson.Result) bool {
+	for index, item := range output {
 		switch item.Get("type").String() {
 		case "reasoning":
 			text := joinReasoningSummary(item.Get("summary"))
@@ -75,7 +63,7 @@ func responsesToAnthropicResponse(body []byte, requestModel, reasoningScope stri
 				pendingReasoningSignature = sig
 			}
 			if text == "" && sig == "" {
-				return true
+				continue
 			}
 			jw.Obj()
 			jw.Key("type")
@@ -102,15 +90,15 @@ func responsesToAnthropicResponse(body []byte, requestModel, reasoningScope stri
 				return true
 			})
 		case "function_call":
-			call := accepted[int(index.Int())]
+			call := accepted[index]
 			if call.Suppression != ToolCallNotSuppressed {
-				return true
+				continue
 			}
 			jw.Obj()
 			jw.Key("type")
 			jw.Str("tool_use")
 			jw.Key("id")
-			id := ledger.ProjectID(int(index.Int()), sanitizeToolUseID)
+			id := ledger.ProjectID(index, sanitizeToolUseID)
 			if pendingReasoningSignature != "" {
 				id = embedOpenAIReasoningSignatureInID(id, pendingReasoningSignature)
 				pendingReasoningSignature = ""
@@ -123,8 +111,7 @@ func responsesToAnthropicResponse(body []byte, requestModel, reasoningScope stri
 			jw.Raw(call.Arguments)
 			jw.EndObj()
 		}
-		return true
-	})
+	}
 	jw.EndArr()
 
 	jw.Key("stop_reason")
@@ -137,6 +124,30 @@ func responsesToAnthropicResponse(body []byte, requestModel, reasoningScope stri
 
 	jw.EndObj()
 	return jw.Bytes(), issues, nil
+}
+
+func acceptOutputCalls(output []gjson.Result, ledger *ToolCallLedger, toolValidator *toolcheck.Validator) (accepted map[int]AcceptedToolCall, issues []toolcheck.Issue, hasToolCall bool) {
+	accepted = make(map[int]AcceptedToolCall)
+	for index, item := range output {
+		if responsesItemType(item.Get("type").String()) != responsesFunctionCallItem {
+			continue
+		}
+		call := ledger.Close(index, item.Get("call_id").String(), item.Get("name").String(), item.Get("arguments").String()).Accept(toolValidator)
+		accepted[index] = call
+		if call.Issue != nil {
+			issues = append(issues, *call.Issue)
+		}
+		hasToolCall = hasToolCall || call.Suppression == ToolCallNotSuppressed
+	}
+	return accepted, issues, hasToolCall
+}
+
+func outputItems(output gjson.Result) (items []gjson.Result) {
+	output.ForEach(func(_, item gjson.Result) bool {
+		items = append(items, item)
+		return true
+	})
+	return items
 }
 
 func joinReasoningSummary(summary gjson.Result) string {

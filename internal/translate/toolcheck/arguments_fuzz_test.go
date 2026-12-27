@@ -140,7 +140,7 @@ func argumentOraclePath(path []string) string {
 		}
 		for _, r := range token {
 			switch r {
-			case '.', '*', '?', '\\', '|', '#', '@':
+			case '.', '*', '?', '\\', '|', '#', '@', '!', '[', '{':
 				encoded.WriteByte('\\')
 			}
 			encoded.WriteRune(r)
