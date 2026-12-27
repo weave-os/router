@@ -371,7 +371,7 @@ func responsesUserMessage(item gjson.Result) bool {
 func StripTrailingCommandFromResponsesInput(body []byte) ([]byte, error) {
 	input := gjson.GetBytes(body, "input")
 	if input.Type == gjson.String {
-		stripped, found := stripHistoricalDirective(input.Str)
+		stripped, found := stripHistoricalDirective(input.Str, false)
 		if !found || isOnlyKnownInjectedText(stripped) {
 			return body, nil
 		}
@@ -385,7 +385,7 @@ func StripTrailingCommandFromResponsesInput(body []byte) ([]byte, error) {
 	if idx < 0 {
 		return body, nil
 	}
-	raw, edited, keep, err := stripDirectiveFromMessage(items[idx], "input_text")
+	raw, edited, keep, err := stripDirectiveFromMessage(items[idx], "input_text", false)
 	if err != nil {
 		return nil, err
 	}
@@ -399,7 +399,7 @@ func stripAnsweredPromptDirective(items []gjson.Result, idx, trailingIdx int, ms
 	if idx != trailingIdx || !slices.ContainsFunc(items[idx+1:], isToolResult) {
 		return msg
 	}
-	raw, edited, keep, err := stripDirectiveFromMessage(msg, textType)
+	raw, edited, keep, err := stripDirectiveFromMessage(msg, textType, false)
 	if err != nil || !edited || !keep {
 		return msg
 	}

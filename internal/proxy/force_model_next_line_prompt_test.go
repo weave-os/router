@@ -62,7 +62,7 @@ func TestService_ForceModelNextLinePromptContinuesOnPinnedModel(t *testing.T) {
 	upstream := anthropicStreamProvider()
 	svc, fr, store := forceModelPromptSvc(upstream)
 
-	body := `{"model":"claude-opus-4-7",` + forceModelPromptTools + `,"messages":[{"role":"user","content":"/force-model opus\nnow fix the failing test"}]}`
+	body := `{"model":"claude-opus-4-7",` + forceModelPromptTools + `,"messages":[{"role":"user","content":"/force-model claude-opus-5-5\nnow fix the failing test"}]}`
 	rec := sendMessages(t, svc, body)
 
 	assert.Equal(t, 0, fr.routeCalls, "the forced pin serves the turn, not the scorer")
@@ -90,7 +90,7 @@ func TestService_ForceModelWithoutPromptOnlyAcknowledges(t *testing.T) {
 	upstream := anthropicStreamProvider()
 	svc, _, store := forceModelPromptSvc(upstream)
 
-	body := `{"model":"claude-opus-4-7",` + forceModelPromptTools + `,"messages":[{"role":"user","content":"/force-model opus"}]}`
+	body := `{"model":"claude-opus-4-7",` + forceModelPromptTools + `,"messages":[{"role":"user","content":"/force-model claude-opus-5-5"}]}`
 	rec := sendMessages(t, svc, body)
 
 	assert.Empty(t, upstream.proxyBodies, "a bare command must not call the upstream")
