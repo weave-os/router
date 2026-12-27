@@ -47,6 +47,9 @@ func (s *historyPinStore) Upsert(_ context.Context, p sessionpin.Pin) error {
 }
 
 func (s *historyPinStore) UpdateUsage(_ context.Context, key [sessionpin.SessionKeyLen]byte, role string, usage sessionpin.Usage) error {
+	if usage.EndedAt.IsZero() {
+		usage.EndedAt = time.Now()
+	}
 	s.roles = append(s.roles, role)
 	s.usage = append(s.usage, usage)
 	// Simplified UpdateSessionPinUsage: writes the usage columns and
