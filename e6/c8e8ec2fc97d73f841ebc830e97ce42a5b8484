@@ -1,0 +1,19 @@
+internal/api/anthropic/zz_obslive_test.go
+  s_a017f32a97701d::t_86a8604852e0b5 90,92-94,108
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e6c8e8ec2fc97d73f841ebc830e97ce42a5b8484",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "unknown"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
