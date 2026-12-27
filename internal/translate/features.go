@@ -472,6 +472,9 @@ func anthropicImageCount(body []byte) int {
 
 func forEachAnthropicImage(body []byte, visit func(gjson.Result)) {
 	gjson.GetBytes(body, "messages").ForEach(func(_, msg gjson.Result) bool {
+		if !mayContainJSONString(msg.Raw, `"image"`) {
+			return true
+		}
 		content := msg.Get("content")
 		if !content.IsArray() {
 			return true
@@ -497,6 +500,9 @@ func forEachAnthropicImage(body []byte, visit func(gjson.Result)) {
 func openAIImageCount(body []byte) int {
 	count := 0
 	gjson.GetBytes(body, "messages").ForEach(func(_, msg gjson.Result) bool {
+		if !mayContainJSONString(msg.Raw, `"image_url"`) {
+			return true
+		}
 		content := msg.Get("content")
 		if !content.IsArray() {
 			return true
