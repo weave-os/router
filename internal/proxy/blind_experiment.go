@@ -235,11 +235,20 @@ func controlModelApplies(requestedModel string) bool {
 	return router.CanonicalRoutingModel(requestedModel) == router.ModelAutomatic
 }
 
-func (s *Service) callerModelPassthroughDecision(ctx context.Context, req router.Request) (router.Decision, error) {
-	req.RequestedModel = passthroughServedModel(ctx, req)
-	if auth.ClientModelPassthroughFrom(ctx) {
-		req = candidates.ReadmitForcedContextEstimate(req, req.RequestedModel)
+func readmitClientPick(ctx context.Context, req router.Request, model string) router.Request {
+	if !auth.ClientModelPassthroughFrom(ctx) || router.IsRoutingModel(req.RequestedModel) {
+		return req
 	}
+	if model != catalog.CurrentModelID(req.RequestedModel) || compatibilityExcludesModel(req, model) {
+		return req
+	}
+	return candidates.ReadmitForcedContextEstimate(req, model)
+}
+
+func (s *Service) callerModelPassthroughDecision(ctx context.Context, req router.Request) (router.Decision, error) {
+	modelID := passthroughServedModel(ctx, req)
+	req = readmitClientPick(ctx, req, modelID)
+	req.RequestedModel = modelID
 	if !modelPermittedByAllowlist(ctx, req.RequestedModel) || !modelInRequestSubset(ctx, req.RequestedModel) || !catalog.PermittedBy(req.ProductEligibility, req.RequestedModel) {
 		return router.Decision{}, fmt.Errorf("requested model %q is not allowed: %w", req.RequestedModel, router.ErrAllowlistEmptiesPool)
 	}

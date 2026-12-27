@@ -181,7 +181,7 @@ func beginSubscriptionStateLane(ctx context.Context, initial router.Decision) co
 }
 
 func (s *Service) dispatchSubscriptionStateModels(ctx context.Context, in dispatch.FailoverInputs) (int, error) {
-	request := *in.SubscriptionStateRequest
+	request := readmitClientPick(ctx, *in.SubscriptionStateRequest, in.InitialDecision.Model)
 	ctx = beginSubscriptionStateLane(ctx, in.InitialDecision)
 	sessionUnavailableModels := candidates.ModelSet(sessionDemotedModelsFromContext(ctx))
 	if sessionUnavailableModels == nil {
