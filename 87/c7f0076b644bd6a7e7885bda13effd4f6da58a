@@ -1,0 +1,25 @@
+docs/SERVING_CONTROL.md
+  s_a017f32a97701d::t_abef5882e88714 484
+internal/gcsregistry/gcs.go
+  s_a017f32a97701d::t_da37df2cbe504f 10,25
+internal/gcsregistry/serving_gcs.go
+  s_a017f32a97701d::t_60a9059854c102 8,125-130,139-141,145-158
+internal/policyregistry/serving_state_read_test.go
+  s_a017f32a97701d::t_7a649c04219da7 1-159
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "87c7f0076b644bd6a7e7885bda13effd4f6da58a",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
