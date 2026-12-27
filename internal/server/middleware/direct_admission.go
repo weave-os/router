@@ -50,7 +50,7 @@ func prepareDirectTest(c *gin.Context, svc *auth.Service, cfg *ServingAdmissionC
 	return assertion.TestPlan, nil
 }
 
-func directAssertion(ctx context.Context, cfg *ServingAdmissionConfig, installationID, keyID string, r *http.Request, body []byte) (policyregistry.ServingAssertion, time.Duration, time.Duration, error) {
+func directAssertion(ctx context.Context, cfg *ServingAdmissionConfig, release *policyregistry.RequestRelease, installationID, keyID string, r *http.Request, body []byte) (policyregistry.ServingAssertion, time.Duration, time.Duration, error) {
 	if assertion := policyregistry.ServingAssertionFromContext(ctx); assertion != nil {
 		return *assertion, 0, 0, nil
 	}
@@ -59,7 +59,7 @@ func directAssertion(ctx context.Context, cfg *ServingAdmissionConfig, installat
 	if pin != nil && session != "" {
 		session = "benchmark:" + pin.Activation.ID + ":" + session
 	}
-	decider := policyregistry.ServingAdmission{Store: cfg.Store}
+	decider := policyregistry.ServingAdmission{Store: cfg.Store, Release: release}
 	decide := decider.Decide
 	if pin != nil {
 		decide = pin.Admission(decide)
@@ -84,7 +84,9 @@ func directAssertion(ctx context.Context, cfg *ServingAdmissionConfig, installat
 		return policyregistry.ServingAssertion{}, decisionTime, 0, errors.New("benchmark admission changed")
 	}
 	started = time.Now()
-	_, err = policyregistry.ResolveAdmissionBinding(ctx, cfg.Store, binding)
+	if !release.Prepared(binding) {
+		_, err = policyregistry.ResolveAdmissionBinding(ctx, cfg.Store, binding)
+	}
 	bindingTime := time.Since(started)
 	if err != nil {
 		return policyregistry.ServingAssertion{}, decisionTime, bindingTime, err
