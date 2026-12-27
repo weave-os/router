@@ -40,7 +40,9 @@ func (s *historyPinStore) Get(_ context.Context, key [sessionpin.SessionKeyLen]b
 }
 
 func (s *historyPinStore) Upsert(_ context.Context, p sessionpin.Pin) error {
-	s.pins[historyRowKey{p.SessionKey, p.Role}] = p
+	key := historyRowKey{p.SessionKey, p.Role}
+	p.ModelCaches = s.pins[key].ModelCaches
+	s.pins[key] = p
 	return nil
 }
 
@@ -53,6 +55,12 @@ func (s *historyPinStore) UpdateUsage(_ context.Context, key [sessionpin.Session
 	// the turn end backwards.
 	rowKey := historyRowKey{key, role}
 	if row, ok := s.pins[rowKey]; ok {
+		if model, cache, ok := usage.ModelCache(usage.EndedAt); ok && !cache.ServedAt.Before(row.ModelCaches[model].ServedAt) {
+			if row.ModelCaches == nil {
+				row.ModelCaches = make(sessionpin.ModelCaches)
+			}
+			row.ModelCaches[model] = cache
+		}
 		prevEnded := row.LastTurnEndedAt
 		row.LastInputTokens, row.LastCachedReadTokens, row.LastCachedWriteTokens, row.LastOutputTokens = usage.InputTokens, usage.CachedReadTokens, usage.CachedWriteTokens, usage.OutputTokens
 		row.LastTurnEndedAt, row.LastServedModel = usage.EndedAt, usage.ServedModel

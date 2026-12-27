@@ -32,8 +32,12 @@ func TestRecordDecisionHistory_ProviderChangeCannotWarmTheNextTurn(t *testing.T)
 			store := newHistoryPinStore()
 			key := [sessionpin.SessionKeyLen]byte{23}
 			row := historyRowKey{key, hmm.HistoryRole("")}
+			cached := sessionpin.ModelCacheState{
+				ServedAt: gateNow.Add(-time.Minute), PromptTokens: 100_000, MessageCount: 8, WriteTTLSeconds: 300,
+			}
 			store.pins[row] = sessionpin.Pin{
-				Provider: tc.from, Strategy: "hmm", LastServedModel: otherModel,
+				ModelCaches: sessionpin.ModelCaches{otherModel: cached},
+				Provider:    tc.from, Strategy: "hmm", LastServedModel: otherModel,
 				LastTurnEndedAt: gateNow.Add(-time.Minute), LastInputTokens: tc.input,
 				LastCachedReadTokens: tc.cached - 5000, LastCachedWriteTokens: 5000, LastOutputTokens: 10,
 			}
@@ -58,8 +62,9 @@ func TestRecordDecisionHistory_ProviderChangeCannotWarmTheNextTurn(t *testing.T)
 				require.Zero(t, prior.LastCachedReadTokens)
 				require.Zero(t, prior.LastCachedWriteTokens)
 				require.Zero(t, served.Planner.EvictionCostUSD)
-				_, _, ok := store.usage[0].ModelCache(gateNow)
-				require.False(t, ok)
+				require.Equal(t, sessionpin.ModelCaches{otherModel: cached}, prior.ModelCaches)
+			} else {
+				require.Equal(t, gateNow, prior.ModelCaches[otherModel].ServedAt)
 			}
 		})
 	}
@@ -87,6 +92,7 @@ func TestRecordDecisionHistory_ProviderChangePreservesUsageCallback(t *testing.T
 	})
 	require.NoError(t, err)
 	require.True(t, applied)
+	require.Equal(t, gateNow.Add(time.Second), store.pins[row].ModelCaches[otherModel].ServedAt)
 	require.Equal(t, 7000, store.pins[row].LastCachedReadTokens)
 	require.Equal(t, 8000, routingpolicy.PriorPromptTokens(store.pins[row]))
 }
