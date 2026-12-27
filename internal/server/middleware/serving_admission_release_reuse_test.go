@@ -297,7 +297,7 @@ func (w *releaseWorker) boundConversations() int {
 	return len(w.primary.bindings)
 }
 
-func (w *releaseWorker) cached(t *testing.T, conversation string) int {
+func (w *releaseWorker) admitStatus(t *testing.T, conversation string) int {
 	t.Helper()
 	body := `{"model":"auto","messages":[{"role":"user","content":"` + conversation + `"}]}`
 	assertion := policyregistry.ServingAssertion{APIKeyID: "credential", Scope: policyregistry.AdmissionScope{InstallationID: "installation"}}
@@ -307,7 +307,7 @@ func (w *releaseWorker) cached(t *testing.T, conversation string) int {
 func (w *releaseWorker) uncached(t *testing.T, conversation string) int {
 	t.Helper()
 	w.cfg.Decisions.InvalidateAll()
-	return w.cached(t, conversation)
+	return w.admitStatus(t, conversation)
 }
 
 func (w *releaseWorker) warm(t *testing.T) {
@@ -334,7 +334,7 @@ func TestWarmWorkerDoesNotReadItsReleaseAgain(t *testing.T) {
 
 	stateReads := worker.store.stateReads
 	require.Equal(t, http.StatusAccepted, worker.uncached(t, "new conversation"))
-	require.Equal(t, http.StatusAccepted, worker.cached(t, "new conversation"))
+	require.Equal(t, http.StatusAccepted, worker.admitStatus(t, "new conversation"))
 	require.Empty(t, worker.store.takeReads(), "a prepared release is already verified")
 	require.Equal(t, stateReads+1, worker.store.stateReads, "the uncached admission still reads live control state")
 
@@ -459,7 +459,7 @@ func TestConcurrentAdmissionsShareOneWarmWorker(t *testing.T) {
 				if turn%5 == caller%5 {
 					worker.cfg.Decisions.InvalidateAll()
 				}
-				if status := worker.cached(t, "conversation "+strconv.Itoa((caller+turn)%7)); status != http.StatusAccepted {
+				if status := worker.admitStatus(t, "conversation "+strconv.Itoa((caller+turn)%7)); status != http.StatusAccepted {
 					t.Errorf("caller %d turn %d got %d", caller, turn, status)
 				}
 			}

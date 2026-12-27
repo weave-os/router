@@ -93,10 +93,10 @@ func ServingSnapshotFromContext(ctx context.Context) *Snapshot {
 }
 
 type ServingRuntimeCache struct {
-	store   ServingStore
-	builder Builder
-	loaded  *lru.Cache[servingSnapshotKey, *Snapshot]
-	sets    *lru.Cache[ObjectRef, SelectionSetView]
+	store         ServingStore
+	builder       Builder
+	loaded        *lru.Cache[servingSnapshotKey, *Snapshot]
+	selectionSets *lru.Cache[ObjectRef, SelectionSetView]
 }
 
 type servingSnapshotKey struct {
@@ -116,11 +116,11 @@ func NewServingRuntimeCache(store ServingStore, builder Builder) (*ServingRuntim
 	if err != nil {
 		return nil, err
 	}
-	sets, err := lru.New[ObjectRef, SelectionSetView](servingRuntimeCacheSize)
+	selectionSets, err := lru.New[ObjectRef, SelectionSetView](servingRuntimeCacheSize)
 	if err != nil {
 		return nil, err
 	}
-	return &ServingRuntimeCache{store: store, builder: builder, loaded: loaded, sets: sets}, nil
+	return &ServingRuntimeCache{store: store, builder: builder, loaded: loaded, selectionSets: selectionSets}, nil
 }
 
 func (c *ServingRuntimeCache) Snapshot(ctx context.Context, admission SessionReleaseBinding) (*Snapshot, error) {

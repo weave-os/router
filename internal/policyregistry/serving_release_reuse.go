@@ -7,17 +7,17 @@ import (
 
 type RequestRelease struct {
 	cache    *ServingRuntimeCache
-	canceled func() error
+	ctxErr   func() error
 	key      servingSnapshotKey
 	snapshot *Snapshot
 }
 
 func (c *ServingRuntimeCache) ForRequest(ctx context.Context) *RequestRelease {
-	return &RequestRelease{cache: c, canceled: ctx.Err}
+	return &RequestRelease{cache: c, ctxErr: ctx.Err}
 }
 
 func (r *RequestRelease) Prepared(admission SessionReleaseBinding) bool {
-	if r == nil || r.cache == nil || r.canceled() != nil {
+	if r == nil || r.cache == nil || r.ctxErr() != nil {
 		return false
 	}
 	key := servingSnapshotKeyOf(admission)
@@ -42,7 +42,7 @@ func (r *RequestRelease) heldSelectionSet(ref ObjectRef) (SelectionSetView, bool
 	if r == nil || r.cache == nil {
 		return SelectionSetView{}, false
 	}
-	return r.cache.sets.Get(ref)
+	return r.cache.selectionSets.Get(ref)
 }
 
 func (r *RequestRelease) holdSelectionSet(ref ObjectRef, set SelectionSetView) {
@@ -50,6 +50,6 @@ func (r *RequestRelease) holdSelectionSet(ref ObjectRef, set SelectionSetView) {
 		return
 	}
 	if slices.ContainsFunc(r.cache.loaded.Keys(), func(key servingSnapshotKey) bool { return key.Binding == ref }) {
-		r.cache.sets.Add(ref, set)
+		r.cache.selectionSets.Add(ref, set)
 	}
 }

@@ -66,7 +66,7 @@ func TestSelectionSetReuseIsBoundedAndNeverMutated(t *testing.T) {
 	first, firstSet := selectionSetFixture(t, "first")
 	store.sets[first] = firstSet
 	require.NoError(t, read(first))
-	require.Zero(t, cache.sets.Len(), "a selection set this worker never prepared is not held")
+	require.Zero(t, cache.selectionSets.Len(), "a selection set this worker never prepared is not held")
 
 	prepare(first, firstSet)
 	activated := time.Date(2026, 9, 12, 12, 0, 0, 0, time.UTC)
@@ -91,7 +91,7 @@ func TestSelectionSetReuseIsBoundedAndNeverMutated(t *testing.T) {
 		})
 	}
 	admissions.Wait()
-	held, exists := cache.sets.Get(first)
+	held, exists := cache.selectionSets.Get(first)
 	require.True(t, exists)
 	require.Equal(t, firstSet.View(first), held, "admissions share the held view and must leave it as decoded")
 	require.LessOrEqual(t, store.reads, 1+16, "only admissions that raced the first read may read it too")
@@ -101,9 +101,9 @@ func TestSelectionSetReuseIsBoundedAndNeverMutated(t *testing.T) {
 		store.sets[ref] = set
 		prepare(ref, set)
 		require.NoError(t, read(ref))
-		require.LessOrEqual(t, cache.sets.Len(), servingRuntimeCacheSize)
+		require.LessOrEqual(t, cache.selectionSets.Len(), servingRuntimeCacheSize)
 	}
-	require.Equal(t, servingRuntimeCacheSize, cache.sets.Len())
+	require.Equal(t, servingRuntimeCacheSize, cache.selectionSets.Len())
 	_, exists = cache.ForRequest(t.Context()).heldSelectionSet(first)
 	require.False(t, exists, "an evicted selection set is read from the registry again")
 }
