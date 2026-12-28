@@ -128,7 +128,7 @@ func nextChild(json string, i int) (child Result, next int, ok bool) {
 			continue
 		case endOfContainer:
 			return Result{}, i, false
-		case nullToken:
+		case nullOrNaNToken:
 			end := literalEnd(json, i)
 			return Result{Raw: json[i:end], Index: i}, end, true
 		default:

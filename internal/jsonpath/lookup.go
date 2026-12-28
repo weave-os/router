@@ -109,7 +109,7 @@ func (l *lookup) array(i int, path string) (next int, found bool) {
 	}
 	json := l.json
 	var starts []int
-	for count := 0; i <= len(json); count++ {
+	for count := int64(0); i <= len(json); count++ {
 		if step.collects {
 			starts = append(starts, i)
 		}
@@ -177,9 +177,9 @@ func (l *lookup) acceptMatch(step arrayStep, element Result) bool {
 	return true
 }
 
-func (l *lookup) countOrCollect(step arrayStep, count int, starts []int) {
+func (l *lookup) countOrCollect(step arrayStep, count int64, starts []int) {
 	if !step.collects {
-		l.value = Result{Type: Number, Raw: strconv.Itoa(count), Num: float64(count)}
+		l.value = Result{Type: Number, Raw: strconv.FormatInt(count, 10), Num: float64(count)}
 		return
 	}
 	collected := []byte{'['}

@@ -37,7 +37,7 @@ func splitObjectPath(path string) objectStep {
 }
 
 type arrayStep struct {
-	index       int
+	index       int64
 	counts      bool
 	collects    bool
 	collectPath string
@@ -65,7 +65,7 @@ func splitArrayPath(path string) arrayStep {
 	part := path[:i]
 	step.counts = part == "#"
 	if index, ok := wrappingUint(part); ok {
-		step.index = int(index)
+		step.index = int64(index)
 	}
 	if i == len(path) {
 		return step

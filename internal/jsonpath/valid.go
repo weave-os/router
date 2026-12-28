@@ -12,7 +12,7 @@ func ValidBytes(json []byte) bool {
 }
 
 func validValue(json string, i int) (next int, ok bool) {
-	var open nesting
+	var containers nesting
 	for {
 		i = skipSpace(json, i)
 		if i == len(json) {
@@ -26,7 +26,7 @@ func validValue(json string, i int) (next int, ok bool) {
 				i++
 				break
 			}
-			open.push(isObject)
+			containers.push(isObject)
 			if isObject {
 				if i, ok = validKey(json, i); !ok {
 					return i, false
@@ -38,7 +38,7 @@ func validValue(json string, i int) (next int, ok bool) {
 				return i, false
 			}
 		}
-		if i, ok = open.close(json, i); !ok || open.depth == 0 {
+		if i, ok = containers.close(json, i); !ok || containers.depth == 0 {
 			return i, ok
 		}
 	}
@@ -158,7 +158,7 @@ func validString(json string, open int) (next int, ok bool) {
 func stringSpecial(json string, i int) int {
 	for i+8 <= len(json) {
 		word := loadWord(json[i : i+8])
-		if special := bytesEqual(word, '"') | bytesEqual(word, '\\') | bytesBelowSpace(word); special != 0 {
+		if special := matchingBytesMask(word, '"') | matchingBytesMask(word, '\\') | belowSpaceMask(word); special != 0 {
 			return i + bits.TrailingZeros64(special)>>3
 		}
 		i += 8

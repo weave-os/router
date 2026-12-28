@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	shortString = 128
+	prefixScanBytes = 128
 
 	everyByte    = 0x0101010101010101
 	everyHighBit = 0x8080808080808080
@@ -20,7 +20,7 @@ const (
 	stringToken
 	containerToken
 	literalToken
-	nullToken
+	nullOrNaNToken
 	numberToken
 )
 
@@ -28,7 +28,7 @@ var tokenKinds = [256]tokenKind{
 	'"': stringToken,
 	'{': containerToken, '[': containerToken,
 	't': literalToken, 'f': literalToken,
-	'n': nullToken,
+	'n': nullOrNaNToken,
 	'+': numberToken, '-': numberToken, 'i': numberToken, 'I': numberToken, 'N': numberToken,
 	'0': numberToken, '1': numberToken, '2': numberToken, '3': numberToken, '4': numberToken,
 	'5': numberToken, '6': numberToken, '7': numberToken, '8': numberToken, '9': numberToken,
@@ -61,7 +61,7 @@ func tokenEnd(json string, start int) (int, bool) {
 		return containerEnd(json, start), true
 	case literalToken:
 		return literalEnd(json, start), true
-	case nullToken:
+	case nullOrNaNToken:
 		if startsNaN(json, start) {
 			return numberEnd(json, start), true
 		}
@@ -98,7 +98,7 @@ func readToken(json string, start int) (value Result, end int, terminated bool) 
 			value.Type = False
 		}
 		return value, end, true
-	case nullToken:
+	case nullOrNaNToken:
 		if !startsNaN(json, start) {
 			end = literalEnd(json, start)
 			value.Raw = json[start:end]
@@ -155,13 +155,13 @@ func containerEnd(json string, open int) int {
 func stringEnd(json string, open int) int {
 	i := open + 1
 	for ; i+8 <= len(json); i++ {
-		if i > open+shortString {
+		if i > open+prefixScanBytes {
 			if end, ok := skipString(json, open); ok {
 				return end
 			}
 			break
 		}
-		quotes := bytesEqual(loadWord(json[i:i+8]), '"')
+		quotes := matchingBytesMask(loadWord(json[i:i+8]), '"')
 		if quotes == 0 {
 			i += 7
 			continue
@@ -177,7 +177,7 @@ func stringEnd(json string, open int) int {
 func findClosingQuote(json string, open, from int) int {
 	for i := from; i < len(json); i++ {
 		if i+8 <= len(json) {
-			quotes := bytesEqual(loadWord(json[i:i+8]), '"')
+			quotes := matchingBytesMask(loadWord(json[i:i+8]), '"')
 			if quotes == 0 {
 				i += 7
 				continue
@@ -205,12 +205,12 @@ func loadWord(s string) uint64 {
 		uint64(s[4])<<32 | uint64(s[5])<<40 | uint64(s[6])<<48 | uint64(s[7])<<56
 }
 
-func bytesEqual(word uint64, c byte) uint64 {
+func matchingBytesMask(word uint64, c byte) uint64 {
 	word ^= everyByte * uint64(c)
 	return (word - everyByte) &^ word & everyHighBit
 }
 
-func bytesBelowSpace(word uint64) uint64 {
+func belowSpaceMask(word uint64) uint64 {
 	return (word - everyByte*' ') &^ word & everyHighBit
 }
 

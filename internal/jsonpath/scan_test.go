@@ -82,6 +82,8 @@ func TestHugeArrayIndexIsRefusedInsteadOfPadded(t *testing.T) {
 		{`{"a":[]}`, "a.99999999.b"},
 		{`{"a":1}`, "a.9223372036854775807.b"},
 		{`[1]`, "9223372036854775808"},
+		{`[1]`, "4294967296"},
+		{`{"a":1}`, "a.4294967295"},
 		{`{"a":[1,2]}`, "a.9223372036854775809"},
 	} {
 		edited, err := SetRaw(edit.document, edit.path, "1")
@@ -97,6 +99,17 @@ func TestHugeArrayIndexIsRefusedInsteadOfPadded(t *testing.T) {
 				}, "%s%s in %s", prefix, path, document)
 			}
 		}
+	}
+	for _, wraps := range []struct{ document, path, want string }{
+		{`[]`, "9223372036854775808", `[7]`},
+		{`[1]`, "18446744073709551615", `[1,7]`},
+		{`[1,2]`, "18446744073709551616", `[7,2]`},
+		{`{"a":[1]}`, "a.18446744073709551615.b", `{"a":[1,{"b":7}]}`},
+		{`{"a":1}`, "a.9223372036854775808", `{"a":[7]}`},
+	} {
+		edited, err := SetRaw(wraps.document, wraps.path, "7")
+		require.NoError(t, err)
+		require.Equal(t, wraps.want, edited, "%s in %s: the index wraps to 64 bits as in sjson, so nothing is padded", wraps.path, wraps.document)
 	}
 	edited, err := SetRaw(`{"9007199254740993":0}`, "1767225600", "1")
 	require.NoError(t, err)

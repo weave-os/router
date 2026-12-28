@@ -15,12 +15,12 @@ func (s editStep) appends() bool {
 	return s.key == "-1" && !s.forced
 }
 
-func (s editStep) arrayIndex() (index int, numeric bool) {
+func (s editStep) arrayIndex() (index int64, numeric bool) {
 	if s.forced || !allDigits(s.key) {
 		return 0, false
 	}
 	value, _ := wrappingUint(s.key)
-	return int(value), true
+	return int64(value), true
 }
 
 func (s editStep) needsTooMuchPadding() bool {

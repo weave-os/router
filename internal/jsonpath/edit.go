@@ -94,10 +94,11 @@ func (e edit) bytes(document []byte, err error) ([]byte, error) {
 	if err != nil {
 		return append([]byte{}, document...), err
 	}
-	edited := make([]byte, 0, len(e.before)+len(e.middle)+len(e.after))
-	edited = append(edited, e.before...)
-	edited = append(edited, e.middle...)
-	return append(edited, e.after...), nil
+	edited := slices.Concat(readOnlyBytes(e.before), readOnlyBytes(e.middle), readOnlyBytes(e.after))
+	if edited == nil {
+		return []byte{}, nil
+	}
+	return edited, nil
 }
 
 func planSet(document, path, value string) (edit, error) {
@@ -142,7 +143,7 @@ func planInsert(parent string, steps []editStep, value string) (edit, error) {
 			return edit{}, errIndexTooLarge
 		}
 		if numeric {
-			return edit{middle: "[" + strings.Repeat("null,", max(index, 0)) + newMember(true, steps, value) + "]"}, nil
+			return edit{middle: "[" + strings.Repeat("null,", int(max(index, 0))) + newMember(true, steps, value) + "]"}, nil
 		}
 		return edit{middle: "{" + newMember(false, steps, value) + "}"}, nil
 	}
@@ -162,11 +163,11 @@ func planInsert(parent string, steps []editStep, value string) (edit, error) {
 		return edit{}, errors.New("cannot set array element for non-numeric key '" + steps[0].key + "'")
 	}
 	elements := container.Array()
-	missing := index - len(elements)
+	missing := index - int64(len(elements))
 	if missing > largestPadding {
 		return edit{}, errIndexTooLarge
 	}
-	return edit{middle: extendArray(elements, missing, separator) + newMember(true, steps, value) + "]"}, nil
+	return edit{middle: extendArray(elements, int(max(missing, 0)), separator) + newMember(true, steps, value) + "]"}, nil
 }
 
 func hasMembers(container string) bool {
@@ -186,7 +187,6 @@ func extendArray(elements []Result, missing int, separator string) string {
 		}
 		out.WriteString(element.Raw)
 	}
-	missing = max(missing, 0)
 	if len(elements) == 0 {
 		out.WriteString(strings.Repeat("null,", missing))
 	} else {
@@ -210,7 +210,7 @@ func newMember(inArray bool, steps []editStep, value string) string {
 		inArray = numeric || steps[i+1].appends()
 		if inArray {
 			out.WriteByte('[')
-			out.WriteString(strings.Repeat("null,", max(index, 0)))
+			out.WriteString(strings.Repeat("null,", int(max(index, 0))))
 			closers.WriteByte(']')
 		} else {
 			out.WriteByte('{')

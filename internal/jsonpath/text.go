@@ -46,7 +46,7 @@ func unescape(text string) string {
 func plainEnd(text string, i int) int {
 	for i+8 <= len(text) {
 		word := loadWord(text[i : i+8])
-		if special := bytesEqual(word, '\\') | bytesBelowSpace(word); special != 0 {
+		if special := matchingBytesMask(word, '\\') | belowSpaceMask(word); special != 0 {
 			return i + bits.TrailingZeros64(special)>>3
 		}
 		i += 8
@@ -70,7 +70,7 @@ func unicodeEscape(text string) (rune, int) {
 }
 
 func hexRune(digits string) rune {
-	value, _ := strconv.ParseUint(digits, 16, 32)
+	value, _ := strconv.ParseUint(digits, 16, 16)
 	return rune(value)
 }
 
