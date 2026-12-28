@@ -18,6 +18,7 @@ type codexResponseCollector struct {
 	header   http.Header
 	status   int
 	pending  []byte
+	framing  sse.Scanner
 	items    translate.ResponsesItemSnapshot
 	response []byte
 	sawEvent bool
@@ -65,7 +66,7 @@ func (c *codexResponseCollector) markProgress(root jsonpath.Result) {
 func (c *codexResponseCollector) Write(p []byte) (int, error) {
 	c.pending = append(c.pending, p...)
 	for {
-		event, n := sse.SplitNext(c.pending)
+		event, n := c.framing.Next(c.pending)
 		if n == 0 {
 			return len(p), nil
 		}

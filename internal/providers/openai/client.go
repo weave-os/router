@@ -17,7 +17,6 @@ import (
 	"weave-os/router/internal/providers/httputil"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
-	"weave-os/router/internal/sse"
 	"weave-os/router/internal/timing"
 
 	"golang.org/x/net/http/httpguts"
@@ -335,31 +334,13 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 	body := &progressReader{r: resp.Body}
 	debug := log.Enabled(ctx, slog.LevelDebug)
 	var opts []httputil.StreamOption
-	var responseFrames []byte
-	var terminalResponseError error
+	var responseFailure responsesFailureObserver
 	if prep.Endpoint == providers.EndpointResponses {
 		opts = append(opts, httputil.WithOnChunk(func(chunk []byte, first bool) {
 			if debug && first {
 				log.Debug("OpenAI upstream first chunk", "bytes", len(chunk))
 			}
-			if terminalResponseError != nil {
-				return
-			}
-			responseFrames = append(responseFrames, chunk...)
-			for {
-				event, eventByteCount := sse.SplitNext(responseFrames)
-				if eventByteCount == 0 {
-					break
-				}
-				responseFrames = responseFrames[eventByteCount:]
-				_, payload := sse.ParseJSONEvent(event)
-				if eventType := jsonpath.GetBytes(payload, "type").String(); eventType == "response.failed" || eventType == "error" {
-					terminalResponseError = &providers.UpstreamErrorResponse{Status: responsesFailureStatus(payload), Body: bytes.Clone(payload)}
-				}
-			}
-			if len(responseFrames) > 1024*1024 {
-				responseFrames = nil
-			}
+			responseFailure.observeChunk(chunk)
 		}))
 	}
 
@@ -373,13 +354,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 		}))
 	}
 	streamErr := httputil.StreamBody(ctx, cancel, idleTimeout, body, status, w, t, opts...)
-	if trailing := bytes.TrimSpace(responseFrames); terminalResponseError == nil && len(trailing) > 0 && trailing[0] == '{' &&
-		jsonpath.GetBytes(trailing, "status").String() == "failed" {
-		terminalResponseError = &providers.UpstreamErrorResponse{Status: responsesFailureStatus(trailing), Body: append([]byte(nil), trailing...)}
-	}
-	if streamErr == nil && terminalResponseError != nil {
-		streamErr = terminalResponseError
-	}
+	streamErr = responseFailure.apply(streamErr)
 	if streamErr == nil && collector != nil {
 		streamErr = collector.finish()
 	}
