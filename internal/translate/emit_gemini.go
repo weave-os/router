@@ -315,17 +315,7 @@ func openAIUserPartsGJSON(content jsonpath.Result) []string {
 				if mime == "" {
 					mime = "image/jpeg"
 				}
-				pw := newJSONWriter()
-				pw.Obj()
-				pw.Key("inlineData")
-				pw.Obj()
-				pw.Key("mimeType")
-				pw.Str(mime)
-				pw.Key("data")
-				pw.Str(data)
-				pw.EndObj()
-				pw.EndObj()
-				parts = append(parts, string(pw.Bytes()))
+				parts = append(parts, geminiOpenAIInlineImagePart(mime, data))
 			}
 			return true
 		})
