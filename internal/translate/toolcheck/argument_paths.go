@@ -75,6 +75,16 @@ func argumentLibraryPath(path []string) bool {
 	return false
 }
 
+func (document *argumentDocument) editsThroughLibrary(path []string) bool {
+	if document.libraryEdits {
+		return true
+	}
+	if argumentLibraryPath(path) {
+		return document.resolve(path) == nil
+	}
+	return document.firstSmallEdit()
+}
+
 func argumentMutationPath(path []string) string {
 	var encoded strings.Builder
 	for i, token := range path {
@@ -130,7 +140,7 @@ func (document *argumentDocument) child(node *argumentNode, token string) *argum
 	switch node.kind {
 	case argumentObject:
 		name := strings.TrimPrefix(token, ":")
-		if memberToken(name) != token {
+		if strings.HasPrefix(token, ":") != needsNamePrefix(name) {
 			return nil
 		}
 		if index := node.firstMember(name); index >= 0 && node.nextMember(index, name) < 0 {
@@ -145,40 +155,49 @@ func (document *argumentDocument) child(node *argumentNode, token string) *argum
 	return nil
 }
 
-func memberToken(name string) string {
-	if name == "" || name[0] > ':' {
-		return name
-	}
-	return ":" + name
+func needsNamePrefix(name string) bool {
+	return name != "" && name[0] <= ':'
 }
 
-func (document *argumentDocument) mutationParent(path []string) (*argumentNode, string) {
+func memberToken(name string) string {
+	if needsNamePrefix(name) {
+		return ":" + name
+	}
+	return name
+}
+
+func (document *argumentDocument) resolve(path []string) *argumentNode {
 	current := document.root
-	for _, token := range path[:len(path)-1] {
+	for _, token := range path {
 		if !document.expandChildren(current) {
-			return nil, ""
+			return nil
 		}
 		switch current.kind {
 		case argumentObject:
 			index := current.firstMember(mutationKey(token))
 			if index < 0 {
-				return nil, ""
+				return nil
 			}
 			current = current.memberNode(index)
 		case argumentArray:
 			index, ok := argumentArrayIndex(mutationKey(token))
 			if !ok || index >= len(current.arrayElements) {
-				return nil, ""
+				return nil
 			}
 			current = current.arrayElements[index].value
 		default:
-			return nil, ""
+			return nil
 		}
 	}
-	if !document.expandChildren(current) {
+	return current
+}
+
+func (document *argumentDocument) mutationParent(path []string) (*argumentNode, string) {
+	parent := document.resolve(path[:len(path)-1])
+	if parent == nil || !document.expandChildren(parent) {
 		return nil, ""
 	}
-	return current, path[len(path)-1]
+	return parent, path[len(path)-1]
 }
 
 func mutationKey(token string) string {

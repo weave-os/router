@@ -38,12 +38,20 @@ func repairArgs(schema *jsonschema.Schema, args string, verr error) (out string,
 	return out, actions
 }
 
-func applyLeafRepairs(document *argumentDocument, verr *jsonschema.ValidationError) (actions []string) {
-	leaves := collectLeaves(verr, nil)
+func repairPaths(document *argumentDocument, leaves []*jsonschema.ValidationError) [][]string {
 	paths := make([][]string, len(leaves))
 	for i, leaf := range leaves {
-		paths[i] = document.editPath(leaf.InstanceLocation)
+		switch leaf.ErrorKind.(type) {
+		case *kind.AdditionalProperties, *kind.Type:
+			paths[i] = document.editPath(leaf.InstanceLocation)
+		}
 	}
+	return paths
+}
+
+func applyLeafRepairs(document *argumentDocument, verr *jsonschema.ValidationError) (actions []string) {
+	leaves := collectLeaves(verr, nil)
+	paths := repairPaths(document, leaves)
 	for i, leaf := range leaves {
 		path := paths[i]
 		node := document.nodeAt(path)
