@@ -2,7 +2,9 @@ package translate_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"weave-os/router/internal/providers"
@@ -204,6 +206,80 @@ func TestPrepareOpenAIResponses_FromChatCompletions_NamedToolChoice(t *testing.T
 	require.NotNil(t, choice)
 	assert.Equal(t, "function", choice["type"])
 	assert.Equal(t, "bash", choice["name"])
+}
+
+func TestPrepareOpenAIResponses_FromChatCompletions_AllowedToolsChoice(t *testing.T) {
+	out := prepareChatOnResponses(t, `{
+      "model":"gpt-5.6-luna",
+      "messages":[{"role":"user","content":"hi"}],
+      "tools":[
+        {"type":"function","function":{"name":"bash","parameters":{"type":"object"}}},
+        {"type":"function","function":{"name":"search","parameters":{"type":"object"}}}
+      ],
+      "tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"required","tools":[{"type":"function","function":{"name":"bash"}},{"type":"function","function":{"name":"search"}}]}}
+    }`, chatOnResponsesOpts())
+
+	choice, _ := out["tool_choice"].(map[string]any)
+	require.NotNil(t, choice)
+	assert.Equal(t, "allowed_tools", choice["type"])
+	assert.Equal(t, "required", choice["mode"])
+	tools, _ := choice["tools"].([]any)
+	require.Len(t, tools, 2)
+	assert.Equal(t, "bash", mustAs[map[string]any](t, tools[0])["name"])
+	assert.Equal(t, "search", mustAs[map[string]any](t, tools[1])["name"])
+}
+
+func TestPrepareOpenAIResponses_FromChatCompletions_AllowedToolsBeyondEmittedCapDropped(t *testing.T) {
+	var tools strings.Builder
+	for i := range 129 {
+		if i > 0 {
+			tools.WriteByte(',')
+		}
+		fmt.Fprintf(&tools, `{"type":"function","function":{"name":"tool%d","parameters":{"type":"object"}}}`, i)
+	}
+	out := prepareChatOnResponses(t, `{
+      "model":"gpt-5.6-luna",
+      "messages":[{"role":"user","content":"hi"}],
+      "tools":[`+tools.String()+`],
+      "tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"required","tools":[{"type":"function","function":{"name":"tool128"}},{"type":"function","function":{"name":"tool0"}}]}}
+    }`, chatOnResponsesOpts())
+
+	declared, _ := out["tools"].([]any)
+	require.Len(t, declared, 128)
+	choice, _ := out["tool_choice"].(map[string]any)
+	require.NotNil(t, choice)
+	allowed, _ := choice["tools"].([]any)
+	require.Len(t, allowed, 1, "tool128 is past the 128 emitted declarations and must not be referenced")
+	assert.Equal(t, "tool0", mustAs[map[string]any](t, allowed[0])["name"])
+}
+
+func TestPrepareOpenAI_FromChatCompletions_AllowedToolsChoicePreserved(t *testing.T) {
+	env, err := translate.ParseOpenAI([]byte(`{
+      "model":"gpt-5.6-luna",
+      "messages":[{"role":"user","content":"hi"}],
+      "tools":[{"type":"function","function":{"name":"bash","parameters":{"type":"object"}}}],
+      "tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","function":{"name":"bash"}}]}}
+    }`))
+	require.NoError(t, err)
+	prep, err := env.PrepareOpenAI(nil, translate.EmitOptions{TargetProvider: providers.ProviderOpenAI, TargetModel: "gpt-5.6-luna", Capabilities: router.Lookup("gpt-5.6-luna")})
+	require.NoError(t, err)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(prep.Body, &got))
+	choice, ok := got["tool_choice"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "allowed_tools", choice["type"])
+	allowed, ok := choice["allowed_tools"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "auto", allowed["mode"])
+	tools, ok := allowed["tools"].([]any)
+	require.True(t, ok)
+	require.Len(t, tools, 1)
+	tool, ok := tools[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "function", tool["type"])
+	fn, ok := tool["function"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "bash", fn["name"])
 }
 
 // Requests using a chat-only knob must report as such so the proxy keeps them

@@ -28,6 +28,7 @@ func (e *RequestEnvelope) TranslationRequirements(endpoint router.TranslationEnd
 		req.CitationsOrSearch = len(e.NativeServerTools()) > 0
 	case FormatOpenAI:
 		req.SourceFormat = router.WireFormatOpenAI
+		req.ToolSubset = openAIToolSubset(e.body)
 		req.ReasoningReplay = hasContentType(e.body, "reasoning") || gjson.GetBytes(e.body, "reasoning").Exists()
 		req.StructuredOutput = gjson.GetBytes(e.body, "response_format").Exists()
 		req.UsageDetail = gjson.GetBytes(e.body, "stream_options.include_usage").Bool()

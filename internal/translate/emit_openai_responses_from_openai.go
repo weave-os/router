@@ -266,6 +266,24 @@ func writeResponsesToolsFromOpenAI(jw *jsonWriter, body []byte) error {
 	})
 }
 
+func emittedResponsesToolNames(body []byte) map[string]struct{} {
+	tools := gjson.GetBytes(body, "tools")
+	emitted := make(map[string]struct{})
+	count := 0
+	tools.ForEach(func(_, tool gjson.Result) bool {
+		if count >= openAIMaxTools {
+			return false
+		}
+		if t := tool.Get("type").String(); t != "function" && t != "" {
+			return true
+		}
+		count++
+		emitted[sanitizeResponsesToolAlias(tool.Get("function.name").String())] = struct{}{}
+		return true
+	})
+	return emitted
+}
+
 func writeResponsesToolChoiceFromOpenAI(jw *jsonWriter, body []byte) {
 	kind, name := openAIToolChoice(body)
 	switch kind {
@@ -286,7 +304,38 @@ func writeResponsesToolChoiceFromOpenAI(jw *jsonWriter, body []byte) {
 		jw.Key("name")
 		jw.Str(sanitizeResponsesToolAlias(name))
 		jw.EndObj()
-	case toolChoiceAbsent, toolChoiceUnrecognized:
+	case toolChoiceAbsent:
+	case toolChoiceUnrecognized:
+		if mode, names, ok := openAIAllowedTools(body); ok {
+			emitted := emittedResponsesToolNames(body)
+			var allowed []string
+			for _, name := range names {
+				if _, ok := emitted[sanitizeResponsesToolAlias(name)]; ok {
+					allowed = append(allowed, name)
+				}
+			}
+			if len(allowed) == 0 {
+				return
+			}
+			jw.Key("tool_choice")
+			jw.Obj()
+			jw.Key("type")
+			jw.Str("allowed_tools")
+			jw.Key("mode")
+			jw.Str(mode)
+			jw.Key("tools")
+			jw.Arr()
+			for _, name := range allowed {
+				jw.Obj()
+				jw.Key("type")
+				jw.Str("function")
+				jw.Key("name")
+				jw.Str(sanitizeResponsesToolAlias(name))
+				jw.EndObj()
+			}
+			jw.EndArr()
+			jw.EndObj()
+		}
 	}
 }
 
