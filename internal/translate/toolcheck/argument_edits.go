@@ -145,7 +145,7 @@ func (document *argumentDocument) install(path []string, value *argumentNode) bo
 }
 
 func (document *argumentDocument) installNode(node *argumentNode, path []string, value *argumentNode) bool {
-	if len(path) == 2 && path[1] == "" {
+	if len(path) == 2 && path[1] == "" && document.resolveFrom(node, path) == nil {
 		return node.installMissingPath(path, value)
 	}
 	if !document.expandChildren(node) {

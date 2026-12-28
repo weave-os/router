@@ -167,7 +167,10 @@ func memberToken(name string) string {
 }
 
 func (document *argumentDocument) resolve(path []string) *argumentNode {
-	current := document.root
+	return document.resolveFrom(document.root, path)
+}
+
+func (document *argumentDocument) resolveFrom(current *argumentNode, path []string) *argumentNode {
 	for _, token := range path {
 		if !document.expandChildren(current) {
 			return nil
