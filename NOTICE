@@ -14,3 +14,9 @@ transcript condenser to Weave's normalized conversation representation.
 Switchyard is licensed under the Apache License, Version 2.0.
 Its original notices are retained under internal/router/llmescalation/ in
 the source distribution. Switchyard is not bundled in the npm installer.
+
+The router server includes software adapted from gjson 1.18.0 and sjson 1.2.5:
+Copyright (c) 2016 Josh Baker
+
+gjson and sjson are licensed under the MIT License. Their notice is retained in
+internal/jsonpath/NOTICE in the source distribution.
