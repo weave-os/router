@@ -84,8 +84,8 @@ func FuzzArgumentDocumentEdits(f *testing.F) {
 				if len(path) > 1 {
 					parent = gjson.Get(oracle, argumentOraclePath(path[:len(path)-1]))
 				}
-				if !parent.IsObject() {
-					continue // AdditionalProperties repairs delete object members only.
+				if !argumentFuzzDeletes(parent, path) {
+					continue
 				}
 				next, err = sjson.Delete(oracle, encodedPath)
 				_, ok = document.delete(path)
@@ -107,6 +107,13 @@ func FuzzArgumentDocumentEdits(f *testing.F) {
 			}
 		}
 	})
+}
+
+// Repairs delete object members only. SJSON cuts the wrong text for a name that
+// starts with a quote, so it cannot check those.
+func argumentFuzzDeletes(parent gjson.Result, path []string) bool {
+	name := strings.TrimPrefix(path[len(path)-1], ":")
+	return parent.IsObject() && !strings.HasPrefix(name, `"`)
 }
 
 func argumentFuzzPaths(value gjson.Result, prefix []string, paths [][]string) [][]string {
@@ -140,7 +147,7 @@ func argumentOraclePath(path []string) string {
 		}
 		for _, r := range token {
 			switch r {
-			case '.', '*', '?', '\\', '|', '#', '@':
+			case '.', '*', '?', '\\', '|', '#', '@', '!', '[', '{':
 				encoded.WriteByte('\\')
 			}
 			encoded.WriteRune(r)

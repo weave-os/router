@@ -1113,7 +1113,7 @@ func (t *ResponsesWriter) rewriteNativeResponsesPayload(data []byte) ([]byte, bo
 		return t.prefixNativeBadge(data, path)
 
 	case "response.completed", "response.incomplete":
-		output := root.Get("response.output")
+		output := root.Get("response").Get("output")
 		if !output.IsArray() {
 			return data, false
 		}

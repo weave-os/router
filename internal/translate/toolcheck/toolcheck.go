@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/tidwall/gjson"
@@ -239,6 +240,22 @@ func validate(schema *jsonschema.Schema, args string) (verr error) {
 	return schema.Validate(instance)
 }
 
+func droppableMember(name string, required map[string]struct{}) bool {
+	_, isRequired := required[name]
+	return !isRequired && utf8.ValidString(name)
+}
+
+func deleteMember(args, name string) (out string, ok bool) {
+	path := []string{memberToken(name)}
+	if !argumentLibraryPath(path) {
+		out, err := sjson.Delete(args, argumentMutationPath(path))
+		return out, err == nil
+	}
+	document := newArgumentDocument(args)
+	_, ok = document.delete(path)
+	return document.materialize(), ok
+}
+
 func normalizeArgs(args string, required map[string]struct{}) (out string, actions []string) {
 	parsed := gjson.Parse(args)
 	if !parsed.IsObject() {
@@ -259,7 +276,7 @@ func normalizeArgs(args string, required map[string]struct{}) (out string, actio
 		if (value.Type != gjson.String || value.Str != "") && value.Type != gjson.Null {
 			return true
 		}
-		if _, req := required[key.Str]; req {
+		if !droppableMember(key.Str, required) {
 			return true
 		}
 		if !found {
@@ -281,9 +298,9 @@ func normalizeArgs(args string, required map[string]struct{}) (out string, actio
 		if len(args) >= 512 && firstIsRootMember && first.key != "" && mutationKey(first.key) == first.key && !argumentLibraryPath([]string{first.key}) {
 			out = removeFirstArgumentMember(args, parsed.Index, firstValueEnd)
 		} else {
-			var err error
-			out, err = sjson.Delete(args, argumentMutationPath([]string{first.key}))
-			if err != nil {
+			var ok bool
+			out, ok = deleteMember(args, first.key)
+			if !ok {
 				return args, nil
 			}
 		}
@@ -295,7 +312,7 @@ func normalizeArgs(args string, required map[string]struct{}) (out string, actio
 	document := newArgumentDocument(args)
 	document.rootMemberCapacity = memberCount
 	for _, member := range optional {
-		if _, ok := document.delete([]string{member.key}); !ok {
+		if _, ok := document.delete([]string{memberToken(member.key)}); !ok {
 			continue
 		}
 		if member.valueType == gjson.String {

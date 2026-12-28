@@ -74,7 +74,7 @@ func rewriteReadResultPrefixes(blockRaw string) (string, error) {
 	}
 	out := blockRaw
 	var err error
-	content.ForEach(func(index, part gjson.Result) bool {
+	listOnly(content).ForEach(func(index, part gjson.Result) bool {
 		if part.Get("type").String() != "text" {
 			return true
 		}
@@ -86,7 +86,7 @@ func rewriteReadResultPrefixes(blockRaw string) (string, error) {
 
 func rewriteEditToolDescriptions(body []byte) ([]byte, error) {
 	var err error
-	gjson.GetBytes(body, "tools").ForEach(func(index, tool gjson.Result) bool {
+	listOnly(gjson.GetBytes(body, "tools")).ForEach(func(index, tool gjson.Result) bool {
 		name := tool.Get("name").String()
 		if name != "Edit" && name != "MultiEdit" {
 			return true

@@ -151,9 +151,10 @@ func isJSONMediaType(contentType string) bool {
 
 func restoreAnthropicResponseToolNames(body []byte, names map[string]string) ([]byte, error) {
 	var edits []anthropicToolNameEdit
-	for _, path := range []string{"content_block", "content", "message.content"} {
+	for _, path := range []string{"content_block", "content"} {
 		collectAnthropicToolNameEdits(gjson.GetBytes(body, path), path, names, true, &edits)
 	}
+	collectAnthropicToolNameEdits(gjson.GetBytes(body, "message").Get("content"), "message.content", names, true, &edits)
 	rewritten, err := applyAnthropicToolNameEdits(body, edits)
 	if err != nil || bytes.Equal(rewritten, body) {
 		return rewritten, err

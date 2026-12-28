@@ -8,7 +8,10 @@ import (
 )
 
 func (document *argumentDocument) delete(path []string) (changed, ok bool) {
-	if document.firstSmallEdit() || document.libraryEdits || argumentLibraryPath(path) {
+	if !document.libraryEdits && argumentLibraryPath(path) && document.resolve(path) == nil {
+		return false, !document.failed
+	}
+	if document.editsThroughLibrary(path) {
 		current := document.materialize()
 		raw, err := sjson.Delete(current, argumentMutationPath(path))
 		if err != nil {
@@ -123,7 +126,7 @@ func (document *argumentDocument) replace(path []string, raw string) bool {
 }
 
 func (document *argumentDocument) install(path []string, value *argumentNode) bool {
-	if document.firstSmallEdit() || document.libraryEdits || argumentLibraryPath(path) {
+	if document.editsThroughLibrary(path) {
 		var replacement strings.Builder
 		value.writeTo(&replacement)
 		raw, err := sjson.SetRaw(document.materialize(), argumentMutationPath(path), replacement.String())
@@ -238,7 +241,7 @@ func (node *argumentNode) addMember(key string, value *argumentNode) {
 }
 
 func (document *argumentDocument) wrap(path []string, value *argumentNode) bool {
-	if document.firstSmallEdit() || document.libraryEdits || argumentLibraryPath(path) {
+	if document.editsThroughLibrary(path) {
 		return document.install(path, newArgumentArray(value))
 	}
 	if invalidArgumentPath(path) {
