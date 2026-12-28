@@ -10,14 +10,13 @@ import (
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/httpbody"
 	"weave-os/router/internal/ingress"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 func PrepareHandoffHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.ErrorVocabulary) gin.HandlerFunc {
@@ -43,13 +42,13 @@ func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.Err
 			return
 		}
 
-		msgs := gjson.GetBytes(body, "messages")
+		msgs := jsonpath.GetBytes(body, "messages")
 		log.Debug("inbound anthropic request",
 			"body_bytes", len(body),
 			"message_count", int(msgs.Get("#").Int()),
-			"system_chars", len(gjson.GetBytes(body, "system").String()),
-			"model", gjson.GetBytes(body, "model").String(),
-			"max_tokens", gjson.GetBytes(body, "max_tokens").Int(),
+			"system_chars", len(jsonpath.GetBytes(body, "system").String()),
+			"model", jsonpath.GetBytes(body, "model").String(),
+			"max_tokens", jsonpath.GetBytes(body, "max_tokens").Int(),
 			"session_id", c.Request.Header.Get("X-Claude-Code-Session-Id"),
 		)
 
@@ -122,11 +121,11 @@ func withoutUpstreamGatewayEndUser(ctx context.Context, body []byte) ([]byte, er
 	if _, isUpstreamGateway := requestcontext.UpstreamGatewayFrom(ctx); !isUpstreamGateway {
 		return body, nil
 	}
-	return sjson.DeleteBytes(body, "metadata.user_id")
+	return jsonpath.DeleteBytes(body, "metadata.user_id")
 }
 
 func stashClientIdentity(ctx context.Context, h http.Header, body []byte) context.Context {
-	metaRaw := gjson.GetBytes(body, "metadata.user_id").String()
+	metaRaw := jsonpath.GetBytes(body, "metadata.user_id").String()
 	meta := requestcontext.ParseClaudeCodeMetadata(metaRaw)
 
 	id := requestcontext.ClientIdentityFromHeaders(h)
