@@ -1,0 +1,25 @@
+internal/providers/anthropic/client.go
+  s_e8f957fa41345e::t_93abc1eb666f5f 15,84,89
+internal/providers/anthropic/list_models.go
+  s_e8f957fa41345e::t_cc9bff72ff7708 13,94-95
+internal/providers/anthropic/rejection.go
+  s_e8f957fa41345e::t_31e265e09386d3 8,26,38
+internal/providers/anthropic/subscription_identity.go
+  s_e8f957fa41345e::t_7c7f2c923155c7 7,18,38,61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3509eff72db9e5cf7bf0a931a65014fbabefd7cd",
+  "prompts": {},
+  "sessions": {
+    "s_e8f957fa41345e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ad15965c-f9cf-4c1b-b492-832cbc6246c4",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

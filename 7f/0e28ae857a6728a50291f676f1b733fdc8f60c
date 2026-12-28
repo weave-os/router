@@ -1,0 +1,14 @@
+internal/providers/google/cloud_code_client.go
+  h_16c9377d4ebc00 12,29,37,41,44,102,136
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7f0e28ae857a6728a50291f676f1b733fdc8f60c",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

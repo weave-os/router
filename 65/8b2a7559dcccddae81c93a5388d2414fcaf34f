@@ -1,0 +1,20 @@
+internal/proxy/work_metadata_test.go
+  s_09dd36e7d4c995::t_97b54047f2d9ed 5
+  s_09dd36e7d4c995::t_092e4547c04b1d 42-48,50-51,56,60,62,67,71-72,74-79,108-168
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "658b2a7559dcccddae81c93a5388d2414fcaf34f",
+  "prompts": {},
+  "sessions": {
+    "s_09dd36e7d4c995": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23e10-1309-7ec2-aa32-7ed8f32feb47",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Drew Bailey <drew@workweave.ai>"
+    }
+  }
+}
