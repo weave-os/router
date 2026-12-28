@@ -13,7 +13,7 @@ func count(field jsonpath.Result) Count {
 	return Reported(int(field.Int()))
 }
 
-func parseAnthropic(object jsonpath.Result) Facts {
+func ParseAnthropic(object jsonpath.Result) Facts {
 	if !object.IsObject() {
 		return Facts{}
 	}
@@ -28,7 +28,7 @@ func parseAnthropic(object jsonpath.Result) Facts {
 	}
 }
 
-func parseOpenAI(object jsonpath.Result) Facts {
+func ParseOpenAI(object jsonpath.Result) Facts {
 	if !object.IsObject() {
 		return Facts{}
 	}
@@ -63,7 +63,7 @@ func parseOpenAI(object jsonpath.Result) Facts {
 	return f
 }
 
-func parseGemini(object jsonpath.Result) Facts {
+func ParseGemini(object jsonpath.Result) Facts {
 	if !object.IsObject() {
 		return Facts{}
 	}
