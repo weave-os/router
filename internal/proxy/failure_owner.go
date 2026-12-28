@@ -124,7 +124,7 @@ func dispatchErrorKindOwner(kind ingress.DispatchErrorKind) turnrecord.FailureOw
 		ingress.DispatchErrorAllowlistEmptiesPool, ingress.DispatchErrorGatewayServesNoModel, ingress.DispatchErrorNoRoutableModels,
 		ingress.DispatchErrorProductIneligible, ingress.DispatchErrorSubscriptionClientAppRefused, ingress.DispatchErrorClaudeEnterpriseOnly,
 		ingress.DispatchErrorWeaveCreditsDisabled, ingress.DispatchErrorSubscriptionUnavailableForTurn,
-		ingress.DispatchErrorToolSchemaTooLarge:
+		ingress.DispatchErrorToolSchemaTooLarge, ingress.DispatchErrorUnsupportedResponsesInput:
 		return turnrecord.FailureOwnerClient
 	default:
 		return turnrecord.FailureOwnerUnknown
