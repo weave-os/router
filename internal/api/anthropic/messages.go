@@ -8,6 +8,7 @@ import (
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/conversation"
+	"weave-os/router/internal/httpbody"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/observability/logsafe"
@@ -97,7 +98,7 @@ func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.Err
 }
 
 func readMessagesBody(c *gin.Context, log *slog.Logger) ([]byte, error) {
-	body, err := requestcontext.ReadBody(c.Request.Body)
+	body, err := httpbody.Read(c.Request.Body)
 	if err != nil {
 		log.Debug("Failed to read request body", "err", err)
 		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body.")

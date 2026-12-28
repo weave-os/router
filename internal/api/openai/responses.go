@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/httpbody"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/observability/logsafe"
@@ -22,7 +23,7 @@ func ResponsesHandler(svc Responses, authSvc *auth.Service, vocab ingress.ErrorV
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
 
-		body, err := requestcontext.ReadBody(c.Request.Body)
+		body, err := httpbody.Read(c.Request.Body)
 		if err != nil {
 			log.Debug("Failed to read request body", "err", err)
 			writeOpenAIError(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body.")
