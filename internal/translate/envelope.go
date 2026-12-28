@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync/atomic"
 
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
@@ -35,7 +34,7 @@ type RequestEnvelope struct {
 
 	threadDiscriminator *string
 
-	stats atomic.Pointer[envelopeBodyStats]
+	bodyMemos
 }
 
 type envelopeBodyStats struct {
@@ -49,7 +48,7 @@ type envelopeBodyStats struct {
 func (e *RequestEnvelope) setBody(body []byte) {
 	e.body = body
 	e.routeShape = nil
-	e.stats.Store(nil)
+	e.forget()
 }
 
 func (e *RequestEnvelope) bodyStats() *envelopeBodyStats {

@@ -22,38 +22,7 @@ type ToolResultErrorStats struct {
 }
 
 func (e *RequestEnvelope) ToolResultErrors() ToolResultErrorStats {
-	if e.format != FormatAnthropic {
-		return ToolResultErrorStats{}
-	}
-	var stats ToolResultErrorStats
-	msgs := gjson.GetBytes(e.body, "messages")
-	if !msgs.IsArray() {
-		return stats
-	}
-	msgs.ForEach(func(_, msg gjson.Result) bool {
-		if msg.Get("role").String() != "user" {
-			return true
-		}
-		content := msg.Get("content")
-		if !content.IsArray() {
-			return true
-		}
-		content.ForEach(func(_, block gjson.Result) bool {
-			if block.Get("type").String() != "tool_result" {
-				return true
-			}
-			stats.Total++
-			if toolResultIsErrored(block) {
-				stats.Errored++
-				stats.TrailingErrStreak++
-			} else {
-				stats.TrailingErrStreak = 0
-			}
-			return true
-		})
-		return true
-	})
-	return stats
+	return e.toolHistory().results
 }
 
 func toolResultIsErrored(block gjson.Result) bool {
@@ -95,64 +64,11 @@ type ToolCallOutcome struct {
 }
 
 func (e *RequestEnvelope) AssistantToolCallOutcomes() []ToolCallOutcome {
-	if e.format != FormatAnthropic {
-		return nil
-	}
-	msgs := gjson.GetBytes(e.body, "messages")
-	if !msgs.IsArray() {
-		return nil
-	}
-	errored := toolResultOutcomesByID(msgs)
-	var out []ToolCallOutcome
-	msgs.ForEach(func(_, msg gjson.Result) bool {
-		if msg.Get("role").String() != "assistant" {
-			return true
-		}
-		content := msg.Get("content")
-		if !content.IsArray() {
-			return true
-		}
-		content.ForEach(func(_, block gjson.Result) bool {
-			if block.Get("type").String() != "tool_use" {
-				return true
-			}
-			name := block.Get("name").String()
-			if name == "" {
-				return true
-			}
-			isErr, resolved := errored[block.Get("id").String()]
-			out = append(out, ToolCallOutcome{Name: name, Resolved: resolved, Errored: isErr})
-			return true
-		})
-		return true
-	})
-	return out
+	return e.toolHistory().calls
 }
 
-func toolResultOutcomesByID(msgs gjson.Result) map[string]bool {
-	out := make(map[string]bool)
-	msgs.ForEach(func(_, msg gjson.Result) bool {
-		if msg.Get("role").String() != "user" {
-			return true
-		}
-		content := msg.Get("content")
-		if !content.IsArray() {
-			return true
-		}
-		content.ForEach(func(_, block gjson.Result) bool {
-			if block.Get("type").String() != "tool_result" {
-				return true
-			}
-			id := block.Get("tool_use_id").String()
-			if id == "" {
-				return true
-			}
-			out[id] = toolResultIsErrored(block)
-			return true
-		})
-		return true
-	})
-	return out
+func (e *RequestEnvelope) LatestToolCallOutcomes() []ToolCallOutcome {
+	return e.toolHistory().latestCalls
 }
 
 type ToolCallFilePath struct {
@@ -161,103 +77,116 @@ type ToolCallFilePath struct {
 }
 
 func (e *RequestEnvelope) AssistantToolCallFilePaths() []ToolCallFilePath {
-	if e.format != FormatAnthropic {
-		return nil
-	}
-	msgs := gjson.GetBytes(e.body, "messages")
-	if !msgs.IsArray() {
-		return nil
-	}
-	var out []ToolCallFilePath
-	msgs.ForEach(func(_, msg gjson.Result) bool {
-		if msg.Get("role").String() != "assistant" {
-			return true
-		}
-		content := msg.Get("content")
-		if !content.IsArray() {
-			return true
-		}
-		content.ForEach(func(_, block gjson.Result) bool {
-			if block.Get("type").String() != "tool_use" {
-				return true
-			}
-			name := block.Get("name").String()
-			if name == "" {
-				return true
-			}
-			path := block.Get("input.file_path").String()
-			if path == "" {
-				path = block.Get("input.notebook_path").String()
-			}
-			if path == "" {
-				return true
-			}
-			out = append(out, ToolCallFilePath{Name: name, Path: path})
-			return true
-		})
-		return true
-	})
-	return out
+	return e.toolHistory().filePaths
 }
 
 func (e *RequestEnvelope) TrailingAssistantMonologue() int {
-	if e.format != FormatAnthropic {
-		return 0
-	}
-	msgs := gjson.GetBytes(e.body, "messages")
-	if !msgs.IsArray() {
-		return 0
-	}
-	all := msgs.Array()
-	streak := 0
-	for i := len(all) - 1; i >= 0; i-- {
-		msg := all[i]
-		switch msg.Get("role").String() {
-		case "assistant":
-			if assistantHasRealToolUse(msg) {
-				return streak
-			}
-			streak++
-		case "user":
-			if userHasNonToolResultContent(msg) {
-				return streak
-			}
-		}
-	}
-	return streak
+	return e.toolHistory().trailingMonologue
 }
 
-func assistantHasRealToolUse(msg gjson.Result) bool {
-	content := msg.Get("content")
-	if !content.IsArray() {
-		return false
+type toolHistory struct {
+	results           ToolResultErrorStats
+	calls             []ToolCallOutcome
+	latestCalls       []ToolCallOutcome
+	filePaths         []ToolCallFilePath
+	trailingMonologue int
+}
+
+func (e *RequestEnvelope) toolHistory() *toolHistory {
+	if e.format != FormatAnthropic {
+		return &toolHistory{}
 	}
-	has := false
+	if cached := e.tools.Load(); cached != nil {
+		return cached
+	}
+	history := readAnthropicToolHistory(e.body)
+	e.tools.Store(history)
+	return history
+}
+
+type toolHistoryReader struct {
+	history         *toolHistory
+	callIDs         []string
+	resultErrors    map[string]bool
+	latestCallsFrom int
+}
+
+func readAnthropicToolHistory(body []byte) *toolHistory {
+	history := &toolHistory{}
+	msgs := gjson.GetBytes(body, "messages")
+	if !msgs.IsArray() {
+		return history
+	}
+	reader := toolHistoryReader{history: history, resultErrors: make(map[string]bool)}
+	msgs.ForEach(func(_, msg gjson.Result) bool {
+		switch msg.Get("role").String() {
+		case "assistant":
+			reader.readAssistant(msg.Get("content"))
+		case "user":
+			reader.readUser(msg.Get("content"))
+		}
+		return true
+	})
+	for i, id := range reader.callIDs {
+		history.calls[i].Errored, history.calls[i].Resolved = reader.resultErrors[id]
+	}
+	if len(history.calls) > reader.latestCallsFrom {
+		history.latestCalls = history.calls[reader.latestCallsFrom:]
+	}
+	return history
+}
+
+func (r *toolHistoryReader) readAssistant(content gjson.Result) {
+	r.latestCallsFrom = len(r.history.calls)
+	r.history.trailingMonologue++
+	if !content.IsArray() {
+		return
+	}
 	content.ForEach(func(_, block gjson.Result) bool {
 		if block.Get("type").String() != "tool_use" {
 			return true
 		}
-		has = true
-		return false
-	})
-	return has
-}
-
-func userHasNonToolResultContent(msg gjson.Result) bool {
-	content := msg.Get("content")
-	if content.Type == gjson.String {
-		return content.String() != ""
-	}
-	if !content.IsArray() {
-		return false
-	}
-	has := false
-	content.ForEach(func(_, block gjson.Result) bool {
-		if block.Get("type").String() == "tool_result" {
+		r.history.trailingMonologue = 0
+		name := strings.Clone(block.Get("name").String())
+		if name == "" {
 			return true
 		}
-		has = true
-		return false
+		r.callIDs = append(r.callIDs, block.Get("id").String())
+		r.history.calls = append(r.history.calls, ToolCallOutcome{Name: name})
+		path := block.Get("input.file_path").String()
+		if path == "" {
+			path = block.Get("input.notebook_path").String()
+		}
+		if path != "" {
+			r.history.filePaths = append(r.history.filePaths, ToolCallFilePath{Name: name, Path: strings.Clone(path)})
+		}
+		return true
 	})
-	return has
+}
+
+func (r *toolHistoryReader) readUser(content gjson.Result) {
+	if content.Type == gjson.String && content.String() != "" {
+		r.history.trailingMonologue = 0
+	}
+	if !content.IsArray() {
+		return
+	}
+	content.ForEach(func(_, block gjson.Result) bool {
+		if block.Get("type").String() != "tool_result" {
+			r.history.trailingMonologue = 0
+			return true
+		}
+		errored := toolResultIsErrored(block)
+		r.history.results.Total++
+		if errored {
+			r.history.results.Errored++
+			r.history.results.TrailingErrStreak++
+		} else {
+			r.history.results.TrailingErrStreak = 0
+		}
+		if id := block.Get("tool_use_id").String(); id != "" {
+			r.resultErrors[id] = errored
+		}
+		return true
+	})
 }
