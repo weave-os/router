@@ -256,8 +256,8 @@ mode.
   only while the row still holds this decision. The response is
   `202 {"applied": true|false}` with an `X-Request-Id`; `applied` is `false`
   when the session has a newer decision, the callback is a repeat, the
-  stored decision has expired, or the decision was for a prompt suggestion.
-  Errors
+  stored decision has expired, or the decision was for a prompt suggestion
+  on a turn that was not forced. Errors
   use the envelope below: `400 invalid_request` (missing token header,
   malformed body, missing `model` or `usage`, a negative or non-integer
   count), `401` and `403` as on `/v1/route`, `404 route_not_found` (token

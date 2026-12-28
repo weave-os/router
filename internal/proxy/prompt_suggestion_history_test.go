@@ -52,7 +52,7 @@ func claudePick(model, group string, confidence float32) router.Decision {
 
 type ratedConversation struct {
 	t         *testing.T
-	h         *goldenHarness
+	harness   *goldenHarness
 	rater     *stagedRouter
 	ingress   string
 	clientApp string
@@ -62,7 +62,7 @@ type ratedConversation struct {
 func newRatedConversation(t *testing.T, ingress, clientApp string, upstreams map[string][]goldenStep) *ratedConversation {
 	t.Helper()
 	c := &ratedConversation{t: t, rater: &stagedRouter{}, ingress: ingress, clientApp: clientApp}
-	c.h = newGoldenHarness(t, goldenScenario{ingress: ingress, upstreams: upstreams, configure: func(svc *proxy.Service, _ *goldenHarness) *proxy.Service {
+	c.harness = newGoldenHarness(t, goldenScenario{ingress: ingress, upstreams: upstreams, configure: func(svc *proxy.Service, _ *goldenHarness) *proxy.Service {
 		return svc.WithPolicyStrategy(policy.StrategySpec{Strategy: router.StrategyHMMEmbedding, Router: c.rater, Capabilities: policy.Capabilities{AuthoritativePerTurnSelection: true}})
 	}})
 	return c
@@ -75,7 +75,7 @@ func (c *ratedConversation) requestContext(ctx context.Context) context.Context 
 func (c *ratedConversation) serve(pick router.Decision, body string, headers map[string]string) string {
 	c.t.Helper()
 	c.rater.pick = pick
-	trace := c.h.serve(c.t, c.ingress, goldenRequest{body: body, advance: 20 * time.Second, decorateContext: c.requestContext, headers: headers})
+	trace := c.harness.serve(c.t, c.ingress, goldenRequest{body: body, advance: 20 * time.Second, decorateContext: c.requestContext, headers: headers})
 	return trace.Response.Headers["X-Router-Model"]
 }
 
@@ -86,7 +86,7 @@ func (c *ratedConversation) message(stream bool, pick router.Decision, messages 
 
 func (c *ratedConversation) routeOnly(pick router.Decision, messages ...string) string {
 	c.t.Helper()
-	c.h.clock.Advance(20 * time.Second)
+	c.harness.clock.Advance(20 * time.Second)
 	c.rater.pick = pick
 	ctx := context.WithValue(c.requestContext(context.Background()), requestcontext.APIKeyIDContextKey{}, "golden-key")
 	ctx = context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, goldenInstallationID)
@@ -94,17 +94,17 @@ func (c *ratedConversation) routeOnly(pick router.Decision, messages ...string) 
 	ctx = flags.WithOverrides(ctx, flags.Overrides{Strings: map[flags.Key]string{flags.KeyRouteDecisionFormat: string(flags.RouteDecisionFormatCompact)}})
 	headers := http.Header{}
 	headers.Set(requestcontext.ClaudeCodeSessionHeader, "session")
-	routed, err := c.h.svc.RouteAnthropicRequest(ctx, []byte(fmt.Sprintf(`{"model":"weave-auto","stream":true,"max_tokens":32000,"tools":%s,"messages":[%s]}`, goldenConversationTools, strings.Join(messages, ","))), headers)
+	routed, err := c.harness.svc.RouteAnthropicRequest(ctx, []byte(fmt.Sprintf(`{"model":"weave-auto","stream":true,"max_tokens":32000,"tools":%s,"messages":[%s]}`, goldenConversationTools, strings.Join(messages, ","))), headers)
 	require.NoError(c.t, err)
 	return routed.Model
 }
 
 func (c *ratedConversation) history() sessionpin.Pin {
 	c.t.Helper()
-	c.h.rec.mu.Lock()
-	defer c.h.rec.mu.Unlock()
+	c.harness.rec.mu.Lock()
+	defer c.harness.rec.mu.Unlock()
 	var rows []sessionpin.Pin
-	for key, pin := range c.h.pins.pins {
+	for key, pin := range c.harness.pins.pins {
 		if strings.HasSuffix(key, "_hmm_history") {
 			rows = append(rows, pin)
 		}
@@ -118,7 +118,7 @@ func claudeReplies() map[string][]goldenStep {
 		`{"id":"msg_up","type":"message","role":"assistant","model":"upstream","content":[{"type":"text","text":"reply"}],"stop_reason":"end_turn","usage":{"input_tokens":100,"cache_read_input_tokens":29000,"cache_creation_input_tokens":900,"output_tokens":80}}`})}}
 }
 
-func (c *ratedConversation) messageOnly(pick router.Decision, messages ...string) string {
+func (c *ratedConversation) messageNonStreaming(pick router.Decision, messages ...string) string {
 	c.t.Helper()
 	return c.message(false, pick, messages...)
 }
@@ -130,8 +130,8 @@ func TestPromptSuggestionLeavesConversationModelAndVotesAlone(t *testing.T) {
 		suggestionSystem string
 		send             func(*ratedConversation, router.Decision, ...string) string
 	}{
-		{name: "messages", send: (*ratedConversation).messageOnly},
-		{name: "messages marked as a subagent", suggestionSystem: "x-anthropic-billing-header: cc_version=2.1.358.abc; cc_entrypoint=cli; cc_is_subagent=true;\n", send: (*ratedConversation).messageOnly},
+		{name: "messages", send: (*ratedConversation).messageNonStreaming},
+		{name: "messages marked as a subagent", suggestionSystem: "x-anthropic-billing-header: cc_version=2.1.358.abc; cc_entrypoint=cli; cc_is_subagent=true;\n", send: (*ratedConversation).messageNonStreaming},
 		{name: "route", send: (*ratedConversation).routeOnly},
 	} {
 		t.Run(endpoint.name, func(t *testing.T) {
@@ -183,7 +183,7 @@ func TestShortHeldPromptSuggestionKeepsConversationHistoryLive(t *testing.T) {
 
 			require.Equal(t, goldenCompatModel, c.message(true, claudePick(strongModel, "high", .40), opening, done, conversationUser(shortReply.lastUserText)))
 
-			assert.Equal(t, shortReply.staysLive, c.history().PinnedUntil.After(c.h.clock.Now()))
+			assert.Equal(t, shortReply.staysLive, c.history().PinnedUntil.After(c.harness.clock.Now()))
 			assert.Equal(t, shortReply.staysLive, assert.ObjectsAreEqual(firstTurn, c.history()))
 		})
 	}
@@ -194,7 +194,7 @@ func TestOrdinaryTurnsStillRecordConversationHistory(t *testing.T) {
 	toolUse, toolResult := conversationToolUse("toolu_1", "Bash", `{"command":"ls"}`), conversationToolResult("toolu_1", "a.go")
 	quotesMarker := conversationUser("why does the log say [SUGGESTION MODE: Suggest what the user might naturally type next]?")
 	for name, send := range map[string]func(*ratedConversation, router.Decision, ...string) string{
-		"messages": (*ratedConversation).messageOnly,
+		"messages": (*ratedConversation).messageNonStreaming,
 		"route":    (*ratedConversation).routeOnly,
 	} {
 		t.Run(name, func(t *testing.T) {
