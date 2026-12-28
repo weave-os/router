@@ -37,7 +37,7 @@ func ClampReasoningLevel(spec router.ModelSpec, level string) string {
 	if containsReasoningLevel(levels, level) {
 		return level
 	}
-	return nearestReasoningLevel(levels, level)
+	return nearestReasoningLevel(levels, ResolveForceEffort(spec, level))
 }
 
 func responsesReasoningEffort(eff, model string) string {
