@@ -40,7 +40,7 @@ func (s *Service) anthropicRoutingRequest(
 	if err != nil {
 		return ctx, "", nil, router.Request{}, err
 	}
-	cleanBody, modelVariant1M, err := cleanRouteBody(log, input.body)
+	cleanBody, modelVariant1M, err := cleanRouteBody(log, input.endpoint, input.body)
 	if err != nil {
 		return ctx, "", nil, router.Request{}, err
 	}
@@ -54,6 +54,10 @@ func (s *Service) anthropicRoutingRequest(
 
 	ctx = requestcontext.WithClientIdentity(ctx, clientIdentity)
 	ctx = requestcontext.WithClientBudget(ctx, resolveClientBudget(clientIdentity, headers, env.Model(), modelVariant1M))
+
+	if input.endpoint == router.EndpointGeminiGenerate {
+		requirements = geminiTranslationRequirements(ctx, env)
+	}
 
 	apiKeyID, _ := ctx.Value(requestcontext.APIKeyIDContextKey{}).(string)
 	ctx = withResponsesContinuation(ctx, s.pinStore, apiKeyID, input.previousResponseID)
@@ -86,6 +90,12 @@ func (s *Service) anthropicRoutingRequest(
 	if paidFallbackForbidden(ctx) {
 		eligibility.EnabledProviders = restrictToFundedProviders(ctx, headers, eligibility.EnabledProviders)
 	}
+	if input.endpoint == router.EndpointGeminiGenerate {
+		eligibility.EnabledProviders, err = restrictToGeminiRouteProviders(eligibility.EnabledProviders, s.engine.Clients().NameSet(), requirements.CrossFormatEmit)
+		if err != nil {
+			return ctx, "", nil, router.Request{}, err
+		}
+	}
 	_, prefiltered := prefilterTurn(ctx, s, turnPrefilterInput{
 		env: env, feats: features, eligibility: eligibility, header: headers, excludeAdvisorOutranking: true, log: log,
 	})
@@ -105,12 +115,17 @@ func (s *Service) anthropicRoutingRequest(
 	return ctx, strategy, env, req, nil
 }
 
-func cleanRouteBody(log *slog.Logger, body []byte) ([]byte, bool, error) {
-	cleanBody, err := stripRoutingMarkerFromMessages(body)
+func cleanRouteBody(log *slog.Logger, endpoint router.TranslationEndpoint, body []byte) ([]byte, bool, error) {
+	stripMarker, stripFooter := stripRoutingMarkerFromMessages, translate.StripFeedbackFooterFromMessages
+	if endpoint == router.EndpointGeminiGenerate {
+		stripMarker = translate.StripRoutingMarkerFromGeminiContents
+		stripFooter = translate.StripFeedbackFooterFromGeminiContents
+	}
+	cleanBody, err := stripMarker(body)
 	if err != nil {
 		return nil, false, fmt.Errorf("strip routing marker: %w", err)
 	}
-	if withoutFooter, footerErr := translate.StripFeedbackFooterFromMessages(cleanBody); footerErr != nil {
+	if withoutFooter, footerErr := stripFooter(cleanBody); footerErr != nil {
 		log.Error("Failed to strip feedback footer from route preview", "err", footerErr)
 	} else {
 		cleanBody = withoutFooter

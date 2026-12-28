@@ -37,7 +37,31 @@ func ConversationCarriesMedia(body []byte, endpoint router.TranslationEndpoint) 
 	if endpoint == router.EndpointOpenAIResponses {
 		return conversationCarriesMedia(gjson.GetBytes(body, "input"), responsesMediaPartTypes, "content", "output")
 	}
+	if endpoint == router.EndpointGeminiGenerate {
+		return geminiConversationCarriesMedia(gjson.GetBytes(body, "contents"))
+	}
 	return conversationCarriesMedia(gjson.GetBytes(body, "messages"), chatMediaPartTypes, "content")
+}
+
+func geminiConversationCarriesMedia(contents gjson.Result) bool {
+	found := false
+	contents.ForEach(func(_, content gjson.Result) bool {
+		content.Get("parts").ForEach(func(_, part gjson.Result) bool {
+			found = geminiPartCarriesMedia(part)
+			return !found
+		})
+		return !found
+	})
+	return found
+}
+
+func geminiPartCarriesMedia(part gjson.Result) bool {
+	for _, field := range []string{"inlineData", "inline_data", "fileData", "file_data"} {
+		if part.Get(field).Exists() {
+			return true
+		}
+	}
+	return false
 }
 
 func conversationCarriesMedia(items gjson.Result, partTypes map[string]bool, partFields ...string) bool {

@@ -13,6 +13,8 @@ var ErrInvalidRoutingKnobs = errors.New("router: invalid routing knobs")
 
 var ErrRoutingUnavailable = errors.New("router: routing unavailable")
 
+var ErrTranslationProviderUnavailable = errors.New("router: no compatible provider is available for translation requirements")
+
 var ErrHMMUnavailable = errors.New("hmm: policy router unavailable")
 
 var ErrDecisionModelUnavailable = errors.New("decision model classifier unavailable")

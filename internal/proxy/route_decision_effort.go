@@ -17,9 +17,20 @@ func routeDecisionEffort(endpoint router.TranslationEndpoint, body []byte, caps 
 	if resolved != "" {
 		return resolved
 	}
-	requested := router.CanonicalizeEffort(gjson.GetBytes(body, requestedEffortPaths[endpoint]).String())
+	requested := router.CanonicalizeEffort(requestedEffort(endpoint, body))
 	if !router.IsValidEffort(requested) {
 		return ""
 	}
 	return translate.ClampReasoningLevel(caps, requested)
+}
+
+func requestedEffort(endpoint router.TranslationEndpoint, body []byte) string {
+	if endpoint == router.EndpointGeminiGenerate {
+		return geminiReasoningLevel(translate.ParseReasoningIntent(translate.FormatGemini, body))
+	}
+	return gjson.GetBytes(body, requestedEffortPaths[endpoint]).String()
+}
+
+func geminiReasoningLevel(intent translate.ReasoningIntent) string {
+	return translate.GeminiReasoningLevel(intent)
 }

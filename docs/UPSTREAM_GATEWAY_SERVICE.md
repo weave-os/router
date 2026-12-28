@@ -95,21 +95,29 @@ mode.
 
 - **Surface.** The issuer's `surfaces` decide where the credential is
   accepted. `route` (the default) is `POST /v1/route`,
-  `POST /v1/route/chat/completions`, `POST /v1/route/responses` and their
+  `POST /v1/route/chat/completions`, `POST /v1/route/responses`,
+  `POST /v1/route/gemini` and their
   usage callback `POST /v1/route/usage`. `messages` is
   `POST /v1/messages` and `POST /v1/messages/count_tokens` (Claude Code counts
   tokens before a turn; the router answers it with a local estimate and never
   calls upstream). Anything else returns `upstream_gateway_surface_rejected`.
 - **Decision.** `/v1/route` takes the Anthropic Messages body the client sent
   and returns a decision. `/v1/route/chat/completions` takes an OpenAI Chat
-  Completions body and `/v1/route/responses` an OpenAI Responses body
-  (`input` as a string or item list, plus optional `instructions`); both
-  route exactly like `/v1/route` and return the same decision shapes, so a
+  Completions body, `/v1/route/responses` an OpenAI Responses body
+  (`input` as a string or item list, plus optional `instructions`) and
+  `/v1/route/gemini` a Gemini `generateContent` body (`contents` with `parts`);
+  all route exactly like `/v1/route` and return the same decision shapes, so a
   gateway can send the body in whichever format its client used. The
-  requested effort is read from `output_config.effort`, `reasoning_effort` or
-  `reasoning.effort` respectively, and `reasoning_effort: "none"` (or
-  `reasoning.effort: "none"`) is the equivalent of Anthropic
-  `thinking: {"type":"disabled"}`. The router makes no upstream call, and the prompt is
+  requested effort is read from `output_config.effort` on `/v1/route`,
+  `reasoning_effort` on `/v1/route/chat/completions`, `reasoning.effort` on
+  `/v1/route/responses`, and on `/v1/route/gemini` from
+  `generationConfig.thinkingConfig.thinkingLevel` or a numeric
+  `thinkingBudget` (normalized to `low` up to 4096, `medium` up to 16384 and
+  `high` above that, matching live Gemini serving). `reasoning_effort: "none"`
+  and `reasoning.effort: "none"` are the equivalent of Anthropic
+  `thinking: {"type":"disabled"}`; on the Gemini path the same disabled state
+  comes from `thinkingLevel: "none"`/`"disabled"` (whitespace-padded values and
+  `null` count too) or `thinkingBudget: 0`. The router makes no upstream call, and the prompt is
   used only to route. Routing models such as `weave-auto-efficient` and
   `weave-auto-beta` (on the beta host) are selected by the request's `model`,
   with the same admission rules as other clients. The response shape is set by
@@ -159,7 +167,8 @@ mode.
   renames and selects models but cannot add a model the router does not
   serve. `effort` is the router's own effort when it chose one,
   otherwise the request's effort field for its route (`output_config.effort`,
-  `reasoning_effort` or `reasoning.effort`; even with thinking off)
+  `reasoning_effort`, `reasoning.effort`, or the Gemini thinking level/budget
+  above; even with thinking off)
   clamped to the model and mapped to `low`, `medium`, `high`, `xhigh` or
   `max`, and is omitted when neither exists or the level has no contract
   equivalent (the gateway then uses `medium`). A model without reasoning

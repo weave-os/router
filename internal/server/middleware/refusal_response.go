@@ -53,6 +53,8 @@ func inferenceAPIFormat(path string) (apiFormat, bool) {
 		return apiFormatGemini, true
 	case underPath(path, "/v1/chat/completions"), underPath(path, "/v1/responses"), underPath(path, "/v1/route/chat/completions"), underPath(path, "/v1/route/responses"):
 		return apiFormatOpenAI, true
+	case underPath(path, "/v1/route/gemini"):
+		return apiFormatGemini, true
 	case underPath(path, "/v1/messages"), underPath(path, "/v1/route"):
 		return apiFormatAnthropic, true
 	default:
