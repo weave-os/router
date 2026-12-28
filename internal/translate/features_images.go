@@ -9,6 +9,26 @@ import (
 const dataURLBase64Marker = ";base64,"
 
 func (e *RequestEnvelope) ImageCount() int {
+	return e.bodyStats().imageBlocks
+}
+
+func mayContainJSONString(raw, quoted string) bool {
+	if strings.Contains(raw, quoted) {
+		return true
+	}
+	for {
+		_, escape, found := strings.Cut(raw, `\u00`)
+		if !found {
+			return false
+		}
+		if escape != "" && escape[0] >= '5' && escape[0] <= '7' {
+			return true
+		}
+		raw = escape
+	}
+}
+
+func (e *RequestEnvelope) countImageBlocks() int {
 	switch e.format {
 	case FormatAnthropic:
 		return anthropicImageCount(e.structuralBody())
@@ -61,6 +81,9 @@ func anthropicImageBytes(body []byte) (total, count int) {
 
 func openAIImageBytes(body []byte) (total, count int) {
 	gjson.GetBytes(body, "messages").ForEach(func(_, msg gjson.Result) bool {
+		if !mayContainJSONString(msg.Raw, `"image_url"`) {
+			return true
+		}
 		msg.Get("content").ForEach(func(_, part gjson.Result) bool {
 			if part.Get("type").String() != "image_url" {
 				return true

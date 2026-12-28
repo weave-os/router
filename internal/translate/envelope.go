@@ -38,11 +38,11 @@ type RequestEnvelope struct {
 }
 
 type envelopeBodyStats struct {
-	imageBytes           int
-	imageCount           int
-	signatureBytes       int
-	carrierIDBytes       int
-	base64SignatureBytes int
+	imageBytes              int
+	imageBlocks, imageCount int
+	signatureBytes          int
+	carrierIDBytes          int
+	base64SignatureBytes    int
 }
 
 func (e *RequestEnvelope) setBody(body []byte) {
@@ -55,7 +55,7 @@ func (e *RequestEnvelope) bodyStats() *envelopeBodyStats {
 	if cached := e.stats.Load(); cached != nil {
 		return cached
 	}
-	stats := &envelopeBodyStats{}
+	stats := &envelopeBodyStats{imageBlocks: e.countImageBlocks()}
 	stats.imageBytes, stats.imageCount = e.base64ImageStats()
 	stats.signatureBytes, stats.carrierIDBytes = e.routerReasoningTransportBytes()
 	if e.format == FormatAnthropic {
