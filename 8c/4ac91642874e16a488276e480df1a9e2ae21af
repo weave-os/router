@@ -1,0 +1,35 @@
+docs/UPSTREAM_GATEWAY_SERVICE.md
+  s_e8f957fa41345e::t_d54832a1707764 180-182,258-260
+internal/proxy/messages_finish_turn.go
+  s_e8f957fa41345e::t_89466182c68f38 173-175
+internal/proxy/prompt_suggestion_history_test.go
+  s_e8f957fa41345e::t_0e43dd32130516 1-224
+internal/proxy/route_usage_test.go
+  s_e8f957fa41345e::t_5f261e4a2852d9 11,67-88
+internal/proxy/session_pin_writes.go
+  s_e8f957fa41345e::t_8556cb8b93d35d 19,35-37,41-44
+internal/proxy/turn_cache_shape.go
+  s_e8f957fa41345e::t_41062c5e11488e 15,17-21
+internal/router/turntype/detect.go
+  s_e8f957fa41345e::t_5799ccd56331ab 229-233
+internal/router/turntype/detect_test.go
+  s_e8f957fa41345e::t_bd349e52ada380 792
+internal/routingpolicy/turn_cache_shape.go
+  s_e8f957fa41345e::t_502f02270cd5c2 6-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8c4ac91642874e16a488276e480df1a9e2ae21af",
+  "prompts": {},
+  "sessions": {
+    "s_e8f957fa41345e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ad15965c-f9cf-4c1b-b492-832cbc6246c4",
+        "model": "unknown"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

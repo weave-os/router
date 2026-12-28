@@ -1,0 +1,23 @@
+internal/websearch/anthropic_request.go
+  s_e8f957fa41345e::t_2aa5e72076487b 7,26,32-33,47,76,83,96-97,100,103-104,106,119,127-128,151,153,157
+internal/websearch/responses.go
+  s_e8f957fa41345e::t_cbe635165d64e2 11,26,40,69,78-79,90,115,126,145
+internal/websearch/websearch.go
+  s_e8f957fa41345e::t_b3fcee012a0963 7,40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6d95e1f6935e967d38b0775a3a8b18caeec11ae9",
+  "prompts": {},
+  "sessions": {
+    "s_e8f957fa41345e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ad15965c-f9cf-4c1b-b492-832cbc6246c4",
+        "model": "unknown"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
