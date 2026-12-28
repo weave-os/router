@@ -6,11 +6,11 @@ import (
 	"net/http"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router/catalog"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
 )
 
 const streamGenerateContentAction = ":streamGenerateContent"
@@ -26,7 +26,7 @@ func StreamGenerateHandler(generateContent gin.HandlerFunc) gin.HandlerFunc {
 			writeCloudCodeError(c, http.StatusRequestEntityTooLarge, "Request body too large.")
 			return
 		}
-		request, model := gjson.GetBytes(envelope, "request"), gjson.GetBytes(envelope, "model").String()
+		request, model := jsonpath.GetBytes(envelope, "request"), jsonpath.GetBytes(envelope, "model").String()
 		if !request.IsObject() || model == "" {
 			writeCloudCodeError(c, http.StatusBadRequest, "Request body must carry a model and a request object.")
 			return
@@ -36,7 +36,7 @@ func StreamGenerateHandler(generateContent gin.HandlerFunc) gin.HandlerFunc {
 			c.Request = c.Request.WithContext(auth.WithClientModelPassthrough(c.Request.Context()))
 		}
 		c.Request.Header.Set(requestcontext.CloudCodeAuthorizationHeader, c.Request.Header.Get("Authorization"))
-		c.Request.Header.Set(requestcontext.CloudCodeProjectHeader, gjson.GetBytes(envelope, "project").String())
+		c.Request.Header.Set(requestcontext.CloudCodeProjectHeader, jsonpath.GetBytes(envelope, "project").String())
 		c.Request.Header.Del("Authorization")
 		c.Request.Body = io.NopCloser(bytes.NewReader([]byte(request.Raw)))
 		c.Request.ContentLength = int64(len(request.Raw))
