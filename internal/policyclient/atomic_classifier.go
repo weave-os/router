@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/timing"
 )
 
 const atomicClassifierMaxRequestBytes = 1_000_000
@@ -40,6 +41,8 @@ func NewAtomicClassifier(endpoint, bearer, release, releaseSHA256 string, client
 }
 
 func (c *AtomicClassifier) Classify(ctx context.Context, input router.AtomicClassificationRequest) (router.ClassifierPrediction, error) {
+	stage := timing.PathFrom(ctx).Start(timing.ClassifierRPC)
+	defer stage.End()
 	payload, err := json.Marshal(input)
 	if err != nil {
 		return router.ClassifierPrediction{}, err

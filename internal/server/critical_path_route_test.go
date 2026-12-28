@@ -1,0 +1,240 @@
+package server_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"weave-os/router/internal/auth"
+	"weave-os/router/internal/billing"
+	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/providers"
+	"weave-os/router/internal/proxy"
+	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/hmm"
+	"weave-os/router/internal/router/policy"
+	"weave-os/router/internal/server"
+	"weave-os/router/internal/timing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+)
+
+const (
+	keyLookupDelay   = 30 * time.Millisecond
+	balanceDelay     = 20 * time.Millisecond
+	preparationDelay = 5 * time.Millisecond
+	routingDelay     = 345 * time.Millisecond
+	headerDelay      = 40 * time.Millisecond
+	outputDelay      = 60 * time.Millisecond
+	streamDelay      = 100 * time.Millisecond
+	debitDelay       = 15 * time.Millisecond
+)
+
+const tracedAnswer = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"synthetic\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-5\",\"content\":[],\"usage\":{\"input_tokens\":11,\"output_tokens\":0}}}\n\n" +
+	"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
+	"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"traced answer\"}}\n\n" +
+	"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n" +
+	"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":4}}\n\n" +
+	"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+
+type slowKeyRepo struct{ readKeyRepo }
+
+func (r slowKeyRepo) GetActiveByHashWithInstallation(ctx context.Context, hash string) (*auth.APIKey, *auth.Installation, error) {
+	time.Sleep(keyLookupDelay)
+	return r.readKeyRepo.GetActiveByHashWithInstallation(ctx, hash)
+}
+
+type servedInstallations struct{ auth.InstallationRepository }
+
+func (servedInstallations) MarkFirstRequestServed(context.Context, string) error { return nil }
+
+type slowBillingRepo struct {
+	billing.Repo
+	balanceMicros int64
+	debits        int
+}
+
+func (r *slowBillingRepo) GetBalance(context.Context, string) (int64, error) {
+	time.Sleep(balanceDelay)
+	return r.balanceMicros, nil
+}
+
+func (r *slowBillingRepo) DebitInference(context.Context, billing.DebitParams) (int64, error) {
+	time.Sleep(debitDelay)
+	r.debits++
+	return r.balanceMicros, nil
+}
+
+func (*slowBillingRepo) HasActiveOverride(context.Context, string) (bool, error) { return false, nil }
+
+func (*slowBillingRepo) GetAPIKeySpend(context.Context, string) (int64, *int64, bool, error) {
+	return 0, nil, true, nil
+}
+
+func (*slowBillingRepo) GetOrgMonthlySpendAndLimit(context.Context, string) (int64, *int64, error) {
+	return 0, nil, nil
+}
+
+type slowRouter struct{}
+
+func (slowRouter) Route(context.Context, router.Request) (router.Decision, error) {
+	time.Sleep(routingDelay)
+	return router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-sonnet-4-5", Reason: "synthetic"}, nil
+}
+
+type slowProvider struct{}
+
+func (slowProvider) Proxy(ctx context.Context, _ router.Decision, _ providers.PreparedRequest, w http.ResponseWriter, _ *http.Request) error {
+	attempt := timing.BeginUpstream(ctx)
+	defer attempt.End()
+	time.Sleep(headerDelay)
+	attempt.StampUpstreamHeaders()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.WriteHeader(http.StatusOK)
+	time.Sleep(outputDelay)
+	attempt.MarkSemanticOutput()
+	if _, err := w.Write([]byte(tracedAnswer)); err != nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(streamDelay):
+		return nil
+	}
+}
+
+func (slowProvider) Passthrough(context.Context, providers.PreparedRequest, http.ResponseWriter, *http.Request) error {
+	return providers.ErrNotImplemented
+}
+
+type slowPreparation struct{ *proxy.Service }
+
+func (s slowPreparation) ProxyMessages(ctx context.Context, body []byte, w http.ResponseWriter, r *http.Request) error {
+	time.Sleep(preparationDelay)
+	return s.Service.ProxyMessages(ctx, body, w, r)
+}
+
+func slowMessagesEngine(repo *slowBillingRepo) *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	keys := slowKeyRepo{readKeyRepo{
+		installation: &auth.Installation{ID: uuid.NewString(), ExternalID: "org-synthetic", WeaveCreditInferenceEnabled: true},
+		scopes:       map[string]auth.APIKeyScope{"rk_synthetic": auth.ScopeRouting},
+	}}
+	authSvc := auth.NewService(servedInstallations{}, keys, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now)
+	billingSvc := billing.NewService(repo)
+	clients := dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: slowProvider{}})
+	svc := proxy.WithDeps(
+		proxy.WithStrategyPorts(proxy.NewService(slowRouter{}, clients, nil, nil, false, "", "", nil), hmm.ServingPorts()),
+		proxy.Deps{
+			Telemetry:                proxy.TelemetryDeps{Clock: time.Now, Billing: billingSvc},
+			DeploymentKeyedProviders: map[string]struct{}{providers.ProviderAnthropic: {}},
+			Routing:                  &proxy.RoutingDeps{Strategies: []policy.StrategySpec{{Strategy: router.DefaultStrategy, Router: slowRouter{}}}},
+		},
+	)
+	engine := gin.New()
+	services := proxyServices(svc)
+	services.Messages = slowPreparation{svc}
+	server.RegisterWithFeatures(engine, authSvc, services, nil, server.DeploymentModeManaged, billingSvc, nil, nil, nil, server.Features{CustomerFunding: credentials.RequestHasCustomerFunding})
+	return engine
+}
+
+type tracedResponse struct {
+	*httptest.ResponseRecorder
+	durations map[string]time.Duration
+	flags     map[string]bool
+}
+
+func serveTracedTurn(t *testing.T, engine *gin.Engine, tracing bool, clientTimeout time.Duration) tracedResponse {
+	t.Helper()
+	served := tracedResponse{ResponseRecorder: httptest.NewRecorder(), durations: map[string]time.Duration{}, flags: map[string]bool{}}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), clientTimeout)
+		defer cancel()
+		ended := tracetest.NewSpanRecorder()
+		sampler := sdktrace.NeverSample()
+		if tracing {
+			sampler = sdktrace.AlwaysSample()
+		}
+		tracer := sdktrace.NewTracerProvider(sdktrace.WithSampler(sampler), sdktrace.WithSpanProcessor(ended)).Tracer("synthetic")
+		ctx, serverSpan := tracer.Start(ctx, "POST /v1/messages")
+		body := `{"model":"claude-sonnet-4-5","stream":true,"max_tokens":4096,"messages":[{"role":"user","content":"synthetic turn"}]}`
+		request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", strings.NewReader(body))
+		request.Header.Set(auth.RouterKeyHeader, "rk_synthetic")
+		engine.ServeHTTP(served, request)
+		serverSpan.End()
+		synctest.Wait()
+		for _, span := range ended.Ended() {
+			for _, attr := range span.Attributes() {
+				name, isCriticalPath := strings.CutPrefix(string(attr.Key), "router.critical_path.")
+				if isCriticalPath {
+					served.durations[name] = time.Duration(attr.Value.AsInt64())
+					served.flags[name] = attr.Value.AsBool()
+				}
+			}
+		}
+	})
+	return served
+}
+
+func TestMessagesRouteAttributesInjectedDelays(t *testing.T) {
+	repo := &slowBillingRepo{balanceMicros: 50_000_000}
+	served := serveTracedTurn(t, slowMessagesEngine(repo), true, time.Minute)
+	require.Equal(t, http.StatusOK, served.Code, served.Body.String())
+	require.Contains(t, served.Body.String(), "traced answer")
+
+	preDispatch := keyLookupDelay + balanceDelay + preparationDelay + routingDelay
+	require.True(t, served.flags["dispatched"])
+	require.Equal(t, preDispatch, served.durations["pre_dispatch_ns"])
+	require.Equal(t, keyLookupDelay, served.durations["pre_dispatch.stage.auth_ns"])
+	require.Equal(t, balanceDelay, served.durations["pre_dispatch.stage.billing_ns"])
+	require.Equal(t, routingDelay, served.durations["pre_dispatch.stage.selection_ns"])
+	require.Zero(t, served.durations["pre_dispatch_unattributed_ns"])
+	require.Equal(t, preparationDelay, served.durations["pre_dispatch_coarse_ns"], "an unnamed wait must stay visible instead of inflating coverage")
+	unexplained := served.durations["pre_dispatch_unattributed_ns"] + served.durations["pre_dispatch_coarse_ns"]
+	require.LessOrEqual(t, unexplained, preDispatch*5/100)
+
+	require.Equal(t, preDispatch+headerDelay+outputDelay, served.durations["first_output_ns"])
+	require.Equal(t, streamDelay, served.durations["total.stage.streaming_ns"])
+	require.Equal(t, debitDelay, served.durations["total.stage.settlement_ns"])
+	require.Equal(t, preDispatch+headerDelay+outputDelay+streamDelay+debitDelay, served.durations["total_ns"])
+	require.Zero(t, served.durations["dropped_intervals"])
+}
+
+func TestMessagesRouteReportsRefusalWithoutDispatch(t *testing.T) {
+	repo := &slowBillingRepo{balanceMicros: -1}
+	served := serveTracedTurn(t, slowMessagesEngine(repo), true, time.Minute)
+	require.Equal(t, http.StatusPaymentRequired, served.Code, served.Body.String())
+	require.False(t, served.flags["dispatched"])
+	require.Equal(t, keyLookupDelay+balanceDelay, served.durations["pre_dispatch_ns"])
+	require.Equal(t, served.durations["total_ns"], served.durations["pre_dispatch_ns"])
+	require.Zero(t, served.durations["pre_dispatch_unattributed_ns"])
+	for _, unmeasured := range []string{"first_output_ns", "pre_dispatch.stage.selection_ns", "total.stage.transport_ns"} {
+		require.NotContains(t, served.durations, unmeasured, "a stage that never ran is absent, not zero")
+	}
+}
+
+func TestMessagesRouteTracingKeepsResponsesAndCharges(t *testing.T) {
+	const cutMidStream = 520 * time.Millisecond
+	for name, clientTimeout := range map[string]time.Duration{"completed": time.Minute, "client left mid-stream": cutMidStream} {
+		t.Run(name, func(t *testing.T) {
+			untracedRepo, tracedRepo := &slowBillingRepo{balanceMicros: 50_000_000}, &slowBillingRepo{balanceMicros: 50_000_000}
+			untraced := serveTracedTurn(t, slowMessagesEngine(untracedRepo), false, clientTimeout)
+			traced := serveTracedTurn(t, slowMessagesEngine(tracedRepo), true, clientTimeout)
+			require.Empty(t, untraced.durations)
+			require.NotEmpty(t, traced.durations)
+			require.Equal(t, untraced.Code, traced.Code)
+			require.Equal(t, untraced.Body.String(), traced.Body.String())
+			require.Equal(t, untracedRepo.debits, tracedRepo.debits)
+		})
+	}
+}

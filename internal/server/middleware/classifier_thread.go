@@ -10,6 +10,7 @@ import (
 	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/timing"
 
 	"github.com/gin-gonic/gin"
 )
@@ -24,6 +25,8 @@ var classifierThreadDecisionOnlyPaths = []string{"/v1/route", "/v1/route/chat/co
 
 func WithClassifierThread(service ClassifierThreadAdmission, availability StrategyAvailability) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		stage := timing.PathFrom(c.Request.Context()).Start(timing.Admission)
+		defer stage.End()
 		threadToken := c.GetHeader(requestcontext.ClassifierThreadHeader)
 		headerValues := c.Request.Header.Values(requestcontext.ClassifierThreadHeader)
 		c.Request.Header.Del(requestcontext.ClassifierThreadHeader)
@@ -81,6 +84,7 @@ func WithClassifierThread(service ClassifierThreadAdmission, availability Strate
 		if !applyRoutingModel(c, body, availability) {
 			return
 		}
+		stage.End()
 		c.Next()
 	}
 }

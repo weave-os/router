@@ -252,8 +252,8 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 		}
 	}
 
-	t := timing.TimingFrom(ctx)
-	t.StampUpstreamRequest()
+	t := timing.BeginUpstream(ctx)
+	defer t.End()
 	resp, err := c.http.Do(upstream)
 	if err != nil {
 		return fmt.Errorf("upstream call: %w", err)
@@ -331,7 +331,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 		}
 	}
 
-	body := &progressReader{r: resp.Body}
+	body := &progressReader{r: httputil.ObserveOutput(resp.Body, t, resp.Header, providers.FamilyOpenAICompat, prep.Endpoint)}
 	debug := log.Enabled(ctx, slog.LevelDebug)
 	var opts []httputil.StreamOption
 	var responseFailure responsesFailureObserver
@@ -353,7 +353,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 			}
 		}))
 	}
-	streamErr := httputil.StreamBody(ctx, cancel, idleTimeout, body, status, w, t, opts...)
+	streamErr := httputil.StreamBody(ctx, cancel, idleTimeout, body, status, w, t.Timing, opts...)
 	streamErr = responseFailure.apply(streamErr)
 	if streamErr == nil && collector != nil {
 		streamErr = collector.finish()

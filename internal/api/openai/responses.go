@@ -11,6 +11,7 @@ import (
 	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
+	"weave-os/router/internal/timing"
 
 	"github.com/gin-gonic/gin"
 )
@@ -21,6 +22,7 @@ type Responses interface {
 
 func ResponsesHandler(svc Responses, authSvc *auth.Service, vocab ingress.ErrorVocabulary) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		timing.PathFrom(c.Request.Context()).PrepareUntilDispatch()
 		log := observability.FromGin(c)
 
 		body, err := httpbody.Read(c.Request.Body)

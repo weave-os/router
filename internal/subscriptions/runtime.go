@@ -11,6 +11,7 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/timing"
 
 	"github.com/cenkalti/backoff/v5"
 	"github.com/hashicorp/golang-lru/v2/expirable"
@@ -126,6 +127,8 @@ type refreshHolder struct {
 }
 
 func (r *Runtime) Lease(ctx context.Context, requester auth.SubscriptionOwner, provider Provider, sessionID string) (Lease, bool, error) {
+	stage := timing.PathFrom(ctx).Start(timing.Credentials)
+	defer stage.End()
 	if !requester.Valid() || (provider != ProviderClaude && provider != ProviderCodex) {
 		return Lease{}, false, nil
 	}

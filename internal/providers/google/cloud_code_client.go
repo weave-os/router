@@ -67,8 +67,8 @@ func (c *NativeClient) proxyCloudCode(ctx context.Context, cancel context.Cancel
 		upstream.Header.Set("Accept", "text/event-stream")
 	}
 
-	t := timing.TimingFrom(ctx)
-	t.StampUpstreamRequest()
+	t := timing.BeginUpstream(ctx)
+	defer t.End()
 	resp, err := c.http.Do(upstream)
 	if err != nil {
 		return fmt.Errorf("upstream call: %w", err)
@@ -102,7 +102,7 @@ func (c *NativeClient) proxyCloudCode(ctx context.Context, cancel context.Cancel
 		_, err = w.Write([]byte(jsonpath.GetBytes(raw, "response").Raw))
 		return err
 	}
-	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), newCloudCodeResponseUnwrapper(resp.Body), resp.StatusCode, w, t)
+	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), httputil.ObserveOutput(newCloudCodeResponseUnwrapper(resp.Body), t, resp.Header, providers.FamilyGemini, prep.Endpoint), resp.StatusCode, w, t.Timing)
 }
 
 type cloudCodeResponseUnwrapper struct {

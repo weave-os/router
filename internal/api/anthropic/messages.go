@@ -15,6 +15,7 @@ import (
 	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
+	"weave-os/router/internal/timing"
 
 	"github.com/gin-gonic/gin"
 )
@@ -35,6 +36,7 @@ type MessagesProxy interface {
 
 func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.ErrorVocabulary) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		timing.PathFrom(c.Request.Context()).PrepareUntilDispatch()
 		log := observability.FromGin(c)
 
 		body, err := readMessagesBody(c, log)

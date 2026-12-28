@@ -121,8 +121,8 @@ func (c *NativeClient) Proxy(ctx context.Context, decision router.Decision, prep
 		upstream.Header.Set("Accept", "text/event-stream")
 	}
 
-	t := timing.TimingFrom(ctx)
-	t.StampUpstreamRequest()
+	t := timing.BeginUpstream(ctx)
+	defer t.End()
 	resp, err := c.http.Do(upstream)
 	if err != nil {
 		return fmt.Errorf("upstream call: %w", err)
@@ -162,7 +162,7 @@ func (c *NativeClient) Proxy(ctx context.Context, decision router.Decision, prep
 		}
 	}
 
-	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), resp.Body, resp.StatusCode, w, t)
+	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), httputil.ObserveOutput(resp.Body, t, resp.Header, providers.FamilyGemini, prep.Endpoint), resp.StatusCode, w, t.Timing)
 }
 
 func (c *NativeClient) Passthrough(ctx context.Context, prep providers.PreparedRequest, w http.ResponseWriter, r *http.Request) error {

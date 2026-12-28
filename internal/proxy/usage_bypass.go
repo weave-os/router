@@ -225,7 +225,7 @@ func (s *Service) bypassToAnthropic(
 		StripThinkingHistory:     stripThinkingHistory,
 		FastMode:                 fastModeForAttempt(ctx, decision.Model, decision.Provider),
 	}
-	prep, emitErr := routingpolicy.PrepareAnthropicForTurn(env, r.Header, opts, turnType)
+	prep, emitErr := timedTurnTranslation(ctx, routingpolicy.PrepareAnthropicForTurn, env, r.Header, opts, turnType)
 	if emitErr != nil {
 		log.Error("Failed to emit Anthropic body on usage-bypass path", "err", emitErr)
 		return fmt.Errorf("emit bypass body: %w", emitErr)

@@ -322,8 +322,8 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 		upstream.Header.Set("accept", v)
 	}
 
-	t := timing.TimingFrom(ctx)
-	t.StampUpstreamRequest()
+	t := timing.BeginUpstream(ctx)
+	defer t.End()
 	resp, err := c.httpFor(body).Do(upstream)
 	if err != nil {
 		return fmt.Errorf("upstream call: %w", err)
@@ -363,7 +363,7 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 
 	streamBody := io.Reader(resp.Body)
 	if strings.HasPrefix(strings.ToLower(resp.Header.Get("content-type")), "text/event-stream") {
-		streamBody, err = inspectSSEPrelude(ctx, cancel, c.idleTimeout(), resp.Body, t)
+		streamBody, err = inspectSSEPrelude(ctx, cancel, c.idleTimeout(), resp.Body, t.Timing)
 		if err != nil {
 			var buffered *providers.UpstreamErrorResponse
 			if errors.As(err, &buffered) {
@@ -403,7 +403,7 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 		}
 	}
 
-	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), streamBody, resp.StatusCode, w, t)
+	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), httputil.ObserveOutput(streamBody, t, resp.Header, providers.FamilyAnthropic, prep.Endpoint), resp.StatusCode, w, t.Timing)
 }
 
 func (c *Client) Passthrough(ctx context.Context, prep providers.PreparedRequest, w http.ResponseWriter, r *http.Request) error {

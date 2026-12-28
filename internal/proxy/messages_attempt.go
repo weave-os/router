@@ -64,7 +64,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 	targetNotice = withFirstRoutedPromptPrefix(addRoutingFundingSource(fundingCtx, seatAdmissionOf(deps.svc), target.Provider, target.Model, targetNotice), deps.firstRouted, deps.env.Stream(), false)
 	switch providers.FamilyFor(target.Provider) {
 	case providers.FamilyAnthropic:
-		prep, emitErr := routingpolicy.PrepareAnthropicForTurn(deps.env, deps.request.Header, targetOpts, deps.routeRes.TurnType)
+		prep, emitErr := timedTurnTranslation(ctx, routingpolicy.PrepareAnthropicForTurn, deps.env, deps.request.Header, targetOpts, deps.routeRes.TurnType)
 		if emitErr != nil {
 			deps.log.Error("Failed to emit Anthropic body", "err", emitErr)
 			return nil, fmt.Errorf("emit body: %w", emitErr)
@@ -87,9 +87,9 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 			var prep providers.PreparedRequest
 			var emitErr error
 			if useResponses {
-				prep, emitErr = deps.env.PrepareOpenAIResponses(deps.request.Header, attemptOpts)
+				prep, emitErr = timedTranslation(actx, deps.env.PrepareOpenAIResponses, deps.request.Header, attemptOpts)
 			} else {
-				prep, emitErr = deps.env.PrepareOpenAI(deps.request.Header, attemptOpts)
+				prep, emitErr = timedTranslation(actx, deps.env.PrepareOpenAI, deps.request.Header, attemptOpts)
 			}
 			if emitErr != nil {
 				deps.log.Error("Failed to translate Anthropic request to OpenAI format", "err", emitErr, "decision_provider", d.Provider, "responses_api", useResponses)
@@ -191,7 +191,7 @@ func buildMessagesAttempt(ctx context.Context, deps messagesAttemptDeps, target 
 			return finalize(rawErr)
 		}, nil
 	case providers.FamilyGemini:
-		prep, emitErr := deps.env.PrepareGemini(deps.request.Header, targetOpts)
+		prep, emitErr := timedTranslation(ctx, deps.env.PrepareGemini, deps.request.Header, targetOpts)
 		*deps.reqStats = prep.Stats
 		if emitErr != nil {
 			deps.log.Error("Failed to translate Anthropic request to Gemini format", "err", emitErr)

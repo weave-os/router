@@ -288,8 +288,8 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 		upstream.Header.Set("Accept", v)
 	}
 
-	t := timing.TimingFrom(ctx)
-	t.StampUpstreamRequest()
+	t := timing.BeginUpstream(ctx)
+	defer t.End()
 	resp, err := c.httpFor(decision.Model).Do(upstream)
 	if err != nil {
 		return fmt.Errorf("upstream call: %w", err)
@@ -348,7 +348,7 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 		}
 	}
 
-	streamErr := httputil.StreamBody(ctx, cancel, c.idleTimeout(), resp.Body, resp.StatusCode, w, t)
+	streamErr := httputil.StreamBody(ctx, cancel, c.idleTimeout(), httputil.ObserveOutput(resp.Body, t, resp.Header, providers.FamilyOpenAICompat, prep.Endpoint), resp.StatusCode, w, t.Timing)
 	if errors.Is(streamErr, httputil.ErrUpstreamIdleTimeout) || errors.Is(streamErr, httputil.ErrUpstreamOutputStall) || errors.Is(streamErr, httputil.ErrUpstreamSlowThroughput) {
 		logStreamStall(ctx, decision.Model, baseURL, streamErr)
 	}

@@ -13,6 +13,7 @@ import (
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/routingpolicy"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 	"weave-os/router/internal/websearch"
 )
@@ -90,7 +91,9 @@ func (s *Service) runClassifierTurn(ctx context.Context, strategy router.Strateg
 		}
 		return turn, err
 	}
+	classification := timing.PathFrom(ctx).Start(timing.Classification)
 	prediction, err := s.classifyThread(ctx, input)
+	classification.End()
 	if err != nil {
 		return turn, err
 	}
