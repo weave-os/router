@@ -1,0 +1,52 @@
+internal/proxy/attempt_trace.go
+  h_16c9377d4ebc00 14,120
+internal/proxy/chat_attempt.go
+  h_16c9377d4ebc00 10,89
+internal/proxy/chat_responses_prelude.go
+  h_16c9377d4ebc00 9,110
+internal/proxy/classifier_refusal_rescue.go
+  h_16c9377d4ebc00 8,76,84,88-89
+internal/proxy/classifier_turn.go
+  h_16c9377d4ebc00 10,36
+internal/proxy/codex_images.go
+  h_16c9377d4ebc00 15,116
+internal/proxy/codex_models.go
+  h_16c9377d4ebc00 11,50,54,99,111,120
+internal/proxy/codex_websearch.go
+  h_16c9377d4ebc00 14,154,214,219
+internal/proxy/cost_response.go
+  h_16c9377d4ebc00 11,176,178,184-185,205
+internal/proxy/count_tokens.go
+  h_16c9377d4ebc00 12,23
+internal/proxy/failure_message.go
+  h_16c9377d4ebc00 14,335,339,363,367-368,378
+internal/proxy/fallback.go
+  h_16c9377d4ebc00 15,147
+internal/proxy/handover.go
+  h_16c9377d4ebc00 16,195,206,209,227,231,235,246,263,267,270,275
+internal/proxy/openai_cyber_refusal.go
+  h_16c9377d4ebc00 9,54,135,146
+internal/proxy/openai_responses_entrypoint.go
+  h_16c9377d4ebc00 9,17,95
+internal/proxy/outcome_telemetry.go
+  h_16c9377d4ebc00 5,42
+internal/proxy/route_decision_effort.go
+  h_16c9377d4ebc00 4,19
+internal/proxy/route_decision_input.go
+  h_16c9377d4ebc00 9,51
+internal/proxy/route_preview.go
+  h_16c9377d4ebc00 16,312
+internal/proxy/turn_logs.go
+  h_16c9377d4ebc00 14,345,364
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d7e69ccd62a16fdbc262277baf0a1ff2dc6e56ca",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
