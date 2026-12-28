@@ -32,8 +32,12 @@ func RequireFundingWhenCreditsDenied(funding credentials.CustomerFunding) gin.Ha
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
 		if billing.WeaveCreditsDeniedFromContext(ctx) && !funding(ctx, c.Request.Header, c.FullPath(), byokFeeSettledByBalanceGate) {
+			message := fundingDryRunRefusedMessage
+			if plan, missingSubscriber := credentials.MissingCallerSubscriberPlan(ctx); missingSubscriber {
+				message = (&credentials.MissingSubscriberAllowanceError{Plan: plan}).UserMessage()
+			}
 			abortRefusal(c, refusal.WeaveCreditsDisabled, gin.H{
-				"message":       fundingDryRunRefusedMessage,
+				"message":       message,
 				"providers_url": refusal.ProvidersURL,
 			})
 			return

@@ -4,6 +4,7 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/subscriptions/entitlement"
 
 	"github.com/gin-gonic/gin"
 )
@@ -25,6 +26,8 @@ func WithCallerSubscriber(svc *auth.Service) gin.HandlerFunc {
 			abortBillingUnavailable(c)
 			return
 		}
+		ctx := entitlement.WithCallerSubscriber(c.Request.Context(), entitlement.SubscriberID(subscriberID))
+		c.Request = c.Request.WithContext(ctx)
 		c.Set(ctxKeyCallerSubscriber, subscriberID)
 		c.Next()
 	}

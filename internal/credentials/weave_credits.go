@@ -2,6 +2,7 @@ package credentials
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	"weave-os/router/internal/billing"
@@ -10,6 +11,41 @@ import (
 	"weave-os/router/internal/subscriptions"
 	"weave-os/router/internal/subscriptions/entitlement"
 )
+
+type MissingSubscriberAllowanceError struct {
+	Plan entitlement.Plan
+}
+
+func (e *MissingSubscriberAllowanceError) Error() string {
+	return e.UserMessage()
+}
+
+func (e *MissingSubscriberAllowanceError) Unwrap() error {
+	return ErrWeaveCreditsDisabled
+}
+
+func (e *MissingSubscriberAllowanceError) UserMessage() string {
+	plan := string(e.Plan)
+	switch e.Plan {
+	case entitlement.PlanMax:
+		plan = "Max"
+	case entitlement.PlanBoost:
+		plan = "Boost"
+	}
+	return fmt.Sprintf("Your organization's Weave Router %s plan serves requests through a subscribed member's included allowance. Send X-Weave-User-Email with the email of a subscribed member, or use a personal router key.", plan)
+}
+
+func MissingCallerSubscriberPlan(ctx context.Context) (entitlement.Plan, bool) {
+	plan, scoped := entitlement.ProductScopeFromContext(ctx)
+	if !scoped || !plan.Valid() {
+		return "", false
+	}
+	subscriberID, resolved := entitlement.CallerSubscriberFromContext(ctx)
+	if !resolved || subscriberID.Valid() {
+		return "", false
+	}
+	return plan, true
+}
 
 func SubscriptionServableProviders(ctx context.Context, headers http.Header) map[string]struct{} {
 	codex, anthropic := PresentSubscriptionTokens(ctx, headers)
@@ -64,6 +100,9 @@ func WeaveCreditsCannotFund(ctx context.Context, provider string) bool {
 func WeaveCreditsRefusal(ctx context.Context) error {
 	if window, spent := entitlement.SpentWindowFromContext(ctx); spent {
 		return &IncludedAllowanceSpentError{Window: window, OrgGate: ErrWeaveCreditsDisabled}
+	}
+	if plan, missingSubscriber := MissingCallerSubscriberPlan(ctx); missingSubscriber {
+		return &MissingSubscriberAllowanceError{Plan: plan}
 	}
 	return ErrWeaveCreditsDisabled
 }
