@@ -15,10 +15,10 @@ func TestProviderTokenInclusion(t *testing.T) {
 		parse                                   func(gjson.Result) usage.Facts
 		prompt, fresh, output, total, reasoning int
 	}{
-		{"anthropic", `{"input_tokens":20,"output_tokens":10,"cache_creation_input_tokens":30,"cache_read_input_tokens":50}`, usage.ParseAnthropic, 100, 20, 10, 110, 0},
-		{"chat", `{"prompt_tokens":100,"completion_tokens":10,"prompt_tokens_details":{"cached_tokens":50,"cache_write_tokens":30},"completion_tokens_details":{"reasoning_tokens":3}}`, usage.ParseOpenAI, 100, 20, 10, 110, 3},
-		{"responses", `{"input_tokens":100,"output_tokens":10,"input_tokens_details":{"cached_tokens":50,"cache_creation_tokens":30},"output_tokens_details":{"reasoning_tokens":3}}`, usage.ParseOpenAI, 100, 20, 10, 110, 3},
-		{"gemini", `{"promptTokenCount":100,"candidatesTokenCount":7,"thoughtsTokenCount":3,"cachedContentTokenCount":80,"totalTokenCount":110}`, usage.ParseGemini, 100, 20, 10, 110, 3},
+		{"anthropic", `{"input_tokens":20,"output_tokens":10,"cache_creation_input_tokens":30,"cache_read_input_tokens":50}`, usage.ParseAnthropic[gjson.Result], 100, 20, 10, 110, 0},
+		{"chat", `{"prompt_tokens":100,"completion_tokens":10,"prompt_tokens_details":{"cached_tokens":50,"cache_write_tokens":30},"completion_tokens_details":{"reasoning_tokens":3}}`, usage.ParseOpenAI[gjson.Result], 100, 20, 10, 110, 3},
+		{"responses", `{"input_tokens":100,"output_tokens":10,"input_tokens_details":{"cached_tokens":50,"cache_creation_tokens":30},"output_tokens_details":{"reasoning_tokens":3}}`, usage.ParseOpenAI[gjson.Result], 100, 20, 10, 110, 3},
+		{"gemini", `{"promptTokenCount":100,"candidatesTokenCount":7,"thoughtsTokenCount":3,"cachedContentTokenCount":80,"totalTokenCount":110}`, usage.ParseGemini[gjson.Result], 100, 20, 10, 110, 3},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -60,7 +60,7 @@ func TestAbsentAndNonNumericCountsRemainAbsent(t *testing.T) {
 		assert.Equal(t, usage.Count{}, facts.Output)
 		assert.Equal(t, usage.Count{}, facts.CacheRead)
 	}
-	for _, parse := range []func(gjson.Result) usage.Facts{usage.ParseAnthropic, usage.ParseOpenAI, usage.ParseGemini} {
+	for _, parse := range []func(gjson.Result) usage.Facts{usage.ParseAnthropic[gjson.Result], usage.ParseOpenAI[gjson.Result], usage.ParseGemini[gjson.Result]} {
 		for _, object := range []string{`null`, `[]`, `0`, `"usage"`} {
 			assert.Equal(t, usage.Facts{}, parse(gjson.Parse(object)))
 		}
