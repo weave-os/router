@@ -181,7 +181,8 @@ func newTransport(dialTimeout, tlsTimeout, responseHeaderTimeout time.Duration, 
 	}
 	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
 		conn, err := dialer.DialContext(ctx, network, address)
-		if op, ok := err.(*net.OpError); ok && op.Timeout() && ctx.Err() == nil && errors.Is(op, context.DeadlineExceeded) {
+		var op *net.OpError
+		if errors.As(err, &op) && op.Timeout() && ctx.Err() == nil && errors.Is(op, context.DeadlineExceeded) {
 			dialErr := *op
 			dialErr.Err = dialTimeoutError{op.Err}
 			return nil, &dialErr

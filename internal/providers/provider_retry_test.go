@@ -79,7 +79,7 @@ func TestIsRetryable_ConnectTimeout(t *testing.T) {
 	require.ErrorAs(t, err, &timeout)
 	assert.Equal(t, "dial", timeout.Op)
 	assert.True(t, timeout.Timeout())
-	assert.NotErrorIs(t, err, context.DeadlineExceeded)
+	require.NotErrorIs(t, err, context.DeadlineExceeded)
 	assert.True(t, providers.IsRetryable(err))
 	assert.False(t, providers.IsRetryable(errors.Join(err, context.Canceled)))
 	assert.False(t, providers.IsRetryable(errors.Join(err, context.DeadlineExceeded)))
