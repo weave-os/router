@@ -41,6 +41,15 @@ func TestDeletingAMissingNameChangesNothing(t *testing.T) {
 	}
 }
 
+func TestEmptyNameIsEditedInPlace(t *testing.T) {
+	document := newArgumentDocument(`{"x":{"b":1,"":5},"y":{"":6}}`)
+	path := document.editPath([]string{"x", ""})
+	sibling := document.nodeAt([]string{"y"})
+	assert.True(t, document.replace(path, `"5"`))
+	assert.Same(t, sibling, document.nodeAt([]string{"y"}), "the other arguments are not parsed again")
+	assert.Equal(t, `{"x":{"b":1,"":"5"},"y":{"":6}}`, document.materialize())
+}
+
 func TestUnusualNamesAreEditedInPlace(t *testing.T) {
 	for _, name := range []string{"a|b", "[x", "{x", "!x", `"x`} {
 		t.Run(name, func(t *testing.T) {
