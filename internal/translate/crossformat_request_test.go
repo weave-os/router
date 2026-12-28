@@ -2718,3 +2718,99 @@ func TestCrossFormat_AnthropicToOpenAI_ToolChoiceVariants(t *testing.T) {
 		})
 	}
 }
+
+func geminiToolTurnParts(t *testing.T, model, toolResults, trailing string) []any {
+	t.Helper()
+	body := []byte(`{
+		"model": "claude-sonnet-4-20250514",
+		"messages": [
+			{"role": "user", "content": [{"type": "text", "text": "Look at the screenshots"}]},
+			{"role": "assistant", "content": [
+				{"type": "tool_use", "id": "toolu_a", "name": "Read", "input": {"file_path": "a.png"}},
+				{"type": "tool_use", "id": "toolu_b", "name": "Screenshot", "input": {}}
+			]},
+			{"role": "user", "content": [` + toolResults + trailing + `]}
+		],
+		"tools": [
+			{"name": "Read", "description": "Read a file", "input_schema": {"type": "object", "properties": {"file_path": {"type": "string"}}}},
+			{"name": "Screenshot", "description": "Take a screenshot", "input_schema": {"type": "object", "properties": {}}}
+		],
+		"max_tokens": 512
+	}`)
+	env, err := translate.ParseAnthropic(body)
+	require.NoError(t, err)
+	prep, err := env.PrepareGemini(http.Header{}, translate.EmitOptions{TargetModel: model, PlaceholderUnsignedToolSignatures: true})
+	require.NoError(t, err)
+	contents := getArray(t, unmarshalBody(t, prep.Body), "contents")
+	require.Len(t, contents, 3)
+	return mustAs[[]any](t, msgAt(t, contents, 2)["parts"])
+}
+
+func geminiPartKind(t *testing.T, part any) string {
+	t.Helper()
+	m := mustAs[map[string]any](t, part)
+	for _, k := range []string{"functionResponse", "inlineData"} {
+		if _, ok := m[k]; ok {
+			return k
+		}
+	}
+	return "text:" + fmt.Sprint(m["text"])
+}
+
+const (
+	geminiReadImageResult       = `{"type": "tool_result", "tool_use_id": "toolu_a", "content": [{"type": "text", "text": "PNG image data"}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "QUFBQQ=="}}]}`
+	geminiScreenshotImageResult = `{"type": "tool_result", "tool_use_id": "toolu_b", "content": [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "QkJCQg=="}}]}`
+)
+
+// Before Gemini 3, function responses carry no images, so a tool's image
+// follows the function responses as a labelled inlineData part, ahead of any
+// text or images the user added to the same message.
+func TestCrossFormat_AnthropicToGemini_ToolResultImagesFollowResponses(t *testing.T) {
+	parts := geminiToolTurnParts(t, "gemini-2.5-pro", geminiReadImageResult+`,`+geminiScreenshotImageResult,
+		`, {"type": "text", "text": "reminder"}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "VVNFUg=="}}`)
+	kinds := make([]string, len(parts))
+	for i, p := range parts {
+		kinds[i] = geminiPartKind(t, p)
+	}
+	require.Equal(t, []string{
+		"functionResponse", "functionResponse",
+		"text:Image returned by tool Read (call toolu_a):", "inlineData",
+		"text:Image returned by tool Screenshot (call toolu_b):", "inlineData",
+		"text:reminder", "inlineData",
+	}, kinds)
+	assert.Equal(t, "PNG image data", getMap(t, getMap(t, mustAs[map[string]any](t, parts[0]), "functionResponse"), "response")["result"])
+	assert.Equal(t, "QUFBQQ==", getMap(t, mustAs[map[string]any](t, parts[3]), "inlineData")["data"])
+	assert.Equal(t, "image/jpeg", getMap(t, mustAs[map[string]any](t, parts[5]), "inlineData")["mimeType"])
+	assert.Equal(t, "VVNFUg==", getMap(t, mustAs[map[string]any](t, parts[7]), "inlineData")["data"])
+}
+
+// Gemini 3 accepts images inside the function response itself.
+func TestCrossFormat_AnthropicToGemini3_ToolResultImagesNestInFunctionResponse(t *testing.T) {
+	parts := geminiToolTurnParts(t, "gemini-3.1-pro-preview", geminiReadImageResult+`,`+geminiScreenshotImageResult, "")
+	require.Len(t, parts, 2)
+	read := getMap(t, mustAs[map[string]any](t, parts[0]), "functionResponse")
+	assert.Equal(t, "PNG image data", getMap(t, read, "response")["result"])
+	nested := mustAs[[]any](t, read["parts"])
+	require.Len(t, nested, 1)
+	assert.Equal(t, "QUFBQQ==", getMap(t, mustAs[map[string]any](t, nested[0]), "inlineData")["data"])
+	shot := getMap(t, mustAs[map[string]any](t, parts[1]), "functionResponse")
+	assert.Equal(t, "image/jpeg", getMap(t, mustAs[map[string]any](t, mustAs[[]any](t, shot["parts"])[0]), "inlineData")["mimeType"])
+}
+
+// Image types Gemini rejects, and non-base64 sources, are left out rather than
+// turning the turn into a 400; a rejected type is named so the model knows an
+// image was omitted.
+func TestCrossFormat_AnthropicToGemini_ToolResultUnsupportedImagesSkipped(t *testing.T) {
+	unsupported := `{"type": "tool_result", "tool_use_id": "toolu_a", "content": [
+		{"type": "image", "source": {"type": "base64", "media_type": "image/gif", "data": "R0lG"}},
+		{"type": "image", "source": {"type": "url", "url": "https://example.com/a.png"}}]}`
+	for _, model := range []string{"gemini-2.5-pro", "gemini-3.1-pro-preview"} {
+		t.Run(model, func(t *testing.T) {
+			parts := geminiToolTurnParts(t, model, unsupported, "")
+			require.Len(t, parts, 1)
+			fr := getMap(t, mustAs[map[string]any](t, parts[0]), "functionResponse")
+			assert.NotContains(t, fr, "parts")
+			assert.Equal(t, "[image/gif image omitted: Gemini does not accept this image type]", getMap(t, fr, "response")["result"])
+		})
+	}
+}
