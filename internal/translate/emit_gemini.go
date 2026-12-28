@@ -1,7 +1,6 @@
 package translate
 
 import (
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -309,7 +308,7 @@ func openAIUserPartsGJSON(content jsonpath.Result) []string {
 				if !ok {
 					return true
 				}
-				if _, err := base64.StdEncoding.DecodeString(data); err != nil {
+				if !validGeminiInlineImageBase64(data) {
 					return true
 				}
 				if mime == "" {
