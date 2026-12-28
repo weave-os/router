@@ -1,0 +1,22 @@
+internal/translate/cache_usage_test.go
+  h_16c9377d4ebc00 9,287,295,343-344
+internal/translate/openai_chat_to_gemini_usage_test.go
+  h_16c9377d4ebc00 9,33
+internal/translate/usage_lifecycle_test.go
+  h_16c9377d4ebc00 8,21
+internal/usage/facts_test.go
+  h_16c9377d4ebc00 7-8,14,17-20,24,35,38,48,56,62,64,70-71,77,83,91-92,94,100-101
+internal/usage/parse.go
+  h_16c9377d4ebc00 16,31,66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "01726249d4cfcb8f9207f19f2e21e670e12ff5d6",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
