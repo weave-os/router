@@ -5,8 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 var claudeCodeOnlyToolNames = map[string]struct{}{
@@ -131,13 +130,13 @@ type ccToolFilterResult struct {
 }
 
 func filterClaudeCodeOnlyToolsFromAnthropicBody(body []byte, opts ccToolFilterOptions) (out []byte, res ccToolFilterResult, err error) {
-	tools := gjson.GetBytes(body, "tools")
+	tools := jsonpath.GetBytes(body, "tools")
 	if !tools.Exists() || !tools.IsArray() {
 		return body, res, nil
 	}
 
 	bookkeepingRemoved := false
-	tools.ForEach(func(_, t gjson.Result) bool {
+	tools.ForEach(func(_, t jsonpath.Result) bool {
 		name := t.Get("name").String()
 		if shouldStripCCTool(name, opts) {
 			res.ToolsRemoved++
@@ -151,14 +150,14 @@ func filterClaudeCodeOnlyToolsFromAnthropicBody(body []byte, opts ccToolFilterOp
 
 	jw := newJSONWriter()
 	jw.Arr()
-	tools.ForEach(func(_, t gjson.Result) bool {
+	tools.ForEach(func(_, t jsonpath.Result) bool {
 		if !shouldStripCCTool(t.Get("name").String(), opts) {
 			jw.Raw(t.Raw)
 		}
 		return true
 	})
 	jw.EndArr()
-	out, err = sjson.SetRawBytes(body, "tools", jw.Bytes())
+	out, err = jsonpath.SetRawBytes(body, "tools", jw.Bytes())
 	if err != nil || !bookkeepingRemoved {
 		return out, res, err
 	}
@@ -190,11 +189,11 @@ func removeTaskToolReminders(s string) (string, int) {
 	}
 }
 
-func systemMessageIsTaskReminder(content gjson.Result) int {
-	var texts []gjson.Result
+func systemMessageIsTaskReminder(content jsonpath.Result) int {
+	var texts []jsonpath.Result
 	switch {
-	case content.Type == gjson.String:
-		texts = []gjson.Result{content}
+	case content.Type == jsonpath.String:
+		texts = []jsonpath.Result{content}
 	case content.IsArray():
 		for _, block := range content.Array() {
 			if block.Get("type").String() != "text" {
@@ -228,7 +227,7 @@ func stripTaskToolReminders(body []byte) (out []byte, removed int, err error) {
 	}
 	var edits []reminderEdit
 
-	editString := func(path string, v gjson.Result, allowEmpty bool) {
+	editString := func(path string, v jsonpath.Result, allowEmpty bool) {
 		s, n := removeTaskToolReminders(v.String())
 		if n == 0 {
 			return
@@ -243,7 +242,7 @@ func stripTaskToolReminders(body []byte) (out []byte, removed int, err error) {
 		removed += n
 	}
 
-	editTextElem := func(path string, v gjson.Result, sole, allowEmpty bool) {
+	editTextElem := func(path string, v jsonpath.Result, sole, allowEmpty bool) {
 		s, n := removeTaskToolReminders(v.String())
 		if n == 0 {
 			return
@@ -260,7 +259,7 @@ func stripTaskToolReminders(body []byte) (out []byte, removed int, err error) {
 		edits = append(edits, reminderEdit{path: path, text: s, drop: empty})
 		removed += n
 	}
-	listOnly(gjson.GetBytes(body, "messages")).ForEach(func(mi, msg gjson.Result) bool {
+	listOnly(jsonpath.GetBytes(body, "messages")).ForEach(func(mi, msg jsonpath.Result) bool {
 		role := msg.Get("role").String()
 		if role != "user" && role != "system" {
 			return true
@@ -274,7 +273,7 @@ func stripTaskToolReminders(body []byte) (out []byte, removed int, err error) {
 				return true
 			}
 		}
-		if content.Type == gjson.String {
+		if content.Type == jsonpath.String {
 			editString(msgPath, content, false)
 			return true
 		}
@@ -289,7 +288,7 @@ func stripTaskToolReminders(body []byte) (out []byte, removed int, err error) {
 				editTextElem(blockPath+".text", block.Get("text"), len(blocks) == 1, false)
 			case "tool_result":
 				rc := block.Get("content")
-				if rc.Type == gjson.String {
+				if rc.Type == jsonpath.String {
 					editString(blockPath+".content", rc, true)
 					continue
 				}
@@ -311,7 +310,7 @@ func stripTaskToolReminders(body []byte) (out []byte, removed int, err error) {
 		if e.drop {
 			continue
 		}
-		if out, err = sjson.SetBytes(out, e.path, e.text); err != nil {
+		if out, err = jsonpath.SetBytes(out, e.path, e.text); err != nil {
 			return body, 0, err
 		}
 	}
@@ -321,7 +320,7 @@ func stripTaskToolReminders(body []byte) (out []byte, removed int, err error) {
 		if !e.drop {
 			continue
 		}
-		if out, err = sjson.DeleteBytes(out, strings.TrimSuffix(e.path, ".text")); err != nil {
+		if out, err = jsonpath.DeleteBytes(out, strings.TrimSuffix(e.path, ".text")); err != nil {
 			return body, 0, err
 		}
 	}

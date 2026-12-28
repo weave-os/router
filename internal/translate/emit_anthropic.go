@@ -11,11 +11,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
-
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 func (e *RequestEnvelope) PrepareAnthropic(in http.Header, opts EmitOptions) (providers.PreparedRequest, error) {
@@ -90,10 +88,10 @@ func applyAnthropicSessionAffinity(body []byte, opts EmitOptions) ([]byte, error
 	if opts.TargetProvider != providers.ProviderAnthropicGateway || opts.SessionAffinity == "" {
 		return body, nil
 	}
-	if gjson.GetBytes(body, "metadata.user_id").String() != "" {
+	if jsonpath.GetBytes(body, "metadata.user_id").String() != "" {
 		return body, nil
 	}
-	out, err := sjson.SetBytes(body, "metadata.user_id", opts.SessionAffinity)
+	out, err := jsonpath.SetBytes(body, "metadata.user_id", opts.SessionAffinity)
 	if err != nil {
 		return nil, fmt.Errorf("set metadata.user_id: %w", err)
 	}
@@ -111,13 +109,13 @@ func deriveAnthropicHeaders(in http.Header, opts EmitOptions, body []byte) http.
 	if opts.EnableExtendedContext && router.Lookup(opts.TargetModel).Supports(router.CapExtendedContext) {
 		beta = ensureBetaToken(beta, context1MBeta)
 	}
-	if gjson.GetBytes(body, "context_management").Exists() {
+	if jsonpath.GetBytes(body, "context_management").Exists() {
 		beta = ensureBetaToken(beta, contextManagementBeta)
 	}
-	if gjson.GetBytes(body, "fallbacks").Exists() {
+	if jsonpath.GetBytes(body, "fallbacks").Exists() {
 		beta = ensureBetaToken(beta, serverSideFallbackBeta)
 	}
-	if gjson.GetBytes(body, "speed").Exists() {
+	if jsonpath.GetBytes(body, "speed").Exists() {
 		beta = ensureBetaToken(beta, fastModeBeta)
 	}
 	if opts.TargetProvider == providers.ProviderAnthropic && containsAnthropicSystemOnlyContentBlocks(body) {
@@ -149,15 +147,15 @@ const anthropicMidConversationToolChangesBeta = "mid-conversation-tool-changes-2
 func applyServerSideFallback(body []byte, opts EmitOptions) ([]byte, error) {
 	if opts.TargetProvider != providers.ProviderAnthropic ||
 		!opts.Capabilities.Supports(router.CapServerSideFallback) {
-		if !gjson.GetBytes(body, "fallbacks").Exists() {
+		if !jsonpath.GetBytes(body, "fallbacks").Exists() {
 			return body, nil
 		}
-		return sjson.DeleteBytes(body, "fallbacks")
+		return jsonpath.DeleteBytes(body, "fallbacks")
 	}
-	if !opts.EnableServerSideFallback || gjson.GetBytes(body, "fallbacks").Exists() {
+	if !opts.EnableServerSideFallback || jsonpath.GetBytes(body, "fallbacks").Exists() {
 		return body, nil
 	}
-	return sjson.SetBytes(body, "fallbacks", "default")
+	return jsonpath.SetBytes(body, "fallbacks", "default")
 }
 
 func ensureBetaToken(beta, token string) string {
@@ -222,7 +220,7 @@ func (e *RequestEnvelope) buildAnthropicFromOpenAI(opts EmitOptions) []byte {
 	jw.Key("model")
 	jw.Str(opts.TargetModel)
 
-	if r := gjson.GetBytes(e.body, "stream"); r.Exists() {
+	if r := jsonpath.GetBytes(e.body, "stream"); r.Exists() {
 		jw.Key("stream")
 		jw.Raw(r.Raw)
 	}
@@ -243,7 +241,7 @@ func (e *RequestEnvelope) buildAnthropicFromOpenAI(opts EmitOptions) []byte {
 }
 
 func writeAnthropicSystemAndMessages(jw *jsonWriter, body []byte) {
-	messages := gjson.GetBytes(body, "messages")
+	messages := jsonpath.GetBytes(body, "messages")
 	if !messages.Exists() {
 		return
 	}
@@ -278,7 +276,7 @@ func writeAnthropicSystemAndMessages(jw *jsonWriter, body []byte) {
 		pending.blocks = pending.blocks[:0]
 	}
 
-	messages.ForEach(func(_, msg gjson.Result) bool {
+	messages.ForEach(func(_, msg jsonpath.Result) bool {
 		role := msg.Get("role").String()
 		content := msg.Get("content")
 		isInstruction := role == "system" || role == "developer"
@@ -350,8 +348,8 @@ func cacheControlOnLastBlockWithPolicy(msg, policy string) string {
 	if policy == "" {
 		return msg
 	}
-	content := gjson.Get(msg, "content")
-	role := gjson.Get(msg, "role").String()
+	content := jsonpath.Get(msg, "content")
+	role := jsonpath.Get(msg, "role").String()
 
 	if content.IsArray() {
 		blocks := content.Array()
@@ -376,7 +374,7 @@ func cacheControlOnLastBlockWithPolicy(msg, policy string) string {
 		return string(jw.Bytes())
 	}
 
-	if content.Type == gjson.String {
+	if content.Type == jsonpath.String {
 		jw := newJSONWriter()
 		jw.Obj()
 		jw.Key("role")
@@ -399,7 +397,7 @@ func cacheControlOnLastBlockWithPolicy(msg, policy string) string {
 	return msg
 }
 
-func sourceMessageCacheControl(msg gjson.Result) string {
+func sourceMessageCacheControl(msg jsonpath.Result) string {
 	policy := msg.Get("cache_control")
 	if !policy.Exists() {
 		return ""
@@ -407,7 +405,7 @@ func sourceMessageCacheControl(msg gjson.Result) string {
 	return policy.Raw
 }
 
-func buildToolResultBlock(toolUseID string, content gjson.Result) string {
+func buildToolResultBlock(toolUseID string, content jsonpath.Result) string {
 	jw := newJSONWriter()
 	jw.Obj()
 	jw.Key("type")
@@ -416,13 +414,13 @@ func buildToolResultBlock(toolUseID string, content gjson.Result) string {
 	jw.Str(sanitizeToolUseID(toolUseID))
 
 	switch content.Type {
-	case gjson.String:
+	case jsonpath.String:
 		jw.Key("content")
 		jw.Str(content.String())
-	case gjson.JSON:
+	case jsonpath.JSON:
 		if content.IsArray() {
 			var parts []string
-			content.ForEach(func(_, part gjson.Result) bool {
+			content.ForEach(func(_, part jsonpath.Result) bool {
 				switch part.Get("type").String() {
 				case "text":
 					if t := part.Get("text").String(); t != "" {
@@ -467,7 +465,7 @@ func buildToolResultBlock(toolUseID string, content gjson.Result) string {
 	return string(jw.Bytes())
 }
 
-func buildAnthropicAssistantMessage(msg gjson.Result) string {
+func buildAnthropicAssistantMessage(msg jsonpath.Result) string {
 	jw := newJSONWriter()
 	jw.Obj()
 	jw.Key("role")
@@ -492,7 +490,7 @@ func buildAnthropicAssistantMessage(msg gjson.Result) string {
 		jw.Str(text)
 		jw.EndObj()
 	}
-	toolCalls.ForEach(func(_, tc gjson.Result) bool {
+	toolCalls.ForEach(func(_, tc jsonpath.Result) bool {
 		id := sanitizeToolUseID(tc.Get("id").String())
 		name := tc.Get("function.name").String()
 		argsStr := tc.Get("function.arguments").String()
@@ -505,7 +503,7 @@ func buildAnthropicAssistantMessage(msg gjson.Result) string {
 		jw.Key("name")
 		jw.Str(name)
 		jw.Key("input")
-		if gjson.Valid(argsStr) && gjson.Parse(argsStr).IsObject() {
+		if jsonpath.Valid(argsStr) && jsonpath.Parse(argsStr).IsObject() {
 			jw.Raw(argsStr)
 		} else {
 			jw.Raw("{}")
@@ -519,7 +517,7 @@ func buildAnthropicAssistantMessage(msg gjson.Result) string {
 	return string(jw.Bytes())
 }
 
-func buildAnthropicUserMessage(role string, content gjson.Result) string {
+func buildAnthropicUserMessage(role string, content jsonpath.Result) string {
 	jw := newJSONWriter()
 	jw.Obj()
 	jw.Key("role")
@@ -530,8 +528,8 @@ func buildAnthropicUserMessage(role string, content gjson.Result) string {
 	return string(jw.Bytes())
 }
 
-func writeAnthropicContentValue(jw *jsonWriter, content gjson.Result) {
-	if content.Type == gjson.String {
+func writeAnthropicContentValue(jw *jsonWriter, content jsonpath.Result) {
+	if content.Type == jsonpath.String {
 		jw.Str(content.String())
 		return
 	}
@@ -544,7 +542,7 @@ func writeAnthropicContentValue(jw *jsonWriter, content gjson.Result) {
 		return
 	}
 	jw.Arr()
-	content.ForEach(func(_, part gjson.Result) bool {
+	content.ForEach(func(_, part jsonpath.Result) bool {
 		switch part.Get("type").String() {
 		case "text":
 			jw.Obj()
@@ -565,12 +563,12 @@ func writeAnthropicContentValue(jw *jsonWriter, content gjson.Result) {
 }
 
 func writeAnthropicMaxTokens(jw *jsonWriter, body []byte, targetModel string, capabilities router.ModelSpec) {
-	if r := gjson.GetBytes(body, "max_tokens"); r.Type == gjson.Number {
+	if r := jsonpath.GetBytes(body, "max_tokens"); r.Type == jsonpath.Number {
 		jw.Key("max_tokens")
 		jw.Raw(r.Raw)
 		return
 	}
-	if r := gjson.GetBytes(body, "max_completion_tokens"); r.Type == gjson.Number {
+	if r := jsonpath.GetBytes(body, "max_completion_tokens"); r.Type == jsonpath.Number {
 		jw.Key("max_tokens")
 		jw.Raw(r.Raw)
 		return
@@ -580,11 +578,11 @@ func writeAnthropicMaxTokens(jw *jsonWriter, body []byte, targetModel string, ca
 }
 
 func writeAnthropicStopSequences(jw *jsonWriter, body []byte) {
-	r := gjson.GetBytes(body, "stop")
+	r := jsonpath.GetBytes(body, "stop")
 	if !r.Exists() {
 		return
 	}
-	if r.Type == gjson.String {
+	if r.Type == jsonpath.String {
 		jw.Key("stop_sequences")
 		jw.Arr()
 		jw.Str(r.String())
@@ -598,13 +596,13 @@ func writeAnthropicStopSequences(jw *jsonWriter, body []byte) {
 }
 
 func writeAnthropicTools(jw *jsonWriter, body []byte) {
-	tools := gjson.GetBytes(body, "tools")
+	tools := jsonpath.GetBytes(body, "tools")
 	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
 		return
 	}
 	jw.Key("tools")
 	jw.Arr()
-	tools.ForEach(func(_, tool gjson.Result) bool {
+	tools.ForEach(func(_, tool jsonpath.Result) bool {
 		fn := tool.Get("function")
 		if !fn.Exists() {
 			return true
@@ -628,7 +626,7 @@ func writeAnthropicTools(jw *jsonWriter, body []byte) {
 
 func hasAnthropicFunctionTools(body []byte) bool {
 	found := false
-	gjson.GetBytes(body, "tools").ForEach(func(_, tool gjson.Result) bool {
+	jsonpath.GetBytes(body, "tools").ForEach(func(_, tool jsonpath.Result) bool {
 		found = tool.Get("function").Exists()
 		return !found
 	})
@@ -640,7 +638,7 @@ func writeAnthropicToolChoice(jw *jsonWriter, body []byte, autoOnly bool) {
 	if autoOnly && (kind == toolChoiceRequired || kind == toolChoiceNamed) {
 		kind = toolChoiceAuto
 	}
-	parallel := gjson.GetBytes(body, "parallel_tool_calls")
+	parallel := jsonpath.GetBytes(body, "parallel_tool_calls")
 	disableParallel := isJSONBool(parallel) && !parallel.Bool() && hasAnthropicFunctionTools(body)
 	if disableParallel && kind == toolChoiceAbsent {
 		kind = toolChoiceAuto
@@ -687,7 +685,7 @@ func (e *RequestEnvelope) buildAnthropicFromAnthropic(opts EmitOptions) ([]byte,
 }
 
 func normalizeAnthropicSystemOnlyContentBlocks(body []byte) ([]byte, error) {
-	msgs := gjson.GetBytes(body, "messages")
+	msgs := jsonpath.GetBytes(body, "messages")
 	if !msgs.IsArray() {
 		return body, nil
 	}
@@ -735,7 +733,7 @@ func normalizeAnthropicSystemOnlyContentBlocks(body []byte) ([]byte, error) {
 			kept = append(kept, string(systemMessage.Bytes()))
 		}
 		if len(remaining) > 0 {
-			rewritten, err := sjson.SetRawBytes([]byte(msg.Raw), "content", []byte("["+strings.Join(remaining, ",")+"]"))
+			rewritten, err := jsonpath.SetRawBytes([]byte(msg.Raw), "content", []byte("["+strings.Join(remaining, ",")+"]"))
 			if err != nil {
 				return nil, fmt.Errorf("strip system-only content blocks: %w", err)
 			}
@@ -748,14 +746,14 @@ func normalizeAnthropicSystemOnlyContentBlocks(body []byte) ([]byte, error) {
 	if !changed {
 		return body, nil
 	}
-	out, err := sjson.SetRawBytes(body, "messages", []byte("["+strings.Join(kept, ",")+"]"))
+	out, err := jsonpath.SetRawBytes(body, "messages", []byte("["+strings.Join(kept, ",")+"]"))
 	if err != nil {
 		return nil, fmt.Errorf("rebuild messages after system-only normalization: %w", err)
 	}
 	return out, nil
 }
 
-func containsAnthropicSystemOnlyContentBlock(content gjson.Result) bool {
+func containsAnthropicSystemOnlyContentBlock(content jsonpath.Result) bool {
 	if !content.IsArray() {
 		return false
 	}
@@ -768,7 +766,7 @@ func containsAnthropicSystemOnlyContentBlock(content gjson.Result) bool {
 }
 
 func containsAnthropicSystemOnlyContentBlocks(body []byte) bool {
-	for _, msg := range gjson.GetBytes(body, "messages").Array() {
+	for _, msg := range jsonpath.GetBytes(body, "messages").Array() {
 		if containsAnthropicSystemOnlyContentBlock(msg.Get("content")) {
 			return true
 		}
@@ -777,7 +775,7 @@ func containsAnthropicSystemOnlyContentBlocks(body []byte) bool {
 }
 
 func hoistAnthropicSystemMessages(body []byte) ([]byte, error) {
-	msgs := gjson.GetBytes(body, "messages")
+	msgs := jsonpath.GetBytes(body, "messages")
 	if !msgs.IsArray() {
 		return body, nil
 	}
@@ -797,29 +795,29 @@ func hoistAnthropicSystemMessages(body []byte) ([]byte, error) {
 		case isSystem && leading:
 			leadingSystemFound = true
 			hoisted = append(hoisted, anthropicSystemTexts(msg.Get("content"))...)
-			if config := msg.Get("output_config"); config.Exists() && config.Type != gjson.Null && hoistedOutputConfig == "" {
+			if config := msg.Get("output_config"); config.Exists() && config.Type != jsonpath.Null && hoistedOutputConfig == "" {
 				hoistedOutputConfig = config.Raw
 			}
 		case isSystem:
 			demoted := []byte(msg.Raw)
 			if config := msg.Get("output_config"); config.Exists() {
 				var err error
-				demoted, err = sjson.DeleteBytes(demoted, "output_config")
+				demoted, err = jsonpath.DeleteBytes(demoted, "output_config")
 				if err != nil {
 					return nil, fmt.Errorf("remove demoted system output config: %w", err)
 				}
-				if config.Type != gjson.Null && hoistedOutputConfig == "" {
+				if config.Type != jsonpath.Null && hoistedOutputConfig == "" {
 					hoistedOutputConfig = config.Raw
 				}
 			}
-			if gjson.GetBytes(demoted, "clear_at").Exists() {
+			if jsonpath.GetBytes(demoted, "clear_at").Exists() {
 				var err error
-				demoted, err = sjson.DeleteBytes(demoted, "clear_at")
+				demoted, err = jsonpath.DeleteBytes(demoted, "clear_at")
 				if err != nil {
 					return nil, fmt.Errorf("remove demoted system clear_at: %w", err)
 				}
 			}
-			demoted, err := sjson.SetBytes(demoted, "role", "user")
+			demoted, err := jsonpath.SetBytes(demoted, "role", "user")
 			if err != nil {
 				return nil, fmt.Errorf("demote system message: %w", err)
 			}
@@ -830,10 +828,10 @@ func hoistAnthropicSystemMessages(body []byte) ([]byte, error) {
 			kept = append(kept, msg.Raw)
 		}
 	}
-	requestOutputConfig := gjson.GetBytes(body, "output_config")
-	if hoistedOutputConfig != "" && (!requestOutputConfig.Exists() || requestOutputConfig.Type == gjson.Null) {
+	requestOutputConfig := jsonpath.GetBytes(body, "output_config")
+	if hoistedOutputConfig != "" && (!requestOutputConfig.Exists() || requestOutputConfig.Type == jsonpath.Null) {
 		var err error
-		body, err = sjson.SetRawBytes(body, "output_config", []byte(hoistedOutputConfig))
+		body, err = jsonpath.SetRawBytes(body, "output_config", []byte(hoistedOutputConfig))
 		if err != nil {
 			return nil, fmt.Errorf("hoist system output config: %w", err)
 		}
@@ -842,7 +840,7 @@ func hoistAnthropicSystemMessages(body []byte) ([]byte, error) {
 		return body, nil
 	}
 	if len(hoisted) == 0 {
-		out, err := sjson.SetRawBytes(body, "messages", []byte("["+strings.Join(kept, ",")+"]"))
+		out, err := jsonpath.SetRawBytes(body, "messages", []byte("["+strings.Join(kept, ",")+"]"))
 		if err != nil {
 			return nil, fmt.Errorf("rebuild messages: %w", err)
 		}
@@ -851,13 +849,13 @@ func hoistAnthropicSystemMessages(body []byte) ([]byte, error) {
 
 	sw := newJSONWriter()
 	sw.Arr()
-	switch existing := gjson.GetBytes(body, "system"); {
-	case existing.Type == gjson.String:
+	switch existing := jsonpath.GetBytes(body, "system"); {
+	case existing.Type == jsonpath.String:
 		if s := existing.String(); s != "" {
 			writeAnthropicTextBlock(sw, s)
 		}
 	case existing.IsArray():
-		existing.ForEach(func(_, b gjson.Result) bool {
+		existing.ForEach(func(_, b jsonpath.Result) bool {
 			sw.Raw(b.Raw)
 			return true
 		})
@@ -867,11 +865,11 @@ func hoistAnthropicSystemMessages(body []byte) ([]byte, error) {
 	}
 	sw.EndArr()
 
-	out, err := sjson.SetRawBytes(body, "messages", []byte("["+strings.Join(kept, ",")+"]"))
+	out, err := jsonpath.SetRawBytes(body, "messages", []byte("["+strings.Join(kept, ",")+"]"))
 	if err != nil {
 		return nil, fmt.Errorf("rebuild messages: %w", err)
 	}
-	out, err = sjson.SetRawBytes(out, "system", sw.Bytes())
+	out, err = jsonpath.SetRawBytes(out, "system", sw.Bytes())
 	if err != nil {
 		return nil, fmt.Errorf("set system: %w", err)
 	}
@@ -883,7 +881,7 @@ const maxAnthropicHistoricalToolNameChars = 200
 var anthropicDeclaredToolNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
 func sanitizeAnthropicToolNamesBytes(body []byte) ([]byte, map[string]string, error) {
-	tools := gjson.GetBytes(body, "tools").Array()
+	tools := jsonpath.GetBytes(body, "tools").Array()
 	reservedNames := make(map[string]struct{}, len(tools))
 	for _, tool := range tools {
 		name := tool.Get("name").String()
@@ -901,7 +899,7 @@ func sanitizeAnthropicToolNamesBytes(body []byte) ([]byte, map[string]string, er
 			}
 		}
 	}
-	choice := gjson.GetBytes(body, "tool_choice")
+	choice := jsonpath.GetBytes(body, "tool_choice")
 	choiceName := choice.Get("name").String()
 	if choice.Get("type").String() == "tool" && !anthropicDeclaredToolNamePattern.MatchString(choiceName) {
 		if _, exists := aliases[choiceName]; !exists {
@@ -911,7 +909,7 @@ func sanitizeAnthropicToolNamesBytes(body []byte) ([]byte, map[string]string, er
 
 	out, err := rewriteMessageBlocks(
 		body,
-		func(block gjson.Result) bool {
+		func(block jsonpath.Result) bool {
 			if block.Get("type").String() != "tool_use" {
 				return false
 			}
@@ -920,12 +918,12 @@ func sanitizeAnthropicToolNamesBytes(body []byte) ([]byte, map[string]string, er
 			return hasAlias || utf8.RuneCountInString(name) > maxAnthropicHistoricalToolNameChars
 		},
 		func(raw string) (string, error) {
-			name := gjson.Get(raw, "name").String()
+			name := jsonpath.Get(raw, "name").String()
 			alias, ok := aliases[name]
 			if !ok {
 				alias = sanitizedAnthropicToolName(name)
 			}
-			rewritten, rewriteErr := sjson.Set(raw, "name", alias)
+			rewritten, rewriteErr := jsonpath.Set(raw, "name", alias)
 			if rewriteErr != nil {
 				return "", fmt.Errorf("rewrite tool_use name: %w", rewriteErr)
 			}
@@ -935,20 +933,20 @@ func sanitizeAnthropicToolNamesBytes(body []byte) ([]byte, map[string]string, er
 	if err != nil {
 		return nil, nil, err
 	}
-	for index, tool := range gjson.GetBytes(out, "tools").Array() {
+	for index, tool := range jsonpath.GetBytes(out, "tools").Array() {
 		name := tool.Get("name").String()
 		alias, ok := aliases[name]
 		if !ok {
 			continue
 		}
-		out, err = sjson.SetBytes(out, fmt.Sprintf("tools.%d.name", index), alias)
+		out, err = jsonpath.SetBytes(out, fmt.Sprintf("tools.%d.name", index), alias)
 		if err != nil {
 			return nil, nil, fmt.Errorf("rewrite declared tool name: %w", err)
 		}
 	}
 	if choice.Get("type").String() == "tool" {
 		if alias, ok := aliases[choiceName]; ok {
-			out, err = sjson.SetBytes(out, "tool_choice.name", alias)
+			out, err = jsonpath.SetBytes(out, "tool_choice.name", alias)
 			if err != nil {
 				return nil, nil, fmt.Errorf("rewrite tool_choice name: %w", err)
 			}
@@ -985,7 +983,7 @@ func uniqueSanitizedAnthropicToolName(name string, reservedNames map[string]stru
 	}
 }
 
-func anthropicToolSchemaRaw(schema gjson.Result) string {
+func anthropicToolSchemaRaw(schema jsonpath.Result) string {
 	raw, err := json.Marshal(sanitizeAnthropicInputSchema(schema.Value()))
 	if err != nil {
 		return schema.Raw
@@ -1162,8 +1160,8 @@ func sanitizeAnthropicSchema(v any) any {
 	}
 }
 
-func anthropicSystemTexts(content gjson.Result) []string {
-	if content.Type == gjson.String {
+func anthropicSystemTexts(content jsonpath.Result) []string {
+	if content.Type == jsonpath.String {
 		if s := content.String(); s != "" {
 			return []string{s}
 		}
@@ -1173,7 +1171,7 @@ func anthropicSystemTexts(content gjson.Result) []string {
 		return nil
 	}
 	var out []string
-	content.ForEach(func(_, part gjson.Result) bool {
+	content.ForEach(func(_, part jsonpath.Result) bool {
 		if part.Get("type").String() == "text" {
 			if t := part.Get("text").String(); t != "" {
 				out = append(out, t)

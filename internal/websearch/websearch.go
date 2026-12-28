@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const DefaultMaxResults = 10
@@ -37,7 +37,7 @@ var ErrCallLimitExceeded = errors.New("web search max_uses exceeded")
 const MaxNativeSearchOperations = 10
 
 func CallLimit(body []byte) int {
-	if value := gjson.GetBytes(body, "tools.0.max_uses").Int(); value > 0 {
+	if value := jsonpath.GetBytes(body, "tools.0.max_uses").Int(); value > 0 {
 		if value > MaxNativeSearchOperations {
 			return MaxNativeSearchOperations
 		}

@@ -5,8 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/tidwall/gjson"
-
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 )
 
@@ -24,7 +23,7 @@ func classifyRejection(status int, errBody, prepared, sent []byte) providers.Ups
 	if status != http.StatusBadRequest {
 		return providers.UpstreamRejection{}
 	}
-	message := gjson.GetBytes(errBody, "error.message").String()
+	message := jsonpath.GetBytes(errBody, "error.message").String()
 	lower := strings.ToLower(message)
 	for _, phrase := range credentialRefusalPhrases {
 		if strings.Contains(lower, phrase) {
@@ -36,7 +35,7 @@ func classifyRejection(status int, errBody, prepared, sent []byte) providers.Ups
 		return providers.UpstreamRejection{}
 	}
 	path, reason := match[1], match[2]
-	preparedValue, sentValue := gjson.GetBytes(prepared, path), gjson.GetBytes(sent, path)
+	preparedValue, sentValue := jsonpath.GetBytes(prepared, path), jsonpath.GetBytes(sent, path)
 	absentFromBoth := !preparedValue.Exists() && !sentValue.Exists()
 	sentAsPrepared := preparedValue.Exists() && sentValue.Exists() && preparedValue.Raw == sentValue.Raw
 	if (absentFromBoth && reason == upstreamFieldRequired) || sentAsPrepared {

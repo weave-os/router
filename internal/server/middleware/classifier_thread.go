@@ -7,11 +7,11 @@ import (
 	"slices"
 
 	"weave-os/router/internal/httpbody"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
 )
 
 const classifierThreadField = "weave_classifier_thread"
@@ -47,7 +47,7 @@ func WithClassifierThread(service ClassifierThreadAdmission, availability Strate
 			c.AbortWithStatusJSON(status, gin.H{"error": "invalid_request_body"})
 			return
 		}
-		if gjson.GetBytes(body, classifierThreadField).Exists() {
+		if jsonpath.GetBytes(body, classifierThreadField).Exists() {
 			var fields map[string]json.RawMessage
 			var bodyToken string
 			if json.Unmarshal(body, &fields) != nil || json.Unmarshal(fields[classifierThreadField], &bodyToken) != nil || bodyToken == "" || (threadToken != "" && threadToken != bodyToken) {

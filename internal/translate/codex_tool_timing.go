@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const (
@@ -22,7 +22,7 @@ type ClientToolTiming struct {
 }
 
 func CodexReportedToolTiming(body []byte) (ClientToolTiming, bool) {
-	items := gjson.GetBytes(body, "input").Array()
+	items := jsonpath.GetBytes(body, "input").Array()
 	if len(items) < 2 {
 		return ClientToolTiming{}, false
 	}
@@ -70,7 +70,7 @@ func CodexReportedToolTiming(body []byte) (ClientToolTiming, bool) {
 		}
 		output = fragments[0].Get("text")
 	}
-	if output.Type != gjson.String {
+	if output.Type != jsonpath.String {
 		return ClientToolTiming{}, false
 	}
 	header := codexCompletedScriptRuntime.FindStringSubmatch(output.String())

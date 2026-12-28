@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/policyregistry"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
@@ -98,7 +98,7 @@ func directRoutingModel(r *http.Request, body []byte) (router.RoutingModel, bool
 	if r.Method != http.MethodPost {
 		return "", false
 	}
-	model := gjson.GetBytes(body, "model").String()
+	model := jsonpath.GetBytes(body, "model").String()
 	switch r.URL.Path {
 	case "/v1/messages", "/v1/chat/completions", "/v1/responses", "/v1/route", "/v1/route/chat/completions", "/v1/route/responses", "/v1/route/preview", "/v1/route/handoff":
 	default:
@@ -126,10 +126,10 @@ func directConversationID(r *http.Request, body []byte) string {
 	case "/v1/responses", "/v1/route/responses":
 		surface = requestcontext.ConversationResponses
 	case cloudCodeStreamGeneratePath:
-		if session := requestcontext.NormalizeClientIdentifier(gjson.GetBytes(body, "request.sessionId").String()); session != "" {
+		if session := requestcontext.NormalizeClientIdentifier(jsonpath.GetBytes(body, "request.sessionId").String()); session != "" {
 			return "cloud_code_session:" + session
 		}
-		surface, body = requestcontext.ConversationGemini, []byte(gjson.GetBytes(body, "request").Raw)
+		surface, body = requestcontext.ConversationGemini, []byte(jsonpath.GetBytes(body, "request").Raw)
 	default:
 		if strings.HasPrefix(r.URL.Path, "/v1beta/models/") {
 			surface = requestcontext.ConversationGemini

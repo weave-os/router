@@ -5,14 +5,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func (e *RequestEnvelope) ToolConfigurationSHA256() string {
 	if e == nil {
 		return sha256String("")
 	}
-	raw := gjson.GetBytes(e.body, "tools").Raw
+	raw := jsonpath.GetBytes(e.body, "tools").Raw
 	canonical, err := canonicalizeJSON(json.RawMessage(raw))
 	if err != nil {
 		return sha256String(raw)

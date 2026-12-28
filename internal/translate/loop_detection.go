@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const (
@@ -62,12 +62,12 @@ type assistantToolCallEntry struct {
 }
 
 func anthropicAssistantToolCallEntries(body []byte) []assistantToolCallEntry {
-	msgs := gjson.GetBytes(body, "messages")
+	msgs := jsonpath.GetBytes(body, "messages")
 	if !msgs.IsArray() {
 		return nil
 	}
 	var entries []assistantToolCallEntry
-	msgs.ForEach(func(_, msg gjson.Result) bool {
+	msgs.ForEach(func(_, msg jsonpath.Result) bool {
 		role := msg.Get("role").String()
 		if role == "user" && userPromptTextGJSON(msg.Get("content")) != "" {
 			entries = nil
@@ -80,7 +80,7 @@ func anthropicAssistantToolCallEntries(body []byte) []assistantToolCallEntry {
 		if !content.IsArray() {
 			return true
 		}
-		content.ForEach(func(_, block gjson.Result) bool {
+		content.ForEach(func(_, block jsonpath.Result) bool {
 			if block.Get("type").String() != "tool_use" {
 				return true
 			}
@@ -101,12 +101,12 @@ func anthropicAssistantToolCallEntries(body []byte) []assistantToolCallEntry {
 }
 
 func openAIAssistantToolCallEntries(body []byte) []assistantToolCallEntry {
-	msgs := gjson.GetBytes(body, "messages")
+	msgs := jsonpath.GetBytes(body, "messages")
 	if !msgs.IsArray() {
 		return nil
 	}
 	var entries []assistantToolCallEntry
-	msgs.ForEach(func(_, msg gjson.Result) bool {
+	msgs.ForEach(func(_, msg jsonpath.Result) bool {
 		role := msg.Get("role").String()
 		if role == "user" && userPromptTextGJSON(msg.Get("content")) != "" {
 			entries = nil
@@ -119,7 +119,7 @@ func openAIAssistantToolCallEntries(body []byte) []assistantToolCallEntry {
 		if !toolCalls.IsArray() {
 			return true
 		}
-		toolCalls.ForEach(func(_, tc gjson.Result) bool {
+		toolCalls.ForEach(func(_, tc jsonpath.Result) bool {
 			if tc.Get("type").String() != "function" {
 				return true
 			}
@@ -158,13 +158,13 @@ func sigsFromEntries(entries []assistantToolCallEntry) []ToolCallSig {
 	return sigs
 }
 
-func isMeaningfulInput(r gjson.Result) bool {
+func isMeaningfulInput(r jsonpath.Result) bool {
 	if !r.Exists() {
 		return false
 	}
 	if r.IsObject() {
 		empty := true
-		r.ForEach(func(_, _ gjson.Result) bool {
+		r.ForEach(func(_, _ jsonpath.Result) bool {
 			empty = false
 			return false
 		})
@@ -181,12 +181,12 @@ func isMeaningfulInputRaw(raw string) bool {
 	if len(raw) > maxCanonicalJSONBytes || jsonNestingDepthExceeded([]byte(raw), maxCanonicalJSONDepth) {
 		return true
 	}
-	parsed := gjson.Parse(raw)
+	parsed := jsonpath.Parse(raw)
 	if !parsed.IsObject() {
 		return raw != ""
 	}
 	empty := true
-	parsed.ForEach(func(_, _ gjson.Result) bool {
+	parsed.ForEach(func(_, _ jsonpath.Result) bool {
 		empty = false
 		return false
 	})
@@ -202,7 +202,7 @@ func hashCanonicalJSON(raw string) string {
 		h := sha256.Sum256([]byte(raw))
 		return hex.EncodeToString(h[:])
 	}
-	parsed := gjson.Parse(raw)
+	parsed := jsonpath.Parse(raw)
 	if !parsed.Exists() {
 		h := sha256.Sum256([]byte(raw))
 		return hex.EncodeToString(h[:])
@@ -212,18 +212,18 @@ func hashCanonicalJSON(raw string) string {
 	return hex.EncodeToString(h[:])
 }
 
-func canonicalize(r gjson.Result) string {
+func canonicalize(r jsonpath.Result) string {
 	var b strings.Builder
 	canonicalizeInto(&b, r)
 	return b.String()
 }
 
-func canonicalizeInto(b *strings.Builder, r gjson.Result) {
+func canonicalizeInto(b *strings.Builder, r jsonpath.Result) {
 	switch {
 	case r.IsObject():
 		keys := make([]string, 0, 8)
-		fields := make(map[string]gjson.Result, 8)
-		r.ForEach(func(k, v gjson.Result) bool {
+		fields := make(map[string]jsonpath.Result, 8)
+		r.ForEach(func(k, v jsonpath.Result) bool {
 			ks := k.String()
 			keys = append(keys, ks)
 			fields[ks] = v
@@ -243,7 +243,7 @@ func canonicalizeInto(b *strings.Builder, r gjson.Result) {
 	case r.IsArray():
 		b.WriteByte('[')
 		first := true
-		r.ForEach(func(_, v gjson.Result) bool {
+		r.ForEach(func(_, v jsonpath.Result) bool {
 			if !first {
 				b.WriteByte(',')
 			}

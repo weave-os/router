@@ -4,10 +4,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
-func (c *portableCodexResponsesConverter) convertAgentMessage(item gjson.Result, path string) (map[string]any, bool) {
+func (c *portableCodexResponsesConverter) convertAgentMessage(item jsonpath.Result, path string) (map[string]any, bool) {
 	content := item.Get("content")
 	if !content.IsArray() {
 		c.markNativeOnly("responses_agent_message_native_only", path)
@@ -53,7 +53,7 @@ func (c *portableCodexResponsesConverter) convertAgentMessage(item gjson.Result,
 	return map[string]any{"role": EscalationRoleUser, "content": strings.Join(textParts, "\n")}, true
 }
 
-func codexAgentReplyToAncestor(item gjson.Result) bool {
+func codexAgentReplyToAncestor(item jsonpath.Result) bool {
 	author, recipient := item.Get("author").String(), item.Get("recipient").String()
 	return validCodexAgentPath(author) && validCodexAgentPath(recipient) && strings.HasPrefix(author, recipient+"/")
 }

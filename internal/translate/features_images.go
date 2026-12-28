@@ -3,7 +3,7 @@ package translate
 import (
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const dataURLBase64Marker = ";base64,"
@@ -62,7 +62,7 @@ func (e *RequestEnvelope) base64ImageStats() (bytes, count int) {
 	}
 }
 
-func jsonStringBytes(v gjson.Result) int {
+func jsonStringBytes(v jsonpath.Result) int {
 	if n := len(v.Raw); n >= 2 {
 		return n - 2
 	}
@@ -70,7 +70,7 @@ func jsonStringBytes(v gjson.Result) int {
 }
 
 func anthropicImageBytes(body []byte) (total, count int) {
-	forEachAnthropicImage(body, func(block gjson.Result) {
+	forEachAnthropicImage(body, func(block jsonpath.Result) {
 		if data := block.Get("source.data"); data.Exists() {
 			total += jsonStringBytes(data)
 			count++
@@ -80,11 +80,11 @@ func anthropicImageBytes(body []byte) (total, count int) {
 }
 
 func openAIImageBytes(body []byte) (total, count int) {
-	gjson.GetBytes(body, "messages").ForEach(func(_, msg gjson.Result) bool {
+	jsonpath.GetBytes(body, "messages").ForEach(func(_, msg jsonpath.Result) bool {
 		if !mayContainJSONString(msg.Raw, `"image_url"`) {
 			return true
 		}
-		msg.Get("content").ForEach(func(_, part gjson.Result) bool {
+		msg.Get("content").ForEach(func(_, part jsonpath.Result) bool {
 			if part.Get("type").String() != "image_url" {
 				return true
 			}
@@ -106,8 +106,8 @@ func openAIImageBytes(body []byte) (total, count int) {
 }
 
 func geminiImageBytes(body []byte) (total, count int) {
-	gjson.GetBytes(body, "contents").ForEach(func(_, content gjson.Result) bool {
-		content.Get("parts").ForEach(func(_, part gjson.Result) bool {
+	jsonpath.GetBytes(body, "contents").ForEach(func(_, content jsonpath.Result) bool {
+		content.Get("parts").ForEach(func(_, part jsonpath.Result) bool {
 			data := part.Get("inlineData.data")
 			if !data.Exists() {
 				data = part.Get("inline_data.data")

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const (
@@ -20,19 +20,19 @@ var (
 )
 
 func StripRoutingBadgeFromResponsesInput(body []byte) ([]byte, error) {
-	input := gjson.GetBytes(body, "input")
+	input := jsonpath.GetBytes(body, "input")
 	if !input.IsArray() {
 		return body, nil
 	}
 
 	rw := newResponsesInputRewriter(body, input)
-	input.ForEach(func(_, item gjson.Result) bool {
+	input.ForEach(func(_, item jsonpath.Result) bool {
 		content, ok := parseResponsesAssistantMessage(item)
 		if !ok {
 			rw.keepItem(item)
 			return true
 		}
-		if content.Type == gjson.String {
+		if content.Type == jsonpath.String {
 			stripped := stripResponsesTerminalBadges(content.Str)
 			if stripped == content.Str {
 				rw.keepItem(item)
@@ -71,19 +71,19 @@ func StripFeedbackFooterFromResponsesInput(body []byte) ([]byte, error) {
 		!bytes.Contains(body, jsonUnicodeEscapeBytes) {
 		return body, nil
 	}
-	input := gjson.GetBytes(body, "input")
+	input := jsonpath.GetBytes(body, "input")
 	if !input.IsArray() {
 		return body, nil
 	}
 
 	rw := newResponsesInputRewriter(body, input)
-	input.ForEach(func(_, item gjson.Result) bool {
+	input.ForEach(func(_, item jsonpath.Result) bool {
 		content, ok := parseResponsesAssistantMessage(item)
 		if !ok {
 			rw.keepItem(item)
 			return true
 		}
-		if content.Type == gjson.String {
+		if content.Type == jsonpath.String {
 			stripped := stripReplayedFooterText(content.Str)
 			if stripped == content.Str {
 				rw.keepItem(item)
@@ -99,9 +99,9 @@ func StripFeedbackFooterFromResponsesInput(body []byte) ([]byte, error) {
 
 		itemModified := false
 		itemCursor := 0
-		content.ForEach(func(_, part gjson.Result) bool {
+		content.ForEach(func(_, part jsonpath.Result) bool {
 			partType, textVal := parseResponsesContentPart(part)
-			if !isResponsesTextPartType(partType) || textVal.Type != gjson.String {
+			if !isResponsesTextPartType(partType) || textVal.Type != jsonpath.String {
 				return true
 			}
 			stripped := stripReplayedFooterText(textVal.Str)
@@ -137,7 +137,7 @@ type responsesInputRewriter struct {
 	buf              []byte
 }
 
-func newResponsesInputRewriter(body []byte, input gjson.Result) responsesInputRewriter {
+func newResponsesInputRewriter(body []byte, input jsonpath.Result) responsesInputRewriter {
 	return responsesInputRewriter{
 		body:       body,
 		inputStart: input.Index,
@@ -159,7 +159,7 @@ func (rw *responsesInputRewriter) ensureBuf() {
 	}
 }
 
-func (rw *responsesInputRewriter) keepItem(item gjson.Result) {
+func (rw *responsesInputRewriter) keepItem(item jsonpath.Result) {
 	if !rw.changed {
 		if rw.unchangedCount == 0 {
 			rw.firstItemStart = item.Index
@@ -179,7 +179,7 @@ func (rw *responsesInputRewriter) dropItem() {
 	rw.ensureBuf()
 }
 
-func (rw *responsesInputRewriter) beginModifiedItem(item gjson.Result) int {
+func (rw *responsesInputRewriter) beginModifiedItem(item jsonpath.Result) int {
 	rw.ensureBuf()
 	if rw.keptItems > 0 {
 		rw.buf = append(rw.buf, ',')
@@ -187,18 +187,18 @@ func (rw *responsesInputRewriter) beginModifiedItem(item gjson.Result) int {
 	return item.Index
 }
 
-func (rw *responsesInputRewriter) spliceString(cursor int, target gjson.Result, value string) int {
+func (rw *responsesInputRewriter) spliceString(cursor int, target jsonpath.Result, value string) int {
 	rw.buf = append(rw.buf, rw.body[cursor:target.Index]...)
 	rw.buf = appendJSONStringNoHTMLEscape(rw.buf, value)
 	return target.Index + len(target.Raw)
 }
 
-func (rw *responsesInputRewriter) finishModifiedItem(item gjson.Result, cursor int) {
+func (rw *responsesInputRewriter) finishModifiedItem(item jsonpath.Result, cursor int) {
 	rw.buf = append(rw.buf, rw.body[cursor:item.Index+len(item.Raw)]...)
 	rw.keptItems++
 }
 
-func (rw *responsesInputRewriter) replaceItemSpan(item, target gjson.Result, value string) {
+func (rw *responsesInputRewriter) replaceItemSpan(item, target jsonpath.Result, value string) {
 	cursor := rw.beginModifiedItem(item)
 	cursor = rw.spliceString(cursor, target, value)
 	rw.finishModifiedItem(item, cursor)
@@ -213,19 +213,19 @@ func (rw *responsesInputRewriter) finish() []byte {
 	return rw.buf
 }
 
-func parseResponsesAssistantMessage(item gjson.Result) (gjson.Result, bool) {
-	if item.Type != gjson.JSON {
-		return gjson.Result{}, false
+func parseResponsesAssistantMessage(item jsonpath.Result) (jsonpath.Result, bool) {
+	if item.Type != jsonpath.JSON {
+		return jsonpath.Result{}, false
 	}
 	var (
 		itemType   string
 		role       string
-		content    gjson.Result
+		content    jsonpath.Result
 		hasType    bool
 		hasRole    bool
 		hasContent bool
 	)
-	item.ForEach(func(k, v gjson.Result) bool {
+	item.ForEach(func(k, v jsonpath.Result) bool {
 		switch k.Str {
 		case "type":
 			if !hasType {
@@ -252,22 +252,22 @@ func parseResponsesAssistantMessage(item gjson.Result) (gjson.Result, bool) {
 		return !hasType || !hasRole || !hasContent
 	})
 	if role != "assistant" || (itemType != "" && itemType != "message") {
-		return gjson.Result{}, false
+		return jsonpath.Result{}, false
 	}
 	return content, true
 }
 
-func parseResponsesContentPart(part gjson.Result) (string, gjson.Result) {
-	if part.Type != gjson.JSON {
-		return "", gjson.Result{}
+func parseResponsesContentPart(part jsonpath.Result) (string, jsonpath.Result) {
+	if part.Type != jsonpath.JSON {
+		return "", jsonpath.Result{}
 	}
 	var (
 		partType string
-		textVal  gjson.Result
+		textVal  jsonpath.Result
 		hasType  bool
 		hasText  bool
 	)
-	part.ForEach(func(k, v gjson.Result) bool {
+	part.ForEach(func(k, v jsonpath.Result) bool {
 		switch k.Str {
 		case "type":
 			if !hasType {
@@ -289,15 +289,15 @@ func isResponsesTextPartType(partType string) bool {
 	return partType == "input_text" || partType == "output_text" || partType == "text"
 }
 
-func stripBadgeFromAssistantArray(content gjson.Result) (gjson.Result, string, bool, bool) {
+func stripBadgeFromAssistantArray(content jsonpath.Result) (jsonpath.Result, string, bool, bool) {
 	var (
-		matchedText gjson.Result
+		matchedText jsonpath.Result
 		stripped    string
 		itemChanged bool
 		dropItem    bool
 		partIndex   int
 	)
-	content.ForEach(func(_, part gjson.Result) bool {
+	content.ForEach(func(_, part jsonpath.Result) bool {
 		partType, textVal := parseResponsesContentPart(part)
 		if !isResponsesTextPartType(partType) {
 			partIndex++
@@ -317,10 +317,10 @@ func stripBadgeFromAssistantArray(content gjson.Result) (gjson.Result, string, b
 	return matchedText, stripped, itemChanged, dropItem
 }
 
-func responsesContentHasBody(content gjson.Result, skipIndex int) bool {
+func responsesContentHasBody(content jsonpath.Result, skipIndex int) bool {
 	hasBody := false
 	index := 0
-	content.ForEach(func(_, part gjson.Result) bool {
+	content.ForEach(func(_, part jsonpath.Result) bool {
 		if index == skipIndex {
 			index++
 			return true

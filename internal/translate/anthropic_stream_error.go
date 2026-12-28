@@ -4,10 +4,8 @@ import (
 	"fmt"
 	"net/http"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
-
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 const openAIChatStreamFailureMessage = "upstream stream reported an error"
@@ -38,10 +36,10 @@ func anthropicErrorTypeForStatus(status int) string {
 
 func upstreamErrorMessage(body string, status int) string {
 	if body != "" {
-		if m := gjson.Get(body, "error.message"); m.Exists() && m.String() != "" {
+		if m := jsonpath.Get(body, "error.message"); m.Exists() && m.String() != "" {
 			return m.String()
 		}
-		if m := gjson.Get(body, "message"); m.Exists() && m.String() != "" {
+		if m := jsonpath.Get(body, "message"); m.Exists() && m.String() != "" {
 			return m.String()
 		}
 	}
@@ -64,9 +62,9 @@ func (t *AnthropicSSETranslator) failOnOpenAIStreamError(data []byte) error {
 }
 
 func openAIChatStreamFailure(data []byte) *providers.UpstreamErrorResponse {
-	upstream := gjson.GetBytes(data, "error")
-	declared := upstream.Exists() && upstream.Type != gjson.Null
-	if !declared && gjson.GetBytes(data, "choices.0.finish_reason").Str != "error" {
+	upstream := jsonpath.GetBytes(data, "error")
+	declared := upstream.Exists() && upstream.Type != jsonpath.Null
+	if !declared && jsonpath.GetBytes(data, "choices.0.finish_reason").Str != "error" {
 		return nil
 	}
 	status := openAIStreamErrorStatus(upstream)
@@ -77,7 +75,7 @@ func openAIChatStreamFailure(data []byte) *providers.UpstreamErrorResponse {
 	}
 }
 
-func openAIStreamErrorStatus(upstream gjson.Result) int {
+func openAIStreamErrorStatus(upstream jsonpath.Result) int {
 	code := upstream.Get("code")
 	if n := code.Int(); n >= 400 && n <= 599 {
 		return int(n)
@@ -91,11 +89,11 @@ func openAIStreamErrorStatus(upstream gjson.Result) int {
 	return http.StatusBadGateway
 }
 
-func openAIChatStreamFailureBody(upstream gjson.Result, status int) []byte {
+func openAIChatStreamFailureBody(upstream jsonpath.Result, status int) []byte {
 	errType := anthropicErrorTypeForStatus(status)
 	if upstream.Get("message").Str != "" && len(upstream.Raw) <= upstreamErrorBodyCap {
 		body := append(append([]byte(`{"error":`), upstream.Raw...), '}')
-		if typed, err := sjson.SetBytes(body, "error.type", errType); err == nil {
+		if typed, err := jsonpath.SetBytes(body, "error.type", errType); err == nil {
 			return typed
 		}
 	}

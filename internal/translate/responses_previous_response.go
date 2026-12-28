@@ -1,13 +1,13 @@
 package translate
 
-import "github.com/tidwall/gjson"
+import "weave-os/router/internal/jsonpath"
 
 func requireNativeForPreviousResponse(conversion ResponsesConversion, err error) (ResponsesConversion, error) {
 	if err != nil {
 		return conversion, err
 	}
-	previous := gjson.GetBytes(conversion.OriginalBody, "previous_response_id")
-	if previous.Type != gjson.String || previous.Str == "" {
+	previous := jsonpath.GetBytes(conversion.OriginalBody, "previous_response_id")
+	if previous.Type != jsonpath.String || previous.Str == "" {
 		return conversion, nil
 	}
 	conversion.Requirements.NativeOnly = true

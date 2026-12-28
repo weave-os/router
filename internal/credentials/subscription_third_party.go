@@ -7,11 +7,10 @@ import (
 	"strings"
 
 	"weave-os/router/internal/billing"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
-
-	"github.com/tidwall/gjson"
 )
 
 const SubscriptionThirdPartyDenialTTL = SubscriptionModelDenialTTL
@@ -61,10 +60,10 @@ func anthropicInvalidRequestMessage(err error) string {
 	if !errors.As(err, &upstream) || upstream.Status != http.StatusBadRequest {
 		return ""
 	}
-	if gjson.GetBytes(upstream.Body, "error.type").String() != "invalid_request_error" {
+	if jsonpath.GetBytes(upstream.Body, "error.type").String() != "invalid_request_error" {
 		return ""
 	}
-	return strings.ToLower(gjson.GetBytes(upstream.Body, "error.message").String())
+	return strings.ToLower(jsonpath.GetBytes(upstream.Body, "error.message").String())
 }
 
 func AnthropicSubscriptionThirdPartyRefused(err error) bool {

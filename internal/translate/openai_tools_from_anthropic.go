@@ -3,11 +3,11 @@ package translate
 import (
 	"encoding/json"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func writeOpenAIToolsFromAnthropic(jw *jsonWriter, body []byte) error {
-	tools := gjson.GetBytes(body, "tools")
+	tools := jsonpath.GetBytes(body, "tools")
 	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
 		return nil
 	}
@@ -20,13 +20,13 @@ func writeOpenAIToolsFromAnthropic(jw *jsonWriter, body []byte) error {
 	return nil
 }
 
-func buildOpenAIToolsFromAnthropic(tools gjson.Result) ([]byte, error) {
+func buildOpenAIToolsFromAnthropic(tools jsonpath.Result) ([]byte, error) {
 	jw := newJSONWriter()
 	jw.Arr()
 	count := 0
 	var buildErr error
 	budget := newRequestSchemaInlineBudget()
-	tools.ForEach(func(_, tool gjson.Result) bool {
+	tools.ForEach(func(_, tool jsonpath.Result) bool {
 		if count >= openAIMaxTools {
 			return false
 		}

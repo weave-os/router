@@ -7,13 +7,12 @@ import (
 	"net/http"
 	"strings"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/translate/toolcheck"
 	"weave-os/router/internal/usage"
-
-	"github.com/tidwall/gjson"
 )
 
 var _ providers.OutputProgressArmer = (*ResponsesToAnthropicWriter)(nil)
@@ -251,9 +250,9 @@ func (t *ResponsesToAnthropicWriter) translateResponsesEvent(raw []byte) error {
 			"frame_bytes", len(data))
 		return t.emitStreamErrorEvent("api_error", malformedResponsesFrameMessage)
 	}
-	switch responsesEventType(gjson.GetBytes(data, "type").String()) {
+	switch responsesEventType(jsonpath.GetBytes(data, "type").String()) {
 	case responsesOutputItemAdded:
-		if responsesItemType(gjson.GetBytes(data, "item.type").String()) != responsesReasoningItem {
+		if responsesItemType(jsonpath.GetBytes(data, "item.type").String()) != responsesReasoningItem {
 			t.markOutputProgress()
 		}
 		return t.handleOutputItemAdded(data)
@@ -261,7 +260,7 @@ func (t *ResponsesToAnthropicWriter) translateResponsesEvent(raw []byte) error {
 		t.markOutputProgress()
 		return t.handleTextDelta(data)
 	case responsesReasoningSummaryDelta, responsesReasoningTextDelta:
-		if delta := gjson.GetBytes(data, "delta"); delta.Type == gjson.String && delta.Str != "" {
+		if delta := jsonpath.GetBytes(data, "delta"); delta.Type == jsonpath.String && delta.Str != "" {
 			t.markReasoningProgress()
 		}
 		return t.handleReasoningDelta(data)
@@ -274,20 +273,20 @@ func (t *ResponsesToAnthropicWriter) translateResponsesEvent(raw []byte) error {
 		t.bufferToolArgs(data, "arguments", false)
 		return nil
 	case responsesOutputItemDone:
-		if responsesItemType(gjson.GetBytes(data, "item.type").String()) != responsesReasoningItem {
+		if responsesItemType(jsonpath.GetBytes(data, "item.type").String()) != responsesReasoningItem {
 			t.markOutputProgress()
-		} else if completedReasoningHasProgress(gjson.GetBytes(data, "item")) {
+		} else if completedReasoningHasProgress(jsonpath.GetBytes(data, "item")) {
 			t.markReasoningProgress()
 		}
 		return t.handleOutputItemDone(data)
 	case "error":
 		return t.emitStreamErrorEvent(responsesErrorEventFailure(data))
 	case "response.failed":
-		resp := gjson.GetBytes(data, "response")
+		resp := jsonpath.GetBytes(data, "response")
 		errType, msg := responsesFailureFromResponse(resp)
 		return t.emitStreamErrorEvent(errType, msg)
 	case "response.completed", "response.incomplete":
-		resp := gjson.GetBytes(data, "response")
+		resp := jsonpath.GetBytes(data, "response")
 		if responsesTerminalIsFailure(resp) {
 			errType, msg := responsesFailureFromResponse(resp)
 			return t.emitStreamErrorEvent(errType, msg)
@@ -316,8 +315,8 @@ func (t *ResponsesToAnthropicWriter) translateResponsesEvent(raw []byte) error {
 }
 
 func (t *ResponsesToAnthropicWriter) handleOutputItemAdded(data []byte) error {
-	oi := int(gjson.GetBytes(data, "output_index").Int())
-	item := gjson.GetBytes(data, "item")
+	oi := int(jsonpath.GetBytes(data, "output_index").Int())
+	item := jsonpath.GetBytes(data, "item")
 	switch responsesItemType(item.Get("type").String()) {
 	case responsesFunctionCallItem:
 		entry := t.toolLedger.Upsert(oi, item.Get("call_id").String(), item.Get("name").String())
@@ -346,30 +345,30 @@ func (t *ResponsesToAnthropicWriter) handleOutputItemAdded(data []byte) error {
 }
 
 func (t *ResponsesToAnthropicWriter) handleTextDelta(data []byte) error {
-	idx, err := t.openBlock(int(gjson.GetBytes(data, "output_index").Int()), "text")
+	idx, err := t.openBlock(int(jsonpath.GetBytes(data, "output_index").Int()), "text")
 	if err != nil {
 		return err
 	}
 	if err := t.lifecycle.Output(idx); err != nil {
 		return err
 	}
-	return t.emitContentBlockDeltaText(idx, gjson.GetBytes(data, "delta").String())
+	return t.emitContentBlockDeltaText(idx, jsonpath.GetBytes(data, "delta").String())
 }
 
 func (t *ResponsesToAnthropicWriter) handleReasoningDelta(data []byte) error {
-	idx, err := t.openBlock(int(gjson.GetBytes(data, "output_index").Int()), "thinking")
+	idx, err := t.openBlock(int(jsonpath.GetBytes(data, "output_index").Int()), "thinking")
 	if err != nil {
 		return err
 	}
 	if err := t.lifecycle.Output(idx); err != nil {
 		return err
 	}
-	return t.emitContentBlockDeltaThinking(idx, gjson.GetBytes(data, "delta").String())
+	return t.emitContentBlockDeltaThinking(idx, jsonpath.GetBytes(data, "delta").String())
 }
 
 func (t *ResponsesToAnthropicWriter) bufferToolArgs(data []byte, field string, appendMode bool) {
-	oi := int(gjson.GetBytes(data, "output_index").Int())
-	arguments := gjson.GetBytes(data, field).String()
+	oi := int(jsonpath.GetBytes(data, "output_index").Int())
+	arguments := jsonpath.GetBytes(data, field).String()
 	if appendMode {
 		t.toolLedger.AppendArguments(oi, "", "", arguments)
 	} else {
@@ -378,8 +377,8 @@ func (t *ResponsesToAnthropicWriter) bufferToolArgs(data []byte, field string, a
 }
 
 func (t *ResponsesToAnthropicWriter) handleOutputItemDone(data []byte) error {
-	oi := int(gjson.GetBytes(data, "output_index").Int())
-	item := gjson.GetBytes(data, "item")
+	oi := int(jsonpath.GetBytes(data, "output_index").Int())
+	item := jsonpath.GetBytes(data, "item")
 	if responsesItemType(item.Get("type").String()) == responsesFunctionCallItem {
 		t.toolLedger.Close(oi, item.Get("call_id").String(), item.Get("name").String(), item.Get("arguments").String())
 		return t.emitAcceptedTool(oi)
@@ -402,14 +401,14 @@ func (t *ResponsesToAnthropicWriter) handleOutputItemDone(data []byte) error {
 	return t.emitContentBlockStop(idx)
 }
 
-func (t *ResponsesToAnthropicWriter) emitDoneOnlyItem(oi int, item gjson.Result) error {
+func (t *ResponsesToAnthropicWriter) emitDoneOnlyItem(oi int, item jsonpath.Result) error {
 	switch item.Get("type").String() {
 	case "function_call":
 		t.toolLedger.Close(oi, item.Get("call_id").String(), item.Get("name").String(), item.Get("arguments").String())
 		return t.emitAcceptedTool(oi)
 	case "message":
 		var text strings.Builder
-		item.Get("content").ForEach(func(_, part gjson.Result) bool {
+		item.Get("content").ForEach(func(_, part jsonpath.Result) bool {
 			if part.Get("type").String() == "output_text" {
 				text.WriteString(part.Get("text").String())
 			}
@@ -455,7 +454,7 @@ func (t *ResponsesToAnthropicWriter) emitDoneOnlyItem(oi int, item gjson.Result)
 	return nil
 }
 
-func (t *ResponsesToAnthropicWriter) captureReasoningSignature(oi int, item gjson.Result) {
+func (t *ResponsesToAnthropicWriter) captureReasoningSignature(oi int, item jsonpath.Result) {
 	if sig := encodeOpenAIReasoningSignature(item.Get("id").String(), item.Get("encrypted_content").String(), t.reasoningScope); sig != "" {
 		t.reasoningSignatures[oi] = sig
 	}
@@ -476,7 +475,7 @@ func (t *ResponsesToAnthropicWriter) openBlock(oi int, kind string) (int, error)
 }
 
 func (t *ResponsesToAnthropicWriter) captureFinalResponse(data []byte) {
-	resp := gjson.GetBytes(data, "response")
+	resp := jsonpath.GetBytes(data, "response")
 	if !resp.Exists() {
 		return
 	}
@@ -484,7 +483,7 @@ func (t *ResponsesToAnthropicWriter) captureFinalResponse(data []byte) {
 	t.outputLimitReached = responsesOutputLimitReached(resp)
 	hasToolCall := false
 	outputIndex := 0
-	resp.Get("output").ForEach(func(_, item gjson.Result) bool {
+	resp.Get("output").ForEach(func(_, item jsonpath.Result) bool {
 		if item.Get("type").String() == "reasoning" {
 			t.captureReasoningSignature(outputIndex, item)
 		}
@@ -543,10 +542,10 @@ func (t *ResponsesToAnthropicWriter) hasPendingOutput() bool {
 	return false
 }
 
-func (t *ResponsesToAnthropicWriter) emitTerminalOutput(resp gjson.Result) error {
+func (t *ResponsesToAnthropicWriter) emitTerminalOutput(resp jsonpath.Result) error {
 	var emitErr error
 	index := 0
-	resp.Get("output").ForEach(func(_ gjson.Result, item gjson.Result) bool {
+	resp.Get("output").ForEach(func(_ jsonpath.Result, item jsonpath.Result) bool {
 		if emitErr != nil {
 			return false
 		}
@@ -580,7 +579,7 @@ func (t *ResponsesToAnthropicWriter) finalizeBuffered() error {
 		t.log().Error("ResponsesToAnthropic: no terminal response event in stream")
 		return t.finalizeError()
 	}
-	resp := gjson.ParseBytes(finalResp)
+	resp := jsonpath.ParseBytes(finalResp)
 	if responsesTerminalIsFailure(resp) {
 		errType, errMsg := responsesFailureFromResponse(resp)
 		t.log().Error("ResponsesToAnthropic: upstream response failed",
@@ -604,10 +603,10 @@ func (t *ResponsesToAnthropicWriter) finalizeBuffered() error {
 		recordOutputLimit(t.usageSink, responsesOutputLimitReached(resp))
 		return t.finalizeEmptyCompletion()
 	}
-	root := gjson.ParseBytes(anthropic)
+	root := jsonpath.ParseBytes(anthropic)
 	recordOutputLimit(t.usageSink, responsesOutputLimitReached(resp))
 	t.emittedStopReason = root.Get("stop_reason").String()
-	root.Get("content").ForEach(func(_, block gjson.Result) bool {
+	root.Get("content").ForEach(func(_, block jsonpath.Result) bool {
 		if block.Get("type").String() == "tool_use" {
 			t.toolUseCount++
 		}
@@ -621,7 +620,7 @@ func (t *ResponsesToAnthropicWriter) finalizeBuffered() error {
 	return err
 }
 
-func (t *ResponsesToAnthropicWriter) recordOpenAIUsage(object gjson.Result) {
+func (t *ResponsesToAnthropicWriter) recordOpenAIUsage(object jsonpath.Result) {
 	if !object.IsObject() {
 		return
 	}
@@ -653,7 +652,7 @@ func (t *ResponsesToAnthropicWriter) finalizeEmptyCompletion() error {
 
 func (t *ResponsesToAnthropicWriter) anthropicErrorFromBuffer() []byte {
 	b := t.buf.Bytes()
-	if gjson.ValidBytes(b) && gjson.GetBytes(b, "error").Exists() {
+	if jsonpath.ValidBytes(b) && jsonpath.GetBytes(b, "error").Exists() {
 		return ResponsesToAnthropicError(b)
 	}
 	if errType, msg, found := responsesSSEFailure(b); found {
@@ -662,11 +661,11 @@ func (t *ResponsesToAnthropicWriter) anthropicErrorFromBuffer() []byte {
 	return responsesError("api_error", "upstream Responses stream ended without a terminal response event")
 }
 
-func responsesFailureFromResponse(resp gjson.Result) (errType, msg string) {
+func responsesFailureFromResponse(resp jsonpath.Result) (errType, msg string) {
 	if !resp.Exists() {
 		return "", ""
 	}
-	if e := resp.Get("error"); e.Exists() && e.Type != gjson.Null {
+	if e := resp.Get("error"); e.Exists() && e.Type != jsonpath.Null {
 		errType = e.Get("code").String()
 		if errType == "" {
 			errType = e.Get("type").String()
@@ -690,7 +689,7 @@ func malformedResponsesFrame(data []byte) bool {
 	if bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
 		return false
 	}
-	return !gjson.ValidBytes(data)
+	return !jsonpath.ValidBytes(data)
 }
 
 func responsesError(errType, msg string) []byte {
@@ -727,12 +726,12 @@ func extractFinalResponseObject(sseBytes []byte) []byte {
 		}
 		rest = rest[n:]
 		_, data := sse.ParseJSONEvent(event)
-		if len(data) == 0 || !gjson.ValidBytes(data) {
+		if len(data) == 0 || !jsonpath.ValidBytes(data) {
 			continue
 		}
-		switch gjson.GetBytes(data, "type").String() {
+		switch jsonpath.GetBytes(data, "type").String() {
 		case "response.completed", "response.incomplete", "response.failed":
-			if resp := gjson.GetBytes(data, "response"); resp.Exists() {
+			if resp := jsonpath.GetBytes(data, "response"); resp.Exists() {
 				out = []byte(resp.Raw)
 			}
 		}
@@ -826,18 +825,8 @@ func (t *ResponsesToAnthropicWriter) emitReasoningSignatureDelta(oi, index int) 
 	return t.flushEvent()
 }
 
-func (t *ResponsesToAnthropicWriter) settleTools(resp gjson.Result) error {
-	for index, item := range resp.Get("output").Array() {
-		if responsesItemType(item.Get("type").String()) == responsesFunctionCallItem {
-			t.toolLedger.Close(index, item.Get("call_id").String(), item.Get("name").String(), item.Get("arguments").String())
-		}
-	}
-	for _, entry := range t.toolLedger.Entries() {
-		if err := t.emitAcceptedTool(entry.SourceIndex); err != nil {
-			return err
-		}
-	}
-	return nil
+func (t *ResponsesToAnthropicWriter) settleTools(resp jsonpath.Result) error {
+	return settleResponsesTools(t.toolLedger, resp, t.emitAcceptedTool)
 }
 
 func (t *ResponsesToAnthropicWriter) emitAcceptedTool(oi int) error {

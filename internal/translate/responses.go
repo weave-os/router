@@ -13,12 +13,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/usage"
-
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 type ResponsesConversion struct {
@@ -56,7 +54,7 @@ func validateResponsesRequest(body []byte) error {
 	if err := ValidateJSONObject(body); err != nil {
 		return err
 	}
-	if gjson.GetBytes(body, "messages").Exists() {
+	if jsonpath.GetBytes(body, "messages").Exists() {
 		return ErrResponsesChatCompletionsBody
 	}
 	return nil
@@ -74,7 +72,7 @@ func ConvertResponsesToChatCompletions(original []byte) (ResponsesConversion, er
 			Endpoint:     router.EndpointOpenAIResponses,
 		},
 	}
-	result.Requirements.Images = gjson.GetBytes(body, "input").Exists() && containsAnyKey(body, "image_url", "input_image")
+	result.Requirements.Images = jsonpath.GetBytes(body, "input").Exists() && containsAnyKey(body, "image_url", "input_image")
 	result.Requirements.Audio, result.Requirements.Files = openAIMediaRequirements(body)
 	result.Requirements.CitationsOrSearch = len(nativeServerToolsFromBody(body, FormatOpenAI)) > 0
 	result.Requirements.StructuredOutput = root.Get("text.format").Exists() || root.Get("response_format").Exists()
@@ -123,7 +121,7 @@ func ConvertResponsesToChatCompletions(original []byte) (ResponsesConversion, er
 			}
 			messages = appendResponsesMessages(messages, msgs)
 		}
-	case input.Type == gjson.String:
+	case input.Type == jsonpath.String:
 		messages = append(messages, map[string]any{
 			"role":    "user",
 			"content": input.Str,
@@ -199,7 +197,7 @@ func ConvertResponsesToChatCompletions(original []byte) (ResponsesConversion, er
 	return result, nil
 }
 
-func responsesInputItemToMessages(item gjson.Result) ([]map[string]any, error) {
+func responsesInputItemToMessages(item jsonpath.Result) ([]map[string]any, error) {
 	itemType := item.Get("type").Str
 	if itemType == "" {
 		if role := item.Get("role").Str; role != "" {
@@ -268,7 +266,7 @@ const responsesTerminalBadgeSentinel = routerNoticeSentinel
 var responsesTerminalBadgePattern = regexp.MustCompile(`(?is)\A(?:` + regexp.QuoteMeta(routerNoticeSentinel) + `.*?\n\n` + rescueDetailExpression + `|` + firstRoutedPromptPrefixExpression + `)`)
 
 func StripRouterCommandsFromResponsesInput(body []byte) ([]byte, error) {
-	input := gjson.GetBytes(body, "input")
+	input := jsonpath.GetBytes(body, "input")
 	if !input.IsArray() {
 		return body, nil
 	}
@@ -280,13 +278,13 @@ func StripRouterCommandsFromResponsesInput(body []byte) ([]byte, error) {
 			continue
 		}
 		output := item.Get("output")
-		if output.Type == gjson.String {
+		if output.Type == jsonpath.String {
 			stripped, found := stripRouterCommandText(output.Str)
 			if !found {
 				continue
 			}
 			var err error
-			out, err = sjson.SetBytes(out, "input."+strconv.Itoa(itemIndex)+".output", stripped)
+			out, err = jsonpath.SetBytes(out, "input."+strconv.Itoa(itemIndex)+".output", stripped)
 			if err != nil {
 				return nil, fmt.Errorf("strip router command from Responses tool output: %w", err)
 			}
@@ -305,7 +303,7 @@ func StripRouterCommandsFromResponsesInput(body []byte) ([]byte, error) {
 				continue
 			}
 			var err error
-			out, err = sjson.SetBytes(out, "input."+strconv.Itoa(itemIndex)+".output."+strconv.Itoa(partIndex)+".text", stripped)
+			out, err = jsonpath.SetBytes(out, "input."+strconv.Itoa(itemIndex)+".output."+strconv.Itoa(partIndex)+".text", stripped)
 			if err != nil {
 				return nil, fmt.Errorf("strip router command from Responses tool output part: %w", err)
 			}
@@ -328,8 +326,8 @@ func stripRouterCommandText(text string) (string, bool) {
 	return text, false
 }
 
-func responsesContentToChatContent(content gjson.Result, role string) (string, []map[string]any) {
-	if content.Type == gjson.String {
+func responsesContentToChatContent(content jsonpath.Result, role string) (string, []map[string]any) {
+	if content.Type == jsonpath.String {
 		s := content.Str
 		if role == "assistant" {
 			s = responsesBadgePattern.ReplaceAllString(s, "")
@@ -751,7 +749,7 @@ func (t *ResponsesWriter) detectNativeResponsesSSE() bool {
 		return false
 	}
 	_, payload := sse.ParseJSONEvent(event)
-	t.nativeSSEClassification = gjson.ValidBytes(payload) && gjson.GetBytes(payload, "type").Str != ""
+	t.nativeSSEClassification = jsonpath.ValidBytes(payload) && jsonpath.GetBytes(payload, "type").Str != ""
 	t.nativeSSEClassified = true
 	return t.nativeSSEClassification
 }
@@ -865,12 +863,12 @@ type nativeResponsesBadgeRef struct {
 	hasContentIndex bool
 }
 
-func nativeResponsesIndex(root gjson.Result, path string) (int64, bool) {
+func nativeResponsesIndex(root jsonpath.Result, path string) (int64, bool) {
 	value := root.Get(path)
 	return value.Int(), value.Exists()
 }
 
-func nativeResponsesEventRef(root gjson.Result, itemIDPath string) nativeResponsesBadgeRef {
+func nativeResponsesEventRef(root jsonpath.Result, itemIDPath string) nativeResponsesBadgeRef {
 	outputIndex, hasOutputIndex := nativeResponsesIndex(root, "output_index")
 	contentIndex, hasContentIndex := nativeResponsesIndex(root, "content_index")
 	return nativeResponsesBadgeRef{
@@ -882,7 +880,7 @@ func nativeResponsesEventRef(root gjson.Result, itemIDPath string) nativeRespons
 	}
 }
 
-func nativeResponsesAssistantMessage(item gjson.Result) bool {
+func nativeResponsesAssistantMessage(item jsonpath.Result) bool {
 	if item.Get("type").Str != "message" {
 		return false
 	}
@@ -890,20 +888,20 @@ func nativeResponsesAssistantMessage(item gjson.Result) bool {
 	return role == "" || role == "assistant"
 }
 
-func firstNativeOutputTextPart(item gjson.Result) (int, bool) {
+func firstNativeOutputTextPart(item jsonpath.Result) (int, bool) {
 	content := item.Get("content")
 	if !content.IsArray() {
 		return 0, false
 	}
 	for index, part := range content.Array() {
-		if part.Get("type").Str == "output_text" && part.Get("text").Type == gjson.String {
+		if part.Get("type").Str == "output_text" && part.Get("text").Type == jsonpath.String {
 			return index, true
 		}
 	}
 	return 0, false
 }
 
-func (t *ResponsesWriter) nativeOutputTextPart(item gjson.Result) (int, bool) {
+func (t *ResponsesWriter) nativeOutputTextPart(item jsonpath.Result) (int, bool) {
 	content := item.Get("content")
 	if !content.IsArray() {
 		return 0, false
@@ -917,7 +915,7 @@ func (t *ResponsesWriter) nativeOutputTextPart(item gjson.Result) (int, bool) {
 		return 0, false
 	}
 	part := parts[index]
-	if part.Get("type").Str != "output_text" || part.Get("text").Type != gjson.String {
+	if part.Get("type").Str != "output_text" || part.Get("text").Type != jsonpath.String {
 		return 0, false
 	}
 	return index, true
@@ -977,15 +975,15 @@ func (t *ResponsesWriter) observeNativeBadgeTarget(ref nativeResponsesBadgeRef) 
 }
 
 func (t *ResponsesWriter) prefixNativeBadge(data []byte, path string) ([]byte, bool) {
-	text := gjson.GetBytes(data, path)
-	if text.Type != gjson.String || text.Str == "" || responsesTerminalBadgePattern.MatchString(text.Str) {
+	text := jsonpath.GetBytes(data, path)
+	if text.Type != jsonpath.String || text.Str == "" || responsesTerminalBadgePattern.MatchString(text.Str) {
 		return data, false
 	}
 	badge := t.computeBadgeText()
 	if badge == "" {
 		return data, false
 	}
-	rewritten, err := sjson.SetBytes(append([]byte(nil), data...), path, badge+text.Str)
+	rewritten, err := jsonpath.SetBytes(append([]byte(nil), data...), path, badge+text.Str)
 	if err != nil {
 		return data, false
 	}
@@ -996,14 +994,14 @@ func (t *ResponsesWriter) suffixNativeFooter(data []byte, path string) ([]byte, 
 	if t.footerText == "" || t.sawToolCall {
 		return data, false
 	}
-	text := gjson.GetBytes(data, path)
-	if text.Type != gjson.String {
+	text := jsonpath.GetBytes(data, path)
+	if text.Type != jsonpath.String {
 		return data, false
 	}
 	if feedbackFooterPattern.MatchString(text.Str) || strings.HasSuffix(text.Str, t.footerText) {
 		return data, false
 	}
-	rewritten, err := sjson.SetBytes(append([]byte(nil), data...), path, text.Str+t.footerText)
+	rewritten, err := jsonpath.SetBytes(append([]byte(nil), data...), path, text.Str+t.footerText)
 	if err != nil {
 		return data, false
 	}
@@ -1023,10 +1021,10 @@ func applyNativeRewrites(data []byte, fns ...func([]byte) ([]byte, bool)) ([]byt
 }
 
 func (t *ResponsesWriter) rewriteNativeResponsesPayload(data []byte) ([]byte, bool) {
-	if !gjson.ValidBytes(data) {
+	if !jsonpath.ValidBytes(data) {
 		return data, false
 	}
-	root := gjson.ParseBytes(data)
+	root := jsonpath.ParseBytes(data)
 	switch root.Get("type").Str {
 	case "response.content_part.added":
 		if root.Get("part.type").Str != "output_text" {
@@ -1041,7 +1039,7 @@ func (t *ResponsesWriter) rewriteNativeResponsesPayload(data []byte) ([]byte, bo
 			return data, false
 		}
 		delta := root.Get("delta")
-		if t.nativeBadgeDeltaPrepended || delta.Type != gjson.String || delta.Str == "" {
+		if t.nativeBadgeDeltaPrepended || delta.Type != jsonpath.String || delta.Str == "" {
 			return data, false
 		}
 		t.nativeBadgeDeltaPrepended = true
@@ -1157,36 +1155,36 @@ func (t *ResponsesWriter) rewriteNativeResponsesPayload(data []byte) ([]byte, bo
 }
 
 func (t *ResponsesWriter) rewriteNativePassthroughFields(data []byte) ([]byte, bool) {
-	if !gjson.ValidBytes(data) {
+	if !jsonpath.ValidBytes(data) {
 		return data, false
 	}
-	root := gjson.ParseBytes(data)
+	root := jsonpath.ParseBytes(data)
 	changed := false
-	if t.nativeSequenceShift != 0 && root.Get("sequence_number").Type == gjson.Number {
-		if rewritten, err := sjson.SetBytes(data, "sequence_number", root.Get("sequence_number").Int()+t.nativeSequenceShift); err == nil {
+	if t.nativeSequenceShift != 0 && root.Get("sequence_number").Type == jsonpath.Number {
+		if rewritten, err := jsonpath.SetBytes(data, "sequence_number", root.Get("sequence_number").Int()+t.nativeSequenceShift); err == nil {
 			data = rewritten
-			root = gjson.ParseBytes(data)
+			root = jsonpath.ParseBytes(data)
 			changed = true
 		}
 	}
-	if t.nativeOutputIndexShift != 0 && root.Get("output_index").Type == gjson.Number {
-		if rewritten, err := sjson.SetBytes(data, "output_index", root.Get("output_index").Int()+t.nativeOutputIndexShift); err == nil {
+	if t.nativeOutputIndexShift != 0 && root.Get("output_index").Type == jsonpath.Number {
+		if rewritten, err := jsonpath.SetBytes(data, "output_index", root.Get("output_index").Int()+t.nativeOutputIndexShift); err == nil {
 			data = rewritten
-			root = gjson.ParseBytes(data)
+			root = jsonpath.ParseBytes(data)
 			changed = true
 		}
 	}
 	if t.nativePreludeCreated && root.Get("response.id").Exists() {
-		if rewritten, err := sjson.SetBytes(data, "response.id", t.responseID); err == nil {
+		if rewritten, err := jsonpath.SetBytes(data, "response.id", t.responseID); err == nil {
 			data = rewritten
-			root = gjson.ParseBytes(data)
+			root = jsonpath.ParseBytes(data)
 			changed = true
 		}
 	}
 	if t.nativePreludeCreated && root.Get("response.model").Exists() {
-		if rewritten, err := sjson.SetBytes(data, "response.model", t.model); err == nil {
+		if rewritten, err := jsonpath.SetBytes(data, "response.model", t.model); err == nil {
 			data = rewritten
-			root = gjson.ParseBytes(data)
+			root = jsonpath.ParseBytes(data)
 			changed = true
 		}
 	}
@@ -1204,7 +1202,7 @@ func (t *ResponsesWriter) rewriteNativePassthroughFields(data []byte) ([]byte, b
 	for _, item := range output.Array() {
 		items = append(items, item.Raw)
 	}
-	if rewritten, err := sjson.SetRawBytes(data, "response.output", []byte("["+strings.Join(items, ",")+"]")); err == nil {
+	if rewritten, err := jsonpath.SetRawBytes(data, "response.output", []byte("["+strings.Join(items, ",")+"]")); err == nil {
 		return rewritten, true
 	}
 	return data, changed
@@ -1314,10 +1312,10 @@ func (t *ResponsesWriter) emitNativeBadgeBeforeOutput(event []byte) error {
 		return nil
 	}
 	_, data := sse.ParseJSONEvent(event)
-	root := gjson.ParseBytes(data)
+	root := jsonpath.ParseBytes(data)
 	sequence := root.Get("sequence_number")
 	base := int64(0)
-	if sequence.Type == gjson.Number {
+	if sequence.Type == jsonpath.Number {
 		base = sequence.Int() + t.nativeSequenceShift
 	}
 	return t.emitNativeSyntheticBadge(base, t.nativeOutputIndexShift)
@@ -1327,8 +1325,8 @@ func (t *ResponsesWriter) writeNativeResponsesEvent(event, delimiter []byte) err
 	_, data := sse.ParseJSONEvent(event)
 	var eventType responsesEventType
 	var itemType responsesItemType
-	if gjson.ValidBytes(data) {
-		root := gjson.ParseBytes(data)
+	if jsonpath.ValidBytes(data) {
+		root := jsonpath.ParseBytes(data)
 		if err := t.validateNativeResponsesEvent(root); err != nil {
 			return err
 		}
@@ -1433,9 +1431,9 @@ func (t *ResponsesWriter) flushBufferedNativeBody(upstreamErr error) error {
 		}
 	}
 	body := t.buf.Bytes()
-	if root := gjson.ParseBytes(body); nativeResponsesIsEmptyTerminal(root) {
+	if root := jsonpath.ParseBytes(body); nativeResponsesIsEmptyTerminal(root) {
 		okStatus := status >= http.StatusOK && status < http.StatusMultipleChoices
-		if !t.preserveConversationCompletion || nativeResponsesStatus(root.Get("status").Str) != nativeResponsesStatusCompleted || !okStatus || !gjson.ValidBytes(body) {
+		if !t.preserveConversationCompletion || nativeResponsesStatus(root.Get("status").Str) != nativeResponsesStatusCompleted || !okStatus || !jsonpath.ValidBytes(body) {
 			return emptyCompletionOpenAIError()
 		}
 	}
@@ -1622,11 +1620,11 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 		t.completedEmitted = true
 		return t.emitCompleted()
 	}
-	if !gjson.ValidBytes(data) {
+	if !jsonpath.ValidBytes(data) {
 		return nil
 	}
 
-	root := gjson.ParseBytes(data)
+	root := jsonpath.ParseBytes(data)
 	if m := root.Get("model").Str; m != "" && t.model == "" {
 		t.model = strings.Clone(m)
 	}
@@ -1639,14 +1637,14 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 	delta := choice.Get("delta")
 	t.pendingReasoning.WriteString(chatDeltaReasoning(delta))
 
-	if content := delta.Get("content"); content.Type == gjson.String && content.Str != "" {
+	if content := delta.Get("content"); content.Type == jsonpath.String && content.Str != "" {
 		t.hasUpstreamOutput = true
 		if err := t.appendText(content.Str); err != nil {
 			return err
 		}
 	} else if content := delta.Get("content"); content.IsArray() {
 		for _, part := range content.Array() {
-			if part.Get("text").Type != gjson.String || part.Get("text").Str == "" {
+			if part.Get("text").Type != jsonpath.String || part.Get("text").Str == "" {
 				continue
 			}
 			t.hasUpstreamOutput = true
@@ -1665,7 +1663,7 @@ func (t *ResponsesWriter) translateChunk(raw []byte) error {
 		}
 	}
 
-	if fr := choice.Get("finish_reason"); fr.Type == gjson.String && fr.Str != "" {
+	if fr := choice.Get("finish_reason"); fr.Type == jsonpath.String && fr.Str != "" {
 		t.finishReason = fr.Str
 		if !responsesHasOutputOrCap(t.hasUpstreamOutput, t.finishReason) {
 			if len(t.toolMappings) > 0 && len(t.toolItems) > 0 {
@@ -1748,7 +1746,7 @@ func (t *ResponsesWriter) ensureBadgeItem() error {
 	return t.emitTextDelta(t.textItem, line)
 }
 
-func (t *ResponsesWriter) appendToolCall(idx int, tc gjson.Result) error {
+func (t *ResponsesWriter) appendToolCall(idx int, tc jsonpath.Result) error {
 	entry := t.toolLedger.AppendArguments(idx, tc.Get("id").String(), tc.Get("function.name").String(), tc.Get("function.arguments").String())
 	if entry.Name == "" {
 		return nil

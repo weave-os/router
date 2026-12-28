@@ -5,10 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/translate"
-
-	"github.com/tidwall/gjson"
 )
 
 const toolUseScanCap = 8 << 20
@@ -133,25 +132,25 @@ func (o *ToolUseObserver) observeEvent(event []byte) {
 	eventType, data := sse.ParseJSONEvent(event)
 	switch string(eventType) {
 	case toolUseEventContentBlockStart:
-		if gjson.GetBytes(data, "content_block.type").String() != toolUseBlockType {
+		if jsonpath.GetBytes(data, "content_block.type").String() != toolUseBlockType {
 			return
 		}
 		o.haveLast = true
-		o.lastIndex = gjson.GetBytes(data, "index").Int()
-		o.last = LastToolUse{Name: gjson.GetBytes(data, "content_block.name").String()}
-		if input := gjson.GetBytes(data, "content_block.input"); input.Exists() && input.Raw != "{}" {
+		o.lastIndex = jsonpath.GetBytes(data, "index").Int()
+		o.last = LastToolUse{Name: jsonpath.GetBytes(data, "content_block.name").String()}
+		if input := jsonpath.GetBytes(data, "content_block.input"); input.Exists() && input.Raw != "{}" {
 			o.last.InputBytes = len(input.Raw)
 		}
 	case toolUseEventContentBlockDelta:
-		if !o.haveLast || gjson.GetBytes(data, "index").Int() != o.lastIndex {
+		if !o.haveLast || jsonpath.GetBytes(data, "index").Int() != o.lastIndex {
 			return
 		}
-		if gjson.GetBytes(data, "delta.type").String() != toolUseDeltaInputJSON {
+		if jsonpath.GetBytes(data, "delta.type").String() != toolUseDeltaInputJSON {
 			return
 		}
-		o.last.InputBytes += len(gjson.GetBytes(data, "delta.partial_json").String())
+		o.last.InputBytes += len(jsonpath.GetBytes(data, "delta.partial_json").String())
 	case toolUseEventMessageDelta:
-		if stop := gjson.GetBytes(data, "delta.stop_reason").String(); stop != "" {
+		if stop := jsonpath.GetBytes(data, "delta.stop_reason").String(); stop != "" {
 			o.stopReason = stop
 		}
 	}
@@ -171,11 +170,11 @@ func (o *ToolUseObserver) Terminal() (LastToolUse, bool) {
 }
 
 func (o *ToolUseObserver) parseJSONBody() {
-	if !gjson.ValidBytes(o.jsonBody) {
+	if !jsonpath.ValidBytes(o.jsonBody) {
 		return
 	}
-	o.stopReason = gjson.GetBytes(o.jsonBody, "stop_reason").String()
-	gjson.GetBytes(o.jsonBody, "content").ForEach(func(_, block gjson.Result) bool {
+	o.stopReason = jsonpath.GetBytes(o.jsonBody, "stop_reason").String()
+	jsonpath.GetBytes(o.jsonBody, "content").ForEach(func(_, block jsonpath.Result) bool {
 		if block.Get("type").String() != toolUseBlockType {
 			return true
 		}

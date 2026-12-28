@@ -1,6 +1,6 @@
 package translate
 
-import "github.com/tidwall/gjson"
+import "weave-os/router/internal/jsonpath"
 
 const (
 	minRouteScanBytes   = 256 << 10
@@ -9,7 +9,7 @@ const (
 
 type claudeRouteShape struct {
 	structuralBody    []byte
-	originals         map[int]gjson.Result
+	originals         map[int]jsonpath.Result
 	omittedImageBytes int
 }
 
@@ -19,18 +19,18 @@ func ParseClaudeCodeRoute(body []byte) (*RequestEnvelope, error) {
 		return env, err
 	}
 
-	messages := gjson.Get(string(body), "messages")
+	messages := jsonpath.Get(string(body), "messages")
 	if !messages.IsArray() {
 		return env, nil
 	}
-	shape := claudeRouteShape{originals: make(map[int]gjson.Result)}
+	shape := claudeRouteShape{originals: make(map[int]jsonpath.Result)}
 	start := 0
-	messages.ForEach(func(index, message gjson.Result) bool {
+	messages.ForEach(func(index, message jsonpath.Result) bool {
 		if len(message.Raw) < minToolPayloadBytes || message.Get("role").String() != "user" {
 			return true
 		}
-		visitToolPayloads(message.Get("content"), func(value gjson.Result, image bool) {
-			if value.Type != gjson.String || len(value.Raw) < minToolPayloadBytes {
+		visitToolPayloads(message.Get("content"), func(value jsonpath.Result, image bool) {
+			if value.Type != jsonpath.String || len(value.Raw) < minToolPayloadBytes {
 				return
 			}
 			shape.originals[int(index.Int())] = message
@@ -50,11 +50,11 @@ func ParseClaudeCodeRoute(body []byte) (*RequestEnvelope, error) {
 	return env, nil
 }
 
-func visitToolPayloads(content gjson.Result, visit func(value gjson.Result, image bool)) {
+func visitToolPayloads(content jsonpath.Result, visit func(value jsonpath.Result, image bool)) {
 	if !content.IsArray() {
 		return
 	}
-	content.ForEach(func(_, block gjson.Result) bool {
+	content.ForEach(func(_, block jsonpath.Result) bool {
 		if block.Get("type").String() != "tool_result" {
 			return true
 		}
@@ -63,7 +63,7 @@ func visitToolPayloads(content gjson.Result, visit func(value gjson.Result, imag
 			visit(result, false)
 			return true
 		}
-		result.ForEach(func(_, part gjson.Result) bool {
+		result.ForEach(func(_, part jsonpath.Result) bool {
 			switch part.Get("type").String() {
 			case "text":
 				visit(part.Get("text"), false)
@@ -83,7 +83,7 @@ func (e *RequestEnvelope) structuralBody() []byte {
 	return e.body
 }
 
-func (e *RequestEnvelope) originalMessage(index int, message gjson.Result) gjson.Result {
+func (e *RequestEnvelope) originalMessage(index int, message jsonpath.Result) jsonpath.Result {
 	if e.routeShape != nil {
 		if original, ok := e.routeShape.originals[index]; ok {
 			return original

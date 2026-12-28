@@ -3,22 +3,21 @@ package translate
 import (
 	"fmt"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/translate/toolcheck"
 	"weave-os/router/internal/usage"
-
-	"github.com/tidwall/gjson"
 )
 
 func ResponsesToAnthropicResponse(body []byte, requestModel, reasoningScope string) ([]byte, error) {
-	out, _, err := responsesToAnthropicResponse(body, requestModel, reasoningScope, nil, usage.ParseOpenAI(gjson.GetBytes(body, "usage")), 1)
+	out, _, err := responsesToAnthropicResponse(body, requestModel, reasoningScope, nil, usage.ParseOpenAI(jsonpath.GetBytes(body, "usage")), 1)
 	return out, err
 }
 
 func responsesToAnthropicResponse(body []byte, requestModel, reasoningScope string, toolValidator *toolcheck.Validator, facts usage.Facts, clientInputScale float64) ([]byte, []toolcheck.Issue, error) {
-	if !gjson.ValidBytes(body) {
+	if !jsonpath.ValidBytes(body) {
 		return nil, nil, fmt.Errorf("unmarshal responses response: invalid JSON")
 	}
-	root := gjson.ParseBytes(body)
+	root := jsonpath.ParseBytes(body)
 	if root.Get("status").String() == "incomplete" && root.Get("incomplete_details.reason").String() != "max_output_tokens" {
 		return nil, nil, fmt.Errorf("responses response incomplete: %s", root.Get("incomplete_details.reason").String())
 	}
@@ -76,7 +75,7 @@ func responsesToAnthropicResponse(body []byte, requestModel, reasoningScope stri
 			}
 			jw.EndObj()
 		case "message":
-			item.Get("content").ForEach(func(_, part gjson.Result) bool {
+			item.Get("content").ForEach(func(_, part jsonpath.Result) bool {
 				if part.Get("type").String() == "output_text" {
 					if t := part.Get("text").String(); t != "" {
 						jw.Obj()
@@ -126,7 +125,7 @@ func responsesToAnthropicResponse(body []byte, requestModel, reasoningScope stri
 	return jw.Bytes(), issues, nil
 }
 
-func acceptOutputCalls(output []gjson.Result, ledger *ToolCallLedger, toolValidator *toolcheck.Validator) (accepted map[int]AcceptedToolCall, issues []toolcheck.Issue, hasToolCall bool) {
+func acceptOutputCalls(output []jsonpath.Result, ledger *ToolCallLedger, toolValidator *toolcheck.Validator) (accepted map[int]AcceptedToolCall, issues []toolcheck.Issue, hasToolCall bool) {
 	accepted = make(map[int]AcceptedToolCall)
 	for index, item := range output {
 		if responsesItemType(item.Get("type").String()) != responsesFunctionCallItem {
@@ -142,20 +141,20 @@ func acceptOutputCalls(output []gjson.Result, ledger *ToolCallLedger, toolValida
 	return accepted, issues, hasToolCall
 }
 
-func outputItems(output gjson.Result) (items []gjson.Result) {
-	output.ForEach(func(_, item gjson.Result) bool {
+func outputItems(output jsonpath.Result) (items []jsonpath.Result) {
+	output.ForEach(func(_, item jsonpath.Result) bool {
 		items = append(items, item)
 		return true
 	})
 	return items
 }
 
-func joinReasoningSummary(summary gjson.Result) string {
+func joinReasoningSummary(summary jsonpath.Result) string {
 	if !summary.Exists() || !summary.IsArray() {
 		return ""
 	}
 	var parts []string
-	summary.ForEach(func(_, s gjson.Result) bool {
+	summary.ForEach(func(_, s jsonpath.Result) bool {
 		if t := s.Get("text").String(); t != "" {
 			parts = append(parts, t)
 		}
@@ -165,10 +164,10 @@ func joinReasoningSummary(summary gjson.Result) string {
 }
 
 func ResponsesToAnthropicError(body []byte) []byte {
-	errType := gjson.GetBytes(body, "error.type").String()
-	errMsg := gjson.GetBytes(body, "error.message").String()
+	errType := jsonpath.GetBytes(body, "error.type").String()
+	errMsg := jsonpath.GetBytes(body, "error.message").String()
 	if errMsg == "" {
-		errMsg = gjson.GetBytes(body, "error").String()
+		errMsg = jsonpath.GetBytes(body, "error").String()
 	}
 	if errType == "" {
 		errType = "api_error"

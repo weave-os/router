@@ -3,10 +3,10 @@ package translate
 import (
 	"encoding/json"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
-func responsesToolChoiceToChat(choice gjson.Result) any {
+func responsesToolChoiceToChat(choice jsonpath.Result) any {
 	if choice.Get("type").Str == "function" {
 		if name := firstNonEmpty(choice.Get("name").Str, choice.Get("function.name").Str); name != "" {
 			return map[string]any{"type": "function", "function": map[string]any{"name": name}}

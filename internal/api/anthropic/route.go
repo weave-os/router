@@ -13,6 +13,7 @@ import (
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/httpbody"
 	"weave-os/router/internal/ingress"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/refusal"
@@ -23,7 +24,6 @@ import (
 	"weave-os/router/internal/server/middleware"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
 )
 
 type AnthropicRouter interface {
@@ -55,15 +55,15 @@ var (
 )
 
 func (shape routeInputShape) hasConversation(body []byte) bool {
-	conversation := gjson.GetBytes(body, shape.conversationPath)
-	if conversation.Type == gjson.String {
+	conversation := jsonpath.GetBytes(body, shape.conversationPath)
+	if conversation.Type == jsonpath.String {
 		return shape.conversationPath == "input" && conversation.Str != ""
 	}
 	return conversation.IsArray() && conversation.Get("0").Exists()
 }
 
 func (shape routeInputShape) reasoningDisabled(body []byte) bool {
-	return gjson.GetBytes(body, shape.reasoningOffPath).String() == shape.reasoningOff
+	return jsonpath.GetBytes(body, shape.reasoningOffPath).String() == shape.reasoningOff
 }
 
 type CompactModelNamer func(routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string, provider, model string) string
@@ -185,9 +185,9 @@ func readRouteBody(c *gin.Context, fail func(status int, errType string, code mi
 }
 
 func compactRouteInputValid(c *gin.Context, shape routeInputShape, body []byte) bool {
-	model := gjson.GetBytes(body, "model").String()
+	model := jsonpath.GetBytes(body, "model").String()
 	switch {
-	case !gjson.ValidBytes(body):
+	case !jsonpath.ValidBytes(body):
 		middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, "Request body must be a JSON object.")
 	case model == "":
 		middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, "Request body must include model.")

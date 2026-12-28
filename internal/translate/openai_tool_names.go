@@ -3,8 +3,7 @@ package translate
 import (
 	"fmt"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 var (
@@ -14,15 +13,15 @@ var (
 
 func openAIToolNameAliases(body []byte, paths []string) map[string]string {
 	aliases := make(map[string]string)
-	var add func(gjson.Result)
-	add = func(value gjson.Result) {
+	var add func(jsonpath.Result)
+	add = func(value jsonpath.Result) {
 		if value.IsArray() {
 			for _, item := range value.Array() {
 				add(item)
 			}
 			return
 		}
-		if value.Type != gjson.String {
+		if value.Type != jsonpath.String {
 			return
 		}
 		if alias := sanitizeResponsesToolAlias(value.Str); alias != value.Str {
@@ -30,7 +29,7 @@ func openAIToolNameAliases(body []byte, paths []string) map[string]string {
 		}
 	}
 	for _, path := range paths {
-		add(gjson.GetBytes(body, path))
+		add(jsonpath.GetBytes(body, path))
 	}
 	if len(aliases) == 0 {
 		return nil
@@ -40,32 +39,32 @@ func openAIToolNameAliases(body []byte, paths []string) map[string]string {
 
 func restoreOpenAIResponseToolNames(body []byte, names map[string]string) ([]byte, error) {
 	var paths []string
-	collect := func(path string, name gjson.Result) {
+	collect := func(path string, name jsonpath.Result) {
 		if _, ok := names[name.String()]; ok {
 			paths = append(paths, path)
 		}
 	}
-	listOnly(gjson.GetBytes(body, "choices")).ForEach(func(choiceIndex, choice gjson.Result) bool {
+	listOnly(jsonpath.GetBytes(body, "choices")).ForEach(func(choiceIndex, choice jsonpath.Result) bool {
 		for _, field := range []string{"delta", "message"} {
-			listOnly(choice.Get(field).Get("tool_calls")).ForEach(func(callIndex, call gjson.Result) bool {
+			listOnly(choice.Get(field).Get("tool_calls")).ForEach(func(callIndex, call jsonpath.Result) bool {
 				collect(fmt.Sprintf("choices.%d.%s.tool_calls.%d.function.name", choiceIndex.Int(), field, callIndex.Int()), call.Get("function").Get("name"))
 				return true
 			})
 		}
 		return true
 	})
-	collect("item.name", gjson.GetBytes(body, "item").Get("name"))
-	collectOutput := func(path string, output gjson.Result) {
-		listOnly(output).ForEach(func(outputIndex, item gjson.Result) bool {
+	collect("item.name", jsonpath.GetBytes(body, "item").Get("name"))
+	collectOutput := func(path string, output jsonpath.Result) {
+		listOnly(output).ForEach(func(outputIndex, item jsonpath.Result) bool {
 			collect(fmt.Sprintf("%s.%d.name", path, outputIndex.Int()), item.Get("name"))
 			return true
 		})
 	}
-	collectOutput("output", gjson.GetBytes(body, "output"))
-	collectOutput("response.output", gjson.GetBytes(body, "response").Get("output"))
+	collectOutput("output", jsonpath.GetBytes(body, "output"))
+	collectOutput("response.output", jsonpath.GetBytes(body, "response").Get("output"))
 	var err error
 	for _, path := range paths {
-		body, err = sjson.SetBytes(body, path, names[gjson.GetBytes(body, path).String()])
+		body, err = jsonpath.SetBytes(body, path, names[jsonpath.GetBytes(body, path).String()])
 		if err != nil {
 			return nil, fmt.Errorf("restore OpenAI tool name: %w", err)
 		}

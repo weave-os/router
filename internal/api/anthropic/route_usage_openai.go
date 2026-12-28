@@ -3,7 +3,7 @@ package anthropic
 import (
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 type openAIUsageShape struct {
@@ -26,28 +26,28 @@ var (
 	}
 )
 
-func openAIUsageShapeOf(body []byte, usage gjson.Result) (openAIUsageShape, bool) {
+func openAIUsageShapeOf(body []byte, usage jsonpath.Result) (openAIUsageShape, bool) {
 	switch {
 	case usage.Get("prompt_tokens").Exists() || usage.Get("completion_tokens").Exists():
 		return openAIChatUsage, true
 	case usage.Get("input_tokens_details").Exists() || usage.Get("output_tokens_details").Exists() ||
-		gjson.GetBytes(body, "object").Str == openAIResponsesUsage.responseKind:
+		jsonpath.GetBytes(body, "object").Str == openAIResponsesUsage.responseKind:
 		return openAIResponsesUsage, true
 	}
 	return openAIUsageShape{}, false
 }
 
-func responsesResponseID(body []byte, usage gjson.Result) string {
+func responsesResponseID(body []byte, usage jsonpath.Result) string {
 	if shape, ok := openAIUsageShapeOf(body, usage); !ok || shape != openAIResponsesUsage {
 		return ""
 	}
-	if id := gjson.GetBytes(body, "id"); id.Type == gjson.String {
+	if id := jsonpath.GetBytes(body, "id"); id.Type == jsonpath.String {
 		return strings.TrimSpace(id.Str)
 	}
 	return ""
 }
 
-func openAIRouteUsageCounts(body []byte, usage gjson.Result, shape openAIUsageShape) (map[routeUsageCount]int, string, bool, string) {
+func openAIRouteUsageCounts(body []byte, usage jsonpath.Result, shape openAIUsageShape) (map[routeUsageCount]int, string, bool, string) {
 	counts := map[routeUsageCount]int{}
 	for _, field := range []struct {
 		count routeUsageCount
@@ -63,6 +63,6 @@ func openAIRouteUsageCounts(body []byte, usage gjson.Result, shape openAIUsageSh
 		return nil, "", false, "usage." + shape.cachedPath + " must not exceed usage." + shape.inputPath + "."
 	}
 	counts[usageInputTokens] -= counts[usageCacheReadInputTokens]
-	stopReason := strings.TrimSpace(gjson.GetBytes(body, shape.stopPath).String())
+	stopReason := strings.TrimSpace(jsonpath.GetBytes(body, shape.stopPath).String())
 	return counts, stopReason, stopReason == shape.outputLimit, ""
 }
