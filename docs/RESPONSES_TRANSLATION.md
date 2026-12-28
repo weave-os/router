@@ -120,6 +120,9 @@ response.
 
 - Reasoning maps to Anthropic thinking; Chat clients get only the summary as
   `reasoning_content`, since encrypted reasoning has no Chat field.
+- A structured-output refusal (a `refusal` content part) reaches Chat clients
+  as `delta.refusal` or `message.refusal` with `finish_reason` `stop`. It is an
+  answer, not an empty completion, so it is not retried.
 - Items that arrive only as `output_item.done`, and tool arguments that arrive
   only on `function_call_arguments.done`, are still emitted.
 - The stop reason follows what streamed: `tool_use`/`tool_calls` only when a

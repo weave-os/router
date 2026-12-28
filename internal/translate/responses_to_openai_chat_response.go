@@ -24,7 +24,7 @@ func responsesToOpenAIChatResponse(body []byte, requestModel string, toolValidat
 		return nil, nil, fmt.Errorf("responses response incomplete: %s", root.Get("incomplete_details.reason").String())
 	}
 
-	var text, reasoning strings.Builder
+	var text, reasoning, refusal strings.Builder
 	type toolCall struct {
 		id   string
 		name string
@@ -46,12 +46,8 @@ func responsesToOpenAIChatResponse(body []byte, requestModel string, toolValidat
 				reasoning.WriteString(summary)
 			}
 		case "message":
-			item.Get("content").ForEach(func(_, part gjson.Result) bool {
-				if part.Get("type").String() == "output_text" {
-					text.WriteString(part.Get("text").String())
-				}
-				return true
-			})
+			text.WriteString(responsesMessageText(item))
+			refusal.WriteString(responsesMessageRefusal(item))
 		case "function_call":
 			call := ledger.Close(index, item.Get("call_id").String(), item.Get("name").String(), item.Get("arguments").String()).Accept(toolValidator)
 			if call.Suppression != ToolCallNotSuppressed {
@@ -106,6 +102,10 @@ func responsesToOpenAIChatResponse(body []byte, requestModel string, toolValidat
 		jw.Null()
 	} else {
 		jw.Str(text.String())
+	}
+	if refusal.Len() > 0 {
+		jw.Key("refusal")
+		jw.Str(refusal.String())
 	}
 	if reasoning.Len() > 0 {
 		jw.Key("reasoning_content")
