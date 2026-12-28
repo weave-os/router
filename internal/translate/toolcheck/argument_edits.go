@@ -3,8 +3,7 @@ package toolcheck
 import (
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func (document *argumentDocument) delete(path []string) (changed, ok bool) {
@@ -13,13 +12,13 @@ func (document *argumentDocument) delete(path []string) (changed, ok bool) {
 	}
 	if document.editsThroughLibrary(path) {
 		current := document.materialize()
-		raw, err := sjson.Delete(current, argumentMutationPath(path))
+		raw, err := jsonpath.Delete(current, argumentMutationPath(path))
 		if err != nil {
 			return false, false
 		}
 		document.reset(raw)
 		document.firstEditApplied = true
-		document.libraryEdits = !gjson.Valid(raw)
+		document.libraryEdits = !jsonpath.Valid(raw)
 		return current != raw, true
 	}
 	if invalidArgumentPath(path) {
@@ -129,13 +128,13 @@ func (document *argumentDocument) install(path []string, value *argumentNode) bo
 	if document.editsThroughLibrary(path) {
 		var replacement strings.Builder
 		value.writeTo(&replacement)
-		raw, err := sjson.SetRaw(document.materialize(), argumentMutationPath(path), replacement.String())
+		raw, err := jsonpath.SetRaw(document.materialize(), argumentMutationPath(path), replacement.String())
 		if err != nil {
 			return false
 		}
 		document.reset(raw)
 		document.firstEditApplied = true
-		document.libraryEdits = !gjson.Valid(raw)
+		document.libraryEdits = !jsonpath.Valid(raw)
 		return true
 	}
 	if invalidArgumentPath(path) {
@@ -197,7 +196,7 @@ func (node *argumentNode) installMissingPath(path []string, value *argumentNode)
 	var current, replacement strings.Builder
 	node.writeTo(&current)
 	value.writeTo(&replacement)
-	raw, err := sjson.SetRaw(current.String(), argumentMutationPath(path), replacement.String())
+	raw, err := jsonpath.SetRaw(current.String(), argumentMutationPath(path), replacement.String())
 	if err != nil {
 		return false
 	}

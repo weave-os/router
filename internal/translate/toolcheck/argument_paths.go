@@ -4,8 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func (document *argumentDocument) lookup(path []string) *argumentNode {
@@ -13,7 +12,7 @@ func (document *argumentDocument) lookup(path []string) *argumentNode {
 		return document.root
 	}
 	if document.firstSmallEdit() || document.libraryEdits || argumentLibraryPath(path) {
-		value := gjson.Get(document.materialize(), argumentMutationPath(path))
+		value := jsonpath.Get(document.materialize(), argumentMutationPath(path))
 		if !value.Exists() {
 			return nil
 		}
@@ -219,6 +218,6 @@ func invalidArgumentPath(path []string) bool {
 }
 
 func quoteArgumentString(raw string) string {
-	encoded, _ := sjson.Set(`[]`, "0", raw)
+	encoded, _ := jsonpath.Set(`[]`, "0", raw)
 	return encoded[1 : len(encoded)-1]
 }
