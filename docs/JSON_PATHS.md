@@ -30,7 +30,7 @@ Wildcards, modifiers (`@reverse`), `[a,b]` and `{a,b}` selections, `!literals`, 
 
 Two deliberate differences from sjson, both errors instead of an edit:
 
-- An edit that would pad an array with more than 16,777,216 `null` elements. sjson allocates them until memory runs out, and a model can reach this through tool arguments. Never call real sjson with a large index, not even in a test.
+- An edit that would pad an array with more than 16,777,216 `null` elements. sjson allocates them until memory runs out. No request is known to reach this since tool-argument repair started matching member names exactly. Never call real sjson with a large index, not even in a test.
 - An edit through a `#` path, such as `messages.#(role=="user").content`. Find the element first and edit it by index.
 
 ## Memory

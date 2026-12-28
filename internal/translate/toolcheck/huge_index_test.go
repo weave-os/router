@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The validator reads the last duplicate member and the repair edits the first, so a model can aim a member name at an array as an index.
+// Before repair matched member names exactly, these duplicate members made it use a name as an array index and pad the array up to it.
 func TestCheckSurvivesHugeArrayIndexFromDuplicateMembers(t *testing.T) {
 	validator := Compile([]byte(`[{"name":"Tool","input_schema":{"type":"object","properties":{"a":{"type":"object","additionalProperties":{"type":"integer"}}}}}]`))
 	require.NotNil(t, validator)
