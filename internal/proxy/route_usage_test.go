@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/sjson"
 
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/providers"
@@ -61,6 +62,28 @@ func TestRecordRouteUsage_IgnoresACallbackForAnOlderDecision(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, applied)
 	assert.Zero(t, store.historyRow().LastInputTokens)
+}
+
+func TestRecordRouteUsage_PromptSuggestionUsageStaysOffTheSessionHistory(t *testing.T) {
+	store := newHistoryRowPinStore()
+	svc := newHMMRouteDecisionSvc(&fakeRouter{decision: hmmRouteDecision("claude-sonnet-5-5", 0.9)}, store).WithPiHandoffSecret(routeUsageTestSecret)
+	ctx, headers := routeDecisionCtx(flags.RouteDecisionFormatCompact)
+	_, err := svc.RouteAnthropicRequest(ctx, []byte(pinTestBody), headers)
+	require.NoError(t, err)
+	lastRealTurn := store.historyRow()
+	require.Equal(t, "claude-sonnet-5-5", lastRealTurn.LastServedModel)
+
+	suggestion, err := sjson.SetBytes([]byte(pinTestBody), "messages.-1", map[string]string{"role": "user", "content": promptSuggestion})
+	require.NoError(t, err)
+	routed, err := svc.RouteAnthropicRequest(ctx, suggestion, headers)
+	require.NoError(t, err)
+	require.NotEmpty(t, routed.UsageToken)
+
+	applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, routed.UsageToken, router.RouteUsageReport{Model: routed.Model, InputTokens: 120, OutputTokens: 8})
+
+	require.NoError(t, err)
+	assert.False(t, applied)
+	assert.Equal(t, lastRealTurn, store.historyRow())
 }
 
 func TestRecordRouteUsage_RejectsATokenItDidNotIssue(t *testing.T) {
