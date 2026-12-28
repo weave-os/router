@@ -70,6 +70,9 @@ unchanged; the router does not fetch or copy cached inputs. If there is no
 eligible native provider, the router returns a compatibility error without
 dispatching to a provider that would omit the cached context.
 
+When Chat history is translated to Gemini, tool calls and their results keep
+matching IDs, so parallel calls to the same function can return out of order.
+
 ## Observability
 
 `translation.compatibility` OTel log records use stable requirement codes and
