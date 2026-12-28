@@ -51,7 +51,7 @@ func TestJSONPathsUseSupportedSyntax(t *testing.T) {
 		}
 	}
 	assert.Empty(t, unsupported, "internal/jsonpath does not implement this path syntax, see docs/JSON_PATHS.md")
-	t.Logf("checked %d constant paths", checked)
+	assert.Positive(t, checked, "the check must see calls to internal/jsonpath")
 }
 
 func TestSupportedJSONPathSyntax(t *testing.T) {

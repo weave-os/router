@@ -75,6 +75,18 @@ linters:
       default-signifies-exhaustive: true
     depguard:
       rules:
+        json-paths:
+          files:
+            - "**/*.go"
+            - "!**/internal/jsonpath/*.go"
+            - "!**/*_test.go"
+          deny:
+            - pkg: github.com/tidwall/gjson
+              desc: read JSON paths through internal/jsonpath; gjson is only a test dependency
+            - pkg: github.com/tidwall/sjson
+              desc: edit JSON paths through internal/jsonpath; sjson is only a test dependency
+            - pkg: github.com/bytedance/sonic
+              desc: only internal/jsonpath may use sonic, see docs/JSON_PATHS.md
         leaf:
           files:
             - "**/internal/config/**"
