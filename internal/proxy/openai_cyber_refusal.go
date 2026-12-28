@@ -13,6 +13,7 @@ import (
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/sse"
+	"weave-os/router/internal/timing"
 )
 
 const ReasonCyberRefusalRetry = "cyber-refusal-retry"
@@ -276,7 +277,10 @@ func (s *Service) cyberRefusalFallback(
 ) (model, provider string, ok bool) {
 	model = s.rescueConfig.CyberRefusalFallbackModelFor(ctx)
 	if s.pinStore != nil && sessionKey != ([sessionpin.SessionKeyLen]byte{}) {
-		if existing, found, err := s.pinStore.Get(context.WithoutCancel(ctx), sessionKey, role); err == nil && found &&
+		stage := timing.PathFrom(ctx).Start(timing.Bookkeeping)
+		existing, found, err := s.pinStore.Get(context.WithoutCancel(ctx), sessionKey, role)
+		stage.End()
+		if err == nil && found &&
 			routingpolicy.PinMatchesEffectiveStrategy(strategy, existing) && existing.PairedModel != "" &&
 			!providerAvoided(providerForModel(existing.PairedProvider, existing.PairedModel), avoidProvider) {
 			model, provider = existing.PairedModel, existing.PairedProvider

@@ -42,6 +42,7 @@ Every attribute is present whenever `version` is, unless its row says otherwise.
 | `await_output`, `streaming` | From headers to first output, then to the end of the stream. |
 | `upstream_body` | From headers to the end when no output was recognized, such as errors and non-streaming responses. |
 | `retry_wait`, `settlement` | Retry and throttle sleeps, and the synchronous debit. |
+| `bookkeeping` | Router's own records that the request waits for: session state, inference attempts and the first-prompt claim. It also counts inside `selection` when routing reads them. |
 
 ## Reading the numbers
 

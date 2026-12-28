@@ -11,6 +11,7 @@ import (
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/billing"
+	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/providers"
@@ -18,7 +19,9 @@ import (
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/hmm"
 	"weave-os/router/internal/router/policy"
+	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/server"
+	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/timing"
 
 	"github.com/gin-gonic/gin"
@@ -37,6 +40,7 @@ const (
 	outputDelay      = 60 * time.Millisecond
 	streamDelay      = 100 * time.Millisecond
 	debitDelay       = 15 * time.Millisecond
+	recordDelay      = 5 * time.Millisecond
 )
 
 const tracedAnswer = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"synthetic\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-5\",\"content\":[],\"usage\":{\"input_tokens\":11,\"output_tokens\":0}}}\n\n" +
@@ -84,6 +88,54 @@ func (*slowBillingRepo) GetOrgMonthlySpendAndLimit(context.Context, string) (int
 	return 0, nil, nil
 }
 
+type slowRecords struct {
+	sessionpin.Store
+	delay time.Duration
+	calls []string
+}
+
+func (r *slowRecords) wait(call string) {
+	time.Sleep(r.delay)
+	r.calls = append(r.calls, call)
+}
+
+func (r *slowRecords) Get(context.Context, [sessionpin.SessionKeyLen]byte, string) (sessionpin.Pin, bool, error) {
+	r.wait("read session")
+	return sessionpin.Pin{}, false, nil
+}
+
+func (r *slowRecords) Consume(context.Context, [sessionpin.SessionKeyLen]byte, string, router.Strategy) (sessionpin.Pin, bool, error) {
+	r.wait("consume continuation")
+	return sessionpin.Pin{}, false, nil
+}
+
+func (r *slowRecords) Upsert(context.Context, sessionpin.Pin) error {
+	r.wait("write session")
+	return nil
+}
+
+func (r *slowRecords) UpdateUsage(context.Context, [sessionpin.SessionKeyLen]byte, string, sessionpin.Usage) error {
+	r.wait("write usage")
+	return nil
+}
+
+func (r *slowRecords) UpdateTokenizerCalibration(context.Context, [sessionpin.SessionKeyLen]byte, string, router.Strategy, sessionpin.TokenizerCalibration) error {
+	r.wait("write calibration")
+	return nil
+}
+
+func (r *slowRecords) ClaimFirstRoutedPrompt(context.Context, string) (bool, error) {
+	r.wait("claim first prompt")
+	return false, nil
+}
+
+func (*slowRecords) ReleaseFirstRoutedPrompt(context.Context, string) error { return nil }
+
+func (r *slowRecords) InsertInferenceAttempt(context.Context, telemetry.InsertInferenceAttemptParams) error {
+	r.wait("write attempt")
+	return nil
+}
+
 type slowRouter struct{}
 
 func (slowRouter) Route(context.Context, router.Request) (router.Decision, error) {
@@ -124,7 +176,8 @@ func (s slowPreparation) ProxyMessages(ctx context.Context, body []byte, w http.
 	return s.Service.ProxyMessages(ctx, body, w, r)
 }
 
-func slowMessagesEngine(repo *slowBillingRepo) *gin.Engine {
+func slowMessagesEngine(t *testing.T, repo *slowBillingRepo, records *slowRecords) *gin.Engine {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	keys := slowKeyRepo{readKeyRepo{
 		installation: &auth.Installation{ID: uuid.NewString(), ExternalID: "org-synthetic", WeaveCreditInferenceEnabled: true},
@@ -133,10 +186,14 @@ func slowMessagesEngine(repo *slowBillingRepo) *gin.Engine {
 	authSvc := auth.NewService(servedInstallations{}, keys, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now)
 	billingSvc := billing.NewService(repo)
 	clients := dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: slowProvider{}})
+	executor, err := dispatch.NewExecutor(clients, dispatch.WithAttemptSink(proxy.NewAttemptSink(records, nil)))
+	require.NoError(t, err)
 	svc := proxy.WithDeps(
-		proxy.WithStrategyPorts(proxy.NewService(slowRouter{}, clients, nil, nil, false, "", "", nil), hmm.ServingPorts()),
+		proxy.WithStrategyPorts(proxy.NewService(slowRouter{}, clients, nil, records, false, "", "", nil), hmm.ServingPorts()),
 		proxy.Deps{
 			Telemetry:                proxy.TelemetryDeps{Clock: time.Now, Billing: billingSvc},
+			Conversation:             conversation.Config{FirstRoutedPromptClaimer: records},
+			Dispatch:                 &dispatch.Config{Executor: executor},
 			DeploymentKeyedProviders: map[string]struct{}{providers.ProviderAnthropic: {}},
 			Routing:                  &proxy.RoutingDeps{Strategies: []policy.StrategySpec{{Strategy: router.DefaultStrategy, Router: slowRouter{}}}},
 		},
@@ -188,7 +245,7 @@ func serveTracedTurn(t *testing.T, engine *gin.Engine, tracing bool, clientTimeo
 
 func TestMessagesRouteAttributesInjectedDelays(t *testing.T) {
 	repo := &slowBillingRepo{balanceMicros: 50_000_000}
-	served := serveTracedTurn(t, slowMessagesEngine(repo), true, time.Minute)
+	served := serveTracedTurn(t, slowMessagesEngine(t, repo, &slowRecords{}), true, time.Minute)
 	require.Equal(t, http.StatusOK, served.Code, served.Body.String())
 	require.Contains(t, served.Body.String(), "traced answer")
 
@@ -210,9 +267,21 @@ func TestMessagesRouteAttributesInjectedDelays(t *testing.T) {
 	require.Zero(t, served.durations["dropped_intervals"])
 }
 
+func TestMessagesRouteExplainsTimeSpentOnItsOwnRecords(t *testing.T) {
+	records := &slowRecords{delay: recordDelay}
+	served := serveTracedTurn(t, slowMessagesEngine(t, &slowBillingRepo{balanceMicros: 50_000_000}, records), true, time.Minute)
+	require.Equal(t, http.StatusOK, served.Code, served.Body.String())
+	require.Subset(t, records.calls, []string{"read session", "claim first prompt", "write attempt"})
+
+	require.Equal(t, preparationDelay, served.durations["pre_dispatch_coarse_ns"], "record keeping before dispatch must have its own stage: %v", records.calls)
+	require.Zero(t, served.durations["total_unattributed_ns"], "record keeping after dispatch must have its own stage: %v", records.calls)
+	require.GreaterOrEqual(t, served.durations["pre_dispatch.stage.bookkeeping_ns"], recordDelay)
+	require.Greater(t, served.durations["total.stage.bookkeeping_ns"], served.durations["pre_dispatch.stage.bookkeeping_ns"])
+}
+
 func TestMessagesRouteReportsRefusalWithoutDispatch(t *testing.T) {
 	repo := &slowBillingRepo{balanceMicros: -1}
-	served := serveTracedTurn(t, slowMessagesEngine(repo), true, time.Minute)
+	served := serveTracedTurn(t, slowMessagesEngine(t, repo, &slowRecords{}), true, time.Minute)
 	require.Equal(t, http.StatusPaymentRequired, served.Code, served.Body.String())
 	require.False(t, served.flags["dispatched"])
 	require.Equal(t, keyLookupDelay+balanceDelay, served.durations["pre_dispatch_ns"])
@@ -228,8 +297,8 @@ func TestMessagesRouteTracingKeepsResponsesAndCharges(t *testing.T) {
 	for name, clientTimeout := range map[string]time.Duration{"completed": time.Minute, "client left mid-stream": cutMidStream} {
 		t.Run(name, func(t *testing.T) {
 			untracedRepo, tracedRepo := &slowBillingRepo{balanceMicros: 50_000_000}, &slowBillingRepo{balanceMicros: 50_000_000}
-			untraced := serveTracedTurn(t, slowMessagesEngine(untracedRepo), false, clientTimeout)
-			traced := serveTracedTurn(t, slowMessagesEngine(tracedRepo), true, clientTimeout)
+			untraced := serveTracedTurn(t, slowMessagesEngine(t, untracedRepo, &slowRecords{}), false, clientTimeout)
+			traced := serveTracedTurn(t, slowMessagesEngine(t, tracedRepo, &slowRecords{}), true, clientTimeout)
 			require.Empty(t, untraced.durations)
 			require.NotEmpty(t, traced.durations)
 			require.Equal(t, untraced.Code, traced.Code)

@@ -25,6 +25,7 @@ const (
 	Streaming
 	RetryWait
 	Settlement
+	Bookkeeping
 	stageCount
 )
 
@@ -34,6 +35,7 @@ var stageNames = [stageCount]string{
 	HelperInference: "helper_inference", Credentials: "credentials", Translation: "translation",
 	Transport: "transport", UpstreamBody: "upstream_body", AwaitOutput: "await_output",
 	Streaming: "streaming", RetryWait: "retry_wait", Settlement: "settlement",
+	Bookkeeping: "bookkeeping",
 }
 
 func (s Stage) String() string { return stageNames[s] }

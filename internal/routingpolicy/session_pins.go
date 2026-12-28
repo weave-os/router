@@ -14,6 +14,7 @@ import (
 	"weave-os/router/internal/router/continuity"
 	"weave-os/router/internal/router/hmm/pinstate"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 )
 
@@ -78,7 +79,9 @@ func (sp SessionPins) Load(ctx context.Context, sessionKey [sessionpin.SessionKe
 func (sp SessionPins) LoadWithStoreState(ctx context.Context, sessionKey [sessionpin.SessionKeyLen]byte, role string) (_ sessionpin.Pin, active, noStoredState bool) {
 	log := observability.FromContext(ctx)
 	log.Debug("loadPin called", "role", role, "session_key_hex", fmt.Sprintf("%x", sessionKey))
+	stage := timing.PathFrom(ctx).Start(timing.Bookkeeping)
 	pin, found, err := sp.store.Get(ctx, sessionKey, role)
+	stage.End()
 	if err != nil {
 		log.Error("session pin store unavailable; falling through to cluster scorer", "err", err)
 		return sessionpin.Pin{}, false, false
@@ -218,6 +221,8 @@ func (sp SessionPins) Upsert(ctx context.Context, p sessionpin.Pin) {
 	if p.Strategy == "" {
 		p.Strategy = sp.strategy
 	}
+	stage := timing.PathFrom(ctx).Start(timing.Bookkeeping)
+	defer stage.End()
 	if err := sp.store.Upsert(context.WithoutCancel(ctx), p); err != nil {
 		log.Error("session pin upsert failed", "err", err)
 		return
