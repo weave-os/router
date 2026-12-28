@@ -128,6 +128,11 @@ func (p *overridePlan) applyModelEdits(ov EmitOverrides) error {
 			return fmt.Errorf("set max_completion_tokens: %w", err)
 		}
 	}
+	if ov.SetMaxTokens != nil {
+		if err := p.setValue("max_tokens", *ov.SetMaxTokens); err != nil {
+			return fmt.Errorf("set max_tokens: %w", err)
+		}
+	}
 	return nil
 }
 
