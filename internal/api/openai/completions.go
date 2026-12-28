@@ -2,10 +2,10 @@ package openai
 
 import (
 	"context"
-	"io"
 	"net/http"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/httpbody"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/observability/logsafe"
@@ -23,7 +23,7 @@ func ChatCompletionHandler(svc ChatCompletions, authSvc *auth.Service, vocab ing
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
 
-		body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
+		body, err := httpbody.Read(c.Request.Body)
 		if err != nil {
 			log.Debug("Failed to read request body", "err", err)
 			writeOpenAIError(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body.")

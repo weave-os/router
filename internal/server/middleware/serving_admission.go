@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"weave-os/router/internal/httpbody"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/policyregistry"
 	"weave-os/router/internal/refusal"
@@ -58,7 +59,7 @@ func WithServingAdmission(cfg *ServingAdmissionConfig) gin.HandlerFunc {
 				return
 			}
 		}
-		c.Request.Body = io.NopCloser(bytes.NewReader(body))
+		c.Request.Body = httpbody.Buffered(body)
 		if rejectMisdirectedChannelModel(c, cfg, body) {
 			return
 		}

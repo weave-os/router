@@ -11,6 +11,7 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/flags"
+	"weave-os/router/internal/httpbody"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/observability/logsafe"
@@ -169,7 +170,7 @@ func writeOpenAIRouteError(c *gin.Context, status int, errType, message string) 
 }
 
 func readRouteBody(c *gin.Context, fail func(status int, errType string, code middleware.RouteErrorCode, message string)) ([]byte, bool) {
-	body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
+	body, err := httpbody.Read(c.Request.Body)
 	if err != nil {
 		observability.FromGin(c).Debug("Failed to read request body", "err", err)
 		fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Failed to read request body.")
