@@ -8,13 +8,11 @@ import (
 	"net/http"
 	"strconv"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/usage"
-
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 type responseCostBuffer struct {
@@ -175,16 +173,16 @@ func (w *streamCostWriter) annotateEvent(event []byte) []byte {
 	if w.source == nil {
 		switch string(eventType) {
 		case "message_start":
-			w.facts.Merge(usage.ParseAnthropic(gjson.GetBytes(data, "message.usage")))
+			w.facts.Merge(usage.ParseAnthropic(jsonpath.GetBytes(data, "message.usage")))
 		case "message_delta":
-			w.facts.Merge(usage.ParseAnthropic(gjson.GetBytes(data, "usage")))
+			w.facts.Merge(usage.ParseAnthropic(jsonpath.GetBytes(data, "usage")))
 		}
 	}
 	if string(eventType) != "message_delta" || w.calculate == nil {
 		return event
 	}
-	stopReason := gjson.GetBytes(data, "delta.stop_reason")
-	if stopReason.String() == "" || stopReason.String() == "null" || !gjson.GetBytes(data, "usage").IsObject() {
+	stopReason := jsonpath.GetBytes(data, "delta.stop_reason")
+	if stopReason.String() == "" || stopReason.String() == "null" || !jsonpath.GetBytes(data, "usage").IsObject() {
 		return event
 	}
 	facts := w.facts
@@ -204,7 +202,7 @@ func (w *streamCostWriter) annotateEvent(event []byte) []byte {
 	if err != nil {
 		return event
 	}
-	annotated, err := sjson.SetRawBytes(data, "usage.weave_cost", cost)
+	annotated, err := jsonpath.SetRawBytes(data, "usage.weave_cost", cost)
 	if err != nil {
 		return event
 	}

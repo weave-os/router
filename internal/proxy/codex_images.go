@@ -12,14 +12,13 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/ingress"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/subscriptions"
 	"weave-os/router/internal/subscriptions/entitlement"
 	"weave-os/router/internal/telemetry/turnrecord"
-
-	"github.com/tidwall/gjson"
 )
 
 type codexImageForwarder interface {
@@ -114,7 +113,7 @@ func (c CodexImages) forwardOnLinkedSubscription(ctx context.Context, forwarder 
 	}
 	var unsent *providers.UpstreamErrorResponse
 	if !errors.As(attemptErr, &unsent) {
-		recordCodexImageUsage(bookkeepingCtx, svc, gjson.GetBytes(body, "model").String(), started, attemptErr)
+		recordCodexImageUsage(bookkeepingCtx, svc, jsonpath.GetBytes(body, "model").String(), started, attemptErr)
 	}
 	return true, attemptErr
 }

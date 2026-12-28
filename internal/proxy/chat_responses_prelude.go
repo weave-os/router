@@ -6,13 +6,12 @@ import (
 	"log/slog"
 	"net/http"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/turntype"
 	"weave-os/router/internal/translate"
-
-	"github.com/tidwall/gjson"
 )
 
 type chatResponsesPreludeDeps struct {
@@ -108,7 +107,7 @@ func (p *chatResponsesPrelude) wrapResponsesNotice(ctx context.Context, d chatRe
 	if !ok {
 		return nil
 	}
-	conversation := gjson.GetBytes(p.responsesBody, "conversation")
+	conversation := jsonpath.GetBytes(p.responsesBody, "conversation")
 	if conversation.Str != "" || conversation.Get("id").Str != "" {
 		rw.PreserveNativeConversationCompletion()
 		p.responsesNotices.preserveNativeConversationCompletion = true
