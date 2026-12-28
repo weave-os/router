@@ -10,13 +10,13 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/httpbody"
 	"weave-os/router/internal/ingress"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/sjson"
 )
 
 const (
@@ -123,11 +123,11 @@ func injectModelAndStream(body []byte, model string, stream bool) ([]byte, error
 	if err := ingress.ValidateJSONObject(body); err != nil {
 		return nil, err
 	}
-	out, err := sjson.SetBytes(body, "model", model)
+	out, err := jsonpath.SetBytes(body, "model", model)
 	if err != nil {
 		return nil, err
 	}
-	out, err = sjson.SetBytes(out, "stream", stream)
+	out, err = jsonpath.SetBytes(out, "stream", stream)
 	if err != nil {
 		return nil, err
 	}
