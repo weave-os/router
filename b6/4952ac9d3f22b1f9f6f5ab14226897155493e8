@@ -1,0 +1,45 @@
+internal/jsonpath/edit.go
+  s_e8f957fa41345e::t_3775a55e86bb5c 97-101,146,166,170,213
+internal/jsonpath/edit_path.go
+  s_e8f957fa41345e::t_01a50253dfbe9a 18,23
+internal/jsonpath/iterate.go
+  s_732bcd490f6d90::t_a78bd509b4d2cd 131
+internal/jsonpath/lookup.go
+  s_e8f957fa41345e::t_41c805b662b029 112,180,182
+internal/jsonpath/memory_test.go
+  s_732bcd490f6d90::t_c855a04145731a 1
+internal/jsonpath/path.go
+  s_e8f957fa41345e::t_6ea67a42d08a9d 40,68
+internal/jsonpath/scan.go
+  s_732bcd490f6d90::t_5daa31c905e387 10,23,31,64,101,158,164,180,208,213
+internal/jsonpath/scan_test.go
+  s_e8f957fa41345e::t_eed51f1108f626 85-86,103-113
+internal/jsonpath/text.go
+  s_732bcd490f6d90::t_fe0d176ad7a53c 49,73
+internal/jsonpath/valid.go
+  s_732bcd490f6d90::t_258baa8582528b 15,29,41,161
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b64952ac9d3f22b1f9f6f5ab14226897155493e8",
+  "prompts": {},
+  "sessions": {
+    "s_732bcd490f6d90": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6fa01a96-b8ae-433d-9ce2-2b4d355dc1f8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    },
+    "s_e8f957fa41345e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ad15965c-f9cf-4c1b-b492-832cbc6246c4",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
