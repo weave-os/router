@@ -6,8 +6,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/tidwall/gjson"
-
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/sse"
 )
 
@@ -37,11 +36,11 @@ func ContainsCyberPolicyRefusal(b []byte) bool {
 }
 
 func cyberPolicyRefusalPayload(payload []byte) bool {
-	if gjson.GetBytes(payload, "type").Str == "error" {
+	if jsonpath.GetBytes(payload, "type").Str == "error" {
 		return namesCyberPolicyRefusal(string(payload))
 	}
-	return namesCyberPolicyRefusal(gjson.GetBytes(payload, "error").Raw) ||
-		namesCyberPolicyRefusal(gjson.GetBytes(payload, "response.error").Raw)
+	return namesCyberPolicyRefusal(jsonpath.GetBytes(payload, "error").Raw) ||
+		namesCyberPolicyRefusal(jsonpath.GetBytes(payload, "response.error").Raw)
 }
 
 func namesCyberPolicyRefusal(errorJSON string) bool {
