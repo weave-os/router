@@ -3,8 +3,7 @@ package translate
 import (
 	"fmt"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 type anthropicToolNameBlock string
@@ -20,8 +19,8 @@ func rewriteAnthropicToolReferences(body []byte, aliases map[string]string) ([]b
 		return body, nil
 	}
 	var edits []anthropicToolNameEdit
-	collectAnthropicToolNameEdits(gjson.GetBytes(body, "system"), "system", aliases, false, &edits)
-	for i, message := range listOnly(gjson.GetBytes(body, "messages")).Array() {
+	collectAnthropicToolNameEdits(jsonpath.GetBytes(body, "system"), "system", aliases, false, &edits)
+	for i, message := range listOnly(jsonpath.GetBytes(body, "messages")).Array() {
 		collectAnthropicToolNameEdits(message.Get("content"), fmt.Sprintf("messages.%d.content", i), aliases, false, &edits)
 	}
 	return applyAnthropicToolNameEdits(body, edits)
@@ -32,7 +31,7 @@ type anthropicToolNameEdit struct {
 	name string
 }
 
-func collectAnthropicToolNameEdits(blocks gjson.Result, path string, aliases map[string]string, restoreUses bool, edits *[]anthropicToolNameEdit) {
+func collectAnthropicToolNameEdits(blocks jsonpath.Result, path string, aliases map[string]string, restoreUses bool, edits *[]anthropicToolNameEdit) {
 	if blocks.IsArray() {
 		for i, block := range blocks.Array() {
 			collectAnthropicToolNameEdits(block, fmt.Sprintf("%s.%d", path, i), aliases, restoreUses, edits)
@@ -66,7 +65,7 @@ func collectAnthropicToolNameEdits(blocks gjson.Result, path string, aliases map
 func applyAnthropicToolNameEdits(body []byte, edits []anthropicToolNameEdit) ([]byte, error) {
 	var err error
 	for _, edit := range edits {
-		body, err = sjson.SetBytes(body, edit.path, edit.name)
+		body, err = jsonpath.SetBytes(body, edit.path, edit.name)
 		if err != nil {
 			return nil, fmt.Errorf("rewrite Anthropic tool name: %w", err)
 		}

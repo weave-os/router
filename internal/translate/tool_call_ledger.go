@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/translate/toolcheck"
 )
 
@@ -169,7 +169,7 @@ func (l *ToolCallLedger) Entries() []*ToolCallEntry {
 }
 
 func selectToolArguments(buffered, fallback string) string {
-	if buffered == "" || (!gjson.Valid(buffered) && gjson.Valid(fallback)) {
+	if buffered == "" || (!jsonpath.Valid(buffered) && jsonpath.Valid(fallback)) {
 		return fallback
 	}
 	return buffered

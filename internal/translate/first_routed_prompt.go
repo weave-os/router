@@ -8,8 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const (
@@ -34,7 +33,7 @@ func stripReplayedFooterText(text string) string {
 	return text
 }
 
-func responsesOutputHasToolCall(output gjson.Result) bool {
+func responsesOutputHasToolCall(output jsonpath.Result) bool {
 	for _, item := range output.Array() {
 		switch item.Get("type").Str {
 		case "function_call", "custom_tool_call", "mcp_call":
@@ -45,10 +44,10 @@ func responsesOutputHasToolCall(output gjson.Result) bool {
 }
 
 func (t *ResponsesWriter) rewriteNativeNonStreamingWithFooter(data []byte) ([]byte, bool) {
-	if !gjson.ValidBytes(data) {
+	if !jsonpath.ValidBytes(data) {
 		return data, false
 	}
-	output := gjson.GetBytes(data, "output")
+	output := jsonpath.GetBytes(data, "output")
 	if !output.IsArray() || (t.computeBadgeText() == "" && t.footerText == "") {
 		return data, false
 	}
@@ -73,7 +72,7 @@ func (t *ResponsesWriter) rewriteNativeNonStreamingWithFooter(data []byte) ([]by
 	return t.prependSyntheticNativeBadge(data, output)
 }
 
-func (t *ResponsesWriter) prependSyntheticNativeBadge(data []byte, output gjson.Result) ([]byte, bool) {
+func (t *ResponsesWriter) prependSyntheticNativeBadge(data []byte, output jsonpath.Result) ([]byte, bool) {
 	for _, item := range output.Array() {
 		if item.Get("id").Str != "" && responsesTerminalBadgePattern.MatchString(item.Get("content.0.text").Str) {
 			return data, false
@@ -90,7 +89,7 @@ func (t *ResponsesWriter) prependSyntheticNativeBadge(data []byte, output gjson.
 	for _, item := range output.Array() {
 		items = append(items, item.Raw)
 	}
-	rewritten, err := sjson.SetRawBytes(data, "output", []byte("["+strings.Join(items, ",")+"]"))
+	rewritten, err := jsonpath.SetRawBytes(data, "output", []byte("["+strings.Join(items, ",")+"]"))
 	if err != nil {
 		return data, false
 	}
@@ -101,7 +100,7 @@ func (t *ResponsesWriter) appendNativeNonStreamingFooter(data []byte) ([]byte, b
 	if t.footerText == "" {
 		return data, false
 	}
-	output := gjson.GetBytes(data, "output")
+	output := jsonpath.GetBytes(data, "output")
 	if !output.IsArray() || responsesOutputHasToolCall(output) {
 		return data, false
 	}
@@ -125,16 +124,16 @@ func (t *ResponsesWriter) appendNativeNonStreamingFooter(data []byte) ([]byte, b
 func (e *RequestEnvelope) StructuredJSONOutput() bool {
 	switch e.format {
 	case FormatAnthropic:
-		return gjson.GetBytes(e.body, "output_config.format").Exists()
+		return jsonpath.GetBytes(e.body, "output_config.format").Exists()
 	case FormatOpenAI:
-		responseFormat := gjson.GetBytes(e.body, "response_format")
+		responseFormat := jsonpath.GetBytes(e.body, "response_format")
 		return responseFormat.Exists() && responseFormat.Get("type").Str != "text"
 	case FormatOpenAIResponses:
-		textFormat := gjson.GetBytes(e.body, "text.format")
+		textFormat := jsonpath.GetBytes(e.body, "text.format")
 		if textFormat.Exists() && textFormat.Get("type").Str != "text" {
 			return true
 		}
-		responseFormat := gjson.GetBytes(e.body, "response_format")
+		responseFormat := jsonpath.GetBytes(e.body, "response_format")
 		return responseFormat.Exists() && responseFormat.Get("type").Str != "text"
 	case FormatGemini:
 		return geminiStructuredOutput(e.body)
@@ -211,7 +210,7 @@ func (w *NonStreamingTextDecorationWriter) Finalize() error {
 	w.finalized = true
 
 	body := w.buf.Bytes()
-	if w.statusCode < http.StatusBadRequest && len(body) > 0 && (w.prefix != "" || w.suffix != "") && gjson.ValidBytes(body) {
+	if w.statusCode < http.StatusBadRequest && len(body) > 0 && (w.prefix != "" || w.suffix != "") && jsonpath.ValidBytes(body) {
 		if decorated, changed := decorateNonStreamingBody(body, w.format, w.prefix, w.suffix); changed {
 			body = decorated
 			w.inner.Header().Del("Content-Length")
@@ -248,11 +247,11 @@ type textBlockBounds struct {
 }
 
 func prependJSONTextAt(body []byte, path, prefix string) ([]byte, bool) {
-	existing := gjson.GetBytes(body, path).Str
+	existing := jsonpath.GetBytes(body, path).Str
 	if strings.HasPrefix(existing, prefix) {
 		return body, false
 	}
-	updated, err := sjson.SetBytes(body, path, prefix+existing)
+	updated, err := jsonpath.SetBytes(body, path, prefix+existing)
 	if err != nil {
 		return body, false
 	}
@@ -260,18 +259,18 @@ func prependJSONTextAt(body []byte, path, prefix string) ([]byte, bool) {
 }
 
 func appendJSONTextAt(body []byte, path, suffix string) ([]byte, bool) {
-	existing := gjson.GetBytes(body, path).Str
+	existing := jsonpath.GetBytes(body, path).Str
 	if strings.HasSuffix(existing, suffix) {
 		return body, false
 	}
-	updated, err := sjson.SetBytes(body, path, existing+suffix)
+	updated, err := jsonpath.SetBytes(body, path, existing+suffix)
 	if err != nil {
 		return body, false
 	}
 	return updated, true
 }
 
-func prependRawArrayElement(body []byte, arrayPath string, elements []gjson.Result, newElem map[string]any) ([]byte, bool) {
+func prependRawArrayElement(body []byte, arrayPath string, elements []jsonpath.Result, newElem map[string]any) ([]byte, bool) {
 	rawElem, err := json.Marshal(newElem)
 	if err != nil {
 		return body, false
@@ -281,15 +280,15 @@ func prependRawArrayElement(body []byte, arrayPath string, elements []gjson.Resu
 	for _, elem := range elements {
 		raws = append(raws, elem.Raw)
 	}
-	updated, err := sjson.SetRawBytes(body, arrayPath, []byte("["+strings.Join(raws, ",")+"]"))
+	updated, err := jsonpath.SetRawBytes(body, arrayPath, []byte("["+strings.Join(raws, ",")+"]"))
 	if err != nil {
 		return body, false
 	}
 	return updated, true
 }
 
-func findAnthropicTextBounds(body []byte, blocks []gjson.Result) textBlockBounds {
-	b := textBlockBounds{firstTextIdx: -1, lastTextIdx: -1, hasToolCall: gjson.GetBytes(body, "stop_reason").Str == "tool_use"}
+func findAnthropicTextBounds(body []byte, blocks []jsonpath.Result) textBlockBounds {
+	b := textBlockBounds{firstTextIdx: -1, lastTextIdx: -1, hasToolCall: jsonpath.GetBytes(body, "stop_reason").Str == "tool_use"}
 	for i, block := range blocks {
 		switch block.Get("type").Str {
 		case "tool_use", "server_tool_use":
@@ -305,7 +304,7 @@ func findAnthropicTextBounds(body []byte, blocks []gjson.Result) textBlockBounds
 }
 
 func decorateAnthropicNonStreamingBody(body []byte, prefix, suffix string) ([]byte, bool) {
-	content := gjson.GetBytes(body, "content")
+	content := jsonpath.GetBytes(body, "content")
 	if !content.IsArray() {
 		return body, false
 	}
@@ -337,7 +336,7 @@ func decorateAnthropicNonStreamingBody(body []byte, prefix, suffix string) ([]by
 }
 
 func decorateOpenAINonStreamingBody(body []byte, prefix, suffix string) ([]byte, bool) {
-	choice := gjson.GetBytes(body, "choices.0")
+	choice := jsonpath.GetBytes(body, "choices.0")
 	msg := choice.Get("message")
 	if !choice.Exists() || !msg.Exists() {
 		return body, false
@@ -347,7 +346,7 @@ func decorateOpenAINonStreamingBody(body []byte, prefix, suffix string) ([]byte,
 
 	content := msg.Get("content")
 	var updatedText string
-	if content.Type == gjson.String && content.Str != "" {
+	if content.Type == jsonpath.String && content.Str != "" {
 		updatedText = content.Str
 		if prefix != "" && !strings.HasPrefix(updatedText, prefix) {
 			updatedText = prefix + updatedText
@@ -361,23 +360,23 @@ func decorateOpenAINonStreamingBody(body []byte, prefix, suffix string) ([]byte,
 		return body, false
 	}
 
-	if content.Type == gjson.String && updatedText == content.Str {
+	if content.Type == jsonpath.String && updatedText == content.Str {
 		return body, false
 	}
-	updated, err := sjson.SetBytes(append([]byte(nil), body...), "choices.0.message.content", updatedText)
+	updated, err := jsonpath.SetBytes(append([]byte(nil), body...), "choices.0.message.content", updatedText)
 	if err != nil {
 		return body, false
 	}
 	return updated, true
 }
 
-func findGeminiTextBounds(parts []gjson.Result) textBlockBounds {
+func findGeminiTextBounds(parts []jsonpath.Result) textBlockBounds {
 	b := textBlockBounds{firstTextIdx: -1, lastTextIdx: -1}
 	for i, part := range parts {
 		if part.Get("functionCall").Exists() {
 			b.hasToolCall = true
 		}
-		if part.Get("text").Type == gjson.String && !part.Get("thought").Bool() {
+		if part.Get("text").Type == jsonpath.String && !part.Get("thought").Bool() {
 			if b.firstTextIdx < 0 {
 				b.firstTextIdx = i
 			}
@@ -388,7 +387,7 @@ func findGeminiTextBounds(parts []gjson.Result) textBlockBounds {
 }
 
 func decorateGeminiNonStreamingBody(body []byte, prefix, suffix string) ([]byte, bool) {
-	partsRes := gjson.GetBytes(body, "candidates").Get("0").Get("content").Get("parts")
+	partsRes := jsonpath.GetBytes(body, "candidates").Get("0").Get("content").Get("parts")
 	if !partsRes.IsArray() {
 		return body, false
 	}

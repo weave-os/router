@@ -5,12 +5,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func placeAnthropicSystemMessagesBytes(body []byte) ([]byte, error) {
-	msgs := gjson.GetBytes(body, "messages")
+	msgs := jsonpath.GetBytes(body, "messages")
 	if !msgs.IsArray() {
 		return body, nil
 	}
@@ -22,7 +21,7 @@ func placeAnthropicSystemMessagesBytes(body []byte) ([]byte, error) {
 	if !moved {
 		return body, nil
 	}
-	return sjson.SetRawBytes(body, "messages", []byte("["+strings.Join(placed, ",")+"]"))
+	return jsonpath.SetRawBytes(body, "messages", []byte("["+strings.Join(placed, ",")+"]"))
 }
 
 func placeAnthropicSystemMessages(msgRaws []string) ([]string, bool) {
@@ -45,7 +44,7 @@ type anthropicLayoutMessage struct {
 }
 
 type anthropicSystemLayout struct {
-	turns      []gjson.Result
+	turns      []jsonpath.Result
 	turnTTLs   []anthropicCacheTTLSummary
 	valid      []bool
 	runs       map[int][]anthropicLayoutMessage
@@ -60,7 +59,7 @@ func newAnthropicSystemLayout(msgRaws []string) *anthropicSystemLayout {
 		movedIn:    map[int]int{},
 	}
 	for _, raw := range msgRaws {
-		msg := gjson.Parse(raw)
+		msg := jsonpath.Parse(raw)
 		if msg.Get("role").String() != "system" {
 			layout.turns = append(layout.turns, msg)
 			continue
@@ -85,7 +84,7 @@ func newAnthropicSystemLayout(msgRaws []string) *anthropicSystemLayout {
 	}
 	for _, run := range layout.runs {
 		for i := range run {
-			run[i].ttl = summarizeAnthropicCacheTTLs(gjson.Parse(run[i].raw))
+			run[i].ttl = summarizeAnthropicCacheTTLs(jsonpath.Parse(run[i].raw))
 		}
 	}
 	return layout
@@ -172,7 +171,7 @@ func validBoundariesNearest(from, last int, valid func(int) bool) []int {
 	return out
 }
 
-func canPrecedeAnthropicSystem(msg gjson.Result) bool {
+func canPrecedeAnthropicSystem(msg jsonpath.Result) bool {
 	switch msg.Get("role").String() {
 	case "user":
 		return true
@@ -192,7 +191,7 @@ type anthropicCacheTTLSummary struct {
 	fiveMinute, oneHour, ordered bool
 }
 
-func summarizeAnthropicCacheTTLs(msg gjson.Result) anthropicCacheTTLSummary {
+func summarizeAnthropicCacheTTLs(msg jsonpath.Result) anthropicCacheTTLSummary {
 	summary := anthropicCacheTTLSummary{ordered: true}
 	for _, block := range msg.Get("content").Array() {
 		control := block.Get("cache_control")

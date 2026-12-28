@@ -6,10 +6,8 @@ import (
 	"net/http"
 	"strings"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/sse"
-
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 type GeminiRoutingFooterWriter struct {
@@ -103,7 +101,7 @@ func (w *GeminiRoutingFooterWriter) shouldInject(payload []byte) bool {
 	if w.sawFunctionCall {
 		return false
 	}
-	return gjson.GetBytes(payload, "candidates.0.finishReason").String() == "STOP"
+	return jsonpath.GetBytes(payload, "candidates.0.finishReason").String() == "STOP"
 }
 
 func (w *GeminiRoutingFooterWriter) emitFooterChunk() {
@@ -115,7 +113,7 @@ func (w *GeminiRoutingFooterWriter) emitFooterChunk() {
 
 func geminiChunkHasText(payload []byte) bool {
 	found := false
-	gjson.GetBytes(payload, "candidates.0.content.parts").ForEach(func(_, part gjson.Result) bool {
+	jsonpath.GetBytes(payload, "candidates.0.content.parts").ForEach(func(_, part jsonpath.Result) bool {
 		if part.Get("text").Exists() {
 			found = true
 			return false
@@ -126,13 +124,13 @@ func geminiChunkHasText(payload []byte) bool {
 }
 
 func (w *GeminiRoutingFooterWriter) emitCoalescedWithFooter(finishChunk []byte) {
-	contentChunk, err := sjson.DeleteBytes(append([]byte(nil), finishChunk...), "candidates.0.finishReason")
+	contentChunk, err := jsonpath.DeleteBytes(append([]byte(nil), finishChunk...), "candidates.0.finishReason")
 	if err != nil {
 		w.writeData(finishChunk)
 		w.emitFooterChunk()
 		return
 	}
-	finishOnly, err := sjson.DeleteBytes(append([]byte(nil), finishChunk...), "candidates.0.content")
+	finishOnly, err := jsonpath.DeleteBytes(append([]byte(nil), finishChunk...), "candidates.0.content")
 	if err != nil {
 		w.writeData(finishChunk)
 		w.emitFooterChunk()
@@ -151,7 +149,7 @@ func (w *GeminiRoutingFooterWriter) writeData(payload []byte) {
 
 func chunkHasFunctionCall(payload []byte) bool {
 	found := false
-	gjson.GetBytes(payload, "candidates.0.content.parts").ForEach(func(_, part gjson.Result) bool {
+	jsonpath.GetBytes(payload, "candidates.0.content.parts").ForEach(func(_, part jsonpath.Result) bool {
 		if part.Get("functionCall.name").String() != "" {
 			found = true
 			return false

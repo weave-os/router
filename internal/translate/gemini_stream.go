@@ -7,11 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/usage"
-
-	"github.com/tidwall/gjson"
 )
 
 type GeminiToOpenAISSETranslator struct {
@@ -134,9 +133,9 @@ func (t *GeminiToOpenAISSETranslator) Finalize() error {
 		return err
 	}
 
-	t.observeUsage(gjson.GetBytes(body, "usageMetadata"), usage.ParseGemini, t.usageSink)
+	t.observeUsage(jsonpath.GetBytes(body, "usageMetadata"), usage.ParseGemini, t.usageSink)
 
-	recordOutputLimit(t.usageSink, gjson.GetBytes(body, "candidates.0.finishReason").Str == "MAX_TOKENS")
+	recordOutputLimit(t.usageSink, jsonpath.GetBytes(body, "candidates.0.finishReason").Str == "MAX_TOKENS")
 
 	translated, err := geminiToOpenAIResponse(body, t.model, t.UsageFacts())
 	if err != nil {
@@ -181,11 +180,11 @@ func (t *GeminiToOpenAISSETranslator) translateEvent(raw []byte) error {
 		return nil
 	}
 
-	candidate := gjson.GetBytes(data, "candidates.0")
+	candidate := jsonpath.GetBytes(data, "candidates.0")
 	parts := candidate.Get("content.parts")
 	if parts.IsArray() {
 		var emitErr error
-		parts.ForEach(func(_, part gjson.Result) bool {
+		parts.ForEach(func(_, part jsonpath.Result) bool {
 			if fc := part.Get("functionCall"); fc.Exists() {
 				name := fc.Get("name").String()
 				argsRaw := fc.Get("args").Raw
@@ -226,7 +225,7 @@ func (t *GeminiToOpenAISSETranslator) translateEvent(raw []byte) error {
 		}
 	}
 
-	facts := t.observeUsage(gjson.GetBytes(data, "usageMetadata"), usage.ParseGemini, t.usageSink)
+	facts := t.observeUsage(jsonpath.GetBytes(data, "usageMetadata"), usage.ParseGemini, t.usageSink)
 	finishReason := candidate.Get("finishReason").String()
 	if finishReason != "" {
 		recordOutputLimit(t.usageSink, finishReason == "MAX_TOKENS")

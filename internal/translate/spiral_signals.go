@@ -3,7 +3,7 @@ package translate
 import (
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const toolResultErrorScanLimit = 2048
@@ -25,18 +25,18 @@ func (e *RequestEnvelope) ToolResultErrors() ToolResultErrorStats {
 	return e.toolHistory().results
 }
 
-func toolResultIsErrored(block gjson.Result) bool {
+func toolResultIsErrored(block jsonpath.Result) bool {
 	if block.Get("is_error").Bool() {
 		return true
 	}
 	content := block.Get("content")
 	var text string
 	switch {
-	case content.Type == gjson.String:
+	case content.Type == jsonpath.String:
 		text = content.String()
 	case content.IsArray():
 		var b strings.Builder
-		content.ForEach(func(_, inner gjson.Result) bool {
+		content.ForEach(func(_, inner jsonpath.Result) bool {
 			if inner.Get("type").String() == "text" {
 				b.WriteString(inner.Get("text").String())
 			}
@@ -113,12 +113,12 @@ type toolHistoryReader struct {
 
 func readAnthropicToolHistory(body []byte) *toolHistory {
 	history := &toolHistory{}
-	msgs := gjson.GetBytes(body, "messages")
+	msgs := jsonpath.GetBytes(body, "messages")
 	if !msgs.IsArray() {
 		return history
 	}
 	reader := toolHistoryReader{history: history, resultErrors: make(map[string]bool)}
-	msgs.ForEach(func(_, msg gjson.Result) bool {
+	msgs.ForEach(func(_, msg jsonpath.Result) bool {
 		switch msg.Get("role").String() {
 		case "assistant":
 			reader.readAssistant(msg.Get("content"))
@@ -136,13 +136,13 @@ func readAnthropicToolHistory(body []byte) *toolHistory {
 	return history
 }
 
-func (r *toolHistoryReader) readAssistant(content gjson.Result) {
+func (r *toolHistoryReader) readAssistant(content jsonpath.Result) {
 	r.latestCallsFrom = len(r.history.calls)
 	r.history.trailingMonologue++
 	if !content.IsArray() {
 		return
 	}
-	content.ForEach(func(_, block gjson.Result) bool {
+	content.ForEach(func(_, block jsonpath.Result) bool {
 		if block.Get("type").String() != "tool_use" {
 			return true
 		}
@@ -164,14 +164,14 @@ func (r *toolHistoryReader) readAssistant(content gjson.Result) {
 	})
 }
 
-func (r *toolHistoryReader) readUser(content gjson.Result) {
-	if content.Type == gjson.String && content.String() != "" {
+func (r *toolHistoryReader) readUser(content jsonpath.Result) {
+	if content.Type == jsonpath.String && content.String() != "" {
 		r.history.trailingMonologue = 0
 	}
 	if !content.IsArray() {
 		return
 	}
-	content.ForEach(func(_, block gjson.Result) bool {
+	content.ForEach(func(_, block jsonpath.Result) bool {
 		if block.Get("type").String() != "tool_result" {
 			r.history.trailingMonologue = 0
 			return true

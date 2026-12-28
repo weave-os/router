@@ -5,8 +5,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func prepareAnthropicMessageTail(body []byte, supportsPrefill bool) ([]byte, error) {
@@ -29,7 +28,7 @@ func prepareAnthropicMessageTail(body []byte, supportsPrefill bool) ([]byte, err
 }
 
 func normalizeAnthropicFinalAssistant(body []byte) ([]byte, error) {
-	messages := listOnly(gjson.GetBytes(body, "messages")).Array()
+	messages := listOnly(jsonpath.GetBytes(body, "messages")).Array()
 	for messageIndex := len(messages) - 1; messageIndex >= 0; messageIndex-- {
 		message := messages[messageIndex]
 		if EscalationRole(message.Get("role").String()) != EscalationRoleAssistant {
@@ -38,13 +37,13 @@ func normalizeAnthropicFinalAssistant(body []byte) ([]byte, error) {
 		messagePath := fmt.Sprintf("messages.%d", messageIndex)
 		content := message.Get("content")
 		switch {
-		case content.Type == gjson.String:
+		case content.Type == jsonpath.String:
 			trimmed := strings.TrimRightFunc(content.String(), unicode.IsSpace)
 			if trimmed != "" {
 				if trimmed == content.String() {
 					return body, nil
 				}
-				return sjson.SetBytes(body, messagePath+".content", trimmed)
+				return jsonpath.SetBytes(body, messagePath+".content", trimmed)
 			}
 		case content.IsArray():
 			blocks := content.Array()
@@ -54,7 +53,7 @@ func normalizeAnthropicFinalAssistant(body []byte) ([]byte, error) {
 					return body, nil
 				}
 				text := block.Get("text")
-				if text.Type != gjson.String {
+				if text.Type != jsonpath.String {
 					return body, nil
 				}
 				trimmed := strings.TrimRightFunc(text.String(), unicode.IsSpace)
@@ -63,10 +62,10 @@ func normalizeAnthropicFinalAssistant(body []byte) ([]byte, error) {
 					if trimmed == text.String() {
 						return body, nil
 					}
-					return sjson.SetBytes(body, blockPath+".text", trimmed)
+					return jsonpath.SetBytes(body, blockPath+".text", trimmed)
 				}
 				var err error
-				body, err = sjson.DeleteBytes(body, blockPath)
+				body, err = jsonpath.DeleteBytes(body, blockPath)
 				if err != nil {
 					return nil, err
 				}
@@ -75,7 +74,7 @@ func normalizeAnthropicFinalAssistant(body []byte) ([]byte, error) {
 			return body, nil
 		}
 		var err error
-		body, err = sjson.DeleteBytes(body, messagePath)
+		body, err = jsonpath.DeleteBytes(body, messagePath)
 		if err != nil {
 			return nil, err
 		}
@@ -85,13 +84,13 @@ func normalizeAnthropicFinalAssistant(body []byte) ([]byte, error) {
 
 func dropAnthropicFinalAssistant(body []byte) ([]byte, error) {
 	for {
-		messages := gjson.GetBytes(body, "messages").Array()
+		messages := jsonpath.GetBytes(body, "messages").Array()
 		last := len(messages) - 1
 		if last < 1 || EscalationRole(messages[last].Get("role").String()) != EscalationRoleAssistant {
 			return body, nil
 		}
 		var err error
-		body, err = sjson.DeleteBytes(body, fmt.Sprintf("messages.%d", last))
+		body, err = jsonpath.DeleteBytes(body, fmt.Sprintf("messages.%d", last))
 		if err != nil {
 			return nil, err
 		}

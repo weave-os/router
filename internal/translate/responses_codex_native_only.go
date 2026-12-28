@@ -3,7 +3,7 @@ package translate
 import (
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const ReadableAgentReplyPayloadNativeOnly = "responses_agent_reply_payload_native_only"
@@ -12,7 +12,7 @@ func (c *portableCodexResponsesConverter) report(code, action, path string) {
 	c.result.Report = append(c.result.Report, ResponseTransform{Code: code, Action: action, Path: path})
 }
 
-func (c *portableCodexResponsesConverter) requireNativeForForcedWebSearch(toolChoice gjson.Result) {
+func (c *portableCodexResponsesConverter) requireNativeForForcedWebSearch(toolChoice jsonpath.Result) {
 	if !c.hostedWebSearch {
 		return
 	}
@@ -32,7 +32,7 @@ func (c *portableCodexResponsesConverter) tryDropLossy(code, path string) bool {
 	return false
 }
 
-func (c *portableCodexResponsesConverter) orphanToolOutput(item gjson.Result, path string) (map[string]any, []map[string]any, bool) {
+func (c *portableCodexResponsesConverter) orphanToolOutput(item jsonpath.Result, path string) (map[string]any, []map[string]any, bool) {
 	content, images, _, ok := c.convertToolOutputContent(item.Get("output"), path+".output")
 	if !ok {
 		return nil, nil, false
@@ -50,7 +50,7 @@ func (c *portableCodexResponsesConverter) markNativeOnly(code, path string) {
 	c.report(code, "preserved", path)
 }
 
-func (c *portableCodexResponsesConverter) appendToolOutput(messages *[]map[string]any, item gjson.Result, path string, toolImages map[string][]map[string]any, toolImageCalls []string) []string {
+func (c *portableCodexResponsesConverter) appendToolOutput(messages *[]map[string]any, item jsonpath.Result, path string, toolImages map[string][]map[string]any, toolImageCalls []string) []string {
 	message, images, ok := c.convertToolOutput(item, path)
 	switch {
 	case !ok:

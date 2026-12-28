@@ -6,8 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const overrideValueKey = "v"
@@ -133,7 +132,7 @@ func (p *overridePlan) applyModelEdits(ov EmitOverrides) error {
 
 func (p *overridePlan) applyMaxTokenEdits(ov EmitOverrides) error {
 	if ov.FloorMaxTokensValue > 0 {
-		if r := p.get("max_tokens"); r.Type == gjson.Number && r.Int() < ov.FloorMaxTokensValue {
+		if r := p.get("max_tokens"); r.Type == jsonpath.Number && r.Int() < ov.FloorMaxTokensValue {
 			if err := p.setValue("max_tokens", ov.FloorMaxTokensValue); err != nil {
 				return fmt.Errorf("floor max_tokens: %w", err)
 			}
@@ -241,7 +240,7 @@ func (p *overridePlan) stripOutputConfigFormat() error {
 
 func (p *overridePlan) clampField(key string, maxVal int64) error {
 	r := p.get(key)
-	if !r.Exists() || r.Type != gjson.Number {
+	if !r.Exists() || r.Type != jsonpath.Number {
 		return nil
 	}
 	if r.Num <= float64(maxVal) {
@@ -250,7 +249,7 @@ func (p *overridePlan) clampField(key string, maxVal int64) error {
 	return p.setValue(key, maxVal)
 }
 
-func (p *overridePlan) rewriteMessages(needsRewrite func(block gjson.Result) bool, rewrite func(blockRaw string) (string, error)) error {
+func (p *overridePlan) rewriteMessages(needsRewrite func(block jsonpath.Result) bool, rewrite func(blockRaw string) (string, error)) error {
 	messages := p.get("messages")
 	if !messages.Exists() || !messages.IsArray() {
 		return nil
@@ -265,35 +264,35 @@ func (p *overridePlan) rewriteMessages(needsRewrite func(block gjson.Result) boo
 	return p.setRaw("messages", raw)
 }
 
-func (p *overridePlan) get(path string) gjson.Result {
+func (p *overridePlan) get(path string) jsonpath.Result {
 	key, sub := splitRootPath(path)
 	if _, dropped := p.deletes[key]; dropped {
-		return gjson.Result{}
+		return jsonpath.Result{}
 	}
 	if raw, edited := p.edits[key]; edited {
-		value := gjson.Parse(raw)
+		value := jsonpath.Parse(raw)
 		if sub == "" {
 			return value
 		}
 		return value.Get(sub)
 	}
 	if !p.hasMember(key) {
-		return gjson.Result{}
+		return jsonpath.Result{}
 	}
-	return gjson.GetBytes(p.body, path)
+	return jsonpath.GetBytes(p.body, path)
 }
 
-func (p *overridePlan) current(key string) (gjson.Result, bool) {
+func (p *overridePlan) current(key string) (jsonpath.Result, bool) {
 	if _, dropped := p.deletes[key]; dropped {
-		return gjson.Result{}, false
+		return jsonpath.Result{}, false
 	}
 	if raw, edited := p.edits[key]; edited {
-		return gjson.Parse(raw), true
+		return jsonpath.Parse(raw), true
 	}
 	if !p.hasMember(key) {
-		return gjson.Result{}, false
+		return jsonpath.Result{}, false
 	}
-	return gjson.GetBytes(p.body, key), true
+	return jsonpath.GetBytes(p.body, key), true
 }
 
 func (p *overridePlan) hasMember(key string) bool {
@@ -324,7 +323,7 @@ func (p *overridePlan) setRaw(path, raw string) error {
 		p.assign(key, raw)
 		return nil
 	}
-	updated, err := sjson.SetRaw(base, sub, raw)
+	updated, err := jsonpath.SetRaw(base, sub, raw)
 	if err != nil {
 		return err
 	}
@@ -333,11 +332,11 @@ func (p *overridePlan) setRaw(path, raw string) error {
 }
 
 func (p *overridePlan) setValue(path string, value any) error {
-	doc, err := sjson.Set("{}", overrideValueKey, value)
+	doc, err := jsonpath.Set("{}", overrideValueKey, value)
 	if err != nil {
 		return err
 	}
-	return p.setRaw(path, gjson.Get(doc, overrideValueKey).Raw)
+	return p.setRaw(path, jsonpath.Get(doc, overrideValueKey).Raw)
 }
 
 func (p *overridePlan) deletePath(path string) error {
@@ -354,7 +353,7 @@ func (p *overridePlan) deletePath(path string) error {
 		}
 		return nil
 	}
-	updated, err := sjson.Delete(value.Raw, sub)
+	updated, err := jsonpath.Delete(value.Raw, sub)
 	if err != nil {
 		return err
 	}

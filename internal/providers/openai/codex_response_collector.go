@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/translate"
@@ -82,7 +83,7 @@ func (c *codexResponseCollector) observe(event []byte) {
 	}
 	root := gjson.ParseBytes(payload)
 	c.sawEvent = true
-	c.items.Observe(root)
+	c.items.Observe(jsonpath.Parse(root.Raw))
 	c.markProgress(root)
 	switch root.Get("type").Str {
 	case "response.completed", "response.incomplete":
