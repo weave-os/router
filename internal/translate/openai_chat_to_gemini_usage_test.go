@@ -44,18 +44,21 @@ func geminiUsageFromChatBody(t *testing.T, basis usagefacts.OutputBasis, usageJS
 	return gjson.Get(rec.Body.String(), "usageMetadata")
 }
 
-func geminiUsageFromChatStream(t *testing.T, basis usagefacts.OutputBasis, usageJSON string) gjson.Result {
+func geminiUsageFromChatStream(t *testing.T, basis usagefacts.OutputBasis, usageUpdates ...string) gjson.Result {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	rec.Header().Set("Content-Type", "text/event-stream")
 	w := translate.NewOpenAIChatToGeminiWriter(rec, "gpt-5.5")
 	w.SetUsageOutputBasis(basis)
 	w.WriteHeader(http.StatusOK)
-	for _, frame := range []string{
+	frames := []string{
 		`data: {"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}`,
-		`data: {"choices":[],"usage":` + usageJSON + `}`,
-		`data: [DONE]`,
-	} {
+	}
+	for _, update := range usageUpdates {
+		frames = append(frames, `data: {"choices":[],"usage":`+update+`}`)
+	}
+	frames = append(frames, "data: [DONE]")
+	for _, frame := range frames {
 		_, err := w.Write([]byte(frame + "\n\n"))
 		require.NoError(t, err)
 	}
@@ -70,6 +73,15 @@ func geminiUsageFromChatStream(t *testing.T, basis usagefacts.OutputBasis, usage
 		}
 	}
 	return meta
+}
+
+func TestOpenAIChatToGeminiWriter_PreservesPartialUsage(t *testing.T) {
+	meta := geminiUsageFromChatStream(t, usagefacts.OutputUnknown,
+		`{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":80}}`,
+		`{"completion_tokens":50,"total_tokens":150,"completion_tokens_details":{"reasoning_tokens":30}}`,
+	)
+	assertGeminiUsageSplitsReasoning(t, meta)
+	assert.EqualValues(t, 80, meta.Get("cachedContentTokenCount").Int())
 }
 
 func TestOpenAIChatToGeminiWriter_UsageDoesNotDoubleCountReasoning(t *testing.T) {
