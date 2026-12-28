@@ -48,58 +48,80 @@ func geminiToOpenAIResponse(body []byte, requestModel string, facts usage.Facts)
 	return jw.Bytes(), nil
 }
 
+type geminiResponseToolCall struct {
+	id   string
+	name string
+	args string
+}
+
+func geminiCallID(fc gjson.Result) string {
+	if id := fc.Get("id").String(); id != "" {
+		return id
+	}
+	return generateToolCallID()
+}
+
+func geminiCallArgs(fc gjson.Result) string {
+	if args := fc.Get("args").Raw; args != "" && args != "null" {
+		return args
+	}
+	return "{}"
+}
+
+func geminiTextParts(parts gjson.Result) (texts, thoughts []string, firstTextSig string) {
+	parts.ForEach(func(_, part gjson.Result) bool {
+		text := part.Get("text").String()
+		if part.Get("functionCall").Exists() || text == "" {
+			return true
+		}
+		if part.Get("thought").Bool() {
+			thoughts = append(thoughts, text)
+		} else {
+			texts = append(texts, text)
+		}
+		if firstTextSig == "" {
+			firstTextSig = part.Get("thoughtSignature").String()
+		}
+		return true
+	})
+	return texts, thoughts, firstTextSig
+}
+
+func geminiResponseToolCalls(parts gjson.Result) []geminiResponseToolCall {
+	var inheritedSig string
+	parts.ForEach(func(_, part gjson.Result) bool {
+		inheritedSig = part.Get("thoughtSignature").String()
+		return inheritedSig == ""
+	})
+
+	var toolCalls []geminiResponseToolCall
+	ledger := NewToolCallLedger()
+	sourceIndex := 0
+	parts.ForEach(func(_, part gjson.Result) bool {
+		fc := part.Get("functionCall")
+		if !fc.Exists() {
+			return true
+		}
+		sig := part.Get("thoughtSignature").String()
+		if sig == "" {
+			sig = inheritedSig
+		}
+		call := ledger.Close(sourceIndex, geminiCallID(fc), fc.Get("name").String(), geminiCallArgs(fc)).Accept(nil)
+		sourceIndex++
+		if call.Suppression != ToolCallNotSuppressed {
+			return true
+		}
+		toolCalls = append(toolCalls, geminiResponseToolCall{id: embedSignatureInID(call.ID, sig), name: call.Name, args: call.Arguments})
+		return true
+	})
+	return toolCalls
+}
+
 func writeOpenAIMessageFromGemini(jw *jsonWriter, candidate gjson.Result) (hasToolCalls bool, leadingSig string) {
 	parts := candidate.Get("content.parts")
 
-	var texts []string
-	var firstTextSig string
-	type toolCallEntry struct {
-		id   string
-		name string
-		args string
-	}
-	var toolCalls []toolCallEntry
-	ledger := NewToolCallLedger()
-	sourceIndex := 0
-
-	var inheritedSig string
-	parts.ForEach(func(_, part gjson.Result) bool {
-		if sig := part.Get("thoughtSignature").String(); sig != "" {
-			inheritedSig = sig
-			return false
-		}
-		return true
-	})
-	parts.ForEach(func(_, part gjson.Result) bool {
-		if fc := part.Get("functionCall"); fc.Exists() {
-			name := fc.Get("name").String()
-			args := fc.Get("args").Raw
-			if args == "" || args == "null" {
-				args = "{}"
-			}
-			sig := part.Get("thoughtSignature").String()
-			if sig == "" {
-				sig = inheritedSig
-			}
-			call := ledger.Close(sourceIndex, generateToolCallID(), name, args).Accept(nil)
-			sourceIndex++
-			if call.Suppression != ToolCallNotSuppressed {
-				return true
-			}
-			id := embedSignatureInID(call.ID, sig)
-			toolCalls = append(toolCalls, toolCallEntry{id: id, name: call.Name, args: call.Arguments})
-			return true
-		}
-		if t := part.Get("text").String(); t != "" {
-			texts = append(texts, t)
-			if firstTextSig == "" {
-				if sig := part.Get("thoughtSignature").String(); sig != "" {
-					firstTextSig = sig
-				}
-			}
-		}
-		return true
-	})
+	texts, thoughts, firstTextSig := geminiTextParts(parts)
+	toolCalls := geminiResponseToolCalls(parts)
 
 	hasToolCalls = len(toolCalls) > 0
 	if !hasToolCalls {
@@ -110,11 +132,14 @@ func writeOpenAIMessageFromGemini(jw *jsonWriter, candidate gjson.Result) (hasTo
 	jw.Key("role")
 	jw.Str("assistant")
 	jw.Key("content")
-	text := strings.Join(texts, "")
-	if text != "" {
+	if text := strings.Join(texts, ""); text != "" {
 		jw.Str(text)
 	} else {
 		jw.Null()
+	}
+	if reasoning := strings.Join(thoughts, ""); reasoning != "" {
+		jw.Key("reasoning_content")
+		jw.Str(reasoning)
 	}
 	if hasToolCalls {
 		jw.Key("tool_calls")
