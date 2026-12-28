@@ -202,3 +202,17 @@ func (l *ToolCallLedger) ProjectID(index int, project func(string) string) strin
 	entry.projectedID = candidate
 	return candidate
 }
+
+func settleResponsesTools(ledger *ToolCallLedger, resp jsonpath.Result, emit func(outputIndex int) error) error {
+	for index, item := range resp.Get("output").Array() {
+		if responsesItemType(item.Get("type").String()) == responsesFunctionCallItem {
+			ledger.Close(index, item.Get("call_id").String(), item.Get("name").String(), item.Get("arguments").String())
+		}
+	}
+	for _, entry := range ledger.Entries() {
+		if err := emit(entry.SourceIndex); err != nil {
+			return err
+		}
+	}
+	return nil
+}

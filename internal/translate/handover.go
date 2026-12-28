@@ -365,14 +365,22 @@ func stripOrphanedAnthropicToolResults(msgs []jsonpath.Result) ([]string, int) {
 }
 
 func collectAnthropicToolUseIDs(msgs []jsonpath.Result) map[string]struct{} {
+	return collectAnthropicBlockIDs(msgs, "assistant", "tool_use", "id")
+}
+
+func collectAnthropicToolResultIDs(msgs []jsonpath.Result) map[string]struct{} {
+	return collectAnthropicBlockIDs(msgs, "user", "tool_result", "tool_use_id")
+}
+
+func collectAnthropicBlockIDs(msgs []jsonpath.Result, role, blockType, idField string) map[string]struct{} {
 	ids := make(map[string]struct{})
 	for _, m := range msgs {
-		if m.Get("role").String() != "assistant" {
+		if m.Get("role").String() != role {
 			continue
 		}
 		m.Get("content").ForEach(func(_, block jsonpath.Result) bool {
-			if block.Get("type").String() == "tool_use" {
-				if id := block.Get("id").String(); id != "" {
+			if block.Get("type").String() == blockType {
+				if id := block.Get(idField).String(); id != "" {
 					ids[id] = struct{}{}
 				}
 			}
@@ -555,24 +563,6 @@ func (e *RequestEnvelope) sanitizeOrphanedOpenAIToolCalls() int {
 	}
 	e.setBody(out)
 	return callStripped + resultStripped
-}
-
-func collectAnthropicToolResultIDs(msgs []jsonpath.Result) map[string]struct{} {
-	ids := make(map[string]struct{})
-	for _, m := range msgs {
-		if m.Get("role").String() != "user" {
-			continue
-		}
-		m.Get("content").ForEach(func(_, block jsonpath.Result) bool {
-			if block.Get("type").String() == "tool_result" {
-				if id := block.Get("tool_use_id").String(); id != "" {
-					ids[id] = struct{}{}
-				}
-			}
-			return true
-		})
-	}
-	return ids
 }
 
 func stripOrphanedAnthropicToolCalls(msgs []jsonpath.Result) (int, []jsonpath.Result) {

@@ -351,17 +351,7 @@ func (t *ResponsesToOpenAIChatWriter) bufferToolArgs(data []byte, field string, 
 }
 
 func (t *ResponsesToOpenAIChatWriter) settleTools(resp jsonpath.Result) error {
-	for index, item := range resp.Get("output").Array() {
-		if responsesItemType(item.Get("type").String()) == responsesFunctionCallItem {
-			t.toolLedger.Close(index, item.Get("call_id").String(), item.Get("name").String(), item.Get("arguments").String())
-		}
-	}
-	for _, entry := range t.toolLedger.Entries() {
-		if err := t.emitToolCall(entry.SourceIndex); err != nil {
-			return err
-		}
-	}
-	return nil
+	return settleResponsesTools(t.toolLedger, resp, t.emitToolCall)
 }
 
 func (t *ResponsesToOpenAIChatWriter) captureFinalResponse(resp jsonpath.Result) {

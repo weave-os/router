@@ -826,17 +826,7 @@ func (t *ResponsesToAnthropicWriter) emitReasoningSignatureDelta(oi, index int) 
 }
 
 func (t *ResponsesToAnthropicWriter) settleTools(resp jsonpath.Result) error {
-	for index, item := range resp.Get("output").Array() {
-		if responsesItemType(item.Get("type").String()) == responsesFunctionCallItem {
-			t.toolLedger.Close(index, item.Get("call_id").String(), item.Get("name").String(), item.Get("arguments").String())
-		}
-	}
-	for _, entry := range t.toolLedger.Entries() {
-		if err := t.emitAcceptedTool(entry.SourceIndex); err != nil {
-			return err
-		}
-	}
-	return nil
+	return settleResponsesTools(t.toolLedger, resp, t.emitAcceptedTool)
 }
 
 func (t *ResponsesToAnthropicWriter) emitAcceptedTool(oi int) error {
