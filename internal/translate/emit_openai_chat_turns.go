@@ -2,11 +2,11 @@ package translate
 
 import "github.com/tidwall/gjson"
 
-func writeOpenAIChatTurns(jw *jsonWriter, messages gjson.Result) {
+func writeOpenAIChatTurns(jw *jsonWriter, messages gjson.Result, preserveCacheControl bool) {
 	var pendingUsers []gjson.Result
 	flushUsers := func() {
 		for _, msg := range pendingUsers {
-			writeOpenAIUserFromAnthropic(jw, msg)
+			writeOpenAIUserFromAnthropic(jw, msg, preserveCacheControl)
 		}
 		pendingUsers = pendingUsers[:0]
 	}

@@ -370,35 +370,6 @@ func applyQwen3SamplersIfNeeded(body []byte, opts EmitOptions) ([]byte, error) {
 	return body, nil
 }
 
-func writeOpenAISystemAndMessagesFromAnthropic(jw *jsonWriter, body []byte, opts EmitOptions) {
-	systemText := flattenAnthropicSystemGJSON(gjson.GetBytes(body, "system"))
-	if targetIsOpenRouter(opts) && hasNonEmptyTools(body) {
-		if reminder := openRouterSystemReminder(opts.TargetModel); reminder != "" {
-			if systemText == "" {
-				systemText = reminder
-			} else {
-				systemText = systemText + "\n\n" + reminder
-			}
-		}
-	}
-
-	jw.Key("messages")
-	jw.Arr()
-
-	if systemText != "" {
-		jw.Obj()
-		jw.Key("role")
-		jw.Str("system")
-		jw.Key("content")
-		jw.Str(systemText)
-		jw.EndObj()
-	}
-
-	writeOpenAIChatTurns(jw, anthropicMessagesInCallOrder(body))
-
-	jw.EndArr()
-}
-
 func flattenAnthropicSystemGJSON(system gjson.Result) string {
 	switch system.Type {
 	case gjson.String:
@@ -505,7 +476,7 @@ func buildOpenAIToolCall(block gjson.Result) string {
 	return string(inner.Bytes())
 }
 
-func writeOpenAIUserFromAnthropic(jw *jsonWriter, msg gjson.Result) {
+func writeOpenAIUserFromAnthropic(jw *jsonWriter, msg gjson.Result, preserveCacheControl bool) {
 	content := msg.Get("content")
 	switch content.Type {
 	case gjson.String:
@@ -538,14 +509,7 @@ func writeOpenAIUserFromAnthropic(jw *jsonWriter, msg gjson.Result) {
 				return true
 			})
 		case "text":
-			inner := newJSONWriter()
-			inner.Obj()
-			inner.Key("type")
-			inner.Str("text")
-			inner.Key("text")
-			inner.Str(block.Get("text").String())
-			inner.EndObj()
-			userPartRaws = append(userPartRaws, string(inner.Bytes()))
+			userPartRaws = append(userPartRaws, openAITextPartRaw(block, preserveCacheControl))
 		case "image":
 			if part := buildOpenAIImagePart(block); part != "" {
 				userPartRaws = append(userPartRaws, part)
@@ -560,7 +524,7 @@ func writeOpenAIUserFromAnthropic(jw *jsonWriter, msg gjson.Result) {
 
 	if len(userPartRaws) == 1 {
 		p := gjson.Parse(userPartRaws[0])
-		if p.Get("type").String() == "text" {
+		if p.Get("type").String() == "text" && !p.Get("cache_control").Exists() {
 			jw.Obj()
 			jw.Key("role")
 			jw.Str("user")
