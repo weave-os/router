@@ -8,12 +8,11 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/tidwall/sjson"
-
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/ingress"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
@@ -145,7 +144,7 @@ func emitOpenAISSEErrorEvent(sink http.ResponseWriter, err error) error {
 func emitSSEErrorEvent(sink http.ResponseWriter, err error, frame sseErrorFrame) error {
 	var resp *providers.UpstreamErrorResponse
 	status := http.StatusBadGateway
-	body, _ := sjson.SetBytes([]byte(frame.fallbackBody), "error.message", attributedStreamFailure(err))
+	body, _ := jsonpath.SetBytes([]byte(frame.fallbackBody), "error.message", attributedStreamFailure(err))
 	switch cls, classified := ClassifyDispatchError(err); {
 	case classified && cls.Kind == ingress.DispatchErrorContextWindowExceeded:
 		status = cls.Status

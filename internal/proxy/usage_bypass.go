@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/candidates"
@@ -240,7 +242,7 @@ func (s *Service) bypassToAnthropic(
 		respW = streamCost
 	}
 	preludeBuf := newPreludeBuffer(respW)
-	notices := &requestNoticeStream{now: s.clock.Now}
+	notices := &requestNoticeStream{now: s.clock.Now, client: w}
 	respW, noticeErr := notices.prepare(ctx, preludeBuf, preludeBuf, translate.FormatAnthropic, env.Stream(), withFirstRoutedPromptPrefix(routerNoticeForRequest(ctx, r.Header, subscriptions.ProviderClaude, decision.Model, ""), firstRouted, env.Stream(), false))
 	if noticeErr != nil {
 		releaseUndeliveredFirstRoutedPrompt(ctx, s, log, bypassAPIKeyID, firstRouted, false)
@@ -269,11 +271,10 @@ func (s *Service) bypassToAnthropic(
 	decision, proxyErr := proxyClassifierWithRefusalRescue(ctx, func(d router.Decision, prep providers.PreparedRequest, out http.ResponseWriter) error {
 		return p.Proxy(ctx, d, prep, out, r)
 	}, decision, prep, newClassifierRefusalRescue(ctx, newClassifierRescuePolicy(ctx, s), turnType, decision, env, r.Header, opts), toolNames)
-	proxyErr = finalizeFirstRoutedDecorator(finalizeAfterProxy(proxyErr, toolNames.Finalize), firstRoutedDec)
+	proxyErr, deliveryErr := finalizeNativeMessages(finalizeAfterProxy(proxyErr, toolNames.Finalize), terminal, notices)
+	proxyErr = finalizeFirstRoutedDecorator(proxyErr, firstRoutedDec)
 	releaseUndeliveredFirstRoutedPrompt(ctx, s, log, bypassAPIKeyID, firstRouted, firstRoutedDelivered(env.Stream(), proxyErr, preludeBuf, firstRoutedDec))
-	if proxyErr == nil && terminal != nil {
-		proxyErr = terminal.StreamErr()
-	}
+
 	spans.FinishInferenceSpan(inferenceSpan, decision, decision.Provider, 0, proxyErr)
 	ctx = spans.RestoreParentSpan(ctx, inferenceParentCtx)
 	var upstreamErr *providers.UpstreamErrorResponse
@@ -369,16 +370,17 @@ func (s *Service) bypassToAnthropic(
 
 	servedCredentialSource, servedSubscriptionTier := s.servedCredentialLogValues(ctx)
 	log.Info("ProxyMessages usage-bypass complete",
-		"request_id", requestID,
-		"external_id", externalID,
+		requestIDLogAttr(requestID),
+		logsafe.Attr("external_id", externalID),
 		"requested_model", feats.Model,
 		"decision_model", decision.Model,
 		"proxy_ms", s.clock.Now().Sub(proxyStart).Milliseconds(),
 		"total_ms", s.clock.Now().Sub(requestStart).Milliseconds(),
 		"proxy_err", proxyErr,
+		"stream_tail_delivery_err", deliveryErr,
 		"resp_stop_reason", stopReason, "resp_refusal", passiveRefusal.Scan.Refused, "resp_refusal_category", passiveRefusal.Scan.Category,
 		"credential_source", servedCredentialSource,
 		"subscription_tier", servedSubscriptionTier,
 	)
-	return proxyErr
+	return cmp.Or(deliveryErr, proxyErr)
 }

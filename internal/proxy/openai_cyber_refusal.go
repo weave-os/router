@@ -6,8 +6,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/tidwall/gjson"
-
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
@@ -52,7 +51,7 @@ func responsesReasoningEvent(eventType string, payload []byte) bool {
 	}
 	switch eventType {
 	case "response.output_item.added", "response.output_item.done":
-		return gjson.GetBytes(payload, "item.type").String() == "reasoning"
+		return jsonpath.GetBytes(payload, "item.type").String() == "reasoning"
 	}
 	return false
 }
@@ -129,11 +128,11 @@ func (g *cyberRefusalGate) scanHeld() (refusal, failure, release bool) {
 		if providers.ContainsCyberPolicyRefusal(event) {
 			return true, false, false
 		}
-		_, payload := sse.ParseEvent(event)
+		_, payload := sse.ParseJSONEvent(event)
 		if len(payload) == 0 {
 			continue
 		}
-		eventType := gjson.GetBytes(payload, "type").String()
+		eventType := jsonpath.GetBytes(payload, "type").String()
 		if _, failed := responsesPreOutputFailureEventTypes[eventType]; failed && g.holdFailure {
 			return false, true, false
 		}
@@ -144,7 +143,7 @@ func (g *cyberRefusalGate) scanHeld() (refusal, failure, release bool) {
 			continue
 		}
 		g.releaseEvent = eventType
-		g.releaseItemType = gjson.GetBytes(payload, "item.type").String()
+		g.releaseItemType = jsonpath.GetBytes(payload, "item.type").String()
 		return false, false, true
 	}
 }

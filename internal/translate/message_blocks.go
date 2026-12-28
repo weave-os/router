@@ -5,13 +5,12 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func rewriteMessageBlocksArray(
-	messages gjson.Result,
-	needsRewrite func(block gjson.Result) bool,
+	messages jsonpath.Result,
+	needsRewrite func(block jsonpath.Result) bool,
 	rewrite func(blockRaw string) (string, error),
 ) (string, bool, error) {
 	anyChanged := false
@@ -19,7 +18,7 @@ func rewriteMessageBlocksArray(
 	var msgRaws []string
 	var walkErr error
 
-	messages.ForEach(func(_, msg gjson.Result) bool {
+	messages.ForEach(func(_, msg jsonpath.Result) bool {
 		raw, changed, dropped, err := rewriteMessageBlock(msg, needsRewrite, rewrite)
 		if err != nil {
 			walkErr = err
@@ -49,8 +48,8 @@ func rewriteMessageBlocksArray(
 }
 
 func rewriteMessageBlock(
-	msg gjson.Result,
-	needsRewrite func(block gjson.Result) bool,
+	msg jsonpath.Result,
+	needsRewrite func(block jsonpath.Result) bool,
 	rewrite func(blockRaw string) (string, error),
 ) (string, bool, bool, error) {
 	content := msg.Get("content")
@@ -67,16 +66,16 @@ func rewriteMessageBlock(
 	if len(kept) == 0 {
 		return "", true, true, nil
 	}
-	newMsg, err := sjson.SetRaw(msg.Raw, "content", "["+strings.Join(kept, ",")+"]")
+	newMsg, err := jsonpath.SetRaw(msg.Raw, "content", "["+strings.Join(kept, ",")+"]")
 	if err != nil {
 		return "", false, false, fmt.Errorf("replace content in message: %w", err)
 	}
 	return newMsg, true, false, nil
 }
 
-func anyBlockNeedsRewrite(content gjson.Result, needsRewrite func(block gjson.Result) bool) bool {
+func anyBlockNeedsRewrite(content jsonpath.Result, needsRewrite func(block jsonpath.Result) bool) bool {
 	found := false
-	content.ForEach(func(_, block gjson.Result) bool {
+	content.ForEach(func(_, block jsonpath.Result) bool {
 		if needsRewrite(block) {
 			found = true
 			return false
@@ -87,13 +86,13 @@ func anyBlockNeedsRewrite(content gjson.Result, needsRewrite func(block gjson.Re
 }
 
 func rewriteContentBlocks(
-	content gjson.Result,
-	needsRewrite func(block gjson.Result) bool,
+	content jsonpath.Result,
+	needsRewrite func(block jsonpath.Result) bool,
 	rewrite func(blockRaw string) (string, error),
 ) ([]string, error) {
 	var kept []string
 	var walkErr error
-	content.ForEach(func(_, block gjson.Result) bool {
+	content.ForEach(func(_, block jsonpath.Result) bool {
 		raw := block.Raw
 		if needsRewrite(block) {
 			var err error
@@ -111,12 +110,19 @@ func rewriteContentBlocks(
 	return kept, walkErr
 }
 
+func listOnly(value jsonpath.Result) jsonpath.Result {
+	if value.IsArray() {
+		return value
+	}
+	return jsonpath.Result{}
+}
+
 func rewriteMessageBlocks(
 	body []byte,
-	needsRewrite func(block gjson.Result) bool,
+	needsRewrite func(block jsonpath.Result) bool,
 	rewrite func(blockRaw string) (string, error),
 ) ([]byte, error) {
-	messages := gjson.GetBytes(body, "messages")
+	messages := jsonpath.GetBytes(body, "messages")
 	if !messages.Exists() || !messages.IsArray() {
 		return body, nil
 	}
@@ -127,7 +133,7 @@ func rewriteMessageBlocks(
 	if !changed {
 		return body, nil
 	}
-	return sjson.SetRawBytes(body, "messages", []byte(raw))
+	return jsonpath.SetRawBytes(body, "messages", []byte(raw))
 }
 
 func stripThinkingBlocksBytes(body []byte) ([]byte, error) {
@@ -151,25 +157,25 @@ func stripThoughtSignatureBytes(body []byte) ([]byte, error) {
 }
 
 func clampFieldBytes(body []byte, key string, maxVal int64) []byte {
-	r := gjson.GetBytes(body, key)
-	if !r.Exists() || r.Type != gjson.Number {
+	r := jsonpath.GetBytes(body, key)
+	if !r.Exists() || r.Type != jsonpath.Number {
 		return body
 	}
 	if r.Num <= float64(maxVal) {
 		return body
 	}
-	out, err := sjson.SetBytes(body, key, maxVal)
+	out, err := jsonpath.SetBytes(body, key, maxVal)
 	if err != nil {
 		return body
 	}
 	return out
 }
 
-func sanitizeAnthropicToolSchemasRaw(tools gjson.Result) (string, bool, error) {
+func sanitizeAnthropicToolSchemasRaw(tools jsonpath.Result) (string, bool, error) {
 	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
 		return "", false, nil
 	}
-	raw, err := cachedToolsFragment("anthropic-anthropic", tools.Raw, func(tools gjson.Result) ([]byte, error) {
+	raw, err := cachedToolsFragment("anthropic-anthropic", tools.Raw, func(tools jsonpath.Result) ([]byte, error) {
 		return json.Marshal(sanitizeAnthropicTools(tools.Value()))
 	})
 	if err != nil {

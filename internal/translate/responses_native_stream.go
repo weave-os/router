@@ -1,18 +1,27 @@
 package translate
 
 import (
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/sse"
-
-	"github.com/tidwall/gjson"
 )
 
-func (t *ResponsesWriter) validateNativeResponsesEvent(event gjson.Result) error {
+func (t *ResponsesWriter) PreserveNativeConversationCompletion() {
+	t.preserveConversationCompletion = true
+}
+
+func (t *ResponsesWriter) validateNativeResponsesEvent(event jsonpath.Result) error {
 	if nativeResponsesEventHasUsableOutput(event) {
 		t.hasUpstreamOutput = true
 	}
-	switch responsesEventType(event.Get("type").Str) {
+	switch eventType := responsesEventType(event.Get("type").Str); eventType {
 	case responsesCompleted, responsesIncomplete:
-		if !t.hasUpstreamOutput && nativeResponsesIsEmptyTerminal(event.Get("response")) {
+		resp := event.Get("response")
+		status := resp.Get("status")
+		if t.preserveConversationCompletion && eventType == responsesCompleted &&
+			(!status.Exists() || nativeResponsesStatus(status.Str) == nativeResponsesStatusCompleted) {
+			return nil
+		}
+		if !t.hasUpstreamOutput && nativeResponsesIsEmptyTerminal(resp) {
 			t.nativeEmptyRejected = true
 			return emptyCompletionOpenAIError()
 		}
@@ -21,7 +30,7 @@ func (t *ResponsesWriter) validateNativeResponsesEvent(event gjson.Result) error
 	return nil
 }
 
-func nativeResponsesEventHasUsableOutput(event gjson.Result) bool {
+func nativeResponsesEventHasUsableOutput(event jsonpath.Result) bool {
 	switch responsesEventType(event.Get("type").Str) {
 	case responsesOutputTextDelta, responsesRefusalDelta, responsesReasoningSummaryDelta:
 		return event.Get("delta").Str != ""
@@ -48,15 +57,15 @@ func (t *ResponsesWriter) writeNativeResponsesFrame(event, delimiter []byte) err
 		return err
 	}
 	t.nativeStreamStarted = true
-	_, payload := sse.ParseEvent(event)
-	if !gjson.ValidBytes(payload) {
+	_, payload := sse.ParseJSONEvent(event)
+	if !jsonpath.ValidBytes(payload) {
 		return nil
 	}
-	root := gjson.ParseBytes(payload)
+	root := jsonpath.ParseBytes(payload)
 	if id := root.Get("response.id").Str; id != "" {
 		t.nativeResponseID = id
 	}
-	if sequence := root.Get("sequence_number"); sequence.Type == gjson.Number && (!t.nativeLastSequenceSet || sequence.Int() > t.nativeLastSequence) {
+	if sequence := root.Get("sequence_number"); sequence.Type == jsonpath.Number && (!t.nativeLastSequenceSet || sequence.Int() > t.nativeLastSequence) {
 		t.nativeLastSequence = sequence.Int()
 		t.nativeLastSequenceSet = true
 	}
@@ -80,6 +89,20 @@ func (t *ResponsesWriter) shouldHoldNativeEvent(eventType responsesEventType, it
 	default:
 	}
 	return false
+}
+
+func (t *ResponsesWriter) processFinalPassthroughSSETail() error {
+	if t.buf.Len() > 0 {
+		event := append([]byte(nil), t.buf.Bytes()...)
+		t.buf.Reset()
+		t.nativeStreamScanner.Reset()
+		if err := t.writeNativeResponsesEvent(event, nil); err != nil {
+			return err
+		}
+	} else {
+		t.nativeStreamScanner.Reset()
+	}
+	return t.flushNativeHeldEvents(t.footerText != "" && !t.sawToolCall)
 }
 
 func (t *ResponsesWriter) ResetUncommitted() {

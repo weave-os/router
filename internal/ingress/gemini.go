@@ -6,11 +6,10 @@ import (
 	"fmt"
 	"net/http"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/translate"
-
-	"github.com/tidwall/sjson"
 )
 
 var ErrRequestNotJSONObject = translate.ErrNotJSONObject
@@ -64,7 +63,7 @@ func (Gemini) WriteStreamError(sink http.ResponseWriter) {
 
 func (Gemini) TraceBody(body []byte) []byte {
 	for _, field := range []string{"model", "stream"} {
-		if stripped, err := sjson.DeleteBytes(body, field); err == nil {
+		if stripped, err := jsonpath.DeleteBytes(body, field); err == nil {
 			body = stripped
 		}
 	}

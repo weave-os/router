@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
@@ -105,6 +106,11 @@ func (p *chatResponsesPrelude) wrapResponsesNotice(ctx context.Context, d chatRe
 	rw, ok := d.contentSink.(*translate.ResponsesWriter)
 	if !ok {
 		return nil
+	}
+	conversation := jsonpath.GetBytes(p.responsesBody, "conversation")
+	if conversation.Str != "" || conversation.Get("id").Str != "" {
+		rw.PreserveNativeConversationCompletion()
+		p.responsesNotices.preserveNativeConversationCompletion = true
 	}
 	var noticeErr error
 	rw.WrapInner(func(inner http.ResponseWriter) http.ResponseWriter {

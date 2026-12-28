@@ -47,6 +47,7 @@ func (t *AdmissionTimings) recordSelectionSetRead(elapsed time.Duration) {
 }
 
 type SerializedAdmission struct {
+	benchmark  *BenchmarkPin
 	Projection AdmissionProjection
 	Previous   *SessionReleaseBinding
 	Clock      func(context.Context) (time.Time, error)
@@ -64,7 +65,8 @@ type RequestAttributionStore interface {
 }
 
 type ServingAdmission struct {
-	Store ServingStore
+	Store   ServingStore
+	Release *RequestRelease
 }
 
 func (a ServingAdmission) Decide(ctx context.Context, admission SerializedAdmission) (SessionReleaseBinding, error) {
@@ -80,11 +82,16 @@ func (a ServingAdmission) Decide(ctx context.Context, admission SerializedAdmiss
 	if err := snapshot.State.Validate(a.Store.RootURI(), admission.Projection.Target); err != nil {
 		return SessionReleaseBinding{}, err
 	}
-	activationIDs := []string{snapshot.State.CurrentActivationID}
-	if admission.Previous != nil && admission.Previous.Target == admission.Projection.Target && admission.Previous.ActivationID != snapshot.State.CurrentActivationID {
+	activationID := snapshot.State.CurrentActivationID
+	if admission.benchmark != nil {
+		activationID = admission.benchmark.Activation.ID
+	}
+	activationIDs := []string{activationID}
+	if admission.Previous != nil && admission.Previous.Target == admission.Projection.Target && admission.Previous.ActivationID != activationID {
 		activationIDs = append(activationIDs, admission.Previous.ActivationID)
 	}
 	sets := make(map[string]SelectionSetView, len(activationIDs))
+	var held []ObjectRef
 	for _, id := range activationIDs {
 		activation, exists := snapshot.State.Activations[id]
 		if !exists {
@@ -93,17 +100,45 @@ func (a ServingAdmission) Decide(ctx context.Context, admission SerializedAdmiss
 		if _, exists := sets[activation.SelectionSet.SHA256]; exists {
 			continue
 		}
-		setStart := time.Now()
-		set, err := readSelectionSetView(ctx, a.Store, activation.SelectionSet)
-		admission.Timings.recordSelectionSetRead(time.Since(setStart))
-		if err != nil {
+		set, reused := a.Release.heldSelectionSet(activation.SelectionSet)
+		if reused {
+			held = append(held, activation.SelectionSet)
+		} else if set, err = a.readSelectionSet(ctx, admission.Timings, activation.SelectionSet); err != nil {
 			return SessionReleaseBinding{}, err
 		}
 		sets[activation.SelectionSet.SHA256] = set
 	}
+	admitted, err := a.selectRelease(ctx, admission, snapshot, sets, activationID)
+	if len(held) == 0 || (err == nil && a.Release.Prepared(admitted)) {
+		return admitted, err
+	}
+	for _, ref := range held {
+		if sets[ref.SHA256], err = a.readSelectionSet(ctx, admission.Timings, ref); err != nil {
+			return SessionReleaseBinding{}, err
+		}
+	}
+	return a.selectRelease(ctx, admission, snapshot, sets, activationID)
+}
+
+func (a ServingAdmission) readSelectionSet(ctx context.Context, timings *AdmissionTimings, ref ObjectRef) (SelectionSetView, error) {
+	started := time.Now()
+	set, err := readSelectionSetView(ctx, a.Store, ref)
+	timings.recordSelectionSetRead(time.Since(started))
+	if err != nil {
+		return SelectionSetView{}, err
+	}
+	a.Release.holdSelectionSet(ref, set)
+	return set, nil
+}
+
+func (a ServingAdmission) selectRelease(ctx context.Context, admission SerializedAdmission, snapshot ServingStateSnapshot, sets map[string]SelectionSetView, activationID string) (SessionReleaseBinding, error) {
 	now, err := admission.Clock(ctx)
 	if err != nil {
 		return SessionReleaseBinding{}, err
 	}
-	return SelectSessionRelease(admission.Previous, admission.Projection, snapshot, sets, a.Store.RootURI(), now)
+	activation := snapshot.State.Activations[activationID]
+	if admission.benchmark != nil && (activation.benchmarkUnavailable(now) || activation.SelectionSet != admission.benchmark.Activation.SelectionSet) {
+		return SessionReleaseBinding{}, errors.New("benchmark activation unavailable")
+	}
+	return selectSessionRelease(admission.Previous, admission.Projection, snapshot, sets, a.Store.RootURI(), now, activation)
 }

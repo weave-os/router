@@ -5,8 +5,9 @@ import (
 	"encoding/hex"
 
 	lru "github.com/hashicorp/golang-lru/v2"
-	"github.com/tidwall/gjson"
 	"golang.org/x/sync/singleflight"
+
+	"weave-os/router/internal/jsonpath"
 )
 
 const translatedToolsCacheSize = 128
@@ -17,7 +18,7 @@ var translatedToolsCache, _ = lru.New[string, []byte](translatedToolsCacheSize)
 
 var translatedToolsBuilds singleflight.Group
 
-func cachedToolsFragment(target, toolsRaw string, build func(tools gjson.Result) ([]byte, error)) ([]byte, error) {
+func cachedToolsFragment(target, toolsRaw string, build func(tools jsonpath.Result) ([]byte, error)) ([]byte, error) {
 	sum := sha256.Sum256([]byte(toolsRaw))
 	key := target + ":" + hex.EncodeToString(sum[:])
 	if fragment, ok := translatedToolsCache.Get(key); ok {
@@ -27,7 +28,7 @@ func cachedToolsFragment(target, toolsRaw string, build func(tools gjson.Result)
 		if fragment, ok := translatedToolsCache.Get(key); ok {
 			return fragment, nil
 		}
-		fragment, err := build(gjson.Parse(toolsRaw))
+		fragment, err := build(jsonpath.Parse(toolsRaw))
 		if err != nil {
 			return nil, err
 		}

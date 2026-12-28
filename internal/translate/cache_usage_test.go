@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/translate"
 	providerusage "weave-os/router/internal/usage"
 
@@ -283,7 +284,7 @@ data: {"type":"response.completed","response":{"id":"r","status":"completed","mo
 
 func TestOpenAICacheTokens_PrefersCacheWriteTokens(t *testing.T) {
 	object := gjsonMust(`{"input_tokens_details":{"cached_tokens":10,"cache_write_tokens":4,"cache_creation_tokens":99}}`)
-	facts := providerusage.ParseOpenAI(object)
+	facts := providerusage.ParseOpenAI(jsonpath.Parse(object.Raw))
 	w, r := facts.CacheWrite.Value, facts.CacheRead.Value
 	assert.Equal(t, 4, w)
 	assert.Equal(t, 10, r)
@@ -291,7 +292,7 @@ func TestOpenAICacheTokens_PrefersCacheWriteTokens(t *testing.T) {
 
 func TestOpenAICacheTokens_FallsBackToCacheCreationTokens(t *testing.T) {
 	object := gjsonMust(`{"prompt_tokens_details":{"cached_tokens":7,"cache_creation_tokens":3}}`)
-	facts := providerusage.ParseOpenAI(object)
+	facts := providerusage.ParseOpenAI(jsonpath.Parse(object.Raw))
 	w, r := facts.CacheWrite.Value, facts.CacheRead.Value
 	assert.Equal(t, 3, w)
 	assert.Equal(t, 7, r)
@@ -339,8 +340,8 @@ data: {"type":"response.completed","response":{"id":"r","status":"completed","mo
 
 func TestOpenAIReasoningTokens_PrefersResponsesShapeWithoutDoubleCounting(t *testing.T) {
 	object := gjson.Parse(`{"output_tokens_details":{"reasoning_tokens":21},"completion_tokens_details":{"reasoning_tokens":7}}`)
-	assert.Equal(t, 21, providerusage.ParseOpenAI(object).Reasoning.Value)
-	assert.Equal(t, 7, providerusage.ParseOpenAI(gjson.Parse(`{"completion_tokens_details":{"reasoning_tokens":7}}`)).Reasoning.Value)
+	assert.Equal(t, 21, providerusage.ParseOpenAI(jsonpath.Parse(object.Raw)).Reasoning.Value)
+	assert.Equal(t, 7, providerusage.ParseOpenAI(jsonpath.Parse(`{"completion_tokens_details":{"reasoning_tokens":7}}`)).Reasoning.Value)
 }
 
 func TestSSETranslator_ForwardsAnthropicUsageModifiers(t *testing.T) {

@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"github.com/google/uuid"
 	"net/http"
 	"strings"
@@ -15,11 +16,26 @@ import (
 )
 
 type requestNoticeStream struct {
+	client     http.ResponseWriter
 	now        func() time.Time
 	delivery   *translate.NoticeDelivery
 	lastNotice translate.RouterNotice
 	modelShown bool
 	prelude    *preludeBuffer
+
+	preserveNativeConversationCompletion bool
+}
+
+func finalizeNativeJSON(delivery *translate.NoticeDelivery, prelude *preludeBuffer, client http.ResponseWriter) error {
+	wroteBody, err := delivery.FinalizeNativeJSON(prelude.PrepareNativeJSON)
+	if err != nil || !wroteBody {
+		return err
+	}
+	err = http.NewResponseController(client).Flush()
+	if errors.Is(err, http.ErrNotSupported) {
+		return nil
+	}
+	return err
 }
 
 func (s *requestNoticeStream) prepare(ctx context.Context, sink http.ResponseWriter, prelude *preludeBuffer, format translate.Format, streaming bool, notice translate.RouterNotice) (http.ResponseWriter, error) {
@@ -29,6 +45,7 @@ func (s *requestNoticeStream) prepare(ctx context.Context, sink http.ResponseWri
 			eager = false
 		}
 		capabilities := translate.NoticeCapabilities{Format: format, Streaming: streaming, Presentation: translate.NoticeText, Eager: eager}
+		capabilities.PreserveNativeConversationCompletion = s.preserveNativeConversationCompletion
 		s.delivery = translate.NewNoticeDelivery(ctx, translate.NewProtocolNoticeSink(sink, capabilities), capabilities)
 	}
 	if trace := attemptTraceFromContext(ctx); trace != nil && streaming {

@@ -1744,7 +1744,7 @@ set_copilot_default_model() {
 # are reused with the sigil and client names rewritten. Codex-only toggles and
 # skills that depend on Codex session state are excluded.
 copilot_skill_names() {
-  weave_registry_skill_assets codex | grep -vxE 'disable-routing|router-session|router-help|list-models' || true
+  weave_registry_skill_assets codex | grep -vxE 'disable-routing|weave-subagents|router-session|router-help|list-models' || true
 }
 
 # install_copilot_skills installs each router directive as a Copilot skill.
@@ -2466,6 +2466,7 @@ WEAVE_REGISTRY_DATA=$(cat <<'WEAVE_REGISTRY_EOF'
 # aliases are comma-separated; client columns are yes/no. adapter is the native asset kind.
 force-model|fm|prompt|yes|yes|yes|yes|manual|command,skill
 force-parent||prompt|yes|yes|yes|yes|manual|command,skill
+weave-subagents||prompt|yes|yes|no|no|manual|command,skill
 unforce-model|ufm|prompt|yes|yes|yes|yes|manual|command,skill
 router-feedback|rf|prompt|yes|yes|yes|no|manual|command,skill
 router-off||local-toggle|yes|yes|no|no|manual|command,skill
@@ -4135,7 +4136,7 @@ prepare_claude_context_window() {
   model="${model:-sonnet}"
   case "$model" in
     *'[1m]') context_window=""; return 0 ;;
-    sonnet|opus|fable|claude-sonnet-4-6|claude-sonnet-5|claude-sonnet-5-5|claude-haiku-5-5|claude-opus-4-6|claude-opus-4-7|claude-opus-4-8|claude-opus-5|claude-opus-5-5|claude-fable-5|claude-fable-5-1|claude-fable-5-2) ;;
+    sonnet|opus|fable|claude-sonnet-4-6|claude-sonnet-5|claude-sonnet-5-5|claude-sonnet-5-6|claude-haiku-5-5|claude-opus-4-6|claude-opus-4-7|claude-opus-4-8|claude-opus-5|claude-opus-5-5|claude-opus-5-6|claude-fable-5|claude-fable-5-1|claude-fable-5-2) ;;
     *) err "Cannot assert 1M support for '$model'. Select a supported Sonnet/Opus/Fable model first; leaving it unchanged."; return 1 ;;
   esac
   context_managed_model="${model}[1m]"
@@ -7513,9 +7514,10 @@ command_outcome() {
     capture("(?:^|\n)\\[weave-router-command-v1\\]: <weave-router:(?<encoded>[A-Za-z0-9_-]{1,8192})>(?:\n|$)").encoded |
     gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson |
     select(.version == 1 and (.id | type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))) |
-    select(.command == "force_model" or .command == "router_session" or .command == "router_help" or .command == "list_models" or .command == "router_models" or .command == "router_feedback" or .command == "loop_stop") |
+    select(.command == "force_model" or .command == "weave_subagents" or .command == "router_session" or .command == "router_help" or .command == "list_models" or .command == "router_models" or .command == "router_feedback" or .command == "loop_stop") |
     select(.disposition == "accepted" or .disposition == "rejected") |
     select(.pin.transition == "unchanged" or
+      (.command == "weave_subagents" and .disposition == "accepted" and .pin.transition == "cleared") or
       (.command == "force_model" and .disposition == "accepted" and
         (.pin.transition == "cleared" or (.pin.transition == "applied" and
           (.pin.model | safe_identifier) and (.pin.provider | safe_identifier) and
@@ -8160,6 +8162,7 @@ Commands:
   $list-models                List models you can pin
   $force-model <model> ($fm)  Pin this session to a model (optional :low/:medium/:high/:max)
   $force-parent <model>       Pin only this parent thread while subagents route automatically
+  $weave-subagents on|off    Follow the picker in this chat and route subagents automatically
   $unforce-model ($ufm)       Clear an active pin and resume automatic routing
   $router-feedback ($rf)      Rate or report a routing decision (e.g. $rf+ or $rf- too slow)
   $router-session             Show this session's ID
@@ -9041,6 +9044,7 @@ Commands:
   /list-models                List models you can pin
   /force-model <model> (/fm)  Pin this session to a model (optional :low/:medium/:high/:max)
   /force-parent <model>       Pin only this parent thread while subagents route automatically
+  /weave-subagents on|off     Follow the picker in this chat and route subagents automatically
   /unforce-model (/ufm)       Clear an active pin and resume automatic routing
   /router-feedback (/rf)      Rate or report a routing decision (e.g. /rf+ or /rf- too slow)
   /router-session             Show this session's ID and dashboard link
@@ -9754,17 +9758,20 @@ prices='{
     "claude-opus-4-8":                       0.005,
     "claude-opus-5":                         0.005,
     "claude-opus-5-5":                       0.004,
+    "claude-opus-5-6":                       0.004,
     "claude-sonnet-4-5":                     0.003,
     "claude-sonnet-4-6":                     0.003,
     "claude-sonnet-5":                       0.002,
     "claude-sonnet-5-5":                     0.002,
+    "claude-sonnet-5-6":                     0.002,
     "deepseek/deepseek-v4-flash":            0.00014,
     "deepseek/deepseek-v4-flash-0731":       0.00006,
     "deepseek/deepseek-v4-flash-vision-exp": 0.00044,
     "deepseek/deepseek-v4-pro":              0.00174,
     "deepseek/deepseek-v4-pro-0813":         0.00174,
-    "deepseek/deepseek-v4.1-flash":          0.0002,
+    "deepseek/deepseek-v4.1-flash":          0.00022,
     "deepseek/deepseek-v4.1-flash-1017":     0.0003,
+    "deepseek/deepseek-v4.1-flash-1214":     0.00015,
     "gemini-2.0-flash":                      0.0001,
     "gemini-2.0-flash-lite":                 0.000075,
     "gemini-2.5-flash":                      0.0003,
@@ -9821,7 +9828,9 @@ prices='{
     "grok-4.6":                              0.002,
     "grok-4.7":                              0.002,
     "inclusionai/ling-3.0-flash":            0.00006,
+    "inclusionai/ling-3.2-air":              0.0005,
     "inclusionai/ling-3.2-flash":            0.0003,
+    "meta/muse-ember-1.1":                   0.00007,
     "meta/muse-glimmer-30b":                 0.0003,
     "meta/muse-spark-open":                  0.00125,
     "minimax/minimax-m2.7":                  0.0003,
@@ -9848,17 +9857,21 @@ prices='{
     "qwen/qwen3.7-plus":                     0.0004,
     "qwen/qwen3.8-27b":                      0.0002,
     "qwen/qwen3.8-flash":                    0.000113,
+    "qwen/qwen3.8-flash-next":               0.00015,
     "qwen/qwen3.8-max":                      0.002,
+    "qwen/qwen4-35b-a3b":                    0.00006,
     "qwen/qwen4-max":                        0.001413,
+    "stepfun/step-5":                        0.001,
     "tencent/hy4-flash":                     0.00007,
     "xiaomi/mimo-v2.5-pro":                  0.001,
-    "xiaomi/mimo-v2.6-flash":                0.00013,
+    "xiaomi/mimo-v2.6-flash":                0.00014,
     "xiaomi/mimo-v2.6-pro":                  0.000435,
     "z-ai/glm-5":                            0.001,
     "z-ai/glm-5.1":                          0.0014,
     "z-ai/glm-5.2":                          0.0014,
     "z-ai/glm-5.3":                          0.0014,
-    "z-ai/glm-5.3-flash":                    0.00015
+    "z-ai/glm-5.3-flash":                    0.00015,
+    "z-ai/glm-5.4":                          0.0014
   },
   "output": {
     "claude-fable-5":                        0.05,
@@ -9875,17 +9888,20 @@ prices='{
     "claude-opus-4-8":                       0.025,
     "claude-opus-5":                         0.025,
     "claude-opus-5-5":                       0.02,
+    "claude-opus-5-6":                       0.02,
     "claude-sonnet-4-5":                     0.015,
     "claude-sonnet-4-6":                     0.015,
     "claude-sonnet-5":                       0.01,
     "claude-sonnet-5-5":                     0.01,
+    "claude-sonnet-5-6":                     0.01,
     "deepseek/deepseek-v4-flash":            0.00028,
     "deepseek/deepseek-v4-flash-0731":       0.00018,
     "deepseek/deepseek-v4-flash-vision-exp": 0.00132,
     "deepseek/deepseek-v4-pro":              0.00348,
     "deepseek/deepseek-v4-pro-0813":         0.00348,
-    "deepseek/deepseek-v4.1-flash":          0.00099,
+    "deepseek/deepseek-v4.1-flash":          0.00066,
     "deepseek/deepseek-v4.1-flash-1017":     0.0012,
+    "deepseek/deepseek-v4.1-flash-1214":     0.0006,
     "gemini-2.0-flash":                      0.0004,
     "gemini-2.0-flash-lite":                 0.0003,
     "gemini-2.5-flash":                      0.0012,
@@ -9942,7 +9958,9 @@ prices='{
     "grok-4.6":                              0.006,
     "grok-4.7":                              0.006,
     "inclusionai/ling-3.0-flash":            0.00018,
+    "inclusionai/ling-3.2-air":              0.001,
     "inclusionai/ling-3.2-flash":            0.0009,
+    "meta/muse-ember-1.1":                   0.00035,
     "meta/muse-glimmer-30b":                 0.0012,
     "meta/muse-spark-open":                  0.00425,
     "minimax/minimax-m2.7":                  0.0012,
@@ -9969,8 +9987,11 @@ prices='{
     "qwen/qwen3.7-plus":                     0.0016,
     "qwen/qwen3.8-27b":                      0.0025,
     "qwen/qwen3.8-flash":                    0.000382,
+    "qwen/qwen3.8-flash-next":               0.0005,
     "qwen/qwen3.8-max":                      0.006,
+    "qwen/qwen4-35b-a3b":                    0.00036,
     "qwen/qwen4-max":                        0.00424,
+    "stepfun/step-5":                        0.0027,
     "tencent/hy4-flash":                     0.00028,
     "xiaomi/mimo-v2.5-pro":                  0.003,
     "xiaomi/mimo-v2.6-flash":                0.00028,
@@ -9979,7 +10000,8 @@ prices='{
     "z-ai/glm-5.1":                          0.0044,
     "z-ai/glm-5.2":                          0.0044,
     "z-ai/glm-5.3":                          0.0044,
-    "z-ai/glm-5.3-flash":                    0.0005
+    "z-ai/glm-5.3-flash":                    0.0005,
+    "z-ai/glm-5.4":                          0.0044
   },
   "cache_read": {
     "claude-fable-5":                        0.1,
@@ -9996,17 +10018,20 @@ prices='{
     "claude-opus-4-8":                       0.1,
     "claude-opus-5":                         0.1,
     "claude-opus-5-5":                       0.05,
+    "claude-opus-5-6":                       0.05,
     "claude-sonnet-4-5":                     0.1,
     "claude-sonnet-4-6":                     0.1,
     "claude-sonnet-5":                       0.1,
     "claude-sonnet-5-5":                     0.05,
+    "claude-sonnet-5-6":                     0.05,
     "deepseek/deepseek-v4-flash":            0.1,
     "deepseek/deepseek-v4-flash-0731":       0.25,
     "deepseek/deepseek-v4-flash-vision-exp": 0.031818181818181815,
     "deepseek/deepseek-v4-pro":              0.0862,
     "deepseek/deepseek-v4-pro-0813":         0.0862,
-    "deepseek/deepseek-v4.1-flash":          0.03,
+    "deepseek/deepseek-v4.1-flash":          0.031818181818181815,
     "deepseek/deepseek-v4.1-flash-1017":     0.02,
+    "deepseek/deepseek-v4.1-flash-1214":     0.02,
     "gemini-2.0-flash":                      0.25,
     "gemini-2.0-flash-lite":                 0.25,
     "gemini-2.5-flash":                      0.1,
@@ -10063,7 +10088,9 @@ prices='{
     "grok-4.6":                              0.25,
     "grok-4.7":                              0.25,
     "inclusionai/ling-3.0-flash":            0.2,
+    "inclusionai/ling-3.2-air":              0.1,
     "inclusionai/ling-3.2-flash":            0.2,
+    "meta/muse-ember-1.1":                   0.02857142857142857,
     "meta/muse-glimmer-30b":                 0.13333333333333333,
     "meta/muse-spark-open":                  0.12,
     "minimax/minimax-m2.7":                  0.2,
@@ -10090,17 +10117,21 @@ prices='{
     "qwen/qwen3.7-plus":                     0.2,
     "qwen/qwen3.8-27b":                      0.25,
     "qwen/qwen3.8-flash":                    0.12477876106194691,
+    "qwen/qwen3.8-flash-next":               0.2,
     "qwen/qwen3.8-max":                      0.125,
+    "qwen/qwen4-35b-a3b":                    0.05,
     "qwen/qwen4-max":                        0.05024769992922859,
+    "stepfun/step-5":                        0.1,
     "tencent/hy4-flash":                     0.04285714285714286,
     "xiaomi/mimo-v2.5-pro":                  0.1,
-    "xiaomi/mimo-v2.6-flash":                0.015384615384615385,
+    "xiaomi/mimo-v2.6-flash":                0.02,
     "xiaomi/mimo-v2.6-pro":                  0.008275862068965517,
     "z-ai/glm-5":                            0.2,
     "z-ai/glm-5.1":                          0.18571428571428572,
     "z-ai/glm-5.2":                          0.18571428571428572,
     "z-ai/glm-5.3":                          0.18571428571428572,
-    "z-ai/glm-5.3-flash":                    0.2
+    "z-ai/glm-5.3-flash":                    0.2,
+    "z-ai/glm-5.4":                          0.18571428571428572
   }
 }'
 # END_GENERATED_PRICES
@@ -10149,11 +10180,11 @@ weave_transcript_fold='
   def model: type == "string" and test("^[A-Za-z0-9._:/-]{1,128}$");
   def valid_command_outcome:
     try (.version == 1 and (.id | type == "string" and test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
-      and (.command | IN("force_model", "router_session", "router_help", "list_models", "router_models", "router_feedback", "loop_stop"))
+      and (.command | IN("force_model", "weave_subagents", "router_session", "router_help", "list_models", "router_models", "router_feedback", "loop_stop"))
       and (.disposition | IN("accepted", "rejected"))
       and (.pin.transition | IN("unchanged", "applied", "cleared"))
       and (if .pin.transition == "unchanged" then true else
-        .command == "force_model" and .disposition == "accepted" end)
+        (.command == "force_model" or (.command == "weave_subagents" and .pin.transition == "cleared")) and .disposition == "accepted" end)
       and (if .pin.transition == "applied" then (.pin.model | model)
         and (.pin.provider | model)
         and ((.pin.effort // "") | type == "string" and test("^[A-Za-z0-9_-]{0,32}$")) else true end)) catch false;

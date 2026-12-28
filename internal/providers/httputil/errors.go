@@ -5,11 +5,10 @@ import (
 	"io"
 	"net/http"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
-
-	"github.com/tidwall/gjson"
 )
 
 func ReadCapped(r io.Reader, limit int) ([]byte, int64, error) {
@@ -63,11 +62,11 @@ func LogUpstreamStatus(ctx context.Context, msg string, status int, attrs ...any
 }
 
 func upstreamErrorTypeAttrs(body string) []any {
-	if !gjson.Valid(body) {
+	if !jsonpath.Valid(body) {
 		return nil
 	}
 	for _, path := range []string{"error.type", "type"} {
-		if r := gjson.Get(body, path); r.Type == gjson.String {
+		if r := jsonpath.Get(body, path); r.Type == jsonpath.String {
 			if knownType, ok := providers.KnownProviderErrorType(r.Str); ok {
 				return []any{"upstream_error_type", string(knownType)}
 			}

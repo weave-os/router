@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 type EscalationSchemaVersion string
@@ -109,7 +109,7 @@ func (e *RequestEnvelope) EscalationObservation() (EscalationObservation, error)
 		return EscalationObservation{}, fmt.Errorf("missing request envelope")
 	}
 	observation := newEscalationObservation()
-	root := gjson.ParseBytes(e.body)
+	root := jsonpath.ParseBytes(e.body)
 	switch e.format {
 	case FormatAnthropic:
 		if root.Get("system").Exists() {
@@ -204,17 +204,17 @@ func ParseResponsesEscalationObservation(body []byte) (EscalationObservation, er
 	if err := validateResponsesRequest(body); err != nil {
 		return observation, err
 	}
-	root := gjson.ParseBytes(body)
+	root := jsonpath.ParseBytes(body)
 	observation.ContinuationID = root.Get("previous_response_id").String()
 	observation.HistoryComplete = observation.ContinuationID == ""
-	if instructions := root.Get("instructions"); instructions.Exists() && instructions.Type != gjson.Null {
-		if instructions.Type != gjson.String {
+	if instructions := root.Get("instructions"); instructions.Exists() && instructions.Type != jsonpath.Null {
+		if instructions.Type != jsonpath.String {
 			return observation, fmt.Errorf("responses instructions must be a string or null")
 		}
 		observation.Messages = append(observation.Messages, EscalationMessage{Role: EscalationRoleSystem, Blocks: []EscalationBlock{{Type: EscalationBlockText, Text: instructions.String()}}})
 	}
 	input := root.Get("input")
-	if input.Type == gjson.String {
+	if input.Type == jsonpath.String {
 		observation.Messages = append(observation.Messages, EscalationMessage{Role: EscalationRoleUser, Blocks: []EscalationBlock{{Type: EscalationBlockText, Text: input.String()}}})
 	} else if input.Exists() && !input.IsArray() {
 		return observation, fmt.Errorf("responses input must be a string or array")
@@ -257,7 +257,7 @@ func ParseResponsesEscalationObservation(body []byte) (EscalationObservation, er
 			case escalationWireWebSearchCall:
 				callID := item.Get("id")
 				status := EscalationToolStatus(item.Get("status").String())
-				if (callID.Exists() && (callID.Type != gjson.String || strings.TrimSpace(callID.String()) == "")) || !item.Get("action").IsObject() ||
+				if (callID.Exists() && (callID.Type != jsonpath.String || strings.TrimSpace(callID.String()) == "")) || !item.Get("action").IsObject() ||
 					(status != EscalationToolStatusCompleted && status != EscalationToolStatusFailed) {
 					return observation, fmt.Errorf("invalid or unfinished Responses web search call")
 				}
@@ -320,13 +320,13 @@ func escalationSemanticRole(role string) (EscalationRole, error) {
 	}
 }
 
-func escalationContentBlocks(content gjson.Result) ([]EscalationBlock, bool, error) {
+func escalationContentBlocks(content jsonpath.Result) ([]EscalationBlock, bool, error) {
 	blocks := make([]EscalationBlock, 0)
 	hasOmittedMedia := false
-	if content.Type == gjson.String {
+	if content.Type == jsonpath.String {
 		return append(blocks, EscalationBlock{Type: EscalationBlockText, Text: content.String()}), false, nil
 	}
-	if !content.Exists() || content.Type == gjson.Null {
+	if !content.Exists() || content.Type == jsonpath.Null {
 		return blocks, false, nil
 	}
 	if !content.IsArray() {
@@ -354,7 +354,7 @@ func escalationContentBlocks(content gjson.Result) ([]EscalationBlock, bool, err
 	return blocks, hasOmittedMedia, nil
 }
 
-func escalationGeminiMessageRole(role EscalationRole, parts gjson.Result) EscalationRole {
+func escalationGeminiMessageRole(role EscalationRole, parts jsonpath.Result) EscalationRole {
 	if role != EscalationRoleAssistant {
 		return role
 	}
@@ -364,7 +364,7 @@ func escalationGeminiMessageRole(role EscalationRole, parts gjson.Result) Escala
 	return role
 }
 
-func escalationGeminiBlocks(parts gjson.Result) ([]EscalationBlock, bool, error) {
+func escalationGeminiBlocks(parts jsonpath.Result) ([]EscalationBlock, bool, error) {
 	blocks := make([]EscalationBlock, 0)
 	hasOmittedMedia := false
 	for _, part := range parts.Array() {
@@ -414,13 +414,13 @@ func escalationGeminiBlocks(parts gjson.Result) ([]EscalationBlock, bool, error)
 	return blocks, hasOmittedMedia, nil
 }
 
-func escalationNamedTool(value gjson.Result) bool {
+func escalationNamedTool(value jsonpath.Result) bool {
 	name := value.Get("name")
-	return value.IsObject() && name.Type == gjson.String && strings.TrimSpace(name.String()) != ""
+	return value.IsObject() && name.Type == jsonpath.String && strings.TrimSpace(name.String()) != ""
 }
 
-func escalationErrorFlag(value gjson.Result) *bool {
-	if flag := value.Get("is_error"); flag.Type == gjson.True || flag.Type == gjson.False {
+func escalationErrorFlag(value jsonpath.Result) *bool {
+	if flag := value.Get("is_error"); flag.Type == jsonpath.True || flag.Type == jsonpath.False {
 		verdict := flag.Bool()
 		return &verdict
 	}
@@ -430,22 +430,22 @@ func escalationErrorFlag(value gjson.Result) *bool {
 		return &verdict
 	case EscalationToolStatusCompleted:
 	}
-	if value.Get("error").Exists() && value.Get("error").Type != gjson.Null {
+	if value.Get("error").Exists() && value.Get("error").Type != jsonpath.Null {
 		verdict := true
 		return &verdict
 	}
 	return nil
 }
 
-func escalationJSON(value gjson.Result) string {
+func escalationJSON(value jsonpath.Result) string {
 	if !value.Exists() {
 		return "null"
 	}
 	return value.Raw
 }
 
-func escalationArguments(value gjson.Result) string {
-	if value.Type != gjson.String {
+func escalationArguments(value jsonpath.Result) string {
+	if value.Type != jsonpath.String {
 		return escalationJSON(value)
 	}
 	if json.Valid([]byte(value.String())) {

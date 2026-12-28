@@ -71,7 +71,7 @@ func collectChatStream(t *testing.T, body string) chatStreamResult {
 			break
 		}
 		buf = buf[n:]
-		_, data := sse.ParseEvent(event)
+		_, data := sse.ParseJSONEvent(event)
 		if len(data) == 0 || strings.TrimSpace(string(data)) == "[DONE]" {
 			continue
 		}

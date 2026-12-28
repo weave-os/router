@@ -224,6 +224,8 @@ type InsertTelemetryParams struct {
 
 	Inference *inference.OperationSummary
 
+	AccountingOutcome inference.AccountingOutcome
+
 	ClientGitHeadSHA string
 	ClientGitBranch  string
 	ClientGitDirty   *bool

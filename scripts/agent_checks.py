@@ -12,6 +12,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -47,6 +48,7 @@ class Operation(StrEnum):
     PLAN = "plan"
     RUN = "run"
     SELECTED = "selected"
+    PROVE = "prove"
 
 
 class ProxyMode(StrEnum):
@@ -540,20 +542,51 @@ def run_suite(root: Path, suite: Suite, integration: bool) -> dict:
     return receipt
 
 
+def prove_responses_cut(root: Path) -> int:
+    from smoke.responses_cut import validate
+
+    with tempfile.TemporaryDirectory() as directory:
+        receipt = Path(directory) / "responses-cut.json"
+        proof_run = run_command(
+            [sys.executable, "scripts/smoke/runner.py", "--responses-cut", str(receipt)],
+            cwd=root,
+            env=validation_environment(SuiteID.SMOKE),
+            stdout=sys.stderr,
+            timeout=None,
+            cleanup_owner=True,
+        )
+        if proof_run.returncode:
+            return 1
+        try:
+            report = json.loads(receipt.read_text())
+            validate(report["cases"])
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(f"Invalid responses-cut proof: {error}", file=sys.stderr)
+            return 1
+        print(json.dumps(report, indent=2))
+        return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", type=Operation, choices=list(Operation))
-    parser.add_argument("suite", nargs="?", type=SuiteID, choices=list(SuiteID))
+    parser.add_argument("target", nargs="?", choices=[*SuiteID, "responses-cut"])
     parser.add_argument("--base", default="origin/main")
     parser.add_argument("--head")
     parser.add_argument("--paths", nargs="*")
     parser.add_argument("--integration", action="store_true")
     args = parser.parse_args()
-    if args.suite is not None and args.operation != Operation.SELECTED:
+    root = Path(__file__).resolve().parents[1]
+    if args.operation == Operation.PROVE:
+        if args.target != "responses-cut":
+            parser.error("prove requires responses-cut")
+        return prove_responses_cut(root)
+    if args.target == "responses-cut":
+        parser.error("responses-cut requires prove")
+    if args.target is not None and args.operation != Operation.SELECTED:
         parser.error(
             "The suite argument is only valid for selected; use --paths to plan/run changed components"
         )
-    root = Path(__file__).resolve().parents[1]
     if args.operation == Operation.DOCTOR:
         print(json.dumps(doctor(root), indent=2))
         return 0
@@ -564,9 +597,9 @@ def main() -> int:
     )
     selected = select_suites(paths)
     if args.operation == Operation.SELECTED:
-        if args.suite is None:
+        if args.target is None:
             parser.error("selected requires a suite")
-        print(str(any(suite.id == args.suite for suite in selected)).lower())
+        print(str(any(suite.id == args.target for suite in selected)).lower())
         return 0
     report = plan(paths)
     if args.operation == Operation.RUN:

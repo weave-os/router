@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/tidwall/gjson"
 	"math"
 	"net/http"
 	"net/url"
@@ -15,6 +14,7 @@ import (
 
 	"golang.org/x/net/http2"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/router"
 )
 
@@ -47,7 +47,6 @@ const (
 	ProviderFireworks            = "fireworks"
 	ProviderDeepInfra            = "deepinfra"
 	ProviderBedrock              = "bedrock"
-	ProviderMakora               = "makora"
 	ProviderMiniMax              = "minimax"
 	ProviderTogether             = "together"
 	ProviderXAI                  = "xai"
@@ -78,7 +77,6 @@ var ProviderFamilies = map[string]TranslationFamily{
 	ProviderFireworks:  FamilyOpenAICompat,
 	ProviderDeepInfra:  FamilyOpenAICompat,
 	ProviderBedrock:    FamilyOpenAICompat,
-	ProviderMakora:     FamilyOpenAICompat,
 	ProviderMiniMax:    FamilyOpenAICompat,
 	ProviderTogether:   FamilyOpenAICompat,
 	ProviderXAI:        FamilyOpenAICompat,
@@ -522,10 +520,10 @@ func UpstreamErrorBodyMessage(err error) string {
 	if len(body) > maxBodyLogBytes {
 		body = body[:maxBodyLogBytes]
 	}
-	if msg := gjson.GetBytes(body, "error.message"); msg.Exists() {
+	if msg := jsonpath.GetBytes(body, "error.message"); msg.Exists() {
 		return msg.String()
 	}
-	if msg := gjson.GetBytes(body, "message"); msg.Exists() {
+	if msg := jsonpath.GetBytes(body, "message"); msg.Exists() {
 		return msg.String()
 	}
 	return strings.TrimSpace(string(body))

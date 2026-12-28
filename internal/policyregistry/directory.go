@@ -28,7 +28,7 @@ type DirectoryRegistry struct {
 }
 
 func NewDirectoryRegistry(dir, classifierURL string) (*DirectoryRegistry, error) {
-	payload, err := readLocalObject(filepath.Join(dir, directoryHeadFile))
+	payload, err := readLocalObject(dir, directoryHeadFile)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +103,7 @@ func readDirectoryObject(dir, rootURI string, ref ObjectRef, requiredPathPrefix 
 	if !found || relative != requiredPathPrefix+ref.SHA256+".json" {
 		return nil, errors.New("immutable object URI does not match its digest path")
 	}
-	payload, err := readLocalObject(filepath.Join(dir, filepath.FromSlash(relative)))
+	payload, err := readLocalObject(dir, filepath.FromSlash(relative))
 	if err != nil {
 		return nil, err
 	}
@@ -113,10 +113,10 @@ func readDirectoryObject(dir, rootURI string, ref ObjectRef, requiredPathPrefix 
 	return payload, nil
 }
 
-func readLocalObject(path string) ([]byte, error) {
-	file, err := os.Open(path)
+func readLocalObject(dir, path string) ([]byte, error) {
+	file, err := os.OpenInRoot(dir, path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("%w: %s", ErrNotFound, path)
+		return nil, fmt.Errorf("%w: %s", ErrNotFound, filepath.Join(dir, path))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("open local policy object: %w", err)

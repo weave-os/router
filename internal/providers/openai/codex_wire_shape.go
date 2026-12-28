@@ -3,8 +3,7 @@ package openai
 import (
 	"fmt"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 var codexUnsupportedParams = []string{
@@ -27,10 +26,10 @@ func codexDispatchBody(body []byte) (shaped []byte, collectForcedStream bool, er
 	if err != nil {
 		return nil, false, fmt.Errorf("shape Codex body: %w", err)
 	}
-	if gjson.GetBytes(shaped, "stream").Bool() {
+	if jsonpath.GetBytes(shaped, "stream").Bool() {
 		return shaped, false, nil
 	}
-	streamed, err := sjson.SetBytes(shaped, "stream", true)
+	streamed, err := jsonpath.SetBytes(shaped, "stream", true)
 	if err != nil {
 		return nil, false, fmt.Errorf("force Codex stream: %w", err)
 	}
@@ -54,10 +53,10 @@ func codexBackendBody(body []byte) ([]byte, error) {
 
 func stripCodexUnsupportedParams(body []byte) []byte {
 	for _, key := range codexUnsupportedParams {
-		if !gjson.GetBytes(body, key).Exists() {
+		if !jsonpath.GetBytes(body, key).Exists() {
 			continue
 		}
-		out, err := sjson.DeleteBytes(body, key)
+		out, err := jsonpath.DeleteBytes(body, key)
 		if err != nil {
 			continue
 		}
@@ -67,8 +66,8 @@ func stripCodexUnsupportedParams(body []byte) []byte {
 }
 
 func wrapCodexStringInput(body []byte) ([]byte, error) {
-	input := gjson.GetBytes(body, "input")
-	if input.Type != gjson.String {
+	input := jsonpath.GetBytes(body, "input")
+	if input.Type != jsonpath.String {
 		return body, nil
 	}
 	message := codexInputMessage{
@@ -76,22 +75,22 @@ func wrapCodexStringInput(body []byte) ([]byte, error) {
 		Role:    "user",
 		Content: []codexInputText{{Type: "input_text", Text: input.Str}},
 	}
-	return sjson.SetBytes(body, "input", []codexInputMessage{message})
+	return jsonpath.SetBytes(body, "input", []codexInputMessage{message})
 }
 
 func disableCodexStore(body []byte) ([]byte, error) {
-	if gjson.GetBytes(body, "store").Type == gjson.False {
+	if jsonpath.GetBytes(body, "store").Type == jsonpath.False {
 		return body, nil
 	}
-	return sjson.SetBytes(body, "store", false)
+	return jsonpath.SetBytes(body, "store", false)
 }
 
 func demoteCodexSystemItems(body []byte) ([]byte, error) {
-	for i, item := range gjson.GetBytes(body, "input").Array() {
+	for i, item := range jsonpath.GetBytes(body, "input").Array() {
 		if item.Get("role").Str != "system" {
 			continue
 		}
-		out, err := sjson.SetBytes(body, fmt.Sprintf("input.%d.role", i), "developer")
+		out, err := jsonpath.SetBytes(body, fmt.Sprintf("input.%d.role", i), "developer")
 		if err != nil {
 			return nil, err
 		}

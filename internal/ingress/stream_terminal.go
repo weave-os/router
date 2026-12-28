@@ -3,9 +3,8 @@ package ingress
 import (
 	"bytes"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/translate"
-
-	"github.com/tidwall/gjson"
 )
 
 const OpenAIChatDoneSentinel = "[DONE]"
@@ -25,7 +24,7 @@ func (s *StreamTerminalState) NoteFrame(event, eventType, payload []byte) {
 }
 
 func CompleteTailPayload(payload []byte) bool {
-	return string(bytes.TrimSpace(payload)) == OpenAIChatDoneSentinel || gjson.ValidBytes(payload)
+	return string(bytes.TrimSpace(payload)) == OpenAIChatDoneSentinel || jsonpath.ValidBytes(payload)
 }
 
 func (s StreamTerminalState) Err() error {

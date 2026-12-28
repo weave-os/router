@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import tarfile
 from pathlib import Path
@@ -152,6 +153,54 @@ def test_vertex_transport_disables_auto_truncation(monkeypatch) -> None:
         gemini_embeddings.embed_texts_uncached(["a"], model="google/gemini-embedding-2")
     )
     assert models.calls[0][2].auto_truncate is False
+
+
+def test_rolling_embedding_concurrency_is_scoped_to_claude_code_gemini() -> None:
+    from hmm_sidecar.classifier_package.schemas import RouterHarness
+    from hmm_sidecar.classifier_package.serving import ServingOptions
+
+    options = ServingOptions()
+    for harness in RouterHarness:
+        expected = 12 if harness is RouterHarness.CLAUDE_CODE else None
+        assert (
+            options.rolling_concurrency(harness, EmbeddingProvider.GEMINI) == expected
+        )
+        assert (
+            options.rolling_concurrency(harness, EmbeddingProvider.OPENAI_COMPATIBLE)
+            is None
+        )
+    limited = ServingOptions(embedding_request_concurrency=3)
+    assert (
+        limited.rolling_concurrency(RouterHarness.CLAUDE_CODE, EmbeddingProvider.GEMINI)
+        == 3
+    )
+
+
+def test_inference_timing_logs_only_uuid_and_aggregate_statistics(caplog) -> None:
+    from hmm_sidecar.classifier_package import serving
+
+    timing = serving.InferTimings(
+        documents_ms=1,
+        embed_ms=200,
+        posterior_ms=3,
+        total_ms=204,
+        documents=9,
+        embed_cache_hits=2,
+        embed_cache_misses=5,
+        embed_inflight_joins=2,
+        embed_cache_evictions=1,
+    )
+    route_id = "12345678-1234-4123-8123-123456789abc"
+    with caplog.at_level(logging.INFO, logger=serving.__name__):
+        serving._log_inference_timing(route_id, timing)
+        serving._log_inference_timing("private text\nembed_ms=0", timing)
+    assert caplog.messages == [
+        f"hmm inference timing route_id={identifier} total_ms=204.0 "
+        "documents_ms=1.0 embed_ms=200.0 posterior_ms=3.0 documents=9 "
+        "embed_cache_hits=2 embed_cache_misses=5 embed_inflight_joins=2 "
+        "embed_cache_evictions=1"
+        for identifier in (route_id, "-")
+    ]
 
 
 def _stub_vector(text: str, dim: int) -> list[float]:

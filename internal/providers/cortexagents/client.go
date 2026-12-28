@@ -11,9 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/tidwall/gjson"
-
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/httputil"
 	"weave-os/router/internal/requestcontext"
@@ -38,7 +37,11 @@ func WithRole(role string) Option {
 }
 
 func WithHostSuffix(suffix string) Option {
-	return func(c *Client) { c.hostSuffix = strings.ToLower(strings.TrimSpace(suffix)) }
+	return func(c *Client) {
+		if suffix := strings.TrimSpace(suffix); suffix != "" {
+			c.hostSuffix = strings.ToLower(suffix)
+		}
+	}
 }
 
 func WithTimeout(d time.Duration) Option {
@@ -127,16 +130,22 @@ func (c *Client) Search(ctx context.Context, q websearch.Query) (websearch.Respo
 }
 
 func (c *Client) checkHost(baseURL string) error {
-	if c.hostSuffix == "" {
-		return nil
-	}
-	u, err := url.Parse(baseURL)
+	u, err := url.Parse(providers.CortexRESTRoot(baseURL))
 	if err != nil {
-		return fmt.Errorf("cortexagents: parse base URL: %w", err)
+		return fmt.Errorf("cortexagents: invalid gateway URL")
 	}
 	host := strings.ToLower(u.Hostname())
 	if host != c.hostSuffix && !strings.HasSuffix(host, "."+c.hostSuffix) {
 		return fmt.Errorf("cortexagents: gateway host %q is not %s", host, c.hostSuffix)
+	}
+	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return fmt.Errorf("cortexagents: invalid gateway URL")
+	}
+	if u.Path != "" && u.Path != "/api/v2/cortex" {
+		return fmt.Errorf("cortexagents: unsupported gateway path")
+	}
+	if u.Scheme != "https" || (u.Port() != "" && u.Port() != "443") {
+		return fmt.Errorf("cortexagents: expected an HTTPS gateway on port 443")
 	}
 	return nil
 }
@@ -175,10 +184,10 @@ func parseRunResponse(raw []byte, maxResults int) websearch.Response {
 	if maxResults <= 0 {
 		maxResults = websearch.DefaultMaxResults
 	}
-	root := gjson.ParseBytes(raw)
+	root := jsonpath.ParseBytes(raw)
 	var out websearch.Response
 	var summary strings.Builder
-	root.Get("content").ForEach(func(_, item gjson.Result) bool {
+	root.Get("content").ForEach(func(_, item jsonpath.Result) bool {
 		if item.Get("type").String() == "text" {
 			if text := strings.TrimSpace(item.Get("text").String()); text != "" {
 				if summary.Len() > 0 {
@@ -194,11 +203,11 @@ func parseRunResponse(raw []byte, maxResults int) websearch.Response {
 	return out
 }
 
-func collectResults(node gjson.Result, limit int) []websearch.Result {
+func collectResults(node jsonpath.Result, limit int) []websearch.Result {
 	seen := make(map[string]struct{})
 	var results []websearch.Result
-	var walk func(gjson.Result)
-	walk = func(n gjson.Result) {
+	var walk func(jsonpath.Result)
+	walk = func(n jsonpath.Result) {
 		if len(results) >= limit {
 			return
 		}
@@ -210,7 +219,7 @@ func collectResults(node gjson.Result, limit int) []websearch.Result {
 				}
 			}
 		}
-		n.ForEach(func(_, child gjson.Result) bool {
+		n.ForEach(func(_, child jsonpath.Result) bool {
 			if child.IsObject() || child.IsArray() {
 				walk(child)
 			}
@@ -221,7 +230,7 @@ func collectResults(node gjson.Result, limit int) []websearch.Result {
 	return results
 }
 
-func resultFrom(obj gjson.Result) (websearch.Result, bool) {
+func resultFrom(obj jsonpath.Result) (websearch.Result, bool) {
 	url := firstString(obj, "url", "source_url", "link", "document_url")
 	if !strings.HasPrefix(url, "http") {
 		return websearch.Result{}, false
@@ -236,9 +245,9 @@ func resultFrom(obj gjson.Result) (websearch.Result, bool) {
 
 const maxSnippetChars = 400
 
-func firstString(obj gjson.Result, keys ...string) string {
+func firstString(obj jsonpath.Result, keys ...string) string {
 	for _, key := range keys {
-		if v := obj.Get(key); v.Type == gjson.String {
+		if v := obj.Get(key); v.Type == jsonpath.String {
 			if s := strings.TrimSpace(v.String()); s != "" {
 				return s
 			}
