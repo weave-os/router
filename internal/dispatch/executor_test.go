@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -142,7 +143,9 @@ func TestRunFailsOverToAlternativeAndRecordsOrderedAttempts(t *testing.T) {
 
 func TestRunRecordsConnectTimeoutAsTransportFailure(t *testing.T) {
 	_, dialErr := httputil.NewTransport(-time.Second, time.Second).DialContext(t.Context(), "tcp", "127.0.0.1:1")
-	require.Error(t, dialErr)
+	var timeout *net.OpError
+	require.ErrorAs(t, dialErr, &timeout)
+	require.True(t, timeout.Timeout(), "a timeout, not a refused connection")
 	rec := &recorder{}
 	exec := newExecutor(t, map[string]providers.Client{
 		primary.Provider: &fakeUpstream{errs: []error{dialErr}},
@@ -151,7 +154,7 @@ func TestRunRecordsConnectTimeoutAsTransportFailure(t *testing.T) {
 
 	result, err := exec.Run(t.Context(), inference.InvocationRequest{},
 		fakePlan{selected: primary, alternatives: []inference.Target{backup}},
-		dispatch.Transport{Attempt: attemptWith([]byte(`{"model":"kimi-k2.5"}`))},
+		dispatch.Transport{Attempt: attemptWith([]byte(`{"model":"` + primary.CatalogID + `"}`))},
 	)
 
 	require.NoError(t, err)
