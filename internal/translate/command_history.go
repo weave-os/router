@@ -2,6 +2,8 @@ package translate
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	"weave-os/router/internal/jsonpath"
@@ -71,6 +73,7 @@ func (e *RequestEnvelope) StripHistoricalCommands(supportsSubagents bool) (int, 
 			changed++
 			continue
 		}
+		msg = stripAnsweredPromptDirective(messages, i, lastUserIdx, msg, "text", isChatToolResult, func() { changed++ })
 		if role != "user" || i == lastUserIdx || isTrailingSkillMetadata(messages, i) {
 			keptUser = keptUser || role == "user"
 			rebuilt = append(rebuilt, msg.Raw)
@@ -326,6 +329,7 @@ func StripHistoricalCommandsFromResponsesInput(body []byte, supportsSubagents bo
 				continue
 			}
 		}
+		item = stripAnsweredPromptDirective(items, i, lastUserIdx, item, "input_text", isResponsesToolOutput, func() { changed = true })
 		if !responsesUserMessage(item) || i == lastUserIdx || isTrailingSkillMetadata(items, i) {
 			rebuilt = append(rebuilt, item.Raw)
 			continue
@@ -361,4 +365,56 @@ func responsesUserMessage(item jsonpath.Result) bool {
 		return false
 	}
 	return item.Get("role").Str == "user"
+}
+
+func StripTrailingCommandFromResponsesInput(body []byte) ([]byte, error) {
+	input := gjson.GetBytes(body, "input")
+	if input.Type == gjson.String {
+		stripped, found := stripHistoricalDirective(input.Str, false)
+		if !found || isOnlyKnownInjectedText(stripped) {
+			return body, nil
+		}
+		return sjson.SetBytes(body, "input", stripped)
+	}
+	if !input.IsArray() {
+		return body, nil
+	}
+	items := input.Array()
+	idx := trailingUserTurnIndex(items, responsesUserMessage)
+	if idx < 0 {
+		return body, nil
+	}
+	raw, edited, keep, err := stripDirectiveFromMessage(items[idx], "input_text", false)
+	if err != nil {
+		return nil, err
+	}
+	if !edited || !keep {
+		return body, nil
+	}
+	return sjson.SetRawBytes(body, "input."+strconv.Itoa(idx), []byte(raw))
+}
+
+func stripAnsweredPromptDirective(items []gjson.Result, idx, trailingIdx int, msg gjson.Result, textType string, isToolResult func(gjson.Result) bool, onEdit func()) gjson.Result {
+	if idx != trailingIdx || !slices.ContainsFunc(items[idx+1:], isToolResult) {
+		return msg
+	}
+	raw, edited, keep, err := stripDirectiveFromMessage(msg, textType, false)
+	if err != nil || !edited || !keep {
+		return msg
+	}
+	onEdit()
+	return gjson.Parse(raw)
+}
+
+func isChatToolResult(msg gjson.Result) bool {
+	role := msg.Get("role").Str
+	return role == "tool" || role == "function"
+}
+
+func isResponsesToolOutput(item gjson.Result) bool {
+	switch item.Get("type").Str {
+	case "function_call_output", "custom_tool_call_output":
+		return true
+	}
+	return false
 }

@@ -24,9 +24,12 @@ type turnCommands struct {
 	headers              http.Header
 }
 
-func (c turnCommands) ApplyForceModel(ctx context.Context, cmd translate.ForceModelResult) (string, error) {
-	agentForceModel, _, err := (forceModelCommands{s: c.s, surface: c.surface, headers: c.headers}).apply(ctx, c.target.Strategy, cmd, c.target.InstallationID, c.target.SessionKey, c.forceModelSessionKey)
-	return agentForceModel, err
+func (c turnCommands) ApplyForceModel(ctx context.Context, cmd translate.ForceModelResult) (string, bool, error) {
+	agentForceModel, ack, err := (forceModelCommands{s: c.s, surface: c.surface, headers: c.headers}).apply(ctx, c.target.Strategy, cmd, c.target.InstallationID, c.target.SessionKey, c.forceModelSessionKey)
+	if err != nil || cmd.FromToolResult || ack.outcome.Disposition != translate.CommandRejected {
+		return agentForceModel, false, err
+	}
+	return "", true, writeCommandAcknowledgment(ctx, c.w, c.env, ack, c.inputTokens)
 }
 
 func (c turnCommands) AcknowledgeForceModel(ctx context.Context, cmd translate.ForceModelResult) error {
@@ -103,7 +106,7 @@ func (c turnCommands) dispatchMessages(ctx context.Context) (conversation.Comman
 		Handlers:                c,
 		Protocol:                "ProxyMessages",
 		ForceModelEnabled:       c.s.pinStore != nil,
-		ForceModelContinuesTurn: func(cmd translate.ForceModelResult) bool { return cmd.FromToolResult },
+		ForceModelContinuesTurn: func(cmd translate.ForceModelResult) bool { return conversation.AgentForceModelContinuesTurn(ctx, cmd) },
 		SyntheticFeedback:       func(cmd translate.RouterFeedbackResult) bool { return !cmd.FromToolResult },
 	}.Run(ctx)
 }
