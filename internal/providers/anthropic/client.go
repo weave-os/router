@@ -322,23 +322,23 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 		upstream.Header.Set("accept", v)
 	}
 
-	t := timing.BeginUpstream(ctx)
-	defer t.End()
+	attempt := timing.BeginUpstream(ctx)
+	defer attempt.End()
 	resp, err := c.httpFor(body).Do(upstream)
 	if err != nil {
 		return fmt.Errorf("upstream call: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	t.StampUpstreamHeaders()
+	attempt.StampUpstreamHeaders()
 	providers.ObserveUpstreamHeaders(ctx, resp.Header)
 
 	if resp.StatusCode >= 400 {
 		bufBody, totalRead, drainErr := httputil.ReadCapped(resp.Body, providers.MaxBufferedErrorBytes)
 		if len(bufBody) > 0 {
-			t.StampUpstreamFirstByte()
+			attempt.StampUpstreamFirstByte()
 		}
 		if drainErr == nil {
-			t.StampUpstreamEOF()
+			attempt.StampUpstreamEOF()
 		}
 		httputil.LogUpstreamStatus(
 			ctx,
@@ -363,7 +363,7 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 
 	streamBody := io.Reader(resp.Body)
 	if strings.HasPrefix(strings.ToLower(resp.Header.Get("content-type")), "text/event-stream") {
-		streamBody, err = inspectSSEPrelude(ctx, cancel, c.idleTimeout(), resp.Body, t.Timing)
+		streamBody, err = inspectSSEPrelude(ctx, cancel, c.idleTimeout(), resp.Body, attempt.Timing)
 		if err != nil {
 			var buffered *providers.UpstreamErrorResponse
 			if errors.As(err, &buffered) {
@@ -403,7 +403,7 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 		}
 	}
 
-	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), httputil.ObserveOutput(streamBody, t, resp.Header, providers.FamilyAnthropic, prep.Endpoint), resp.StatusCode, w, t.Timing)
+	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), httputil.ObserveOutput(streamBody, attempt, resp.Header, providers.FamilyAnthropic, prep.Endpoint), resp.StatusCode, w, attempt.Timing)
 }
 
 func (c *Client) Passthrough(ctx context.Context, prep providers.PreparedRequest, w http.ResponseWriter, r *http.Request) error {

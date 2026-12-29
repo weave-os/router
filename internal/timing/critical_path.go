@@ -119,7 +119,10 @@ func (p *CriticalPath) PrepareUntilDispatch() {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.preparedFrom, p.preparing = p.now().Sub(p.entry), !p.dispatched
+	if p.preparing || p.dispatched {
+		return
+	}
+	p.preparedFrom, p.preparing = p.now().Sub(p.entry), true
 }
 
 func (p *CriticalPath) record(stage Stage, start, end time.Time) {

@@ -44,7 +44,16 @@ func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.Err
 			return
 		}
 
-		logInboundRequest(c.Request.Context(), log, c.Request.Header, body)
+		stage := timing.PathFrom(c.Request.Context()).Start(timing.RequestParsing)
+		log.Debug("inbound anthropic request",
+			"body_bytes", len(body),
+			"message_count", int(jsonpath.GetBytes(body, "messages").Get("#").Int()),
+			"system_chars", len(jsonpath.GetBytes(body, "system").String()),
+			"model", jsonpath.GetBytes(body, "model").String(),
+			"max_tokens", jsonpath.GetBytes(body, "max_tokens").Int(),
+			"session_id", c.Request.Header.Get("X-Claude-Code-Session-Id"),
+		)
+		stage.End()
 		ctx := stashClientIdentity(c.Request.Context(), c.Request.Header, body)
 		if _, agentShadow := requestcontext.AgentShadowEvalFromContext(ctx); !agentShadow {
 			ctx = auth.ResolveUserFromContext(ctx, authSvc, middleware.InstallationFrom(c), middleware.APIKeyFrom(c), requestcontext.CallerFrom(ctx))
@@ -115,19 +124,6 @@ func withoutUpstreamGatewayEndUser(ctx context.Context, body []byte) ([]byte, er
 		return body, nil
 	}
 	return jsonpath.DeleteBytes(body, "metadata.user_id")
-}
-
-func logInboundRequest(ctx context.Context, log *slog.Logger, h http.Header, body []byte) {
-	stage := timing.PathFrom(ctx).Start(timing.RequestParsing)
-	defer stage.End()
-	log.Debug("inbound anthropic request",
-		"body_bytes", len(body),
-		"message_count", int(jsonpath.GetBytes(body, "messages").Get("#").Int()),
-		"system_chars", len(jsonpath.GetBytes(body, "system").String()),
-		"model", jsonpath.GetBytes(body, "model").String(),
-		"max_tokens", jsonpath.GetBytes(body, "max_tokens").Int(),
-		"session_id", h.Get("X-Claude-Code-Session-Id"),
-	)
 }
 
 func stashClientIdentity(ctx context.Context, h http.Header, body []byte) context.Context {

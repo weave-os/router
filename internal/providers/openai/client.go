@@ -252,14 +252,14 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 		}
 	}
 
-	t := timing.BeginUpstream(ctx)
-	defer t.End()
+	attempt := timing.BeginUpstream(ctx)
+	defer attempt.End()
 	resp, err := c.http.Do(upstream)
 	if err != nil {
 		return fmt.Errorf("upstream call: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	t.StampUpstreamHeaders()
+	attempt.StampUpstreamHeaders()
 	providers.ObserveUpstreamHeaders(ctx, resp.Header)
 
 	idleTimeout := c.idleTimeoutFor(prep.Endpoint)
@@ -281,10 +281,10 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 			logStreamStall(ctx, decision.Model, path, idleTimeout, totalRead, httputil.ErrUpstreamIdleTimeout)
 		}
 		if len(bufBody) > 0 {
-			t.StampUpstreamFirstByte()
+			attempt.StampUpstreamFirstByte()
 		}
 		if drainErr == nil {
-			t.StampUpstreamEOF()
+			attempt.StampUpstreamEOF()
 		}
 		httputil.LogUpstreamStatus(
 			ctx,
@@ -331,7 +331,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 		}
 	}
 
-	body := &progressReader{r: httputil.ObserveOutput(resp.Body, t, resp.Header, providers.FamilyOpenAICompat, prep.Endpoint)}
+	body := &progressReader{r: httputil.ObserveOutput(resp.Body, attempt, resp.Header, providers.FamilyOpenAICompat, prep.Endpoint)}
 	debug := log.Enabled(ctx, slog.LevelDebug)
 	var opts []httputil.StreamOption
 	var responseFailure responsesFailureObserver
@@ -353,7 +353,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 			}
 		}))
 	}
-	streamErr := httputil.StreamBody(ctx, cancel, idleTimeout, body, status, w, t.Timing, opts...)
+	streamErr := httputil.StreamBody(ctx, cancel, idleTimeout, body, status, w, attempt.Timing, opts...)
 	streamErr = responseFailure.apply(streamErr)
 	if streamErr == nil && collector != nil {
 		streamErr = collector.finish()

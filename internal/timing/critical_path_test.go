@@ -73,6 +73,22 @@ func TestCriticalPathReportsUnexplainedPreparationAsCoarse(t *testing.T) {
 	})
 }
 
+func TestCriticalPathKeepsTheFirstPreparationStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, path := timing.WithCriticalPath(t.Context(), time.Now)
+		path.PrepareUntilDispatch()
+		time.Sleep(7 * ms)
+		path.PrepareUntilDispatch()
+		time.Sleep(3 * ms)
+		attempt := timing.BeginUpstream(ctx)
+		attempt.End()
+
+		summary := path.Summary()
+		require.Equal(t, 10*ms, summary.PreDispatch.Coarse)
+		require.Zero(t, summary.PreDispatch.Unattributed, "a handler that wraps another must not lose its own preparation time")
+	})
+}
+
 func TestCriticalPathWithoutDispatchReportsMissingEvidence(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		_, path := timing.WithCriticalPath(t.Context(), time.Now)
