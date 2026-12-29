@@ -45,7 +45,10 @@ func TestProxyOutputLimitAcrossResponsePaths(t *testing.T) {
 		{"chat", "chat", providers.ProviderOpenRouter, capChatModel},
 		{"chat", "responses", providers.ProviderOpenAI, capResponsesModel},
 		{"chat", "gemini", providers.ProviderGoogle, capGeminiModel},
+		{"responses", "anthropic", providers.ProviderAnthropic, capAnthropicModel},
+		{"responses", "chat", providers.ProviderOpenRouter, capChatModel},
 		{"responses", "responses", providers.ProviderOpenAI, capResponsesModel},
+		{"responses", "gemini", providers.ProviderGoogle, capGeminiModel},
 		{"gemini", "gemini", providers.ProviderGoogle, capGeminiModel},
 	}
 	for _, path := range paths {
@@ -66,7 +69,7 @@ func TestProxyOutputLimitAcrossResponsePaths(t *testing.T) {
 					svc := proxy.WithDeps(proxy.WithStrategyPorts(proxy.NewService(&fakeRouter{decision: router.Decision{Provider: path.provider, Model: path.model, Reason: "fresh"}},
 						dispatch.NewClients(map[string]providers.Client{path.provider: provider}), nil, store, false, path.provider, path.model, nil), hmm.ServingPorts()),
 						proxy.Deps{Telemetry: proxy.TelemetryDeps{Flags: &proxy.TelemetryFlags{TurnSignalCapture: true}}}).
-						WithIngress(responsesBroadFormats(path.wire == "responses"))
+						WithIngress(responsesBroadFormats(needsBroadResponsesFormats(path.ingress, path.wire)))
 					ctx := authedCtx(uuid.NewString())
 					rec := httptest.NewRecorder()
 					body := []byte(fmt.Sprintf(`{"model":%q,"max_tokens":64000,"stream":%t,"messages":[{"role":"user","content":"Inspect the repository files"}]}`, path.model, stream))
@@ -88,6 +91,7 @@ func TestProxyOutputLimitAcrossResponsePaths(t *testing.T) {
 					}
 					assert.Equal(t, http.StatusOK, rec.Code)
 					assert.NotEmpty(t, rec.Body.String())
+					assertResponsesOutputLimitWire(t, path.ingress, rec.Body.String(), stream, capped)
 					require.NotEmpty(t, store.usages, "a pin store requires usage capture even with all telemetry off")
 					got := store.usages[len(store.usages)-1]
 					assert.Equal(t, path.model, got.ServedModel)
@@ -183,6 +187,33 @@ func capWireResponse(wire string, stream, capped bool) string {
 			fmt.Sprintf("data: {\"type\":\"response.%s\",\"response\":%s}\n\n", status, body)
 	}
 	panic("unknown test wire format")
+}
+
+func needsBroadResponsesFormats(ingressName, wire string) bool {
+	return wire == "responses" || ingressName == "responses"
+}
+
+func assertResponsesOutputLimitWire(t *testing.T, ingressName, body string, stream, capped bool) {
+	t.Helper()
+	if ingressName != "responses" {
+		return
+	}
+	if stream {
+		if capped {
+			assert.Contains(t, body, `"type":"response.incomplete"`)
+			assert.Contains(t, body, `"reason":"max_output_tokens"`)
+			assert.NotContains(t, body, `"type":"response.completed"`)
+			return
+		}
+		assert.Contains(t, body, `"type":"response.completed"`)
+		return
+	}
+	if capped {
+		assert.Contains(t, body, `"status":"incomplete"`)
+		assert.Contains(t, body, `"reason":"max_output_tokens"`)
+		return
+	}
+	assert.Contains(t, body, `"status":"completed"`)
 }
 
 func TestTurnLoop_HighOutputKeepsActiveAndExpiredPins(t *testing.T) {

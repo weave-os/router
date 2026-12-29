@@ -9,9 +9,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
-
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/httputil"
 	"weave-os/router/internal/requestcontext"
@@ -28,7 +26,7 @@ func cloudCodeModel(model string, geminiBody []byte) string {
 	if _, ok := cloudCodeThinkingLevelModels[model]; !ok {
 		return model
 	}
-	level := strings.ToLower(gjson.GetBytes(geminiBody, "generationConfig.thinkingConfig.thinkingLevel").String())
+	level := strings.ToLower(jsonpath.GetBytes(geminiBody, "generationConfig.thinkingConfig.thinkingLevel").String())
 	if level == "" {
 		level = "high"
 	}
@@ -36,14 +34,14 @@ func cloudCodeModel(model string, geminiBody []byte) string {
 }
 
 func cloudCodeEnvelope(geminiBody []byte, project, model string) ([]byte, error) {
-	envelope, err := sjson.SetBytes([]byte(`{"requestType":"agent"}`), "project", project)
+	envelope, err := jsonpath.SetBytes([]byte(`{"requestType":"agent"}`), "project", project)
 	if err != nil {
 		return nil, err
 	}
-	if envelope, err = sjson.SetBytes(envelope, "model", model); err != nil {
+	if envelope, err = jsonpath.SetBytes(envelope, "model", model); err != nil {
 		return nil, err
 	}
-	return sjson.SetRawBytes(envelope, "request", geminiBody)
+	return jsonpath.SetRawBytes(envelope, "request", geminiBody)
 }
 
 func (c *NativeClient) proxyCloudCode(ctx context.Context, cancel context.CancelCauseFunc, decision router.Decision, prep providers.PreparedRequest, stream bool, w http.ResponseWriter, r *http.Request) error {
@@ -101,7 +99,7 @@ func (c *NativeClient) proxyCloudCode(ctx context.Context, cancel context.Cancel
 		}
 		t.StampUpstreamFirstByte()
 		t.StampUpstreamEOF()
-		_, err = w.Write([]byte(gjson.GetBytes(raw, "response").Raw))
+		_, err = w.Write([]byte(jsonpath.GetBytes(raw, "response").Raw))
 		return err
 	}
 	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), newCloudCodeResponseUnwrapper(resp.Body), resp.StatusCode, w, t)
@@ -135,7 +133,7 @@ func unwrapCloudCodeSSELine(line []byte) []byte {
 		return line
 	}
 	trimmed := bytes.TrimRight(payload, "\r\n")
-	response := gjson.GetBytes(trimmed, "response")
+	response := jsonpath.GetBytes(trimmed, "response")
 	if !response.IsObject() {
 		return line
 	}

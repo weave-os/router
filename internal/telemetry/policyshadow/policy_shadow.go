@@ -3,8 +3,10 @@ package policyshadow
 import (
 	"context"
 	"time"
+	"unicode/utf8"
 
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/telemetry"
@@ -45,9 +47,9 @@ func (r Recorder) Fire(ctx context.Context, installationID string, servingStrate
 	applyServingMetadata(&base, serving.Metadata)
 
 	log := observability.FromContext(ctx).With(
-		"installation_id", base.InstallationID,
+		logsafe.Attr("installation_id", base.InstallationID),
 		"serving_strategy", servingStrategy,
-		"shadow_strategy", shadowStrategy,
+		logsafe.Attr("shadow_strategy", shadowStrategy),
 	)
 	observability.SafeGoContext(requestcontext.WithoutValues(ctx), log, decisionTimeout, "policyShadowDecision", func(shadowCtx context.Context) {
 		started := r.Now()
@@ -103,5 +105,9 @@ func truncateError(value string) string {
 	if len(value) <= maxBytes {
 		return value
 	}
-	return value[:maxBytes]
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(value[cut]) {
+		cut--
+	}
+	return value[:cut]
 }

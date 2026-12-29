@@ -4,19 +4,18 @@ import (
 	"context"
 	"strings"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/router"
-
-	"github.com/tidwall/gjson"
 )
 
 type codexSelectedModelContextKey struct{}
 
 func WithCodexSelectedModel(ctx context.Context, model string, nativeBody []byte) context.Context {
-	if isCodexAutomaticModel(model) {
+	if IsCodexAutomaticModel(model) {
 		return ctx
 	}
 	selected := model
-	effort := gjson.GetBytes(nativeBody, "reasoning.effort").String()
+	effort := jsonpath.GetBytes(nativeBody, "reasoning.effort").String()
 	if router.IsValidEffort(effort) {
 		selected += ":" + router.CanonicalizeEffort(effort)
 	}
@@ -28,6 +27,6 @@ func CodexSelectedModel(ctx context.Context) string {
 	return selected
 }
 
-func isCodexAutomaticModel(model string) bool {
+func IsCodexAutomaticModel(model string) bool {
 	return router.IsRoutingModel(model) || strings.HasPrefix(model, "codex-auto-") || strings.HasPrefix(model, "gpt-daybreak-")
 }

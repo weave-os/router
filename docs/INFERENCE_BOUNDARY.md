@@ -104,4 +104,4 @@ guard, so clearing OAuth credentials never silently authorizes paid inference.
 
 Run `make inference-boundary`. The check uses Go type information, so import aliases, provider-client type aliases, and named string constants are resolved rather than matched only as text. Negative fixtures cover direct and named-constant targets, aliased clients, raw inference HTTP, concrete provider imports, unregistered purposes, and baseline expansion.
 
-The GitHub workflow publishes a dedicated `Inference boundary` status. Repository rulesets must require that status and CODEOWNERS approval from `@steventohme`; workflow configuration alone cannot enforce either repository setting.
+The GitHub workflow publishes a dedicated `Inference boundary` status. Repository rulesets must require that status and CODEOWNERS approval from `@weave-os/engineers`; workflow configuration alone cannot enforce either repository setting.

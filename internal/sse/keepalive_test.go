@@ -77,6 +77,16 @@ func (s *syncRecorder) setWriteErr(err error) {
 
 func pings(body string) int { return strings.Count(body, pingFrame) }
 
+func TestKeepaliveWriter_NativeJSONWithTrailingBlankLine(t *testing.T) {
+	rec := newSyncRecorder()
+	k := sse.NewKeepaliveWriter(rec, []byte(pingFrame), testKeepalive)
+	defer k.Close()
+	const body = "{}\n\n"
+	_, err := k.Write([]byte(body))
+	require.NoError(t, err)
+	assert.Never(t, func() bool { return rec.body() != body }, 4*testKeepalive, 5*time.Millisecond)
+}
+
 // A stream that goes quiet after a complete record must get keepalives, or the
 // client's byte watchdog kills a turn that is still healthy upstream.
 func TestKeepaliveWriter_EmitsAfterSilence(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/telemetry"
@@ -188,12 +189,19 @@ func (s *Service) blindExperimentPassthroughDecision(ctx context.Context, req ro
 }
 
 func (s *Service) passthroughDecision(ctx context.Context, req router.Request) (context.Context, router.Decision, bool, error) {
-	if !auth.RoutingPassthroughFrom(ctx) {
+	if _, pinned := router.HonouredPolicyPin(ctx); pinned || !auth.RoutingPassthroughFrom(ctx) {
 		return ctx, router.Decision{}, false, nil
 	}
 	decision, err := s.callerModelPassthroughDecision(ctx, req)
 	if err == nil || !auth.ClientModelPassthroughFrom(ctx) {
 		return ctx, decision, true, err
+	}
+	if _, known := catalog.ByID(catalog.CurrentModelID(req.RequestedModel)); !known &&
+		req.RequestedModel != "" && req.RequestedModel != automaticProbeModel && !router.IsRoutingModel(req.RequestedModel) {
+		return ctx, router.Decision{}, true, &PassthroughModelUnknownError{
+			Model:                    req.RequestedModel,
+			RoutingPolicyPassthrough: auth.RoutingPassthroughFrom(auth.WithoutClientModelPassthrough(ctx)),
+		}
 	}
 	observability.FromContext(ctx).Info("Client-selected model cannot be served as-is; routing instead", "model", req.RequestedModel, "err", err)
 	ctx = auth.WithoutClientModelPassthrough(ctx)
@@ -227,8 +235,20 @@ func controlModelApplies(requestedModel string) bool {
 	return router.CanonicalRoutingModel(requestedModel) == router.ModelAutomatic
 }
 
+func readmitClientPick(ctx context.Context, req router.Request, model string) router.Request {
+	if !auth.ClientModelPassthroughFrom(ctx) || router.IsRoutingModel(req.RequestedModel) {
+		return req
+	}
+	if model != catalog.CurrentModelID(req.RequestedModel) || compatibilityExcludesModel(req, model) {
+		return req
+	}
+	return candidates.ReadmitForcedContextEstimate(req, model)
+}
+
 func (s *Service) callerModelPassthroughDecision(ctx context.Context, req router.Request) (router.Decision, error) {
-	req.RequestedModel = passthroughServedModel(ctx, req)
+	modelID := passthroughServedModel(ctx, req)
+	req = readmitClientPick(ctx, req, modelID)
+	req.RequestedModel = modelID
 	if !modelPermittedByAllowlist(ctx, req.RequestedModel) || !modelInRequestSubset(ctx, req.RequestedModel) || !catalog.PermittedBy(req.ProductEligibility, req.RequestedModel) {
 		return router.Decision{}, fmt.Errorf("requested model %q is not allowed: %w", req.RequestedModel, router.ErrAllowlistEmptiesPool)
 	}

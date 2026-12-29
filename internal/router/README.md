@@ -140,7 +140,8 @@ cheapest first for deterministic clamping. `model_test.go` pins the quirks:
 | `CapXhighEffort` | Effort `xhigh` (Opus 4.7+, Sonnet 5.5, GPT-5.6+, Grok 4.6+). Sonnet 4.6/5 top out at `max`, so emit clamps rather than 400s. |
 | `CapServerSideFallback` | Top-level `fallbacks` field (models whose safety classifier can return `refusal`); other Claude models 400. |
 | `CapAutoToolChoiceOnly` | Forced `tool_choice` 400s (Fable 5.1+, Opus/Sonnet 5.5); emit downgrades to auto. |
-| `CapSamplingParamsUnsupported` | `temperature`/`top_p`/`top_k` rejected (Fable 5.1+). |
+| `CapSamplingParamsUnsupported` | `temperature`/`top_p`/`top_k` rejected (Fable 5+, Opus 4.7+); Sonnet 5/5.5 and Haiku 5.5 reject non-default values, so emit drops all three. |
+| `CapTemperatureOrTopP` | `temperature` and `top_p` together 400 (Claude 4 models that still sample); emit keeps `temperature` and drops `top_p`. |
 | `CapAssistantPrefill` | A trailing assistant turn is accepted; everyone else, unknown models included, has it dropped. |
 
 `AlwaysOn` reasoning maps a disable request to the floor level (Muse, MiniMax

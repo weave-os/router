@@ -189,7 +189,8 @@
     "error_class",
     "failure_owner",
     "latest_tool_call_counts",
-    "context_snapshot"
+    "context_snapshot",
+    "ordinal_tail_shadow"
   ],
   "model_router_request_telemetry_vocabularies": {
     "decision_reason": [

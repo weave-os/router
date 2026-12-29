@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/routingpolicy"
 
 	"weave-os/router/internal/observability"
@@ -10,8 +11,6 @@ import (
 	"weave-os/router/internal/telemetry/respobserve"
 	"weave-os/router/internal/telemetry/turnrecord"
 	"weave-os/router/internal/translate"
-
-	"github.com/tidwall/sjson"
 )
 
 func latestToolCallCountsJSON(env *translate.RequestEnvelope) []byte {
@@ -40,10 +39,23 @@ func applyServedGroupTelemetry(ports continuity.StrategyPorts, ctx context.Conte
 	if len(trace) == 0 {
 		trace = []byte(`{}`)
 	}
-	encoded, err := sjson.SetBytes(trace, "served_group", group)
+	encoded, err := jsonpath.SetBytes(trace, "served_group", group)
 	if err != nil {
 		observability.FromContext(ctx).Error("Failed to record served routing group", "err", err)
 		return
 	}
 	params.SelectionTrace = encoded
+}
+
+func applyOrdinalTailShadowTelemetry(ctx context.Context, params *turnrecord.InsertTelemetryParams, routed routingpolicy.TurnRoute) {
+	shadow := routed.OrdinalTailShadow()
+	if params == nil || !shadow.Computed {
+		return
+	}
+	encoded, err := shadow.JSONBytes()
+	if err != nil {
+		observability.FromContext(ctx).Error("Failed to marshal ordinal tail shadow", "err", err)
+		return
+	}
+	params.OrdinalTailShadow = encoded
 }

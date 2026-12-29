@@ -29,7 +29,7 @@ func CustomBindings(keys []*auth.ExternalAPIKey) map[string][]string {
 func AliasedBindings(keys []*auth.ExternalAPIKey, includeRetired bool) map[string][]string {
 	var out map[string][]string
 	for _, key := range keys {
-		if len(key.Plaintext) == 0 {
+		if len(key.Plaintext) == 0 || providers.IsRetired(key.Provider) {
 			continue
 		}
 		for model := range key.ModelAliases {

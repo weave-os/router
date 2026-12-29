@@ -22,6 +22,23 @@ const geminiAgentTurnBody = `{"model":"gemini-3.1-pro-preview","stream":true,
 "toolConfig":{"functionCallingConfig":{"mode":"AUTO"}},
 "generationConfig":{"maxOutputTokens":65535,"thinkingConfig":{"includeThoughts":true,"thinkingBudget":1024}}}`
 
+func TestGeminiToOpenAIChatRejectsCachedContext(t *testing.T) {
+	for _, tc := range []struct {
+		name, cache string
+	}{
+		{"camelCase", `"cachedContent":"cachedContents/test-context"`},
+		{"snake_case", `"cached_content":"cachedContents/test-context"`},
+		{"malformed object", `"cachedContent":{"name":"cachedContents/test-context"}`},
+		{"malformed boolean", `"cached_content":false`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := []byte(`{` + tc.cache + `,"contents":[{"role":"user","parts":[{"text":"summarize the cached document"}]}]}`)
+			_, err := geminiToOpenAIChatBody(input)
+			require.ErrorIs(t, err, ErrGeminiCachedContentRequiresNative)
+		})
+	}
+}
+
 func TestGeminiToOpenAIChatBodyMapsAgentTurn(t *testing.T) {
 	body, err := geminiToOpenAIChatBody([]byte(geminiAgentTurnBody))
 	require.NoError(t, err)

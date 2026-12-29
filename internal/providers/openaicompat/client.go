@@ -10,8 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/httputil"
@@ -24,7 +23,6 @@ const (
 	DefaultBaseURL       = "https://openrouter.ai/api/v1"
 	FireworksBaseURL     = "https://api.fireworks.ai/inference/v1"
 	DeepInfraBaseURL     = "https://api.deepinfra.com/v1/openai"
-	MakoraBaseURL        = "https://inference.makora.com/v1"
 	MiniMaxGlobalBaseURL = "https://api.minimax.io/v1"
 	MiniMaxCNBaseURL     = "https://api.minimaxi.com/v1"
 	TogetherBaseURL      = "https://api.together.xyz/v1"
@@ -206,12 +204,12 @@ func rewriteModelField(body []byte, modelIDMap map[string]string) []byte {
 	if len(modelIDMap) == 0 || len(body) == 0 {
 		return body
 	}
-	model := gjson.GetBytes(body, "model").String()
+	model := jsonpath.GetBytes(body, "model").String()
 	upstream, ok := modelIDMap[model]
 	if !ok {
 		return body
 	}
-	out, err := sjson.SetBytes(body, "model", upstream)
+	out, err := jsonpath.SetBytes(body, "model", upstream)
 	if err != nil {
 		return body
 	}
@@ -222,7 +220,7 @@ func stripSnowflakeCortexUnsupportedResponsesFields(body []byte, baseURL string,
 	if endpoint != providers.EndpointResponses || !providers.IsCortexBaseURL(baseURL) {
 		return body
 	}
-	out, err := sjson.DeleteBytes(body, "reasoning.summary")
+	out, err := jsonpath.DeleteBytes(body, "reasoning.summary")
 	if err != nil {
 		return body
 	}

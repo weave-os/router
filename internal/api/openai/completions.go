@@ -2,12 +2,13 @@ package openai
 
 import (
 	"context"
-	"io"
 	"net/http"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/httpbody"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
 
@@ -22,7 +23,7 @@ func ChatCompletionHandler(svc ChatCompletions, authSvc *auth.Service, vocab ing
 	return func(c *gin.Context) {
 		log := observability.FromGin(c)
 
-		body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
+		body, err := httpbody.Read(c.Request.Body)
 		if err != nil {
 			log.Debug("Failed to read request body", "err", err)
 			writeOpenAIError(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body.")
@@ -56,7 +57,7 @@ func ChatCompletionHandler(svc ChatCompletions, authSvc *auth.Service, vocab ing
 				return
 			}
 			if c.Writer.Written() {
-				log.Error("Proxy failed mid-stream", "err", err)
+				log.Error("Proxy failed mid-stream", "err", logsafe.Error(err))
 				return
 			}
 			if ok {
@@ -70,7 +71,7 @@ func ChatCompletionHandler(svc ChatCompletions, authSvc *auth.Service, vocab ing
 				writeOpenAIErrorWithCode(c, cls.Status, openAIErrorType(cls), cls.Message, ingress.OpenAIErrorCode(cls.Kind))
 				return
 			}
-			log.Error("Proxy failed", "err", err)
+			log.Error("Proxy failed", "err", logsafe.Error(err))
 			writeOpenAIError(c, http.StatusBadGateway, "api_error", vocab.TerminalMessage(err))
 			return
 		}

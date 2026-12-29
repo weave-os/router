@@ -4,36 +4,41 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
-func stripHistoricalDirective(text string) (stripped string, found bool) {
+func stripHistoricalDirective(text string, supportsSubagents bool) (stripped string, found bool) {
 	for _, directive := range routerDirectives {
+		if directive.subagentCommandOnly && !supportsSubagents {
+			continue
+		}
 		parse := func(text string) (struct{}, bool, string) {
 			ok, rest := directive.parse(text)
 			return struct{}{}, ok, rest
 		}
 		if _, ok, rest := parseInCursorQuery(text, parse); ok {
+			if !directive.subagentCommandOnly && isOnlyKnownInjectedText(rest) {
+				return "", true
+			}
 			return rest, true
 		}
 	}
 	return text, false
 }
 
-func (e *RequestEnvelope) StripHistoricalCommands() (int, error) {
+func (e *RequestEnvelope) StripHistoricalCommands(supportsSubagents bool) (int, error) {
 	switch e.format {
 	case FormatAnthropic, FormatOpenAI:
 	default:
 		return 0, nil
 	}
-	msgs := gjson.GetBytes(e.body, "messages")
+	msgs := jsonpath.GetBytes(e.body, "messages")
 	if !msgs.IsArray() {
 		return 0, nil
 	}
 	e.captureThreadDiscriminator()
 	messages := msgs.Array()
-	lastUserIdx := trailingUserTurnIndex(messages, func(msg gjson.Result) bool {
+	lastUserIdx := trailingUserTurnIndex(messages, func(msg jsonpath.Result) bool {
 		return msg.Get("role").String() == "user"
 	})
 
@@ -60,7 +65,7 @@ func (e *RequestEnvelope) StripHistoricalCommands() (int, error) {
 			if !keep {
 				continue
 			}
-			msg = gjson.Parse(raw)
+			msg = jsonpath.Parse(raw)
 		}
 		if role == "assistant" && droppedUser && !keptUser && !carriesToolCall(msg) {
 			changed++
@@ -71,7 +76,7 @@ func (e *RequestEnvelope) StripHistoricalCommands() (int, error) {
 			rebuilt = append(rebuilt, msg.Raw)
 			continue
 		}
-		raw, edited, keep, err = stripDirectiveFromMessage(msg, "text")
+		raw, edited, keep, err = stripDirectiveFromMessage(msg, "text", supportsSubagents)
 		if err != nil {
 			return 0, err
 		}
@@ -95,7 +100,7 @@ func (e *RequestEnvelope) StripHistoricalCommands() (int, error) {
 	return e.setMessages(rebuilt, changed), nil
 }
 
-func trailingUserTurnIndex(messages []gjson.Result, isUser func(gjson.Result) bool) int {
+func trailingUserTurnIndex(messages []jsonpath.Result, isUser func(jsonpath.Result) bool) int {
 	for i := len(messages) - 1; i >= 0; i-- {
 		if !isUser(messages[i]) || isTrailingSkillMetadata(messages, i) {
 			continue
@@ -105,7 +110,7 @@ func trailingUserTurnIndex(messages []gjson.Result, isUser func(gjson.Result) bo
 	return -1
 }
 
-func carriesToolCall(msg gjson.Result) bool {
+func carriesToolCall(msg jsonpath.Result) bool {
 	if msg.Get("tool_calls.#").Int() > 0 {
 		return true
 	}
@@ -117,7 +122,7 @@ func carriesToolCall(msg gjson.Result) bool {
 	return false
 }
 
-func skillEmitPath(content gjson.Result) string {
+func skillEmitPath(content jsonpath.Result) string {
 	text := content.Str
 	if content.IsArray() {
 		for _, part := range content.Array() {
@@ -140,7 +145,7 @@ type skillExecTracker struct {
 	droppedCallIDs map[string]struct{}
 }
 
-func (tracker *skillExecTracker) consumePendingAttachment(msgs []gjson.Result, i int, pending *bool) bool {
+func (tracker *skillExecTracker) consumePendingAttachment(msgs []jsonpath.Result, i int, pending *bool) bool {
 	if !*pending {
 		return false
 	}
@@ -170,7 +175,7 @@ func (tracker *skillExecTracker) isDroppedOutput(id string) bool {
 	return dropped
 }
 
-func stripHistoricalSkillToolMessage(msg gjson.Result, tracker *skillExecTracker) (raw string, edited, keep bool, err error) {
+func stripHistoricalSkillToolMessage(msg jsonpath.Result, tracker *skillExecTracker) (raw string, edited, keep bool, err error) {
 	if tracker.path == "" && len(tracker.droppedCallIDs) == 0 {
 		return msg.Raw, false, true, nil
 	}
@@ -210,7 +215,7 @@ func stripHistoricalSkillToolMessage(msg gjson.Result, tracker *skillExecTracker
 			kept = append(kept, part.Raw)
 		}
 		if len(kept) != len(parts.Array()) {
-			raw, err = sjson.SetRaw(raw, field, "["+strings.Join(kept, ",")+"]")
+			raw, err = jsonpath.SetRaw(raw, field, "["+strings.Join(kept, ",")+"]")
 			if err != nil {
 				return "", false, false, fmt.Errorf("strip historical skill tools: %w", err)
 			}
@@ -219,24 +224,24 @@ func stripHistoricalSkillToolMessage(msg gjson.Result, tracker *skillExecTracker
 	if !edited {
 		return raw, false, true, nil
 	}
-	rebuilt := gjson.Parse(raw)
+	rebuilt := jsonpath.Parse(raw)
 	content := rebuilt.Get("content")
-	keep = carriesToolCall(rebuilt) || (content.IsArray() && len(content.Array()) > 0) || (content.Type == gjson.String && strings.TrimSpace(content.Str) != "")
+	keep = carriesToolCall(rebuilt) || (content.IsArray() && len(content.Array()) > 0) || (content.Type == jsonpath.String && strings.TrimSpace(content.Str) != "")
 	return raw, true, keep, nil
 }
 
-func stripDirectiveFromMessage(msg gjson.Result, textType string) (raw string, edited, keep bool, err error) {
+func stripDirectiveFromMessage(msg jsonpath.Result, textType string, supportsSubagents bool) (raw string, edited, keep bool, err error) {
 	content := msg.Get("content")
 	switch {
-	case content.Type == gjson.String:
-		stripped, found := stripHistoricalDirective(content.String())
+	case content.Type == jsonpath.String:
+		stripped, found := stripHistoricalDirective(content.String(), supportsSubagents)
 		if !found {
 			return msg.Raw, false, true, nil
 		}
-		if isOnlyKnownInjectedText(stripped) {
+		if stripped == "" {
 			return "", true, false, nil
 		}
-		out, err := sjson.Set(msg.Raw, "content", stripped)
+		out, err := jsonpath.Set(msg.Raw, "content", stripped)
 		if err != nil {
 			return "", false, false, fmt.Errorf("strip historical router command from message content: %w", err)
 		}
@@ -253,7 +258,7 @@ func stripDirectiveFromMessage(msg gjson.Result, textType string) (raw string, e
 				continue
 			}
 			text := part.Get("text").String()
-			stripped, ok := stripHistoricalDirective(text)
+			stripped, ok := stripHistoricalDirective(text, supportsSubagents)
 			if !ok {
 				if !isOnlyKnownInjectedText(text) {
 					hasBody = true
@@ -262,11 +267,11 @@ func stripDirectiveFromMessage(msg gjson.Result, textType string) (raw string, e
 				continue
 			}
 			found = true
-			if isOnlyKnownInjectedText(stripped) {
+			if stripped == "" {
 				continue
 			}
 			hasBody = true
-			out, err := sjson.Set(part.Raw, "text", stripped)
+			out, err := jsonpath.Set(part.Raw, "text", stripped)
 			if err != nil {
 				return "", false, false, fmt.Errorf("strip historical router command from content part: %w", err)
 			}
@@ -278,7 +283,7 @@ func stripDirectiveFromMessage(msg gjson.Result, textType string) (raw string, e
 		if !hasBody {
 			return "", true, false, nil
 		}
-		out, err := sjson.SetRaw(msg.Raw, "content", "["+strings.Join(partRaws, ",")+"]")
+		out, err := jsonpath.SetRaw(msg.Raw, "content", "["+strings.Join(partRaws, ",")+"]")
 		if err != nil {
 			return "", false, false, fmt.Errorf("rebuild message content after historical router command strip: %w", err)
 		}
@@ -288,8 +293,8 @@ func stripDirectiveFromMessage(msg gjson.Result, textType string) (raw string, e
 	}
 }
 
-func StripHistoricalCommandsFromResponsesInput(body []byte) ([]byte, error) {
-	input := gjson.GetBytes(body, "input")
+func StripHistoricalCommandsFromResponsesInput(body []byte, supportsSubagents bool) ([]byte, error) {
+	input := jsonpath.GetBytes(body, "input")
 	if !input.IsArray() {
 		return body, nil
 	}
@@ -325,7 +330,7 @@ func StripHistoricalCommandsFromResponsesInput(body []byte) ([]byte, error) {
 			rebuilt = append(rebuilt, item.Raw)
 			continue
 		}
-		raw, edited, keep, err := stripDirectiveFromMessage(item, "input_text")
+		raw, edited, keep, err := stripDirectiveFromMessage(item, "input_text", supportsSubagents)
 		if err != nil {
 			return nil, err
 		}
@@ -343,14 +348,14 @@ func StripHistoricalCommandsFromResponsesInput(body []byte) ([]byte, error) {
 	if !changed {
 		return body, nil
 	}
-	out, err := sjson.SetRawBytes(body, "input", []byte("["+strings.Join(rebuilt, ",")+"]"))
+	out, err := jsonpath.SetRawBytes(body, "input", []byte("["+strings.Join(rebuilt, ",")+"]"))
 	if err != nil {
 		return nil, fmt.Errorf("strip historical router commands from Responses input: %w", err)
 	}
 	return out, nil
 }
 
-func responsesUserMessage(item gjson.Result) bool {
+func responsesUserMessage(item jsonpath.Result) bool {
 	itemType := item.Get("type").Str
 	if itemType != "message" && itemType != "" {
 		return false

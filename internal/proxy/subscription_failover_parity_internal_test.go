@@ -449,7 +449,6 @@ func TestSubscriptionFailoverParity_ErrorClassification(t *testing.T) {
 			// strictly worse than surfacing the 403.
 			wantRejected:  map[string]bool{"anthropic": false, "codex": false},
 			wantRetryable: false,
-			bug:           map[string]string{"codex": "B5: credentials.CodexOAuthCredentialRejected accepts any 401/403, so a policy/entitlement 403 spends the paid key"},
 		},
 		{
 			name:          "429 plan throttle is generic-retryable, not a rejected token",

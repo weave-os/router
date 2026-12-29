@@ -19,6 +19,54 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestProbeCodexQuota_MissingCredentialsDoesNotPanic(t *testing.T) {
+	for _, tc := range []struct {
+		name, accessToken, accountID string
+	}{
+		{name: "missing_account_id", accessToken: "synthetic-token", accountID: ""},
+		{name: "missing_access_token", accessToken: "", accountID: "synthetic-account"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var upstreamCalls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				upstreamCalls.Add(1)
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, `{"rate_limit":{"allowed":true,"limit_reached":false,"primary_window":{"used_percent":20}}}`)
+			}))
+			defer server.Close()
+
+			client := NewClient("", server.URL)
+			client.SetCodexBaseURL(server.URL)
+			var err error
+			require.NotPanics(t, func() {
+				err = client.ProbeCodexQuota(t.Context(), tc.accessToken, tc.accountID)
+			})
+
+			var unavailable *providers.QuotaVerificationUnavailableError
+			require.ErrorAs(t, err, &unavailable)
+			require.Equal(t, providers.QuotaVerificationFailureRequest, unavailable.Failure)
+			require.Zero(t, unavailable.UpstreamStatus)
+			require.Zero(t, upstreamCalls.Load())
+		})
+	}
+}
+
+func TestProbeCodexQuota_IgnoresUnnamedAdditionalRateLimits(t *testing.T) {
+	var usageCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		usageCalls.Add(1)
+		_, _ = io.WriteString(w, `{"rate_limit":{"allowed":true,"limit_reached":false,"primary_window":{"used_percent":20}},"additional_rate_limits":[{"limit_name":"synthetic_feature","rate_limit":{"allowed":false,"limit_reached":true,"primary_window":{"used_percent":100}}}]}`)
+	}))
+	defer server.Close()
+
+	client := NewClient("", server.URL)
+	client.SetCodexBaseURL(server.URL)
+	err := client.ProbeCodexQuota(t.Context(), "synthetic-token", "synthetic-account")
+
+	require.NoError(t, err)
+	require.Equal(t, int32(1), usageCalls.Load())
+}
+
 func TestCodexIncludedQuotaPreflight(t *testing.T) {
 	for _, tc := range []struct {
 		name, quota string

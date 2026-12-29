@@ -138,6 +138,13 @@ without routing, except that a Claude Code subagent's Weave Auto stand-in model
 `assigned` routing or a blind experiment is active. A model the organization cannot serve as-is (outside its
 allowed models, excluded, or without a gateway alias) is routed instead. `off` removes the row and the default; `on` restores them.
 
+Send `/weave-subagents on` by itself in the main Claude Code chat. Named
+models follow `/model` while Weave routes spawned agents automatically. Pick
+**Weave Auto** to route the main chat too. The setting survives model switches
+and compaction in this chat. New chats start with it off. Enabling it replaces
+a model pin. A new `/force-parent` or `/force-model` replaces the setting.
+Send `/weave-subagents off` to restore normal routing.
+
 The router key lives in `ANTHROPIC_CUSTOM_HEADERS` so Claude Code can keep
 using its normal Anthropic auth (`Authorization` / `x-api-key`) for the
 logged-in user's Team/Pro/Max/individual plan.
@@ -240,8 +247,19 @@ Codex skills, invoked with `$`:
 | --- | --- |
 | `$force-model <model-id>` / `$fm <model-id>` | Pin the session to a model through the router |
 | `$force-parent <model-id>[:effort]` | Pin only this thread; subagents route automatically |
+| `$weave-subagents on\|off` | Follow the Codex picker in this chat and route subagents automatically |
 | `$unforce-model` / `$ufm` | Clear the session model pin |
 | `$router-feedback <text>` / `$rf <text>` | Send feedback through the router |
+
+Send `$weave-subagents on` by itself in the main chat. Switch models or
+reasoning effort in the picker whenever you like. Weave routes spawned agents
+automatically, even when Codex sends them the parent model. Picking **Weave
+Router** routes the main chat automatically too. The setting follows the chat
+through compaction. New chats start with normal routing.
+
+Enabling this mode replaces a model pin. A new `$force-parent` or `$force-model`
+pin replaces the mode. Use `$weave-subagents off` to return to normal routing
+or `$ufm` to clear either a pin or the mode.
 
 These skill invocations are handled by the router directly. To return to
 regular Codex, invoke the installer-provided Codex skill as `$disable-routing`.
@@ -610,36 +628,47 @@ endpoint in the tracked project settings is one you approved. If the endpoint
 was changed in the checkout, repeat it with `--base-url <url>` (or reinstall
 against that endpoint) before the update can send a local router key there.
 
-**Claude Code also refreshes itself.** `cc-statusline.sh` checks
-`raw.githubusercontent.com` for a newer copy of itself at most once every
-`$WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS` (default 7) in a detached background
-fork, and on the same schedule refreshes the `.claude/commands/*.md` slash-command
-wrappers. Both swap only on a real content change, and a wrapper is replaced
-only when its bytes still match the last canonical copy — a wrapper you edited
-is never overwritten, and one you deleted is never resurrected. All state
-(stamps, baselines) lives under `${XDG_CACHE_HOME:-~/.cache}/weave-router/`, so
-nothing lands in a repo working tree.
+**Helper updates are explicit by default.** Run `npx @weave-os/router update`
+with the matching client and scope flags (for example `--claude`, `--codex`,
+`--scope project`, or `--dir <path>`) to refresh installed status helpers and
+`.claude/commands/*.md` slash-command wrappers. Background self-refresh is off
+by default so installed helpers never silently download or modify code after
+install.
 
-| Environment variable                       | Default | Effect                                                        |
-| ------------------------------------------ | ------- | ------------------------------------------------------------- |
-| `WEAVE_STATUSLINE_UPDATE=0`                 | on      | Disable every background network path in the statusline.       |
-| `WEAVE_COMMANDS_UPDATE=0`                   | on      | Disable only the slash-command refresh.                        |
-| `WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS`     | `7`     | How often either check may run.                                |
-| `WEAVE_STATUSLINE_URL`                      | GitHub raw | Source for the statusline (self-hosters who fork).          |
-| `WEAVE_COMMANDS_URL_BASE`                   | GitHub raw | Source directory for the slash-command wrappers.            |
-| `WEAVE_CODEX_STATUS_UPDATE=0`               | on      | Disable the Codex status helper's self-refresh.                |
-| `WEAVE_CODEX_STATUS_UPDATE_INTERVAL_DAYS`   | `7`     | How often the Codex helper may check for a new copy.           |
-| `WEAVE_CODEX_STATUS_URL`                    | GitHub raw | Source for the Codex status helper (self-hosters who fork). |
+If you want `cc-statusline.sh` to check `raw.githubusercontent.com` in a
+detached background fork at most once every
+`$WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS` (default 7) for normal periodic checks
+(with an additional check possible when pricing data is missing for a model),
+opt in with `WEAVE_STATUSLINE_UPDATE=1` (and `WEAVE_COMMANDS_UPDATE=1` for the
+`.claude/commands/*.md` wrappers). Both swap only on a real content change and
+validate downloaded shell scripts with `bash -n`; a wrapper is replaced only
+when its bytes still match the last canonical copy — a wrapper you edited is
+never overwritten, and one you deleted is never resurrected. All state (stamps,
+baselines) lives under `${XDG_CACHE_HOME:-~/.cache}/weave-router/`, so nothing
+lands in a repo working tree.
 
-**Codex refreshes itself too.** The status helper checks for a newer copy of
-itself on the same schedule and swaps it in atomically, so an install picks up
-router fixes without waiting for someone to remember to re-run the installer.
-The check runs only on a real lifecycle hook — never on the `off`/`on`/`status`
-toggles — in a detached fork, so no Codex turn blocks on it, and it skips the
-replacement when the bytes are unchanged. The `WEAVE_STATUSLINE_*` variables
-above are accepted as fallbacks for users who configure both clients together.
+| Environment variable                       | Default | Effect                                                                    |
+| ------------------------------------------ | ------- | ------------------------------------------------------------------------- |
+| `WEAVE_STATUSLINE_UPDATE=1`                 | off     | Opt into background self-refresh for `cc-statusline.sh`.                  |
+| `WEAVE_COMMANDS_UPDATE=1`                   | off     | Opt into background slash-command refresh (requires `WEAVE_STATUSLINE_UPDATE=1`). |
+| `WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS`     | `7`     | How often either check may run when opted in.                             |
+| `WEAVE_STATUSLINE_URL`                      | GitHub raw | Source for the statusline (self-hosters who fork).                     |
+| `WEAVE_COMMANDS_URL_BASE`                   | GitHub raw | Source directory for the slash-command wrappers.                       |
+| `WEAVE_CODEX_STATUS_UPDATE=1`               | off     | Opt into background self-refresh for the Codex status helper.             |
+| `WEAVE_CODEX_STATUS_UPDATE_INTERVAL_DAYS`   | `7`     | How often the Codex helper may check for a new copy when opted in.        |
+| `WEAVE_CODEX_STATUS_URL`                    | GitHub raw | Source for the Codex status helper (self-hosters who fork).            |
 
-**Codex skill invocations are answered by the router.** `$fm`/`$force-model`, `$force-parent`,
+**Codex status helper self-refresh is opt-in too.** When enabled with
+`WEAVE_CODEX_STATUS_UPDATE=1` (or, when `WEAVE_CODEX_STATUS_UPDATE` is unset,
+`WEAVE_STATUSLINE_UPDATE=1`), the status helper checks for a newer copy of
+itself on the same schedule and swaps it in atomically after `bash -n`
+validation. The check runs only on a real lifecycle hook — never on the
+`off`/`on`/`status` toggles — in a detached fork, so no Codex turn blocks on
+it, and it skips the replacement when the bytes are unchanged. Only
+`WEAVE_STATUSLINE_UPDATE` and `WEAVE_STATUSLINE_UPDATE_INTERVAL_DAYS` serve
+as fallbacks. To override the Codex download URL, set `WEAVE_CODEX_STATUS_URL`.
+
+**Codex skill invocations are answered by the router.** `$weave-subagents`, `$fm`/`$force-model`, `$force-parent`,
 `$ufm`/`$unforce-model`, `$rf`/`$router-feedback`, `$router-session` and
 `$list-models` reach the router; the local toggles do not, and are covered below. Codex sends a
 `$name` invocation as two user messages: the text the user typed, then a second
@@ -673,7 +702,9 @@ router-state directives (`$fm`, `$ufm`, `$rf`, `$router-session`,
 `$list-models` lists every model `$force-model` accepts, with the shorthands that
 resolve to each one. The router answers it from the request, judging each model
 with the same installation allowlist, exclusion and provider policy a force is
-checked against, so a model marked `[x]` is one a force will pin.
+checked against, so a model marked `[x]` is one a force will pin. Below the list,
+one line per refusal cause gives a count and what to do about it. When causes are
+mixed, each refused row also names its cause.
 
 `$router-help` prints a summary of how Weave Router works, all available skills,
 and a link to manage subscriptions and org model settings on the dashboard. The
@@ -840,6 +871,7 @@ installer owns the config file.
 | --- | --- | --- | --- | --- | --- |
 | force-model (`fm`) | `/force-model` | `$force-model` | `/force-model` | `/fm` (native) | manual |
 | force-parent | `/force-parent` | `$force-parent` | `/force-parent` | `/force-parent` (native) | manual |
+| weave-subagents | `/weave-subagents` | `$weave-subagents` | — | — | — |
 | unforce-model (`ufm`) | `/unforce-model` | `$unforce-model` | `/unforce-model` | `/ufm` (native) | manual |
 | router-feedback (`rf`) | `/router-feedback` | `$router-feedback` | `/router-feedback` | — | manual |
 | router-session | `/router-session` | `$router-session` | — | — | — |

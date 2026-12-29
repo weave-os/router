@@ -5,8 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const maxSignatureRestoreGrowth = 4
@@ -24,7 +23,7 @@ func geminiSignatureCarrierOutputItem(itemID, content string) map[string]any {
 	return map[string]any{"id": itemID, "type": "reasoning", "summary": []any{}, "encrypted_content": content}
 }
 
-func parseGeminiSignatureCarrier(item gjson.Result) (callID, signature string, ok bool) {
+func parseGeminiSignatureCarrier(item jsonpath.Result) (callID, signature string, ok bool) {
 	if item.Get("type").Str != "reasoning" || !strings.HasPrefix(item.Get("id").Str, geminiSignatureCarrierIDPrefix+"_") {
 		return "", "", false
 	}
@@ -41,7 +40,7 @@ func parseGeminiSignatureCarrier(item gjson.Result) (callID, signature string, o
 }
 
 func restoreGeminiSignaturesInResponsesInput(body []byte) ([]byte, error) {
-	items := gjson.GetBytes(body, "input").Array()
+	items := jsonpath.GetBytes(body, "input").Array()
 	signatures := map[string]string{}
 	for _, item := range items {
 		if callID, signature, ok := parseGeminiSignatureCarrier(item); ok {
@@ -74,13 +73,13 @@ func restoreGeminiSignaturesInResponsesInput(body []byte) ([]byte, error) {
 		if !signed || item.Get("type").Str == "reasoning" {
 			continue
 		}
-		signedItem, err := sjson.Set(item.Raw, "call_id", embedSignatureInID(callID, signature))
+		signedItem, err := jsonpath.Set(item.Raw, "call_id", embedSignatureInID(callID, signature))
 		if err != nil {
 			return nil, fmt.Errorf("restore gemini thought signature on input %d: %w", index, err)
 		}
 		restored[index] = signedItem
 	}
-	out, err := sjson.SetRawBytes(body, "input", []byte("["+strings.Join(restored, ",")+"]"))
+	out, err := jsonpath.SetRawBytes(body, "input", []byte("["+strings.Join(restored, ",")+"]"))
 	if err != nil {
 		return nil, fmt.Errorf("restore gemini thought signatures: %w", err)
 	}
@@ -105,13 +104,13 @@ func (t *ResponsesWriter) emitGeminiSignatureCarrier(externalID, callID string) 
 	return t.writeEvent("response.output_item.done", map[string]any{"output_index": item.outputIndex, "item": payload})
 }
 
-func parseSignedResponsesRequest(original []byte) ([]byte, gjson.Result, error) {
+func parseSignedResponsesRequest(original []byte) ([]byte, jsonpath.Result, error) {
 	if err := validateResponsesRequest(original); err != nil {
-		return nil, gjson.Result{}, err
+		return nil, jsonpath.Result{}, err
 	}
 	signed, err := restoreGeminiSignaturesInResponsesInput(original)
 	if err != nil {
-		return nil, gjson.Result{}, err
+		return nil, jsonpath.Result{}, err
 	}
-	return signed, gjson.ParseBytes(signed), nil
+	return signed, jsonpath.ParseBytes(signed), nil
 }

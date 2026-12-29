@@ -4,10 +4,9 @@ import (
 	"net/http"
 	"time"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/sse"
-
-	"github.com/tidwall/gjson"
 )
 
 type OpenAIRoutingMarkerWriter struct {
@@ -62,7 +61,7 @@ func (w *OpenAIRoutingMarkerWriter) scanOutputProgress(data []byte) {
 		if n == 0 {
 			break
 		}
-		_, payload := sse.ParseEvent(event)
+		_, payload := sse.ParseJSONEvent(event)
 		buf = buf[n:]
 		if len(payload) == 0 {
 			continue
@@ -76,11 +75,11 @@ func (w *OpenAIRoutingMarkerWriter) scanOutputProgress(data []byte) {
 }
 
 func chunkCarriesOutput(payload []byte) bool {
-	choice := gjson.GetBytes(payload, "choices.0")
+	choice := jsonpath.GetBytes(payload, "choices.0")
 	if !choice.Exists() {
 		return false
 	}
-	if fr := choice.Get("finish_reason"); fr.Type == gjson.String && fr.Str != "" {
+	if fr := choice.Get("finish_reason"); fr.Type == jsonpath.String && fr.Str != "" {
 		return true
 	}
 	delta := choice.Get("delta")

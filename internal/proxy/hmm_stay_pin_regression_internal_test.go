@@ -17,7 +17,7 @@ import (
 func newHMMStayPinRegressionService() *Service {
 	return withHMMPorts(NewService(
 		nil,
-		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil, providers.ProviderMakora: nil}),
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil, providers.ProviderFireworks: nil}),
 		nil,
 		nil,
 		false,
@@ -27,7 +27,7 @@ func newHMMStayPinRegressionService() *Service {
 
 func hmmStayPinRegressionFresh(reason string) router.Decision {
 	return router.Decision{
-		Provider: providers.ProviderMakora,
+		Provider: providers.ProviderFireworks,
 		Model:    "deepseek/deepseek-v4.1-flash",
 		Reason:   reason,
 		Metadata: &router.RoutingMetadata{

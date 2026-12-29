@@ -11,16 +11,14 @@ import (
 	"slices"
 	"time"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/httputil"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
-	"weave-os/router/internal/sse"
 	"weave-os/router/internal/timing"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -42,13 +40,13 @@ const (
 )
 
 func maxEffortToXhigh(body []byte, model string) []byte {
-	if gjson.GetBytes(body, "reasoning.effort").String() != "max" {
+	if jsonpath.GetBytes(body, "reasoning.effort").String() != "max" {
 		return body
 	}
 	if slices.Contains(router.Lookup(model).Reasoning().Levels, "max") {
 		return body
 	}
-	out, err := sjson.SetBytes(body, "reasoning.effort", "xhigh")
+	out, err := jsonpath.SetBytes(body, "reasoning.effort", "xhigh")
 	if err != nil {
 		return body
 	}
@@ -150,12 +148,12 @@ func rewriteModelField(body []byte, modelIDMap map[string]string) []byte {
 	if len(modelIDMap) == 0 || len(body) == 0 {
 		return body
 	}
-	model := gjson.GetBytes(body, "model").String()
+	model := jsonpath.GetBytes(body, "model").String()
 	upstream, ok := modelIDMap[model]
 	if !ok {
 		return body
 	}
-	out, err := sjson.SetBytes(body, "model", upstream)
+	out, err := jsonpath.SetBytes(body, "model", upstream)
 	if err != nil {
 		return body
 	}
@@ -223,7 +221,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 	}
 	reqBody = requestcontext.ApplyModelAlias(ctx, reqBody, decision.Model)
 	if useCodex {
-		if err := c.checkCodexIncludedQuota(ctx, gjson.GetBytes(reqBody, "model").String(), c.allowCodexExtraCredits); err != nil {
+		if err := c.checkCodexIncludedQuota(ctx, jsonpath.GetBytes(reqBody, "model").String(), c.allowCodexExtraCredits); err != nil {
 			return err
 		}
 	}
@@ -248,7 +246,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 		upstream.Header.Set(codexOpenAIBetaHeader, codexOpenAIBetaValue)
 		upstream.Header.Set(codexOriginatorHeader, codexOriginatorValue)
 		upstream.Header.Set(codexUserAgentHeader, codexUserAgentValue)
-		affinity := requestcontext.NormalizeClientIdentifier(gjson.GetBytes(reqBody, "prompt_cache_key").String())
+		affinity := requestcontext.NormalizeClientIdentifier(jsonpath.GetBytes(reqBody, "prompt_cache_key").String())
 		if affinity != "" && httpguts.ValidHeaderFieldValue(affinity) {
 			upstream.Header.Set(codexSessionIDHeader, affinity)
 		}
@@ -336,31 +334,13 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 	body := &progressReader{r: resp.Body}
 	debug := log.Enabled(ctx, slog.LevelDebug)
 	var opts []httputil.StreamOption
-	var responseFrames []byte
-	var terminalResponseError error
+	var responseFailure responsesFailureObserver
 	if prep.Endpoint == providers.EndpointResponses {
 		opts = append(opts, httputil.WithOnChunk(func(chunk []byte, first bool) {
 			if debug && first {
 				log.Debug("OpenAI upstream first chunk", "bytes", len(chunk))
 			}
-			if terminalResponseError != nil {
-				return
-			}
-			responseFrames = append(responseFrames, chunk...)
-			for {
-				event, eventByteCount := sse.SplitNext(responseFrames)
-				if eventByteCount == 0 {
-					break
-				}
-				responseFrames = responseFrames[eventByteCount:]
-				_, payload := sse.ParseEvent(event)
-				if eventType := gjson.GetBytes(payload, "type").String(); eventType == "response.failed" || eventType == "error" {
-					terminalResponseError = &providers.UpstreamErrorResponse{Status: responsesFailureStatus(payload), Body: bytes.Clone(payload)}
-				}
-			}
-			if len(responseFrames) > 1024*1024 {
-				responseFrames = nil
-			}
+			responseFailure.observeChunk(chunk)
 		}))
 	}
 
@@ -374,13 +354,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 		}))
 	}
 	streamErr := httputil.StreamBody(ctx, cancel, idleTimeout, body, status, w, t, opts...)
-	if trailing := bytes.TrimSpace(responseFrames); terminalResponseError == nil && len(trailing) > 0 && trailing[0] == '{' &&
-		gjson.GetBytes(trailing, "status").String() == "failed" {
-		terminalResponseError = &providers.UpstreamErrorResponse{Status: responsesFailureStatus(trailing), Body: append([]byte(nil), trailing...)}
-	}
-	if streamErr == nil && terminalResponseError != nil {
-		streamErr = terminalResponseError
-	}
+	streamErr = responseFailure.apply(streamErr)
 	if streamErr == nil && collector != nil {
 		streamErr = collector.finish()
 	}
@@ -399,7 +373,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 
 func responsesFailureStatus(failureBody []byte) int {
 	for _, path := range []string{"error.code", "response.error.code", "code"} {
-		if gjson.GetBytes(failureBody, path).String() == responsesContextOverflowCode {
+		if jsonpath.GetBytes(failureBody, path).String() == responsesContextOverflowCode {
 			return http.StatusBadRequest
 		}
 	}

@@ -20,7 +20,7 @@ The router has two layers and one owner package per atom; [docs/ROUTER_ARCHITECT
 | touches keys, BYOK, OAuth or subscriptions | `internal/credentials` |
 | removes a model from what may serve (eligibility, exclusions, context window, capability) | `internal/router/candidates` |
 | is an explicit user or client command, policy pin, utility hard pin or usage bypass | `internal/routingpolicy/overrides` |
-| picks which strategy serves an installation or session | `internal/router` strategy selection, `internal/router/sessionstrategy` |
+| picks which strategy serves an installation or session | `internal/router/strategy_selection.go` |
 | changes how one strategy chooses among eligible models | that strategy: `internal/router/hmm`, `internal/router/decisionmodel`, or the HTTP harness in `internal/router/policy` |
 | reads classifier confidence, margin, policy group or arm scores | `internal/router/hmm` only |
 | is pin reuse, stickiness or the cost gate shared by strategies | `internal/router/continuity` |

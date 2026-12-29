@@ -2,6 +2,7 @@ package translate
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -16,17 +17,21 @@ import (
 // modelMaxOutputTokens entry fell back to the 8192 default, so a Claude Code
 // request asking for 32000 was clamped and spent the whole budget reasoning.
 func TestAnthropicToOpenAIChat_CatalogOutputCapNotDefaultClamped(t *testing.T) {
-	const requested = 32000
 	cases := []struct {
-		model    string
-		provider string
+		model     string
+		provider  string
+		requested int
+		want      int
 	}{
-		{model: "xiaomi/mimo-v2.6-pro", provider: providers.ProviderDeepInfra},
-		{model: "xiaomi/mimo-v2.5-pro", provider: providers.ProviderOpenRouter},
+		{"xiaomi/mimo-v2.6-pro", providers.ProviderDeepInfra, 32_000, 32_000},
+		{"xiaomi/mimo-v2.5-pro", providers.ProviderOpenRouter, 32_000, 32_000},
+		{"z-ai/glm-5.2", providers.ProviderTogether, 32_000, 32_000},
+		{"z-ai/glm-5.2", providers.ProviderFireworks, 131_072, 131_072},
+		{"z-ai/glm-5.2", providers.ProviderConcentrate, 131_073, 131_072},
 	}
 	for _, tc := range cases {
-		t.Run(tc.model, func(t *testing.T) {
-			body := []byte(`{"model":"claude-sonnet-4-5","max_tokens":32000,"messages":[{"role":"user","content":"hi"}]}`)
+		t.Run(tc.model+"/"+tc.provider, func(t *testing.T) {
+			body := fmt.Appendf(nil, `{"model":"claude-sonnet-4-5","max_tokens":%d,"messages":[{"role":"user","content":"hi"}]}`, tc.requested)
 			env, err := ParseAnthropic(body)
 			require.NoError(t, err)
 			opts := EmitOptions{
@@ -43,8 +48,7 @@ func TestAnthropicToOpenAIChat_CatalogOutputCapNotDefaultClamped(t *testing.T) {
 			if reasoning {
 				key, absentKey = absentKey, key
 			}
-			want := reasoningOutputFloor(requested, reasoning)
-			assert.InDelta(t, float64(want), out[key], 1e-9, key)
+			assert.InDelta(t, float64(tc.want), out[key], 0, key)
 			assert.NotContains(t, out, absentKey)
 		})
 	}

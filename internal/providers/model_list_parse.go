@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 var ErrUnknownModelListShape = errors.New("model listing response has no recognizable model list")
@@ -30,9 +30,9 @@ func NewModelListStatusError(status int) error {
 }
 
 func ParseModelIDs(body []byte) ([]string, error) {
-	entries := gjson.GetBytes(body, "data")
+	entries := jsonpath.GetBytes(body, "data")
 	if !entries.IsArray() {
-		entries = gjson.GetBytes(body, "models")
+		entries = jsonpath.GetBytes(body, "models")
 	}
 	if !entries.IsArray() {
 		return nil, ErrUnknownModelListShape
@@ -55,8 +55,8 @@ func ParseModelIDs(body []byte) ([]string, error) {
 	return ids, nil
 }
 
-func modelIDFrom(entry gjson.Result) string {
-	if entry.Type == gjson.String {
+func modelIDFrom(entry jsonpath.Result) string {
+	if entry.Type == jsonpath.String {
 		return entry.String()
 	}
 	for _, field := range []string{"id", "name", "model"} {

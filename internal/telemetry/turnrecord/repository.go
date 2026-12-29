@@ -224,6 +224,8 @@ type InsertTelemetryParams struct {
 
 	Inference *inference.OperationSummary
 
+	AccountingOutcome inference.AccountingOutcome
+
 	ClientGitHeadSHA string
 	ClientGitBranch  string
 	ClientGitDirty   *bool
@@ -239,6 +241,7 @@ type InsertTelemetryParams struct {
 	ErrorClass              TurnErrorClass
 	FailureOwner            FailureOwner
 	LatestToolCallCounts    []byte
+	OrdinalTailShadow       []byte
 }
 
 type TelemetrySummary struct {

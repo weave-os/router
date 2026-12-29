@@ -100,12 +100,14 @@ func (r RouteUsageRecorder) RecordRouteUsage(ctx context.Context, token string, 
 	case !found:
 		return false, nil
 	}
-	applied, err := r.applyRouteUsage(ctx, routeDecision, report, routeUsageCaller{})
+	err = linkRouteResponseSession(withRouteDecisionGatewaySession(ctx, routeDecision), s.pinStore, routeDecision, report.ResponseID)
+	var applied bool
+	if err == nil {
+		applied, err = r.applyRouteUsage(ctx, routeDecision, report, routeUsageCaller{})
+	}
 	settle := decisions.CompleteRouteDecision
 	if err != nil {
 		settle = decisions.ReleaseRouteDecision
-	} else if applied {
-		linkRouteResponseSession(withRouteDecisionGatewaySession(ctx, routeDecision), s.pinStore, routeDecision, report.ResponseID)
 	}
 	if settleErr := settle(context.WithoutCancel(ctx), routeID, installationID); settleErr != nil {
 		observability.FromContext(ctx).Warn("Failed to settle route decision claim; it is retried after the claim lease", "err", settleErr)
@@ -163,7 +165,8 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 	if err != nil {
 		return applied, err
 	}
-	if params, ok := turnrecord.BuildRouteUsageParams(turnrecord.RouteUsageParamsInput{
+	now := s.clock.Now()
+	if params, warmPrefill, ok := turnrecord.BuildRouteUsageParams(turnrecord.RouteUsageParamsInput{
 		InstallationID:   routeDecision.InstallationID,
 		SessionKey:       routeDecision.SessionKey[:],
 		PinRole:          routeDecision.PinRole,
@@ -171,7 +174,7 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 		ServedProvider:   usage.ServedProvider,
 		PriorServedModel: routeDecision.PriorServedModel,
 		DecidedAt:        routeDecision.DecidedAt,
-		Now:              s.clock.Now(),
+		Now:              now,
 		FallbackAPIKeyID: caller.apiKeyID,
 		FallbackUserID:   caller.userID,
 		TelemetryPayload: routeDecision.Telemetry,
@@ -179,6 +182,11 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 		Report:           report,
 	}); ok {
 		s.fireTelemetry(ctx, params)
+		if recorder := s.newTelemetryRecorder(); recorder != nil {
+			externalID, _ := ctx.Value(requestcontext.ExternalIDContextKey{}).(string)
+			recorder.Record(routeUsageSpan(externalID, params, warmPrefill, now))
+			recorder.Flush()
+		}
 	}
 	return applied, nil
 }

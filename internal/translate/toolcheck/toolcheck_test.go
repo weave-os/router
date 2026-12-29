@@ -162,6 +162,16 @@ func TestCheck_RepairsDanglingKey(t *testing.T) {
 	assert.JSONEq(t, `{"file_path":"/a.go"}`, got.Args)
 }
 
+func TestCheck_RepairsTruncationInsideNestedContainer(t *testing.T) {
+	v := compileRead(t)
+	got := v.Check("Read", `{"file_path":"/a.go","pages":[`)
+	assert.False(t, got.OK)
+	require.NotNil(t, got.Issue)
+	assert.Equal(t, BucketInvalidJSON, got.Issue.Bucket)
+	assert.True(t, got.Issue.Repaired)
+	assert.JSONEq(t, `{"file_path":"/a.go"}`, got.Args)
+}
+
 func TestCheck_RepairsMarkdownFence(t *testing.T) {
 	v := compileRead(t)
 	got := v.Check("Read", "```json\n{\"file_path\":\"/a.go\"}\n```")

@@ -8,16 +8,14 @@ import (
 	"net/http"
 	"strings"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/websearch"
-
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 func hasNonEmptyTools(body []byte) bool {
-	tools := gjson.GetBytes(body, "tools")
+	tools := jsonpath.GetBytes(body, "tools")
 	return tools.Exists() && tools.IsArray() && tools.Get("#").Int() > 0
 }
 
@@ -57,7 +55,7 @@ func (e *RequestEnvelope) PrepareOpenAI(in http.Header, opts EmitOptions) (provi
 		return providers.PreparedRequest{}, err
 	}
 	if toolTurnNeedsExplicitEffortNone(opts, hasNonEmptyTools(body)) {
-		body, err = sjson.SetBytes(body, "reasoning_effort", "none")
+		body, err = jsonpath.SetBytes(body, "reasoning_effort", "none")
 		if err != nil {
 			return providers.PreparedRequest{}, fmt.Errorf("set reasoning_effort none: %w", err)
 		}
@@ -87,7 +85,7 @@ func applySessionAffinity(body []byte, headers http.Header, opts EmitOptions) ([
 			headers.Set("x-grok-conv-id", opts.SessionAffinity)
 		}
 		if opts.StripPromptCacheKey {
-			out, err := sjson.DeleteBytes(body, "prompt_cache_key")
+			out, err := jsonpath.DeleteBytes(body, "prompt_cache_key")
 			if err != nil {
 				return nil, fmt.Errorf("delete prompt_cache_key: %w", err)
 			}
@@ -95,7 +93,7 @@ func applySessionAffinity(body []byte, headers http.Header, opts EmitOptions) ([
 		}
 		cacheKey := opts.SessionAffinity
 		if cacheKey == "" {
-			if gjson.GetBytes(body, "prompt_cache_key").Exists() {
+			if jsonpath.GetBytes(body, "prompt_cache_key").Exists() {
 				return body, nil
 			}
 			cacheKey = stablePromptCacheKey(body)
@@ -103,7 +101,7 @@ func applySessionAffinity(body []byte, headers http.Header, opts EmitOptions) ([
 				return body, nil
 			}
 		}
-		out, err := sjson.SetBytes(body, "prompt_cache_key", cacheKey)
+		out, err := jsonpath.SetBytes(body, "prompt_cache_key", cacheKey)
 		if err != nil {
 			return nil, fmt.Errorf("set prompt_cache_key: %w", err)
 		}
@@ -125,7 +123,7 @@ func applySessionAffinity(body []byte, headers http.Header, opts EmitOptions) ([
 func stablePromptCacheKey(body []byte) string {
 	h := sha256.New()
 	var hasPrefix bool
-	gjson.GetBytes(body, "messages").ForEach(func(_, msg gjson.Result) bool {
+	jsonpath.GetBytes(body, "messages").ForEach(func(_, msg jsonpath.Result) bool {
 		if msg.Get("role").String() == "system" {
 			if content := msg.Get("content"); content.Raw != "" {
 				h.Write([]byte(content.Raw))
@@ -136,7 +134,7 @@ func stablePromptCacheKey(body []byte) string {
 	})
 	h.Write([]byte{0x00})
 	if hasNonEmptyTools(body) {
-		h.Write([]byte(gjson.GetBytes(body, "tools").Raw))
+		h.Write([]byte(jsonpath.GetBytes(body, "tools").Raw))
 		hasPrefix = true
 	}
 	if !hasPrefix {
@@ -156,20 +154,20 @@ func (e *RequestEnvelope) buildOpenAIFromOpenAI(opts EmitOptions) ([]byte, error
 		forced = alwaysOnFloorForDisabledEffort(body, opts)
 	}
 	if forced != "" && opts.Capabilities.Supports(router.CapReasoning) && reasoningEffortAcceptedOnChatCompletions(opts, hasNonEmptyTools(body)) {
-		body, err = sjson.SetBytes(body, "reasoning_effort", forced)
+		body, err = jsonpath.SetBytes(body, "reasoning_effort", forced)
 		if err != nil {
 			return nil, fmt.Errorf("set reasoning_effort: %w", err)
 		}
 	}
 	if targetIsOpenRouter(opts) {
 		if hint := openRouterProviderHint(opts.TargetModel); hint != nil {
-			body, err = sjson.SetBytes(body, "provider", hint)
+			body, err = jsonpath.SetBytes(body, "provider", hint)
 			if err != nil {
 				return nil, fmt.Errorf("set openrouter provider hint: %w", err)
 			}
 		}
 		if reasoning := openRouterReasoningHint(opts.TargetModel); reasoning != nil {
-			body, err = sjson.SetBytes(body, "reasoning", reasoning)
+			body, err = jsonpath.SetBytes(body, "reasoning", reasoning)
 			if err != nil {
 				return nil, fmt.Errorf("set openrouter reasoning hint: %w", err)
 			}
@@ -182,8 +180,8 @@ func (e *RequestEnvelope) buildOpenAIFromOpenAI(opts EmitOptions) ([]byte, error
 		}
 		if openRouterForcesToolTemperatureZero(opts.TargetModel) &&
 			hasNonEmptyTools(body) &&
-			!gjson.GetBytes(body, "temperature").Exists() {
-			body, err = sjson.SetBytes(body, "temperature", 0)
+			!jsonpath.GetBytes(body, "temperature").Exists() {
+			body, err = jsonpath.SetBytes(body, "temperature", 0)
 			if err != nil {
 				return nil, fmt.Errorf("set tool temperature override: %w", err)
 			}
@@ -225,32 +223,30 @@ func (e *RequestEnvelope) buildOpenAIFromAnthropic(opts EmitOptions) ([]byte, pr
 	jw.Key("model")
 	jw.Str(opts.TargetModel)
 
-	if r := gjson.GetBytes(body, "stream"); r.Exists() {
+	if r := jsonpath.GetBytes(body, "stream"); r.Exists() {
 		jw.Key("stream")
 		jw.Raw(r.Raw)
 	}
 
 	writeOpenAISystemAndMessagesFromAnthropic(jw, body, opts)
 
-	if r := gjson.GetBytes(body, "stop_sequences"); r.Exists() &&
-		!opts.Capabilities.Supports(router.CapRejectsStopSequences) {
-		jw.Key("stop")
-		jw.Raw(r.Raw)
-	}
+	writeOpenAIStopSequencesFromAnthropic(jw, body, opts)
 
-	writeOpenAIToolsFromAnthropic(jw, body)
+	if err := writeOpenAIToolsFromAnthropic(jw, body); err != nil {
+		return nil, stats, err
+	}
 
 	writeOpenAIToolChoiceFromAnthropic(jw, body)
 	writeOpenAIParallelToolCallsFromAnthropic(jw, body)
 
 	clientSetTemp := false
 	sampleOK := samplersAccepted(opts)
-	if r := gjson.GetBytes(body, "temperature"); r.Exists() && sampleOK {
+	if r := jsonpath.GetBytes(body, "temperature"); r.Exists() && sampleOK {
 		jw.Key("temperature")
 		jw.Raw(r.Raw)
 		clientSetTemp = true
 	}
-	if r := gjson.GetBytes(body, "top_p"); r.Exists() && sampleOK {
+	if r := jsonpath.GetBytes(body, "top_p"); r.Exists() && sampleOK {
 		jw.Key("top_p")
 		jw.Raw(r.Raw)
 	}
@@ -269,7 +265,7 @@ func (e *RequestEnvelope) buildOpenAIFromAnthropic(opts EmitOptions) ([]byte, pr
 		jw.Str(forced)
 	}
 
-	if opts.IncludeStreamUsage && gjson.GetBytes(body, "stream").Bool() {
+	if opts.IncludeStreamUsage && jsonpath.GetBytes(body, "stream").Bool() {
 		jw.Key("stream_options")
 		jw.Obj()
 		jw.Key("include_usage")
@@ -312,15 +308,15 @@ func applyGLM51FlagsIfNeeded(body []byte, opts EmitOptions) ([]byte, error) {
 	if !isGLM51(opts.TargetModel) {
 		return body, nil
 	}
-	if !gjson.GetBytes(body, "tool_stream").Exists() {
-		out, err := sjson.SetBytes(body, "tool_stream", true)
+	if !jsonpath.GetBytes(body, "tool_stream").Exists() {
+		out, err := jsonpath.SetBytes(body, "tool_stream", true)
 		if err != nil {
 			return nil, fmt.Errorf("set glm-5.1 tool_stream: %w", err)
 		}
 		body = out
 	}
-	if !targetIsOpenRouter(opts) && !gjson.GetBytes(body, "chat_template_kwargs.enable_thinking").Exists() {
-		out, err := sjson.SetBytes(body, "chat_template_kwargs.enable_thinking", false)
+	if !targetIsOpenRouter(opts) && !jsonpath.GetBytes(body, "chat_template_kwargs.enable_thinking").Exists() {
+		out, err := jsonpath.SetBytes(body, "chat_template_kwargs.enable_thinking", false)
 		if err != nil {
 			return nil, fmt.Errorf("set glm-5.1 chat_template_kwargs.enable_thinking: %w", err)
 		}
@@ -333,10 +329,10 @@ func applyGLM53FlashFlagsIfNeeded(body []byte, opts EmitOptions) ([]byte, error)
 	if !isGLM53Flash(opts.TargetModel) {
 		return body, nil
 	}
-	if gjson.GetBytes(body, "tool_stream").Exists() {
+	if jsonpath.GetBytes(body, "tool_stream").Exists() {
 		return body, nil
 	}
-	out, err := sjson.SetBytes(body, "tool_stream", true)
+	out, err := jsonpath.SetBytes(body, "tool_stream", true)
 	if err != nil {
 		return nil, fmt.Errorf("set glm-5.3-flash tool_stream: %w", err)
 	}
@@ -360,10 +356,10 @@ func applyQwen3SamplersIfNeeded(body []byte, opts EmitOptions) ([]byte, error) {
 		defaults = append(defaults, sampler{"repetition_penalty", qwen3RepetitionPenalty})
 	}
 	for _, s := range defaults {
-		if gjson.GetBytes(body, s.key).Exists() {
+		if jsonpath.GetBytes(body, s.key).Exists() {
 			continue
 		}
-		out, err := sjson.SetBytes(body, s.key, s.val)
+		out, err := jsonpath.SetBytes(body, s.key, s.val)
 		if err != nil {
 			return nil, fmt.Errorf("set qwen3 %s: %w", s.key, err)
 		}
@@ -373,7 +369,7 @@ func applyQwen3SamplersIfNeeded(body []byte, opts EmitOptions) ([]byte, error) {
 }
 
 func writeOpenAISystemAndMessagesFromAnthropic(jw *jsonWriter, body []byte, opts EmitOptions) {
-	systemText := flattenAnthropicSystemGJSON(gjson.GetBytes(body, "system"))
+	systemText := flattenAnthropicSystemGJSON(jsonpath.GetBytes(body, "system"))
 	if targetIsOpenRouter(opts) && hasNonEmptyTools(body) {
 		if reminder := openRouterSystemReminder(opts.TargetModel); reminder != "" {
 			if systemText == "" {
@@ -396,30 +392,21 @@ func writeOpenAISystemAndMessagesFromAnthropic(jw *jsonWriter, body []byte, opts
 		jw.EndObj()
 	}
 
-	gjson.GetBytes(body, "messages").ForEach(func(_, msg gjson.Result) bool {
-		role := msg.Get("role").String()
-		switch role {
-		case "assistant":
-			writeOpenAIAssistantFromAnthropic(jw, msg)
-		default:
-			writeOpenAIUserFromAnthropic(jw, msg)
-		}
-		return true
-	})
+	writeOpenAIChatTurns(jw, anthropicMessagesInCallOrder(body))
 
 	jw.EndArr()
 }
 
-func flattenAnthropicSystemGJSON(system gjson.Result) string {
+func flattenAnthropicSystemGJSON(system jsonpath.Result) string {
 	switch system.Type {
-	case gjson.String:
+	case jsonpath.String:
 		return stripAnthropicBillingHeader(system.String())
-	case gjson.JSON:
+	case jsonpath.JSON:
 		if !system.IsArray() {
 			return ""
 		}
 		var parts []string
-		system.ForEach(func(_, block gjson.Result) bool {
+		system.ForEach(func(_, block jsonpath.Result) bool {
 			if block.Get("type").String() == "text" {
 				if text := block.Get("text").String(); text != "" {
 					if stripped := stripAnthropicBillingHeader(text); stripped != "" {
@@ -435,17 +422,17 @@ func flattenAnthropicSystemGJSON(system gjson.Result) string {
 	}
 }
 
-func writeOpenAIAssistantFromAnthropic(jw *jsonWriter, msg gjson.Result) {
+func writeOpenAIAssistantFromAnthropic(jw *jsonWriter, msg jsonpath.Result) {
 	jw.Obj()
 	jw.Key("role")
 	jw.Str("assistant")
 
 	content := msg.Get("content")
 	switch content.Type {
-	case gjson.String:
+	case jsonpath.String:
 		jw.Key("content")
 		jw.Raw(content.Raw)
-	case gjson.JSON:
+	case jsonpath.JSON:
 		if !content.IsArray() {
 			jw.Key("content")
 			jw.Null()
@@ -455,7 +442,7 @@ func writeOpenAIAssistantFromAnthropic(jw *jsonWriter, msg gjson.Result) {
 		var textParts []string
 		var toolCallRaws []string
 
-		content.ForEach(func(_, block gjson.Result) bool {
+		content.ForEach(func(_, block jsonpath.Result) bool {
 			switch block.Get("type").String() {
 			case "text":
 				if text := block.Get("text").String(); text != "" {
@@ -494,7 +481,7 @@ func writeOpenAIAssistantFromAnthropic(jw *jsonWriter, msg gjson.Result) {
 	jw.EndObj()
 }
 
-func buildOpenAIToolCall(block gjson.Result) string {
+func buildOpenAIToolCall(block jsonpath.Result) string {
 	inner := newJSONWriter()
 	inner.Obj()
 	inner.Key("id")
@@ -516,10 +503,10 @@ func buildOpenAIToolCall(block gjson.Result) string {
 	return string(inner.Bytes())
 }
 
-func writeOpenAIUserFromAnthropic(jw *jsonWriter, msg gjson.Result) {
+func writeOpenAIUserFromAnthropic(jw *jsonWriter, msg jsonpath.Result) {
 	content := msg.Get("content")
 	switch content.Type {
-	case gjson.String:
+	case jsonpath.String:
 		jw.Obj()
 		jw.Key("role")
 		jw.Str("user")
@@ -527,7 +514,7 @@ func writeOpenAIUserFromAnthropic(jw *jsonWriter, msg gjson.Result) {
 		jw.Raw(content.Raw)
 		jw.EndObj()
 		return
-	case gjson.JSON:
+	case jsonpath.JSON:
 		if !content.IsArray() {
 			return
 		}
@@ -535,14 +522,12 @@ func writeOpenAIUserFromAnthropic(jw *jsonWriter, msg gjson.Result) {
 		return
 	}
 
-	var toolResultRaws []string
 	var userPartRaws []string
 
-	content.ForEach(func(_, block gjson.Result) bool {
+	content.ForEach(func(_, block jsonpath.Result) bool {
 		switch block.Get("type").String() {
 		case "tool_result":
-			toolResultRaws = append(toolResultRaws, buildOpenAIToolResultMessage(block))
-			block.Get("content").ForEach(func(_, inner gjson.Result) bool {
+			block.Get("content").ForEach(func(_, inner jsonpath.Result) bool {
 				if inner.Get("type").String() == "image" {
 					if part := buildOpenAIImagePart(inner); part != "" {
 						userPartRaws = append(userPartRaws, part)
@@ -567,16 +552,12 @@ func writeOpenAIUserFromAnthropic(jw *jsonWriter, msg gjson.Result) {
 		return true
 	})
 
-	for _, raw := range toolResultRaws {
-		jw.Raw(raw)
-	}
-
 	if len(userPartRaws) == 0 {
 		return
 	}
 
 	if len(userPartRaws) == 1 {
-		p := gjson.Parse(userPartRaws[0])
+		p := jsonpath.Parse(userPartRaws[0])
 		if p.Get("type").String() == "text" {
 			jw.Obj()
 			jw.Key("role")
@@ -600,7 +581,7 @@ func writeOpenAIUserFromAnthropic(jw *jsonWriter, msg gjson.Result) {
 	jw.EndObj()
 }
 
-func buildOpenAIToolResultMessage(block gjson.Result) string {
+func buildOpenAIToolResultMessage(block jsonpath.Result) string {
 	inner := newJSONWriter()
 	inner.Obj()
 	inner.Key("role")
@@ -613,7 +594,7 @@ func buildOpenAIToolResultMessage(block gjson.Result) string {
 	return string(inner.Bytes())
 }
 
-func buildOpenAIImagePart(block gjson.Result) string {
+func buildOpenAIImagePart(block jsonpath.Result) string {
 	src := block.Get("source")
 	if !src.Exists() {
 		return ""
@@ -652,52 +633,6 @@ func buildOpenAIImagePart(block gjson.Result) string {
 
 const openAIMaxTools = 128
 
-func writeOpenAIToolsFromAnthropic(jw *jsonWriter, body []byte) {
-	tools := gjson.GetBytes(body, "tools")
-	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
-		return
-	}
-
-	jw.Key("tools")
-	jw.Arr()
-	count := 0
-	tools.ForEach(func(_, tool gjson.Result) bool {
-		if count >= openAIMaxTools {
-			return false
-		}
-		count++
-		var params any
-		if schema := tool.Get("input_schema"); schema.Exists() {
-			_ = json.Unmarshal([]byte(schema.Raw), &params)
-			params = inlineSchemaDefs(params)
-			sanitizeOpenAIToolSchema(params)
-		}
-		jw.Obj()
-		jw.Key("type")
-		jw.Str("function")
-		jw.Key("function")
-		jw.Obj()
-		jw.Key("name")
-		jw.Str(sanitizeResponsesToolAlias(tool.Get("name").String()))
-		if desc := tool.Get("description"); desc.Exists() {
-			jw.Key("description")
-			jw.Raw(desc.Raw)
-		}
-		paramBytes := emptyOpenAIToolParameters
-		if params != nil {
-			if marshaled, err := json.Marshal(params); err == nil {
-				paramBytes = marshaled
-			}
-		}
-		jw.Key("parameters")
-		jw.RawBytes(paramBytes)
-		jw.EndObj()
-		jw.EndObj()
-		return true
-	})
-	jw.EndArr()
-}
-
 func writeOpenAIMaxTokensFromAnthropic(jw *jsonWriter, body []byte, opts EmitOptions) {
 	reasoning := opts.Capabilities.Supports(router.CapReasoning)
 	effort := resolveReasoningEffortFor(opts)
@@ -714,86 +649,18 @@ func writeOpenAIMaxTokensFromAnthropic(jw *jsonWriter, body []byte, opts EmitOpt
 	jw.Int(val)
 }
 
-func inlineSchemaDefs(node any) any {
-	root, ok := node.(map[string]any)
-	if !ok {
-		return node
-	}
-	defs := map[string]any{}
-	for _, key := range []string{"$defs", "definitions"} {
-		d, ok := root[key].(map[string]any)
-		if !ok {
-			continue
-		}
-		for name, v := range d {
-			defs[key+"/"+name] = v
-		}
-	}
-	if len(defs) == 0 {
-		return node
-	}
-	resolved, _ := resolveSchemaRefs(node, defs, map[string]struct{}{}).(map[string]any)
-	delete(resolved, "$defs")
-	delete(resolved, "definitions")
-	return resolved
-}
-
-func resolveSchemaRefs(node any, defs map[string]any, visited map[string]struct{}) any {
-	switch v := node.(type) {
-	case map[string]any:
-		if ref, ok := v["$ref"].(string); ok {
-			name := strings.TrimPrefix(ref, "#/")
-			if _, cycle := visited[name]; cycle {
-				return v
-			}
-			target, ok := defs[name]
-			if !ok {
-				return v
-			}
-			visited[name] = struct{}{}
-			out := resolveSchemaRefs(deepCopyJSON(target), defs, visited)
-			delete(visited, name)
-			return out
-		}
-		out := make(map[string]any, len(v))
-		for k, child := range v {
-			out[k] = resolveSchemaRefs(child, defs, visited)
-		}
-		return out
-	case []any:
-		out := make([]any, len(v))
-		for i, child := range v {
-			out[i] = resolveSchemaRefs(child, defs, visited)
-		}
-		return out
-	default:
-		return v
-	}
-}
-
-func deepCopyJSON(node any) any {
-	switch v := node.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(v))
-		for k, c := range v {
-			out[k] = deepCopyJSON(c)
-		}
-		return out
-	case []any:
-		out := make([]any, len(v))
-		for i, c := range v {
-			out[i] = deepCopyJSON(c)
-		}
-		return out
-	default:
-		return v
+func writeOpenAIStopSequencesFromAnthropic(jw *jsonWriter, body []byte, opts EmitOptions) {
+	if r := jsonpath.GetBytes(body, "stop_sequences"); r.Exists() &&
+		!opts.Capabilities.Supports(router.CapRejectsStopSequences) {
+		jw.Key("stop")
+		jw.Raw(r.Raw)
 	}
 }
 
 var emptyOpenAIToolParameters = []byte(`{"type":"object","properties":{}}`)
 
 func ensureOpenAIToolParameters(body []byte) ([]byte, error) {
-	tools := gjson.GetBytes(body, "tools")
+	tools := jsonpath.GetBytes(body, "tools")
 	if !tools.IsArray() {
 		return body, nil
 	}
@@ -805,10 +672,10 @@ func ensureOpenAIToolParameters(body []byte) ([]byte, error) {
 			continue
 		}
 		schema := tool.Get(path)
-		if schema.Exists() && schema.Type != gjson.Null {
+		if schema.Exists() && schema.Type != jsonpath.Null {
 			continue
 		}
-		out, err = sjson.SetRawBytes(out, fmt.Sprintf("tools.%d.%s", i, path), emptyOpenAIToolParameters)
+		out, err = jsonpath.SetRawBytes(out, fmt.Sprintf("tools.%d.%s", i, path), emptyOpenAIToolParameters)
 		if err != nil {
 			return nil, fmt.Errorf("set tools[%d].%s: %w", i, path, err)
 		}
@@ -816,7 +683,7 @@ func ensureOpenAIToolParameters(body []byte) ([]byte, error) {
 	return out, nil
 }
 
-func openAIToolParametersPath(tool gjson.Result) (string, bool) {
+func openAIToolParametersPath(tool jsonpath.Result) (string, bool) {
 	typ := tool.Get("type").String()
 	if tool.Get("function").Exists() {
 		if typ != "" && typ != "function" {

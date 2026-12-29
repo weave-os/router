@@ -254,7 +254,8 @@ INSERT INTO router.model_router_request_telemetry (
     error_class,
     failure_owner,
     latest_tool_call_counts,
-    context_snapshot
+    context_snapshot,
+    ordinal_tail_shadow
 ) VALUES (
     @installation_id::uuid,
     sqlc.narg('api_key_id')::uuid,
@@ -445,7 +446,8 @@ INSERT INTO router.model_router_request_telemetry (
     sqlc.narg('error_class')::varchar,
     sqlc.narg('failure_owner')::varchar,
     sqlc.narg('latest_tool_call_counts')::jsonb,
-    sqlc.narg('context_snapshot')::jsonb
+    sqlc.narg('context_snapshot')::jsonb,
+    sqlc.narg('ordinal_tail_shadow')::jsonb
 )
 ON CONFLICT (installation_id, request_id, span_type) DO NOTHING;
 

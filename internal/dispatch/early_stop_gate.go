@@ -9,8 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tidwall/gjson"
-
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/sse"
 )
 
@@ -101,17 +100,17 @@ func (g *EarlyStopGate) classify(p []byte) {
 			break
 		}
 		consumed += n
-		_, payload := sse.ParseEvent(event)
+		_, payload := sse.ParseJSONEvent(event)
 		if len(payload) == 0 {
 			continue
 		}
-		switch gjson.GetBytes(payload, "type").String() {
+		switch jsonpath.GetBytes(payload, "type").String() {
 		case "content_block_start":
-			if blockType := gjson.GetBytes(payload, "content_block.type").String(); blockType == "tool_use" || blockType == "server_tool_use" {
+			if blockType := jsonpath.GetBytes(payload, "content_block.type").String(); blockType == "tool_use" || blockType == "server_tool_use" {
 				g.toolUse = true
 			}
 		case "message_delta":
-			if reason := gjson.GetBytes(payload, "delta.stop_reason").String(); reason != "" {
+			if reason := jsonpath.GetBytes(payload, "delta.stop_reason").String(); reason != "" {
 				g.stopReason = reason
 			}
 		}

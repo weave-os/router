@@ -238,31 +238,41 @@ type AdmissionProjection struct {
 	RoutingControlsDigest string
 }
 
+func (projection AdmissionProjection) validateProfile() error {
+	if projection.ProfileKey != "" {
+		if err := validateProfileKey(projection.ProfileKey); err != nil {
+			return err
+		}
+	}
+	if (projection.Plan == "") != (projection.EntitlementVersion == 0) {
+		return errors.New("plan and entitlement version must be projected together")
+	}
+	if projection.Plan == "" && projection.ProfileName != "" {
+		return errors.New("profile name requires a subscriber plan")
+	}
+	if projection.Plan != "" {
+		profile, ok := entitlement.ServingProfileFor(projection.Plan)
+		if !ok || projection.EntitlementVersion <= 0 || projection.ProfileKey != profile.Key || projection.ProfileName != profile.Name {
+			return errors.New("subscriber plan profile projection is invalid")
+		}
+	}
+	return nil
+}
+
 func SelectSessionRelease(previous *SessionReleaseBinding, projection AdmissionProjection, snapshot ServingStateSnapshot, sets map[string]SelectionSetView, root string, now time.Time) (SessionReleaseBinding, error) {
+	return selectSessionRelease(previous, projection, snapshot, sets, root, now, snapshot.State.Activations[snapshot.State.CurrentActivationID])
+}
+
+func selectSessionRelease(previous *SessionReleaseBinding, projection AdmissionProjection, snapshot ServingStateSnapshot, sets map[string]SelectionSetView, root string, now time.Time, current Activation) (SessionReleaseBinding, error) {
 	if snapshot.Generation <= 0 || now.IsZero() || projection.EnrollmentGeneration < 0 || projection.AssignmentGeneration < 0 {
 		return SessionReleaseBinding{}, errors.New("admission requires authoritative state, projection and clock")
 	}
 	if err := snapshot.State.Validate(root, projection.Target); err != nil {
 		return SessionReleaseBinding{}, err
 	}
-	if projection.ProfileKey != "" {
-		if err := validateProfileKey(projection.ProfileKey); err != nil {
-			return SessionReleaseBinding{}, err
-		}
+	if err := projection.validateProfile(); err != nil {
+		return SessionReleaseBinding{}, err
 	}
-	if (projection.Plan == "") != (projection.EntitlementVersion == 0) {
-		return SessionReleaseBinding{}, errors.New("plan and entitlement version must be projected together")
-	}
-	if projection.Plan == "" && projection.ProfileName != "" {
-		return SessionReleaseBinding{}, errors.New("profile name requires a subscriber plan")
-	}
-	if projection.Plan != "" {
-		profile, ok := entitlement.ServingProfileFor(projection.Plan)
-		if !ok || projection.EntitlementVersion <= 0 || projection.ProfileKey != profile.Key || projection.ProfileName != profile.Name {
-			return SessionReleaseBinding{}, errors.New("subscriber plan profile projection is invalid")
-		}
-	}
-	current := snapshot.State.Activations[snapshot.State.CurrentActivationID]
 	if now.Before(current.ActivatedAt) {
 		return SessionReleaseBinding{}, errors.New("admission clock precedes target activation")
 	}
@@ -288,8 +298,7 @@ func SelectSessionRelease(previous *SessionReleaseBinding, projection AdmissionP
 			if !sameSelection(selected, previous.Selection) {
 				return SessionReleaseBinding{}, errors.New("persisted session selection differs from its activation")
 			}
-			eligible := previous.ProfileKey == projection.ProfileKey && previous.ProfileName == projection.ProfileName && previous.Plan == projection.Plan && previous.EntitlementVersion == projection.EntitlementVersion && previous.EnrollmentGeneration == projection.EnrollmentGeneration && previous.AssignmentGeneration == projection.AssignmentGeneration && (previous.RoutingControlsDigest == "" || previous.RoutingControlsDigest == projection.RoutingControlsDigest) && now.Before(previous.LastAdmittedAt.Add(ServingIdleLifetime)) && activation.WithdrawnAt == nil
-			if eligible {
+			if previous.eligibleFor(projection, activation, now) {
 				retained := *previous
 				retained.LastAdmittedAt = now
 				return retained, nil
@@ -301,6 +310,18 @@ func SelectSessionRelease(previous *SessionReleaseBinding, projection AdmissionP
 		return SessionReleaseBinding{}, err
 	}
 	return SessionReleaseBinding{RoutingModel: routingModel, Target: projection.Target, ActivationID: current.ID, Selection: selection, ProfileKey: projection.ProfileKey, ProfileName: projection.ProfileName, Plan: projection.Plan, EntitlementVersion: projection.EntitlementVersion, EnrollmentGeneration: projection.EnrollmentGeneration, AssignmentGeneration: projection.AssignmentGeneration, RoutingControlsDigest: projection.RoutingControlsDigest, BindingGeneration: generation, CreatedAt: createdAt, LastAdmittedAt: now}, nil
+}
+
+func (previous *SessionReleaseBinding) eligibleFor(projection AdmissionProjection, activation Activation, now time.Time) bool {
+	return previous.ProfileKey == projection.ProfileKey &&
+		previous.ProfileName == projection.ProfileName &&
+		previous.Plan == projection.Plan &&
+		previous.EntitlementVersion == projection.EntitlementVersion &&
+		previous.EnrollmentGeneration == projection.EnrollmentGeneration &&
+		previous.AssignmentGeneration == projection.AssignmentGeneration &&
+		(previous.RoutingControlsDigest == "" || previous.RoutingControlsDigest == projection.RoutingControlsDigest) &&
+		now.Before(previous.LastAdmittedAt.Add(ServingIdleLifetime)) &&
+		activation.WithdrawnAt == nil
 }
 
 func retainedSelectionForActivation(activation Activation, profileKey string, sets map[string]SelectionSetView, root string, target ServingTarget) (ServingSelection, error) {

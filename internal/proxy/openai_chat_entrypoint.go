@@ -77,16 +77,8 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 
 	forceModelSessionKey := deriveForceModelSessionKeyForRequest(ctx, env, facts.APIKeyID, sessionKey)
 
-	outcome, err := conversation.CommandDispatch{
-		Source:                  chatCommandSource{RequestEnvelope: env, routing: routingEnvelopeForRequest(ctx, env)},
-		Handlers:                turnCommands{s: s, w: w, env: env, target: routingpolicy.SessionTarget{Strategy: strategy, InstallationID: facts.InstallationID, SessionKey: sessionKey}, forceModelSessionKey: forceModelSessionKey, inputTokens: feats.Tokens, requestedModel: feats.Model, surface: providers.ProviderOpenAI, headers: r.Header},
-		Protocol:                "ProxyOpenAIChatCompletion",
-		ForceModelEnabled:       s.pinStore != nil,
-		ForceModelContinuesTurn: func(cmd translate.ForceModelResult) bool { return conversation.AgentForceModelContinuesTurn(ctx, cmd) },
-		SyntheticFeedback: func(cmd translate.RouterFeedbackResult) bool {
-			return !cmd.FromToolResult || conversation.CodexSkillTurnFrom(ctx) == translate.CodexSkillTurnFeedback
-		},
-	}.Run(ctx)
+	commands := turnCommands{s: s, w: w, env: env, target: routingpolicy.SessionTarget{Strategy: strategy, InstallationID: facts.InstallationID, SessionKey: sessionKey}, forceModelSessionKey: forceModelSessionKey, inputTokens: feats.Tokens, requestedModel: feats.Model, surface: providers.ProviderOpenAI, headers: r.Header}
+	outcome, err := commands.dispatchChat(ctx)
 	if err != nil || outcome.Handled {
 		return err
 	}
@@ -225,10 +217,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 	effortServed := s.resolveEffort(ctx, decision, opts.Capabilities, routeRes.EscalateEffort)
 	effortServed.Apply(&opts)
 
-	if s.codexSubscriptionExhausted(ctx, r.Header) {
-		ctx = credentials.WithSuppressedCodexSubscription(ctx)
-		ctx = withExhaustedPlanReconnectNudge(ctx, codexSubscriptionReconnectNudge(ctx, r.Header, s.credentials.UsageObserver), &s.credentials, decision.Provider, decision.Model)
-	}
+	ctx = suppressExhaustedChatPlans(ctx, s, r.Header, decision)
 	resolvedCtx := s.resolveCredentials(ctx, decision.Provider, decision.Model, r.Header)
 	responsesEndpointKey := requestcontext.EffectiveBaseURL(resolvedCtx, decision.Provider)
 	openAIResponsesEndpoint := len(responsesBody) > 0

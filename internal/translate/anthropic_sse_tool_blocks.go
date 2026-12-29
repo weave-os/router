@@ -3,10 +3,10 @@ package translate
 import (
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
-func (t *AnthropicSSETranslator) emitToolCallDelta(tc gjson.Result) error {
+func (t *AnthropicSSETranslator) emitToolCallDelta(tc jsonpath.Result) error {
 	idx := int(tc.Get("index").Int())
 	entry := t.toolLedger.AppendArguments(idx, tc.Get("id").String(), tc.Get("function.name").String(), tc.Get("function.arguments").String())
 	if entry.Name == "" {
@@ -91,6 +91,12 @@ func (t *AnthropicSSETranslator) closeToolUseBlock(sourceIndex, blockIdx int) er
 
 func (t *AnthropicSSETranslator) emitValidatedToolArgsDelta(sourceIndex, blockIdx int) error {
 	entry, _ := t.toolLedger.Entry(sourceIndex)
+	if t.escapeNormalize {
+		raw := entry.Arguments.String()
+		if normalized := normalizeEditArgumentsJSON(t.escapeNormalize, entry.Name, raw); normalized != raw {
+			t.toolLedger.SetArguments(sourceIndex, normalized)
+		}
+	}
 	call := entry.Accept(t.toolValidator)
 	if call.Issue != nil {
 		t.toolCallIssues = append(t.toolCallIssues, *call.Issue)

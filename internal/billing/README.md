@@ -68,10 +68,58 @@ top-up by the backend. Every row records the notional cost as a shadow trail.
 | Everything else | minus the notional cost | none |
 
 Override and subscription outrank BYOK. An override debit returns the unchanged
-balance. Ledger `entry_type` values must stay in the
+balance. Without a prepaid account, a keyed zero-charge inference still records
+notional cost with a zero ledger balance. Any fee or prepaid charge remains
+pending until the account exists. Ledger `entry_type` values must stay in the
 `router.organization_credit_ledger` CHECK constraint
 (`TestLedgerEntryTypesMatchTheLatestCheckConstraint`). A billable turn whose
 model has no catalog pricing logs a warning because it is about to debit zero.
+
+### Idempotent debit retries
+
+A served turn bills exactly once even when the first debit commits but reports
+an error (for example, the 5s deadline fires while the transaction is
+committing). The proxy passes the billed action's stable request ID as
+`DebitInferenceParams.IdempotencyKey`; `DebitOrgCredits` inserts the inference
+ledger row first on a partial unique index over
+`(organization_id, idempotency_key, entry_type)`, and only moves the balance,
+spend counters, and fee row when that insert admitted a new row. A retry that
+loses the insert race reports the committed balance and changes nothing.
+
+`fireBilling` retries transient failures up to `billingDebitAttempts` times
+within its existing 5s budget. Only errors wrapping `ErrPrepaidDebitFailed` are
+retried; permanent admission failures (`ErrBalanceRowMissing`, `ErrInvalidOwner`,
+`ErrOwnerKindUnsupported`), subscriber-settlement failures, and debits that
+fail after the allowance already settled (`ErrAllowanceSettledBeforeDebit`) are
+not. Internal-test funding books do not honour `IdempotencyKey`, so their
+debits are never retried. A replayed debit (`ErrDebitReplayed`) is treated as
+success for accounting but does not re-signal the autopay threshold crossing.
+
+Before attempting a keyed ledger write, the PostgreSQL adapter commits the
+frozen charge to `router.pending_inference_debits`. The ledger statement
+clears it atomically on success or confirmed replay. After 30 seconds a
+managed worker can claim an outstanding charge. Workers poll every ten
+seconds and lease up to 32 entries per tick, one at a time. A one-minute
+lease allows another worker to retry after a crash. Recovery uses the original
+UTC spend month, fee and spend attribution without repeating an allowance
+settlement. Drain pending charges before reverting migration 0182.
+A database outage preventing all initial queue writes can still leave only
+the failure log and any separately persisted telemetry.
+
+If every inline attempt fails, the turn's telemetry row records
+`accounting_outcome = unbilled` so served-but-unbilled turns are queryable
+instead of existing only as a log line. A turn whose
+subscriber allowance already meters it — settled before the ledger write, or a
+hold whose finalization failed — records `accounting_outcome = allowance_settled`
+instead; it was charged to the allowance, but its zero-delta ledger row may be
+missing. Auxiliary
+handover-summary rows carry the same marker on their own telemetry row.
+Successful turns leave the column NULL, as before. If the process could not
+reach Postgres after a commit, the debit may still have landed; reconcile an
+`unbilled` turn by joining its request id to
+`organization_credit_ledger.router_request_id`, and an `allowance_settled` turn
+against both `router.subscriber_allowance_actions.router_request_id` and the
+ledger.
 
 ## Autopay
 

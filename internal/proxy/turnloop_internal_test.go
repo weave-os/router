@@ -435,10 +435,10 @@ func TestRecordSwitchHistory_ZeroUsageRefreshesTTLButSkipsUsageWriteback(t *test
 func TestRecordSwitchHistory_ZeroUsagePreservesPriorProvider(t *testing.T) {
 	store := newStubPinStore()
 	store.getFound = true
-	store.getPin = sessionpin.Pin{Provider: providers.ProviderMakora}
+	store.getPin = sessionpin.Pin{Provider: providers.ProviderFireworks}
 	svc := withHMMPorts(NewService(
 		nil,
-		dispatch.NewClients(map[string]providers.Client{providers.ProviderMakora: nil, providers.ProviderOpenAI: nil}),
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderFireworks: nil, providers.ProviderOpenAI: nil}),
 		nil,
 		store,
 		false,
@@ -467,14 +467,14 @@ func TestRecordSwitchHistory_ZeroUsagePreservesPriorProvider(t *testing.T) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	require.Len(t, store.upserts, 1)
-	assert.Equal(t, providers.ProviderMakora, store.upserts[0].Provider,
+	assert.Equal(t, providers.ProviderFireworks, store.upserts[0].Provider,
 		"a failed turn must not replace the provider paired with the last successful HMM model")
 }
 
 func TestNormalizeHMMStayPin_RepairsMismatchedProvider(t *testing.T) {
 	svc := withHMMPorts(NewService(
 		nil,
-		dispatch.NewClients(map[string]providers.Client{providers.ProviderMakora: nil, providers.ProviderOpenAI: nil}),
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderFireworks: nil, providers.ProviderOpenAI: nil}),
 		nil,
 		nil,
 		false,
@@ -491,14 +491,14 @@ func TestNormalizeHMMStayPin_RepairsMismatchedProvider(t *testing.T) {
 	normalized, ok := hmm.CostGate(hmmCostGateFor(svc)).NormalizeStayPin(router.Request{}, pin, svc.clock.Now())
 	require.True(t, ok)
 	assert.Equal(t, "deepseek/deepseek-v4.1-flash", normalized.Model)
-	assert.Equal(t, providers.ProviderMakora, normalized.Provider,
+	assert.Equal(t, providers.ProviderFireworks, normalized.Provider,
 		"a sticky HMM pin must resolve the provider from its retained model")
 }
 
 func TestNormalizeHMMStayPin_ReResolvesDisabledProvider(t *testing.T) {
 	svc := withHMMPorts(NewService(
 		nil,
-		dispatch.NewClients(map[string]providers.Client{providers.ProviderMakora: nil, providers.ProviderOpenAI: nil}),
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderFireworks: nil, providers.ProviderOpenAI: nil}),
 		nil,
 		nil,
 		false,
@@ -513,10 +513,10 @@ func TestNormalizeHMMStayPin_ReResolvesDisabledProvider(t *testing.T) {
 	}
 
 	normalized, ok := hmm.CostGate(hmmCostGateFor(svc)).NormalizeStayPin(router.Request{
-		EnabledProviders: map[string]struct{}{providers.ProviderMakora: {}},
+		EnabledProviders: map[string]struct{}{providers.ProviderFireworks: {}},
 	}, pin, svc.clock.Now())
 	require.True(t, ok)
-	assert.Equal(t, providers.ProviderMakora, normalized.Provider,
+	assert.Equal(t, providers.ProviderFireworks, normalized.Provider,
 		"a sticky HMM pin must re-resolve a disabled provider for its retained model")
 }
 
@@ -570,7 +570,7 @@ func TestRecordTurnUsage_HMMEVStayWritesHistoryOnly(t *testing.T) {
 			Reason:   hmm.HistoryReason,
 		},
 		Fresh: router.Decision{
-			Provider: providers.ProviderMakora,
+			Provider: providers.ProviderFireworks,
 			Model:    "deepseek/deepseek-v4.1-flash",
 			Reason:   "hmm_policy(classifier 'fast')",
 			Metadata: &router.RoutingMetadata{
@@ -614,7 +614,7 @@ func TestStickyStateRole_DefaultsToActivePinRole(t *testing.T) {
 func TestHMMCostGate_StaysOnWarmCacheWhenCheaperFreshDoesNotClearEV(t *testing.T) {
 	svc := withHMMPorts(NewService(
 		nil,
-		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil, providers.ProviderMakora: nil}),
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil, providers.ProviderFireworks: nil}),
 		nil,
 		nil,
 		false,
@@ -627,7 +627,7 @@ func TestHMMCostGate_StaysOnWarmCacheWhenCheaperFreshDoesNotClearEV(t *testing.T
 		LastTurnEndedAt: time.Now().Add(-30 * time.Second),
 	}
 	fresh := router.Decision{
-		Provider: providers.ProviderMakora,
+		Provider: providers.ProviderFireworks,
 		Model:    "deepseek/deepseek-v4.1-flash",
 		Reason:   "hmm_policy(classifier 'fast')",
 		Metadata: &router.RoutingMetadata{
@@ -653,7 +653,7 @@ func TestHMMCostGate_StaysOnWarmCacheWhenCheaperFreshDoesNotClearEV(t *testing.T
 func TestHMMCostGate_SwitchesCheaperFreshWhenEVPositive(t *testing.T) {
 	svc := withHMMPorts(NewService(
 		nil,
-		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil, providers.ProviderMakora: nil}),
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil, providers.ProviderFireworks: nil}),
 		nil,
 		nil,
 		false,
@@ -666,7 +666,7 @@ func TestHMMCostGate_SwitchesCheaperFreshWhenEVPositive(t *testing.T) {
 		LastTurnEndedAt: time.Now().Add(-30 * time.Second),
 	}
 	fresh := router.Decision{
-		Provider: providers.ProviderMakora,
+		Provider: providers.ProviderFireworks,
 		Model:    "deepseek/deepseek-v4.1-flash",
 		Reason:   "hmm_policy(classifier 'fast')",
 		Metadata: &router.RoutingMetadata{
@@ -691,7 +691,7 @@ func TestHMMCostGate_SwitchesCheaperFreshWhenEVPositive(t *testing.T) {
 func TestHMMCostGate_PhaseChangeFollowsFreshDecisionWhenEVPositive(t *testing.T) {
 	svc := withHMMPorts(NewService(
 		nil,
-		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil, providers.ProviderMakora: nil}),
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil, providers.ProviderFireworks: nil}),
 		nil,
 		nil,
 		false,
@@ -707,7 +707,7 @@ func TestHMMCostGate_PhaseChangeFollowsFreshDecisionWhenEVPositive(t *testing.T)
 		PinnedUntil:     time.Now().Add(time.Hour),
 	}
 	fresh := router.Decision{
-		Provider: providers.ProviderMakora,
+		Provider: providers.ProviderFireworks,
 		Model:    "deepseek/deepseek-v4.1-flash",
 		Reason:   "hmm_policy(classifier 'balanced')",
 		Metadata: &router.RoutingMetadata{
@@ -732,7 +732,7 @@ func TestHMMCostGate_PhaseChangeFollowsFreshDecisionWhenEVPositive(t *testing.T)
 func TestHMMCostGate_HistoryPhaseChangeFollowsFreshDecisionWhenEVPositive(t *testing.T) {
 	svc := withHMMPorts(NewService(
 		nil,
-		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil, providers.ProviderMakora: nil}),
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil, providers.ProviderFireworks: nil}),
 		nil,
 		nil,
 		false,
@@ -747,7 +747,7 @@ func TestHMMCostGate_HistoryPhaseChangeFollowsFreshDecisionWhenEVPositive(t *tes
 		PinnedUntil:     time.Now().Add(time.Hour),
 	}
 	fresh := router.Decision{
-		Provider: providers.ProviderMakora,
+		Provider: providers.ProviderFireworks,
 		Model:    "deepseek/deepseek-v4.1-flash",
 		Reason:   "hmm_policy(classifier 'balanced')",
 		Metadata: &router.RoutingMetadata{
@@ -822,7 +822,7 @@ func TestHMMCostGate_ExpensiveUpgradeRequiresHighConfidence(t *testing.T) {
 func TestHMMCostGate_IgnoresExpiredActivePin(t *testing.T) {
 	svc := withHMMPorts(NewService(
 		nil,
-		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil, providers.ProviderMakora: nil}),
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil, providers.ProviderFireworks: nil}),
 		nil,
 		nil,
 		false,
@@ -837,7 +837,7 @@ func TestHMMCostGate_IgnoresExpiredActivePin(t *testing.T) {
 		PinnedUntil:     time.Now().Add(-time.Minute),
 	}
 	fresh := router.Decision{
-		Provider: providers.ProviderMakora,
+		Provider: providers.ProviderFireworks,
 		Model:    "deepseek/deepseek-v4.1-flash",
 		Reason:   "hmm_policy(classifier 'fast')",
 		Metadata: &router.RoutingMetadata{
@@ -862,7 +862,7 @@ func TestHMMCostGate_IgnoresExpiredActivePin(t *testing.T) {
 func TestHMMCostGate_IgnoresNonHMMActivePin(t *testing.T) {
 	svc := withHMMPorts(NewService(
 		nil,
-		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil, providers.ProviderMakora: nil}),
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil, providers.ProviderFireworks: nil}),
 		nil,
 		nil,
 		false,
@@ -880,7 +880,7 @@ func TestHMMCostGate_IgnoresNonHMMActivePin(t *testing.T) {
 		PinnedUntil:     time.Now().Add(time.Hour),
 	}
 	fresh := router.Decision{
-		Provider: providers.ProviderMakora,
+		Provider: providers.ProviderFireworks,
 		Model:    "deepseek/deepseek-v4.1-flash",
 		Reason:   "hmm_policy(classifier 'fast')",
 		Metadata: &router.RoutingMetadata{
@@ -905,7 +905,7 @@ func TestHMMCostGate_IgnoresNonHMMActivePin(t *testing.T) {
 func TestHMMCostGate_HonorsHMMReasonedActivePin(t *testing.T) {
 	svc := withHMMPorts(NewService(
 		nil,
-		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil, providers.ProviderMakora: nil}),
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil, providers.ProviderFireworks: nil}),
 		nil,
 		nil,
 		false,
@@ -923,7 +923,7 @@ func TestHMMCostGate_HonorsHMMReasonedActivePin(t *testing.T) {
 		PinnedUntil:     time.Now().Add(time.Hour),
 	}
 	fresh := router.Decision{
-		Provider: providers.ProviderMakora,
+		Provider: providers.ProviderFireworks,
 		Model:    "deepseek/deepseek-v4.1-flash",
 		Reason:   "hmm_policy(classifier 'fast')",
 		Metadata: &router.RoutingMetadata{
@@ -949,7 +949,7 @@ func TestHMMCostGate_IgnoresMaxedHistory(t *testing.T) {
 	endedAt := time.Now().Add(-30 * time.Second)
 	svc := withHMMPorts(NewService(
 		nil,
-		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil, providers.ProviderMakora: nil}),
+		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: nil, providers.ProviderFireworks: nil}),
 		nil,
 		nil,
 		false,
@@ -965,7 +965,7 @@ func TestHMMCostGate_IgnoresMaxedHistory(t *testing.T) {
 		PinnedUntil:       time.Now().Add(time.Hour),
 	}
 	fresh := router.Decision{
-		Provider: providers.ProviderMakora,
+		Provider: providers.ProviderFireworks,
 		Model:    "deepseek/deepseek-v4.1-flash",
 		Reason:   "hmm_policy(classifier 'fast')",
 		Metadata: &router.RoutingMetadata{

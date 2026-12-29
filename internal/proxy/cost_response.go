@@ -3,17 +3,16 @@ package proxy
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"math"
 	"net/http"
 	"strconv"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/usage"
-
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 type responseCostBuffer struct {
@@ -146,11 +145,8 @@ func (w *streamCostWriter) SetCostCalculator(calculator routerCostCalculator, in
 }
 
 func (w *streamCostWriter) Write(p []byte) (int, error) {
-	if w.pending.Len() == 0 {
-		trimmed := bytes.TrimSpace(p)
-		if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
-			return sse.WriteJSONChunk(w.inner, p)
-		}
+	if w.pending.Len() == 0 && sse.StartsJSONBody(p) {
+		return sse.WriteJSONChunk(w.inner, p)
 	}
 	w.pending.Write(p)
 	for {
@@ -159,8 +155,13 @@ func (w *streamCostWriter) Write(p []byte) (int, error) {
 			break
 		}
 		event = w.annotateEvent(event)
-		if _, err := w.inner.Write(append(event, '\n', '\n')); err != nil {
+		frame := append(event, '\n', '\n')
+		n, err := w.inner.Write(frame)
+		if err != nil {
 			return 0, err
+		}
+		if n != len(frame) {
+			return 0, io.ErrShortWrite
 		}
 		w.pending.Next(consumed)
 	}
@@ -168,20 +169,20 @@ func (w *streamCostWriter) Write(p []byte) (int, error) {
 }
 
 func (w *streamCostWriter) annotateEvent(event []byte) []byte {
-	eventType, data := sse.ParseEvent(event)
+	eventType, data := sse.ParseJSONEvent(event)
 	if w.source == nil {
 		switch string(eventType) {
 		case "message_start":
-			w.facts.Merge(usage.ParseAnthropic(gjson.GetBytes(data, "message.usage")))
+			w.facts.Merge(usage.ParseAnthropic(jsonpath.GetBytes(data, "message.usage")))
 		case "message_delta":
-			w.facts.Merge(usage.ParseAnthropic(gjson.GetBytes(data, "usage")))
+			w.facts.Merge(usage.ParseAnthropic(jsonpath.GetBytes(data, "usage")))
 		}
 	}
 	if string(eventType) != "message_delta" || w.calculate == nil {
 		return event
 	}
-	stopReason := gjson.GetBytes(data, "delta.stop_reason")
-	if stopReason.String() == "" || stopReason.String() == "null" || !gjson.GetBytes(data, "usage").IsObject() {
+	stopReason := jsonpath.GetBytes(data, "delta.stop_reason")
+	if stopReason.String() == "" || stopReason.String() == "null" || !jsonpath.GetBytes(data, "usage").IsObject() {
 		return event
 	}
 	facts := w.facts
@@ -201,25 +202,9 @@ func (w *streamCostWriter) annotateEvent(event []byte) []byte {
 	if err != nil {
 		return event
 	}
-	annotated, err := sjson.SetRawBytes(data, "usage.weave_cost", cost)
+	annotated, err := jsonpath.SetRawBytes(data, "usage.weave_cost", cost)
 	if err != nil {
 		return event
 	}
-	dataField := bytes.Index(event, []byte("data:"))
-	if dataField < 0 {
-		return event
-	}
-	payloadStart := dataField + len("data:")
-	for payloadStart < len(event) && (event[payloadStart] == ' ' || event[payloadStart] == '\t') {
-		payloadStart++
-	}
-	payloadEnd := len(event)
-	if lineEnd := bytes.IndexByte(event[payloadStart:], '\n'); lineEnd >= 0 {
-		payloadEnd = payloadStart + lineEnd
-	}
-	result := make([]byte, 0, len(event)-payloadEnd+payloadStart+len(annotated))
-	result = append(result, event[:payloadStart]...)
-	result = append(result, annotated...)
-	result = append(result, event[payloadEnd:]...)
-	return result
+	return sse.ReplaceJSONData(event, annotated)
 }

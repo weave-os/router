@@ -4,9 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
-
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/router"
 )
 
@@ -47,15 +45,15 @@ func (e *RequestEnvelope) extractLeadingCommand(parse func(text string) (found b
 	return found
 }
 
-func isTrailingSkillMetadata(msgs []gjson.Result, i int) bool {
+func isTrailingSkillMetadata(msgs []jsonpath.Result, i int) bool {
 	return isSkillAttachment(msgs, i) || isTrailingUserTagBlock(msgs, i, "<available_skills>", "</available_skills>")
 }
 
-func isSkillAttachment(msgs []gjson.Result, i int) bool {
+func isSkillAttachment(msgs []jsonpath.Result, i int) bool {
 	return isTrailingUserTagBlock(msgs, i, "<skill>", "</skill>")
 }
 
-func isTrailingUserTagBlock(msgs []gjson.Result, i int, openTag, closeTag string) bool {
+func isTrailingUserTagBlock(msgs []jsonpath.Result, i int, openTag, closeTag string) bool {
 	if i <= 0 || msgs[i].Get("role").String() != "user" {
 		return false
 	}
@@ -69,7 +67,7 @@ func isTrailingUserTagBlock(msgs []gjson.Result, i int, openTag, closeTag string
 	return isWrappedTextOnly(msgs[i].Get("content"), openTag, closeTag)
 }
 
-func isInstructionMessage(msg gjson.Result) bool {
+func isInstructionMessage(msg jsonpath.Result) bool {
 	switch msg.Get("role").String() {
 	case "system", "developer":
 		return true
@@ -77,11 +75,15 @@ func isInstructionMessage(msg gjson.Result) bool {
 	return false
 }
 
-func isWrappedTextOnly(content gjson.Result, openTag, closeTag string) bool {
-	var text string
+func isWrappedTextOnly(content jsonpath.Result, openTag, closeTag string) bool {
+	text := trimmedTextOnly(content)
+	return strings.HasPrefix(text, openTag) && strings.HasSuffix(text, closeTag)
+}
+
+func trimmedTextOnly(content jsonpath.Result) string {
 	switch {
-	case content.Type == gjson.String:
-		text = content.String()
+	case content.Type == jsonpath.String:
+		return strings.TrimSpace(content.String())
 	case content.IsArray():
 		var b strings.Builder
 		for _, part := range content.Array() {
@@ -89,16 +91,13 @@ func isWrappedTextOnly(content gjson.Result, openTag, closeTag string) bool {
 			case "text", "input_text":
 				b.WriteString(part.Get("text").String())
 			default:
-
-				return false
+				return ""
 			}
 		}
-		text = b.String()
+		return strings.TrimSpace(b.String())
 	default:
-		return false
+		return ""
 	}
-	text = strings.TrimSpace(text)
-	return strings.HasPrefix(text, openTag) && strings.HasSuffix(text, closeTag)
 }
 
 type commandTextCandidate struct {
@@ -114,7 +113,7 @@ func (e *RequestEnvelope) extractLeadingCommandWithSource(parse func(text string
 	default:
 		return false, false
 	}
-	msgs := gjson.GetBytes(e.body, "messages")
+	msgs := jsonpath.GetBytes(e.structuralBody(), "messages")
 	if !msgs.IsArray() {
 		return false, false
 	}
@@ -122,7 +121,7 @@ func (e *RequestEnvelope) extractLeadingCommandWithSource(parse func(text string
 	all := msgs.Array()
 	lastIdx := -1
 	lastRole := ""
-	var lastContent gjson.Result
+	var lastContent jsonpath.Result
 	for i := len(all) - 1; i >= 0; i-- {
 		role := all[i].Get("role").String()
 
@@ -131,7 +130,7 @@ func (e *RequestEnvelope) extractLeadingCommandWithSource(parse func(text string
 		}
 		switch role {
 		case "user", "tool":
-			lastIdx, lastRole, lastContent = i, role, all[i].Get("content")
+			lastIdx, lastRole, lastContent = i, role, e.originalMessage(i, all[i]).Get("content")
 		}
 		if lastIdx >= 0 {
 			break
@@ -162,12 +161,12 @@ func (e *RequestEnvelope) extractLeadingCommandWithSource(parse func(text string
 	}
 	var candidates []commandTextCandidate
 	switch {
-	case lastContent.Type == gjson.String:
+	case lastContent.Type == jsonpath.String:
 		candidates = append(candidates, commandTextCandidate{
 			path: idxPath, dropPath: dropPathFor("messages." + strconv.Itoa(lastIdx)), text: lastContent.String(), fromToolResult: isToolMessage,
 		})
 	case lastContent.IsArray():
-		lastContent.ForEach(func(key, block gjson.Result) bool {
+		lastContent.ForEach(func(key, block jsonpath.Result) bool {
 			blockPath := idxPath + "." + strconv.Itoa(int(key.Int()))
 			switch block.Get("type").String() {
 			case "text":
@@ -202,7 +201,7 @@ func (e *RequestEnvelope) extractLeadingCommandWithSource(parse func(text string
 				return true, fromToolResult
 			}
 		}
-		if newBody, err := sjson.SetBytes(e.body, candidate.path, stripped); err == nil {
+		if newBody, err := jsonpath.SetBytes(e.body, candidate.path, stripped); err == nil {
 			e.setBody(newBody)
 		}
 		return true, fromToolResult
@@ -249,24 +248,24 @@ func parseInCursorQuery[T any](text string, parse func(string) (T, bool, string)
 }
 
 func dropCommandBlock(body []byte, dropPath string, msgIdx int) ([]byte, bool) {
-	out, err := sjson.DeleteBytes(body, dropPath)
+	out, err := jsonpath.DeleteBytes(body, dropPath)
 	if err != nil {
 		return nil, false
 	}
 	msgPath := "messages." + strconv.Itoa(msgIdx)
-	if dropPath != msgPath && gjson.GetBytes(out, msgPath+".content").Get("#").Int() == 0 {
-		if out, err = sjson.DeleteBytes(out, msgPath); err != nil {
+	if dropPath != msgPath && jsonpath.GetBytes(out, msgPath+".content").Get("#").Int() == 0 {
+		if out, err = jsonpath.DeleteBytes(out, msgPath); err != nil {
 			return nil, false
 		}
 	}
-	if gjson.GetBytes(out, "messages").Get("#").Int() == 0 {
+	if jsonpath.GetBytes(out, "messages").Get("#").Int() == 0 {
 		return nil, false
 	}
 	return out, true
 }
 
-func toolResultCommandCandidates(blockPath string, content gjson.Result) []commandTextCandidate {
-	if content.Type == gjson.String {
+func toolResultCommandCandidates(blockPath string, content jsonpath.Result) []commandTextCandidate {
+	if content.Type == jsonpath.String {
 		return []commandTextCandidate{{
 			path:           blockPath + ".content",
 			text:           content.String(),
@@ -277,7 +276,7 @@ func toolResultCommandCandidates(blockPath string, content gjson.Result) []comma
 		return nil
 	}
 	var candidates []commandTextCandidate
-	content.ForEach(func(key, part gjson.Result) bool {
+	content.ForEach(func(key, part jsonpath.Result) bool {
 		if part.Get("type").String() == "text" {
 			candidates = append(candidates, commandTextCandidate{
 				path:           blockPath + ".content." + strconv.Itoa(int(key.Int())) + ".text",
@@ -298,7 +297,7 @@ func isConversationTurn(role string) bool {
 	return false
 }
 
-func followsAssistantToolUse(messages []gjson.Result, userIdx int) bool {
+func followsAssistantToolUse(messages []jsonpath.Result, userIdx int) bool {
 	prev := -1
 	for i := userIdx - 1; i >= 0; i-- {
 		if isConversationTurn(messages[i].Get("role").String()) {

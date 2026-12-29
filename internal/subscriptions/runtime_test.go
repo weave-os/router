@@ -1284,6 +1284,50 @@ func TestRuntimeRejectsDifferentCodexUserInSameWorkspace(t *testing.T) {
 	require.False(t, store.accounts[0].Enabled)
 }
 
+func TestRuntimeRejectsClaudeRefreshForADifferentAccount(t *testing.T) {
+	const enrolled = "11111111-1111-4111-8111-111111111111:22222222-2222-4222-8222-222222222222"
+	store := newRuntimeStore(&auth.SubscriptionAccount{
+		ID: "account-1", SubscriberID: "subscriber-1", EnrolledByAPIKeyID: "key-1", Provider: auth.SubscriptionProviderClaude,
+		ExternalAccountID: enrolled, Enabled: true,
+	})
+	store.refreshTokens["account-1"] = []byte("refresh-old")
+	refresher := runtimeRefreshFunc(func(context.Context, subscriptions.Provider, string) (subscriptions.RefreshedToken, error) {
+		return subscriptions.RefreshedToken{AccessToken: "access", RefreshToken: "refresh-new",
+			AccountID: "33333333-3333-4333-8333-333333333333:44444444-4444-4444-8444-444444444444", ExpiresAt: time.Now().Add(time.Hour)}, nil
+	})
+	runtime := subscriptions.NewRuntime(store, refresher, nil)
+	lease, _, err := runtime.Lease(context.Background(), testOwner, subscriptions.ProviderClaude, "session-1")
+	require.Error(t, err)
+	require.Empty(t, lease.AccessToken)
+	require.Empty(t, store.rotatedTokens["account-1"], "a token for another Claude account is never persisted")
+	require.Equal(t, []byte("refresh-old"), store.refreshTokens["account-1"])
+	require.False(t, store.accounts[0].Enabled)
+}
+
+func TestRuntimeAcceptsClaudeRefreshForTheEnrolledAccount(t *testing.T) {
+	const enrolled = "11111111-1111-4111-8111-111111111111:22222222-2222-4222-8222-222222222222"
+	for name, accountID := range map[string]string{"matching account": enrolled, "account omitted": ""} {
+		t.Run(name, func(t *testing.T) {
+			store := newRuntimeStore(&auth.SubscriptionAccount{
+				ID: "account-1", SubscriberID: "subscriber-1", EnrolledByAPIKeyID: "key-1", Provider: auth.SubscriptionProviderClaude,
+				ExternalAccountID: enrolled, Enabled: true,
+			})
+			store.refreshTokens["account-1"] = []byte("refresh-old")
+			refresher := runtimeRefreshFunc(func(context.Context, subscriptions.Provider, string) (subscriptions.RefreshedToken, error) {
+				return subscriptions.RefreshedToken{AccessToken: "access-new", RefreshToken: "refresh-new", AccountID: accountID, ExpiresAt: time.Now().Add(time.Hour)}, nil
+			})
+			runtime := subscriptions.NewRuntime(store, refresher, nil)
+			lease, present, err := runtime.Lease(context.Background(), testOwner, subscriptions.ProviderClaude, "session-1")
+			require.NoError(t, err)
+			require.True(t, present)
+			defer lease.Release()
+			require.Equal(t, "access-new", lease.AccessToken)
+			require.Equal(t, []byte("refresh-new"), store.refreshTokens["account-1"])
+			require.True(t, store.accounts[0].Enabled)
+		})
+	}
+}
+
 func TestRuntimeRetriesSavingRotatedTokenWithoutRefreshingAgain(t *testing.T) {
 	store := newRejectionStore(auth.SubscriptionProviderClaude)
 	store.persistFailures = 1

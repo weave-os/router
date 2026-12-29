@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"errors"
+	"net/http"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/policyregistry"
 	"weave-os/router/internal/refusal"
@@ -44,6 +45,7 @@ func WithAdminOrAuth(svc *auth.Service, byokRequiresOptIn bool) gin.HandlerFunc 
 }
 
 func WithAdminOnly(svc *auth.Service) gin.HandlerFunc {
+	crossOrigin := http.NewCrossOriginProtection()
 	return func(c *gin.Context) {
 		if !svc.AdminLoginEnabled() {
 			abortRefusal(c, refusal.AdminLoginDisabled, nil)
@@ -52,6 +54,11 @@ func WithAdminOnly(svc *auth.Service) gin.HandlerFunc {
 		principal := tryAdminCookie(c, svc)
 		if principal == nil {
 			abortRefusal(c, refusal.AdminSessionRequired, nil)
+			return
+		}
+		if err := crossOrigin.Check(c.Request); err != nil {
+			observability.FromGin(c).Warn("Admin request rejected by cross-origin protection", "err", err)
+			abortRefusal(c, refusal.AdminCrossOriginRejected, nil)
 			return
 		}
 		c.Set(ctxKeyAdminPrincipal, principal)

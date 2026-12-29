@@ -407,3 +407,43 @@ func TestHMMCostGateNormalizeStayPinReturnsToARecoveredPlan(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, providers.ProviderOpenRouter, got.Provider, "without a usable plan the preferred pin stays")
 }
+
+func TestHMMCostGateOpenAIResponsesDefaultCacheRetention(t *testing.T) {
+	const incumbent = "gpt-6.2-sol"
+	const challenger = "gpt-6.1-terra"
+	const inputTokens = 10_000
+	gate := hmm.CostGate{}
+	for _, tc := range []struct {
+		name         string
+		gap          time.Duration
+		prefixBroken bool
+		wantModel    string
+	}{
+		{name: "four minutes", gap: 4 * time.Minute, wantModel: incumbent},
+		{name: "ten minutes", gap: 10 * time.Minute, wantModel: incumbent},
+		{name: "thirty-one minutes", gap: 31 * time.Minute, wantModel: challenger},
+		{name: "broken prefix", gap: 10 * time.Minute, prefixBroken: true, wantModel: challenger},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			served := gate.Serve(hmm.CostGateInput{
+				Request: router.Request{EnabledProviders: map[string]struct{}{providers.ProviderOpenAI: {}}},
+				ActivePin: sessionpin.Pin{
+					Provider:             providers.ProviderOpenAI,
+					Model:                incumbent,
+					Reason:               hmm.HistoryReason,
+					LastTurnEndedAt:      gateNow.Add(-tc.gap),
+					PinnedUntil:          gateNow.Add(time.Hour),
+					LastInputTokens:      inputTokens,
+					LastCachedReadTokens: inputTokens,
+				},
+				Fresh:                router.Decision{Provider: providers.ProviderOpenAI, Model: challenger},
+				EstimatedInputTokens: inputTokens,
+				PrefixBroken:         tc.prefixBroken,
+				Now:                  gateNow,
+				Planner:              planner.EVConfig{CorrectedEconomics: true, ExpectedRemainingTurns: 3},
+			}, incumbent)
+			require.True(t, served.Planner.EvaluatedAgainstPin())
+			assert.Equal(t, tc.wantModel, served.Decision.Model, "planner: %+v", served.Planner)
+		})
+	}
+}
