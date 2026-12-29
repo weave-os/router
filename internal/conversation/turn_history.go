@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 )
 
@@ -21,6 +22,8 @@ func BetaArtifactHistoryFromContext(ctx context.Context) bool {
 }
 
 func StripClientHistory(ctx context.Context, log *slog.Logger, env *translate.RequestEnvelope, provider string) (context.Context, error) {
+	stage := timing.PathFrom(ctx).Start(timing.RequestParsing)
+	defer stage.End()
 	if err := env.StripCommandOutcomes(); err != nil {
 		return ctx, fmt.Errorf("strip command outcomes: %w", err)
 	}

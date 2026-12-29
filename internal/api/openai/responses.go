@@ -25,7 +25,7 @@ func ResponsesHandler(svc Responses, authSvc *auth.Service, vocab ingress.ErrorV
 		timing.PathFrom(c.Request.Context()).PrepareUntilDispatch()
 		log := observability.FromGin(c)
 
-		body, err := httpbody.Read(c.Request.Body)
+		body, err := httpbody.Read(c.Request.Context(), c.Request.Body)
 		if err != nil {
 			log.Debug("Failed to read request body", "err", err)
 			writeOpenAIError(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body.")

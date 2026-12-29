@@ -25,7 +25,7 @@ Every attribute is present whenever `version` is, unless its row says otherwise.
 | `<window>_unattributed_ns` | Time that no stage covers. |
 | `<window>_coarse_ns` | Time that only `preparation` covers. |
 | `<window>.stage.<stage>_ns` | Time the stage was active. Absent when the stage never ran. In `pre_dispatch`, `0` means it ran only after dispatch. |
-| `dropped_intervals` | Measurements lost to the 48-interval limit. Above `0`, unattributed time is overstated. |
+| `dropped_intervals` | Measurements lost to the 128-interval limit. Above `0`, unattributed time is overstated. |
 
 `<window>` is `total` or `pre_dispatch`.
 
@@ -33,11 +33,14 @@ Every attribute is present whenever `version` is, unless its row says otherwise.
 | --- | --- |
 | `auth`, `admission`, `billing` | Credential checks, serving and classifier-thread admission, and balance and spend gates. |
 | `preparation` | From the handler's start to the first dispatch. Broad by design. |
+| `request_read` | Receiving the request body. This includes the client's upload time, so a high value is not always Router's cost. |
+| `request_parsing` | Validating, parsing and cleaning the request body. |
+| `request_analysis` | Deriving what routing needs from the body: features, token estimates, session identity and Router commands. |
 | `selection` | The whole routing decision, including any classification or helper call inside it. |
 | `classification`, `classifier_rpc` | Classifier-thread work with its store and lock, and the classifier request as Router sees it. |
 | `helper_inference` | Handover and pre-compaction summaries. They never count as the first dispatch. |
 | `credentials` | Provider eligibility, funding authorization and subscription leases, including token refresh. |
-| `translation` | Building the provider request. |
+| `translation` | Choosing the provider request format and building the request. |
 | `transport` | From a provider request to its response headers, for each attempt. |
 | `await_output`, `streaming` | From headers to first output, then to the end of the stream. |
 | `upstream_body` | From headers to the end when no output was recognized, such as errors and non-streaming responses. |

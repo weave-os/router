@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -41,6 +42,7 @@ const (
 	streamDelay      = 100 * time.Millisecond
 	debitDelay       = 15 * time.Millisecond
 	recordDelay      = 5 * time.Millisecond
+	uploadDelay      = 25 * time.Millisecond
 )
 
 const tracedAnswer = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"synthetic\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-5\",\"content\":[],\"usage\":{\"input_tokens\":11,\"output_tokens\":0}}}\n\n" +
@@ -211,7 +213,24 @@ type tracedResponse struct {
 	flags     map[string]bool
 }
 
+type slowUpload struct{ io.Reader }
+
+func (u slowUpload) Read(p []byte) (int, error) {
+	n, err := u.Reader.Read(p)
+	if err == io.EOF {
+		time.Sleep(uploadDelay)
+	}
+	return n, err
+}
+
+const messagesTurn = `{"model":"claude-sonnet-4-5","stream":true,"max_tokens":4096,"messages":[{"role":"user","content":"synthetic turn"}]}`
+
 func serveTracedTurn(t *testing.T, engine *gin.Engine, tracing bool, clientTimeout time.Duration) tracedResponse {
+	t.Helper()
+	return serveTraced(t, engine, tracing, clientTimeout, "/v1/messages", strings.NewReader(messagesTurn))
+}
+
+func serveTraced(t *testing.T, engine *gin.Engine, tracing bool, clientTimeout time.Duration, path string, body io.Reader) tracedResponse {
 	t.Helper()
 	served := tracedResponse{ResponseRecorder: httptest.NewRecorder(), durations: map[string]time.Duration{}, flags: map[string]bool{}}
 	synctest.Test(t, func(t *testing.T) {
@@ -223,9 +242,8 @@ func serveTracedTurn(t *testing.T, engine *gin.Engine, tracing bool, clientTimeo
 			sampler = sdktrace.AlwaysSample()
 		}
 		tracer := sdktrace.NewTracerProvider(sdktrace.WithSampler(sampler), sdktrace.WithSpanProcessor(ended)).Tracer("synthetic")
-		ctx, serverSpan := tracer.Start(ctx, "POST /v1/messages")
-		body := `{"model":"claude-sonnet-4-5","stream":true,"max_tokens":4096,"messages":[{"role":"user","content":"synthetic turn"}]}`
-		request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", strings.NewReader(body))
+		ctx, serverSpan := tracer.Start(ctx, "POST "+path)
+		request := httptest.NewRequestWithContext(ctx, http.MethodPost, path, body)
 		request.Header.Set(auth.RouterKeyHeader, "rk_synthetic")
 		engine.ServeHTTP(served, request)
 		serverSpan.End()
@@ -277,6 +295,32 @@ func TestMessagesRouteExplainsTimeSpentOnItsOwnRecords(t *testing.T) {
 	require.Zero(t, served.durations["total_unattributed_ns"], "record keeping after dispatch must have its own stage: %v", records.calls)
 	require.GreaterOrEqual(t, served.durations["pre_dispatch.stage.bookkeeping_ns"], recordDelay)
 	require.Greater(t, served.durations["total.stage.bookkeeping_ns"], served.durations["pre_dispatch.stage.bookkeeping_ns"])
+}
+
+func TestMessagesRouteSeparatesClientUploadFromRouterWork(t *testing.T) {
+	engine := slowMessagesEngine(t, &slowBillingRepo{balanceMicros: 50_000_000}, &slowRecords{})
+	served := serveTraced(t, engine, true, time.Minute, "/v1/messages", slowUpload{strings.NewReader(messagesTurn)})
+	require.Equal(t, http.StatusOK, served.Code, served.Body.String())
+	require.Equal(t, uploadDelay, served.durations["pre_dispatch.stage.request_read_ns"])
+	require.Zero(t, served.durations["pre_dispatch.stage.admission_ns"], "a slow client upload is not admission work")
+	require.Equal(t, preparationDelay, served.durations["pre_dispatch_coarse_ns"])
+}
+
+func TestEveryRequestFormatReportsBodyStages(t *testing.T) {
+	for path, body := range map[string]string{
+		"/v1/messages":         messagesTurn,
+		"/v1/chat/completions": `{"model":"gpt-5","stream":true,"messages":[{"role":"user","content":"synthetic turn"}]}`,
+		"/v1/responses":        `{"model":"gpt-5","stream":true,"input":[{"role":"user","content":[{"type":"input_text","text":"synthetic turn"}]}]}`,
+		"/v1beta/models/gemini-3-pro-preview:streamGenerateContent": `{"contents":[{"role":"user","parts":[{"text":"synthetic turn"}]}]}`,
+	} {
+		t.Run(path, func(t *testing.T) {
+			engine := slowMessagesEngine(t, &slowBillingRepo{balanceMicros: 50_000_000}, &slowRecords{})
+			served := serveTraced(t, engine, true, time.Minute, path, strings.NewReader(body))
+			for _, stage := range []string{"request_read", "request_parsing", "request_analysis"} {
+				require.Contains(t, served.durations, "total.stage."+stage+"_ns", "status %d: %s", served.Code, served.Body.String())
+			}
+		})
+	}
 }
 
 func TestMessagesRouteReportsRefusalWithoutDispatch(t *testing.T) {

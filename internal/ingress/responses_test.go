@@ -14,7 +14,7 @@ import (
 
 func TestResponsesDispatchBodiesConvertsTheInboundBodyOffTerminalSurfaces(t *testing.T) {
 	body := []byte(`{"model":"gpt-5","input":[{"role":"user","content":"hi"}]}`)
-	native, conversion, err := ingress.Responses{}.DispatchBodies(body, "")
+	native, conversion, err := ingress.Responses{}.DispatchBodies(t.Context(), body, "")
 	require.NoError(t, err)
 	assert.JSONEq(t, string(body), string(native))
 	assert.Equal(t, body, conversion)

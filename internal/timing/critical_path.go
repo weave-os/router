@@ -26,6 +26,9 @@ const (
 	RetryWait
 	Settlement
 	Bookkeeping
+	RequestRead
+	RequestParsing
+	RequestAnalysis
 	stageCount
 )
 
@@ -35,12 +38,13 @@ var stageNames = [stageCount]string{
 	HelperInference: "helper_inference", Credentials: "credentials", Translation: "translation",
 	Transport: "transport", UpstreamBody: "upstream_body", AwaitOutput: "await_output",
 	Streaming: "streaming", RetryWait: "retry_wait", Settlement: "settlement",
-	Bookkeeping: "bookkeeping",
+	Bookkeeping: "bookkeeping", RequestRead: "request_read", RequestParsing: "request_parsing",
+	RequestAnalysis: "request_analysis",
 }
 
 func (s Stage) String() string { return stageNames[s] }
 
-const maxIntervals = 48
+const maxIntervals = 128
 
 type interval struct {
 	start, end time.Duration
@@ -101,6 +105,12 @@ func (t *StageTimer) End() {
 	}
 	t.path.record(t.stage, t.start, t.path.now())
 	t.path = nil
+}
+
+func Measure[T any](ctx context.Context, stage Stage, work func() T) T {
+	timer := PathFrom(ctx).Start(stage)
+	defer timer.End()
+	return work()
 }
 
 func (p *CriticalPath) PrepareUntilDispatch() {

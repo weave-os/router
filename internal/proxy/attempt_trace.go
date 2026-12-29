@@ -16,6 +16,7 @@ import (
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/telemetry/turnrecord"
+	"weave-os/router/internal/timing"
 )
 
 type attemptTraceContextKey struct{}
@@ -28,6 +29,8 @@ func withAttemptTrace(ctx context.Context, inbound []byte, h http.Header) contex
 	if attemptTraceFromContext(ctx) != nil {
 		return ctx
 	}
+	stage := timing.PathFrom(ctx).Start(timing.RequestParsing)
+	defer stage.End()
 	return context.WithValue(ctx, attemptTraceContextKey{}, dispatch.NewAttemptTrace(inbound, routingMarkerOptedOut(ctx, h)))
 }
 

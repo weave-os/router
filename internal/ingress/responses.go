@@ -12,7 +12,9 @@ import (
 
 type Responses struct{}
 
-func (Responses) DispatchBodies(body []byte, clientApp string) (nativeBody, conversionBody []byte, err error) {
+func (Responses) DispatchBodies(ctx context.Context, body []byte, clientApp string) (nativeBody, conversionBody []byte, err error) {
+	stage := timing.PathFrom(ctx).Start(timing.RequestParsing)
+	defer stage.End()
 	nativeBody, err = translate.StripRouterReasoningFromResponsesInput(body)
 	if err != nil {
 		return nil, nil, err

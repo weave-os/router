@@ -22,6 +22,7 @@ import (
 	"weave-os/router/internal/telemetry/capture"
 	"weave-os/router/internal/telemetry/iolog"
 	"weave-os/router/internal/telemetry/spans"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 )
 
@@ -58,7 +59,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 		log.Error("Failed to parse Gemini request", "err", parseErr)
 		return fmt.Errorf("parse request: %w", parseErr)
 	}
-	inboundLastUser := env.LastUserMessage()
+	inboundLastUser := timing.Measure(ctx, timing.RequestAnalysis, env.LastUserMessage)
 	inboundUserPrompt := routingEndsWithUserPrompt(ctx, env)
 	var responseBuffer *responseCostBuffer
 	if !env.Stream() {
@@ -70,7 +71,7 @@ func (s *Service) ProxyGeminiGenerateContent(ctx context.Context, body []byte, w
 			}
 		}()
 	}
-	feats := env.RoutingFeatures()
+	feats := timing.Measure(ctx, timing.RequestAnalysis, env.RoutingFeatures)
 	ctx = requestcontext.WithRequestImageCount(ctx, feats.ImageCount)
 	promptText, embedInput := conversation.TurnPromptText(feats)
 

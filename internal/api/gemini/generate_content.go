@@ -42,7 +42,7 @@ func GenerateContentHandler(svc GenerateContent, authSvc *auth.Service, vocab in
 			return
 		}
 
-		body, err := httpbody.Read(c.Request.Body)
+		body, err := httpbody.Read(c.Request.Context(), c.Request.Body)
 		if err != nil {
 			log.Debug("Failed to read request body", "err", err)
 			writeGeminiError(c, http.StatusBadRequest, "INVALID_ARGUMENT", "Failed to read request body.")

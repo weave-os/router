@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/turntype"
 	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
@@ -24,4 +25,8 @@ func timedTurnTranslation(ctx context.Context, prepare turnTranslation, env *tra
 	stage := timing.PathFrom(ctx).Start(timing.Translation)
 	defer stage.End()
 	return prepare(env, in, opts, turnType)
+}
+
+func requiresChatCompletions(ctx context.Context, env *translate.RequestEnvelope, capabilities router.ModelSpec) bool {
+	return timing.Measure(ctx, timing.Translation, func() bool { return env.RequiresChatCompletionsParams(capabilities) })
 }

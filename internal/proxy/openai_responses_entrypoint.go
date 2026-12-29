@@ -10,6 +10,7 @@ import (
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 )
 
@@ -27,11 +28,11 @@ func (s *Service) ProxyOpenAIResponses(ctx context.Context, body []byte, w http.
 	clientApp := requestcontext.ClientIdentityFrom(ctx).ClientApp
 	portableCodex := clientApp == requestcontext.ClientAppCodex
 	terminalResponses := requestcontext.SupportsResponsesTerminalSurfaces(clientApp)
-	if translate.FeedbackFooterInResponsesHistory(body) {
+	if timing.Measure(ctx, timing.RequestParsing, func() bool { return translate.FeedbackFooterInResponsesHistory(body) }) {
 		ctx = context.WithValue(ctx, responsesFooterEchoedContextKey{}, true)
 	}
 	ctx = withSubscriptionOnlyWarningEcho(ctx, body)
-	nativeBody, conversionBody, err := s.ingress.Responses.DispatchBodies(body, clientApp)
+	nativeBody, conversionBody, err := s.ingress.Responses.DispatchBodies(ctx, body, clientApp)
 	if err != nil {
 		return err
 	}
