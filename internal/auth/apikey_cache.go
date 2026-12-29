@@ -80,28 +80,41 @@ func (c *LRUAPIKeyCache) SetIfFresh(keyHash string, entry CachedKey, preReadSeq 
 		instID = entry.Installation.ID
 	}
 	c.mu.Lock()
-	invalidatedDuringRead := c.lastInvalidatedSeq[instID] > preReadSeq
-	c.mu.Unlock()
-	if invalidatedDuringRead {
-		return
+	if instID != "" {
+		if c.lastInvalidatedSeq[instID] > preReadSeq {
+			c.mu.Unlock()
+			return
+		}
+		c.indexLocked(instID, keyHash)
 	}
+	c.mu.Unlock()
 	c.positive.Add(keyHash, entry)
 	if instID == "" {
 		return
 	}
 	c.mu.Lock()
 	if c.lastInvalidatedSeq[instID] > preReadSeq {
+		if hashes, ok := c.byInstallation[instID]; ok {
+			delete(hashes, keyHash)
+			if len(hashes) == 0 {
+				delete(c.byInstallation, instID)
+			}
+		}
 		c.mu.Unlock()
 		c.positive.Remove(keyHash)
 		return
 	}
-	hashes, ok := c.byInstallation[instID]
+	c.indexLocked(instID, keyHash)
+	c.mu.Unlock()
+}
+
+func (c *LRUAPIKeyCache) indexLocked(installationID, keyHash string) {
+	hashes, ok := c.byInstallation[installationID]
 	if !ok {
 		hashes = make(map[string]struct{}, 1)
-		c.byInstallation[instID] = hashes
+		c.byInstallation[installationID] = hashes
 	}
 	hashes[keyHash] = struct{}{}
-	c.mu.Unlock()
 }
 
 func (c *LRUAPIKeyCache) InvalidateInstallation(installationID string) {

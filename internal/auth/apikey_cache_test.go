@@ -121,10 +121,29 @@ func TestLRUAPIKeyCache_EntryRefilledDuringEvictionStaysIndexed(t *testing.T) {
 	}
 }
 
+func TestLRUAPIKeyCache_InvalidationRemovesAnEntryAsSoonAsItIsVisible(t *testing.T) {
+	const installationID = "inst-A"
+	cache := auth.NewLRUAPIKeyCache(8, 8, time.Hour, time.Hour)
+	entry := auth.CachedKey{APIKey: &auth.APIKey{ID: "k1"}, Installation: &auth.Installation{ID: installationID}}
+	for range 5000 {
+		preReadSeq := cache.Generation()
+		var fill sync.WaitGroup
+		fill.Go(func() { cache.SetIfFresh("h1", entry, preReadSeq) })
+		for visible := false; !visible; {
+			_, visible = cache.Get("h1")
+		}
+		cache.InvalidateInstallation(installationID)
+		_, cached := cache.Get("h1")
+		fill.Wait()
+		require.False(t, cached, "the entry was visible before the invalidation could find it")
+	}
+}
+
 // TestLRUAPIKeyCache_InvalidationDuringSetEvictsOrphan covers the race where
-// InvalidateInstallation runs between positive.Add and the index write in
-// Set. Without the generation-counter recheck in Set, the entry would stay
-// in the LRU, orphaned until TTL. The true race is flaky to
+// Set indexes byInstallation before positive.Add completes while
+// InvalidateInstallation runs concurrently. Without the generation-counter
+// recheck in Set, the entry would land in the LRU after the index was
+// already cleared, orphaning it until TTL. The true race is flaky to
 // trigger, so this drives the same interleaving deterministically.
 func TestLRUAPIKeyCache_InvalidationDuringSetEvictsOrphan(t *testing.T) {
 	cache := auth.NewLRUAPIKeyCache(8, 8, time.Hour, time.Hour)
