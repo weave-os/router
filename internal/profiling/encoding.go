@@ -29,6 +29,17 @@ type capture struct {
 	samples     *profile.Profile
 }
 
+func parseRuntimeProfile(raw []byte) (*profile.Profile, error) {
+	if len(raw) > maxCompressedBytes {
+		return nil, fmt.Errorf("runtime profile is %d bytes compressed, limit %d", len(raw), maxCompressedBytes)
+	}
+	parsed, err := profile.ParseData(raw)
+	if err != nil {
+		return nil, fmt.Errorf("parse runtime profile: %w", err)
+	}
+	return parsed, nil
+}
+
 func stacksOnly(source *profile.Profile, profileType Type) (*profile.Profile, error) {
 	columns := make([]int, 0, len(typeColumns[profileType]))
 	selected := &profile.Profile{

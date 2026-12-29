@@ -187,16 +187,26 @@ func TestCaptureDropsPprofLabels(t *testing.T) {
 }
 
 func TestWindowsOverAnHourAreDropped(t *testing.T) {
+	var logs bytes.Buffer
 	store := &memoryStore{}
-	collector := newTestCollector(t, store, io.Discard)
-	samples, err := stacksOnly(syntheticSource(), TypeAllocSpace)
-	require.NoError(t, err)
-	start := time.Now().Add(-2 * time.Hour)
-	_, _, err = collector.write(t.Context(), capture{profileType: TypeAllocSpace, start: start, window: maxWindow + time.Millisecond, samples: samples}, nil)
-	require.ErrorContains(t, err, "profile window")
-	_, err = allocationsBetween(heapSnapshot{takenAt: start, allocations: samples}, heapSnapshot{takenAt: time.Now(), allocations: samples})
-	require.ErrorContains(t, err, "allocation window")
+	collector := newTestCollector(t, store, &logs)
+	collector.config.CPUDuration = 0
+	collector.baseline.takenAt = time.Now().Add(-maxWindow - time.Minute)
+	collector.captureCycle(t.Context())
 	assert.Empty(t, store.keys)
+	assert.Contains(t, logs.String(), "profile window")
+}
+
+func TestWindowLimits(t *testing.T) {
+	require.NoError(t, checkWindow(minWindow))
+	require.NoError(t, checkWindow(maxWindow))
+	require.ErrorContains(t, checkWindow(minWindow-1), "profile window")
+	require.ErrorContains(t, checkWindow(maxWindow+1), "profile window")
+}
+
+func TestOversizedRuntimeProfileIsRejectedBeforeParsing(t *testing.T) {
+	_, err := parseRuntimeProfile(make([]byte, maxCompressedBytes+1))
+	require.ErrorContains(t, err, "bytes compressed, limit")
 }
 
 func TestOversizedProfilesAreDropped(t *testing.T) {

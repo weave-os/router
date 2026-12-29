@@ -18,15 +18,15 @@ import (
 const (
 	MemorySampleBytes = 2 << 20
 
-	minInterval         = time.Minute
-	maxInterval         = 30 * time.Minute
-	minCPUDuration      = time.Second
-	maxCPUDuration      = 30 * time.Second
-	minIntervalPerCPU   = 10
-	minWindow           = time.Millisecond
-	maxWindow           = time.Hour
-	maxBytesPerDay      = 256 << 20
-	defaultWriteTimeout = 15 * time.Second
+	minInterval                   = time.Minute
+	maxInterval                   = 30 * time.Minute
+	minCPUDuration                = time.Second
+	maxCPUDuration                = 30 * time.Second
+	minIntervalToCPUDurationRatio = 10
+	minWindow                     = time.Millisecond
+	maxWindow                     = time.Hour
+	maxBytesPerDay                = 256 << 20
+	defaultWriteTimeout           = 15 * time.Second
 )
 
 type Config struct {
@@ -43,8 +43,8 @@ func (c Config) Validate() error {
 	if c.CPUDuration != 0 && (c.CPUDuration < minCPUDuration || c.CPUDuration > maxCPUDuration) {
 		return fmt.Errorf("CPU profile duration %s must be between %s and %s", c.CPUDuration, minCPUDuration, maxCPUDuration)
 	}
-	if c.CPUDuration*minIntervalPerCPU > c.Interval {
-		return fmt.Errorf("CPU profile duration %s must be at most 1/%d of the %s interval", c.CPUDuration, minIntervalPerCPU, c.Interval)
+	if c.CPUDuration*minIntervalToCPUDurationRatio > c.Interval {
+		return fmt.Errorf("CPU profile duration %s must be at most 1/%d of the %s interval", c.CPUDuration, minIntervalToCPUDurationRatio, c.Interval)
 	}
 	return c.Identity.validate()
 }
@@ -77,10 +77,10 @@ func (c *Collector) Run(ctx context.Context) {
 	if _, err := c.advanceBaseline(); err != nil {
 		c.logger.Warn("Allocation profile baseline failed", "err", err)
 	}
-	delay, err := randomDelay(c.config.Interval)
+	delay, err := rand.Int(rand.Reader, big.NewInt(int64(c.config.Interval)))
 	if err != nil {
 		c.logger.Warn("Profiling start delay failed", "err", err)
-	} else if !wait(ctx, delay) {
+	} else if !wait(ctx, time.Duration(delay.Int64())) {
 		return
 	}
 	ticker := time.NewTicker(c.config.Interval)
@@ -133,9 +133,12 @@ func captureCPU(ctx context.Context, duration time.Duration) (capture, error) {
 	if err := ctx.Err(); err != nil {
 		return capture{}, err
 	}
-	parsed, err := profile.ParseData(raw.Bytes())
+	if err := checkWindow(window); err != nil {
+		return capture{}, err
+	}
+	parsed, err := parseRuntimeProfile(raw.Bytes())
 	if err != nil {
-		return capture{}, fmt.Errorf("parse CPU profile: %w", err)
+		return capture{}, err
 	}
 	samples, err := stacksOnly(parsed, TypeCPU)
 	return capture{profileType: TypeCPU, start: start, window: window, samples: samples}, err
@@ -149,9 +152,9 @@ func (c *Collector) advanceBaseline() (*profile.Profile, error) {
 	if err := pprof.Lookup("allocs").WriteTo(&raw, 0); err != nil {
 		return nil, fmt.Errorf("read heap profile: %w", err)
 	}
-	heap, err := profile.ParseData(raw.Bytes())
+	heap, err := parseRuntimeProfile(raw.Bytes())
 	if err != nil {
-		return nil, fmt.Errorf("parse heap profile: %w", err)
+		return nil, err
 	}
 	allocations, err := stacksOnly(heap, TypeAllocSpace)
 	if err != nil {
@@ -166,12 +169,19 @@ func allocationsBetween(previous, current heapSnapshot) (capture, error) {
 		return capture{}, errors.New("allocation snapshot is missing")
 	}
 	window := current.takenAt.Sub(previous.takenAt)
-	if window < minWindow || window > maxWindow {
-		return capture{}, fmt.Errorf("allocation window %s must be between %s and %s", window, minWindow, maxWindow)
+	if err := checkWindow(window); err != nil {
+		return capture{}, err
 	}
 	previous.allocations.Scale(-1)
 	samples, err := profile.Merge([]*profile.Profile{previous.allocations, current.allocations})
 	return capture{profileType: TypeAllocSpace, start: previous.takenAt, window: window, samples: samples}, err
+}
+
+func checkWindow(window time.Duration) error {
+	if window < minWindow || window > maxWindow {
+		return fmt.Errorf("profile window %s must be between %s and %s", window, minWindow, maxWindow)
+	}
+	return nil
 }
 
 func (c *Collector) export(ctx context.Context, profileType Type, captured capture, captureErr error) {
@@ -189,12 +199,6 @@ func (c *Collector) export(ctx context.Context, profileType Type, captured captu
 func (c *Collector) write(ctx context.Context, captured capture, captureErr error) (string, int, error) {
 	if captureErr != nil {
 		return "", 0, captureErr
-	}
-	if captured.samples == nil {
-		return "", 0, errors.New("profile samples are missing")
-	}
-	if captured.window > maxWindow || (captured.profileType != TypeInuseSpace && captured.window < minWindow) {
-		return "", 0, fmt.Errorf("profile window %s must be between %s and %s", captured.window, minWindow, maxWindow)
 	}
 	captured.start = captured.start.Truncate(time.Millisecond)
 	captured.window = captured.window.Truncate(time.Millisecond)
@@ -220,14 +224,6 @@ func wait(ctx context.Context, duration time.Duration) bool {
 	case <-timer.C:
 		return true
 	}
-}
-
-func randomDelay(maximum time.Duration) (time.Duration, error) {
-	value, err := rand.Int(rand.Reader, big.NewInt(int64(maximum)))
-	if err != nil {
-		return 0, err
-	}
-	return time.Duration(value.Int64()), nil
 }
 
 type dailyBudget struct {

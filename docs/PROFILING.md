@@ -98,10 +98,15 @@ allocation site at each garbage collection, which may grow with uptime.
 ## Limits and failures
 
 - A profile over 4 MiB compressed or 32 MiB uncompressed is dropped, not cut short.
+  One already over 4 MiB when Go produces it is dropped before it is parsed. Go's
+  heap profile covers the whole life of the process, so a process that passes that
+  size stores no more allocation or heap profiles until it restarts.
 - Each process stores at most 256 MiB per UTC day. A restart resets the count,
   so this does not cap a fleet.
 - A write gets 15 seconds and one attempt. A failure logs `Profile dropped` and
-  collection continues at the next interval. Gaps are normal.
+  collection continues at the next interval. Gaps are normal. For a local
+  directory the timeout cannot interrupt a hung disk, so collection waits until
+  the disk recovers.
 - Shutdown abandons the capture in progress and does not wait for it.
 
 While profiling is on, the process samples heap allocations for its whole life
