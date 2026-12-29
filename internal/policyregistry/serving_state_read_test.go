@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"cloud.google.com/go/storage"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/api/option"
@@ -108,6 +110,42 @@ func TestGCSServingStateDownloadsEachGenerationOnce(t *testing.T) {
 	require.Equal(t, 1, fixture.payloadReads(), "an unchanged generation needs no second download")
 }
 
+func TestGCSServingStateDecodesEachGenerationOnce(t *testing.T) {
+	registry, fixture := newChecksummedGCSFixture(t)
+	active, _ := activateFixture(t, policyregistry.ServingStateSnapshot{}, fixtureSet("active"), servingEpoch)
+	current := active.State.Activations[active.State.CurrentActivationID]
+	const retained = 2000
+	for sequence := range int64(retained) {
+		superseded := current
+		superseded.ID, superseded.Sequence, superseded.SupersededAt = uuid.NewString(), sequence+1, &servingEpoch
+		active.State.Activations[superseded.ID] = superseded
+	}
+	current.Sequence, active.State.Sequence = retained+1, retained+1
+	active.State.Activations[current.ID] = current
+	fixture.replace(stateFixtureName, statePayloadFixture(t, active))
+
+	read := func() policyregistry.ServingStateSnapshot {
+		observed, err := registry.ReadServingState(context.Background(), policyregistry.TargetStable)
+		require.NoError(t, err)
+		return observed
+	}
+	require.Equal(t, active.State, read().State)
+	allocations := testing.AllocsPerRun(5, func() { read() })
+	require.Less(t, allocations, float64(2*retained), "a held state costs one allocation per retained activation to copy; decoding costs many")
+
+	var callers sync.WaitGroup
+	for range 8 {
+		callers.Go(func() {
+			observed, err := registry.ReadServingState(context.Background(), policyregistry.TargetStable)
+			if assert.NoError(t, err) {
+				clear(observed.State.Activations)
+			}
+		})
+	}
+	callers.Wait()
+	require.Equal(t, active.State, read().State, "callers never share an activation map")
+}
+
 func TestGCSServingStateFollowsTheAuthoritativeGenerationOnTheNextRead(t *testing.T) {
 	registry, fixture := newChecksummedGCSFixture(t)
 	ctx := context.Background()
@@ -156,4 +194,21 @@ func TestGCSServingStateFollowsTheAuthoritativeGenerationOnTheNextRead(t *testin
 	observed, err = read()
 	require.NoError(t, err)
 	require.Equal(t, policyregistry.ServingStateSnapshot{State: next.State, Generation: generation}, observed, "the current path still wins over the legacy one")
+}
+
+func TestAdmissionRefusesAStoreStateThatFailsValidation(t *testing.T) {
+	store, _, set := controllerFixture(t)
+	active := storedActivateFixture(t, store, policyregistry.ServingStateSnapshot{}, set, servingEpoch)
+	admission := policyregistry.ServingAdmission{Store: store}
+	decide := func(state policyregistry.ServingStateSnapshot) error {
+		store.states[policyregistry.TargetStable] = state
+		_, err := admission.Decide(context.Background(), policyregistry.SerializedAdmission{
+			Projection: policyregistry.AdmissionProjection{Target: policyregistry.TargetStable},
+			Clock:      func(context.Context) (time.Time, error) { return servingEpoch.Add(time.Minute), nil },
+		})
+		return err
+	}
+	require.NoError(t, decide(active))
+	active.State.Sequence++
+	require.ErrorContains(t, decide(active), "current activation is missing, superseded or withdrawn")
 }

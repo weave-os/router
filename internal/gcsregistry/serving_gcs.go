@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"maps"
 	"weave-os/router/internal/policyregistry"
 
 	"cloud.google.com/go/storage"
@@ -122,38 +123,39 @@ func (r *Registry) readServingStateObject(ctx context.Context, name string, targ
 	if err != nil {
 		return policyregistry.ServingStateSnapshot{}, classifyStorageError("read serving control-state attributes", err)
 	}
-	payload, held := r.heldStatePayload(name, attrs)
+	state, held := r.heldState(name, attrs)
 	if !held {
-		payload, err = r.readObject(ctx, name, attrs.Generation)
+		payload, err := r.readObject(ctx, name, attrs.Generation)
 		if err != nil {
 			return policyregistry.ServingStateSnapshot{}, err
 		}
+		if err := policyregistry.StrictDecode(payload, &state); err != nil {
+			return policyregistry.ServingStateSnapshot{}, err
+		}
+		if err := state.Validate(r.rootURI, target); err != nil {
+			return policyregistry.ServingStateSnapshot{}, err
+		}
+		r.states.Store(name, validatedState{generation: attrs.Generation, crc32c: crc32.Checksum(payload, castagnoli), state: state})
 	}
-	var state policyregistry.ServingControlState
-	if err := policyregistry.StrictDecode(payload, &state); err != nil {
-		return policyregistry.ServingStateSnapshot{}, err
-	}
-	if err := state.Validate(r.rootURI, target); err != nil {
-		return policyregistry.ServingStateSnapshot{}, err
-	}
-	if !held {
-		r.states.Store(name, statePayload{generation: attrs.Generation, crc32c: crc32.Checksum(payload, castagnoli), bytes: payload})
-	}
+	state.Activations = maps.Clone(state.Activations)
 	return policyregistry.ServingStateSnapshot{State: state, Generation: attrs.Generation}, nil
 }
 
-type statePayload struct {
+type validatedState struct {
 	generation int64
 	crc32c     uint32
-	bytes      []byte
+	state      policyregistry.ServingControlState
 }
 
 var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 
-func (r *Registry) heldStatePayload(name string, current *storage.ObjectAttrs) ([]byte, bool) {
+func (r *Registry) heldState(name string, current *storage.ObjectAttrs) (policyregistry.ServingControlState, bool) {
 	stored, _ := r.states.Load(name)
-	payload, ok := stored.(statePayload)
-	return payload.bytes, ok && payload.generation == current.Generation && payload.crc32c == current.CRC32C
+	held, ok := stored.(validatedState)
+	if !ok || held.generation != current.Generation || held.crc32c != current.CRC32C {
+		return policyregistry.ServingControlState{}, false
+	}
+	return held.state, true
 }
 
 func (r *Registry) CompareAndSwapServingState(ctx context.Context, next policyregistry.ServingControlState, expectedGeneration int64) (policyregistry.ServingStateSnapshot, error) {
