@@ -118,7 +118,10 @@ fi
 
 run_install
 # Reinstall must upgrade the legacy 128K managed context limit.
-jq '.provider.weave.models.auto.limit.context = 128000' "$config" >"$config.tmp"
+# A model the user declared for `opencode run --model weave/<model>` must
+# survive re-install.
+jq '.provider.weave.models.auto.limit.context = 128000
+  | .provider.weave.models["qwen/qwen3-coder-next"] = {"name": "Qwen3 Coder Next"}' "$config" >"$config.tmp"
 mv "$config.tmp" "$config"
 install_output="$(run_install_output)"
 grep -Fq "npx @weave-os/router login claude" <<<"$install_output" || fail "install did not print the managed enrollment command"
@@ -149,6 +152,16 @@ rm -rf "$claude_settings_dir"
 [ "$(jq -r '.provider.weave.models.auto.limit.output' "$config")" = "32000" ] || fail "virtual model output limit is missing"
 [ "$(jq -r '.provider.weave.models.auto.reasoning' "$config")" = "true" ] || fail "virtual model reasoning capability is missing"
 [ "$(jq -r '.provider.weave.models.auto.attachment' "$config")" = "true" ] || fail "virtual model attachment capability is missing"
+[ "$(jq -r '.provider.weave.models["qwen/qwen3-coder-next"].name' "$config")" = "Qwen3 Coder Next" ] || fail "reinstall dropped a user-declared weave model"
+[ "$(jq -r '.provider.weave.options.headers["X-Weave-Model-Passthrough"]' "$config")" = "1" ] || fail "install did not send the model passthrough header"
+[ "$(jq -r '.provider.weave.options.headers["X-App"]' "$config")" = "opencode" ] || fail "install dropped the X-App header"
+# A non-object provider.weave must still be repaired, not abort the merge.
+for broken in false '"weave"' '[]' '{"models": "bad"}'; do
+  jq --argjson broken "$broken" '.provider.weave = $broken' "$config" >"$config.tmp"
+  mv "$config.tmp" "$config"
+  run_install
+  [ "$(jq -r '.provider.weave.models.auto.limit.context' "$config")" = "500000" ] || fail "reinstall did not repair provider.weave=$broken"
+done
 [ "$(jq -r '.provider.other.name' "$config")" = "Other" ] || fail "install replaced an unrelated provider"
 [ "$(jq -r '(.providers // {}) | has("weave")' "$config")" = "false" ] || fail "install left the legacy providers.weave block"
 [ "$(jq -r '(.providers // {}) | has("weave-claude")' "$config")" = "false" ] || fail "install left the legacy providers.weave-claude block"
