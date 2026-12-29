@@ -1,0 +1,21 @@
+internal/server/middleware/serving_admission_json_test.go
+  s_d53f2192a78828::t_041d8585af18de 1-69
+internal/server/middleware/serving_admission.go
+  s_d53f2192a78828::t_72aa7a8eaea914 56-57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f6d8ac908b065b8a888894ffaca7030662379ace",
+  "prompts": {},
+  "sessions": {
+    "s_d53f2192a78828": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4198ccaa-858d-4444-9c34-e4097b2f4591",
+        "model": "unknown"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
