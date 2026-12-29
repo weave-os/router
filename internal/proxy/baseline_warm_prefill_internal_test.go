@@ -88,7 +88,7 @@ func TestApplySwitchHistory_ReadsThePriorTurnFromTheSelectedPin(t *testing.T) {
 // Gateway and Wafer Anthropic bindings report usage in the Anthropic shape,
 // so their cache counters are disjoint from input_tokens like first-party.
 func TestPriorPromptTokens_AnthropicFamilyAddsDisjointCacheCounters(t *testing.T) {
-	for _, provider := range []string{providers.ProviderAnthropic, providers.ProviderAnthropicGateway, providers.ProviderWaferAnthropic, providers.ProviderConcentrateAnthropic} {
+	for _, provider := range []string{providers.ProviderAnthropic, providers.ProviderAnthropicGateway, providers.ProviderWaferAnthropic, providers.ProviderConcentrateAnthropic, providers.ProviderScenepondAnthropic} {
 		pin := sessionpin.Pin{Provider: provider, LastInputTokens: 2_000, LastCachedReadTokens: 90_000, LastCachedWriteTokens: 8_000}
 		assert.Equal(t, 100_000, routingpolicy.PriorPromptTokens(pin), provider)
 	}

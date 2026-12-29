@@ -55,6 +55,8 @@ const (
 	ProviderWaferAnthropic       = "wafer_anthropic"
 	ProviderConcentrate          = "concentrate"
 	ProviderConcentrateAnthropic = "concentrate_anthropic"
+	ProviderScenepond            = "scenepond"
+	ProviderScenepondAnthropic   = "scenepond_anthropic"
 	ProviderAnthropicGateway     = "anthropic_gateway"
 	ProviderOpenAIGateway        = "openai_gateway"
 )
@@ -85,6 +87,8 @@ var ProviderFamilies = map[string]TranslationFamily{
 	ProviderWaferAnthropic:       FamilyAnthropic,
 	ProviderConcentrate:          FamilyOpenAICompat,
 	ProviderConcentrateAnthropic: FamilyAnthropic,
+	ProviderScenepond:            FamilyOpenAICompat,
+	ProviderScenepondAnthropic:   FamilyAnthropic,
 	ProviderAnthropicGateway:     FamilyAnthropic,
 	ProviderOpenAIGateway:        FamilyOpenAICompat,
 }
@@ -107,7 +111,8 @@ func IsGateway(provider string) bool {
 }
 
 func SupportsAnthropicServerTools(provider string) bool {
-	return FamilyFor(provider) == FamilyAnthropic && !IsGateway(provider) && provider != ProviderConcentrateAnthropic
+	return FamilyFor(provider) == FamilyAnthropic && !IsGateway(provider) &&
+		provider != ProviderConcentrateAnthropic && provider != ProviderScenepondAnthropic
 }
 
 func AllProviders() []string {
@@ -149,6 +154,8 @@ var APIKeyEnvVars = map[string]string{
 	ProviderWaferAnthropic:       "WAFER_API_KEY",
 	ProviderConcentrate:          "CONCENTRATE_API_KEY",
 	ProviderConcentrateAnthropic: "CONCENTRATE_API_KEY",
+	ProviderScenepond:            "SCENEPOND_API_KEY",
+	ProviderScenepondAnthropic:   "SCENEPOND_API_KEY",
 	ProviderAnthropicGateway:     "ANTHROPIC_GATEWAY_TOKEN",
 	ProviderOpenAIGateway:        "OPENAI_GATEWAY_TOKEN",
 }
@@ -169,40 +176,6 @@ func RequiresBaseURL(provider string) bool {
 
 func OutputExcludesReasoning(provider string) bool {
 	return provider == ProviderXAI
-}
-
-var HopByHopHeaders = map[string]struct{}{
-	"Connection":          {},
-	"Keep-Alive":          {},
-	"Proxy-Authenticate":  {},
-	"Proxy-Authorization": {},
-	"Te":                  {},
-	"Trailer":             {},
-	"Transfer-Encoding":   {},
-	"Upgrade":             {},
-}
-
-func CopyUpstreamHeaders(w http.ResponseWriter, resp *http.Response) {
-	dynamicHop := make(map[string]struct{})
-	for _, v := range resp.Header.Values("Connection") {
-		for _, name := range strings.Split(v, ",") {
-			if name = strings.TrimSpace(name); name != "" {
-				dynamicHop[http.CanonicalHeaderKey(name)] = struct{}{}
-			}
-		}
-	}
-	for k, vs := range resp.Header {
-		canon := http.CanonicalHeaderKey(k)
-		if _, hop := HopByHopHeaders[canon]; hop {
-			continue
-		}
-		if _, hop := dynamicHop[canon]; hop {
-			continue
-		}
-		for _, v := range vs {
-			w.Header().Add(k, v)
-		}
-	}
 }
 
 var ErrNotImplemented = errors.New("provider: not implemented")

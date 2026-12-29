@@ -52,3 +52,13 @@ func TestWithSharedSurfaceKeysIgnoresOtherProviders(t *testing.T) {
 	assert.Equal(t, keys, credentials.WithSharedSurfaceKeys(keys))
 	assert.Nil(t, credentials.WithSharedSurfaceKeys(nil))
 }
+
+func TestWithSharedSurfaceKeysAddsScenepondMessagesSurface(t *testing.T) {
+	stored := &auth.ExternalAPIKey{ID: "ext-sp", Provider: providers.ProviderScenepond, Plaintext: []byte("sk-sp-byok"), FundingPriority: auth.FundingPriorityKeyFirst}
+	got := credentials.WithSharedSurfaceKeys([]*auth.ExternalAPIKey{stored})
+
+	require.Len(t, got, 2)
+	assert.Same(t, stored, got[0])
+	assert.Equal(t, providers.ProviderScenepondAnthropic, got[1].Provider)
+	assert.Equal(t, stored.Plaintext, got[1].Plaintext)
+}

@@ -43,6 +43,8 @@ var providerDisplayNames = map[string]string{
 	providers.ProviderWaferAnthropic:       "Wafer",
 	providers.ProviderConcentrate:          "Concentrate",
 	providers.ProviderConcentrateAnthropic: "Concentrate",
+	providers.ProviderScenepond:            "Scenepond",
+	providers.ProviderScenepondAnthropic:   "Scenepond",
 }
 
 func providerDisplayNameFor(provider, baseURL string) string {

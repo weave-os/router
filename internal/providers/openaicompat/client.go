@@ -30,6 +30,7 @@ const (
 	MetaBaseURL          = "https://api.meta.ai/v1"
 	WaferBaseURL         = "https://pass.wafer.ai/v1"
 	ConcentrateBaseURL   = "https://api.concentrate.ai/v1"
+	ScenepondBaseURL     = "https://open.scenepond.ai/v1"
 )
 
 func MiniMaxBaseURL(region string) string {
