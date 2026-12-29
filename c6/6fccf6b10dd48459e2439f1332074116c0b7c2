@@ -1,0 +1,28 @@
+internal/profiling/cycle_test.go
+  s_f1e444e7d6a3b2::t_0680946f2246f0 190,192-195,197-209
+internal/profiling/collector.go
+  s_f1e444e7d6a3b2::t_d3b90329045121 80,83
+  s_f1e444e7d6a3b2::t_0680946f2246f0 21-29,46-47,136-139,141,155,157,172-173,180-184
+  s_f1e444e7d6a3b2::t_a47afee26d5fb8 185-186
+docs/PROFILING.md
+  s_f1e444e7d6a3b2::t_80a14f099ebc83 101-103
+  s_f1e444e7d6a3b2::t_0680946f2246f0 107-109
+internal/profiling/encoding.go
+  s_f1e444e7d6a3b2::t_0680946f2246f0 32-42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c66fccf6b10dd48459e2439f1332074116c0b7c2",
+  "prompts": {},
+  "sessions": {
+    "s_f1e444e7d6a3b2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d7a965d-d60d-4834-b321-3414080f6f6a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
