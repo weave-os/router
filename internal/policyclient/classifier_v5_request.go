@@ -42,7 +42,13 @@ func marshalClassifierRequestV5(query policy.Query) ([]byte, error) {
 		return nil, errors.New("v5 classifier request requires API, release, selection, and variant identities")
 	}
 	messageLimits := classifierRouteMessageLimits(query)
-	messages := convertRouteMessages(query.ConversationMessages, messageLimits)
+	conversation := query.ConversationMessages
+	if query.InteractionStateInputs && query.ClassifierVariantID != policy.ClassifierVariantQwen {
+		if boundary := userTextIndex(conversation); boundary >= 0 {
+			conversation = conversation[:boundary+1]
+		}
+	}
+	messages := convertRouteMessages(conversation, messageLimits)
 	for i := range messages {
 		if messages[i].Role == "developer" {
 			messages[i].Role = "system"
