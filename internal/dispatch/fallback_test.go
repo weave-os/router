@@ -23,6 +23,9 @@ type fakeCoverage struct {
 	stateModels    bool
 	covered        bool
 	paidForbidden  bool
+	keyFunds       bool
+	keyFundsAfter  int
+	budgetAfter    int
 	attempts       int
 	apiOnlyEntered bool
 	intendedModel  string
@@ -45,7 +48,12 @@ func (c *fakeCoverage) WithAPIOnly(ctx context.Context) context.Context {
 	return ctx
 }
 func (c *fakeCoverage) PaidFallbackForbidden(context.Context) bool { return c.paidForbidden }
-func (c *fakeCoverage) RotationBudgetSpent(context.Context) bool   { return false }
+func (c *fakeCoverage) CustomerKeyFunds(context.Context, string) bool {
+	return c.keyFunds || c.keyFundsAfter > 0 && c.attempts >= c.keyFundsAfter
+}
+func (c *fakeCoverage) RotationBudgetSpent(context.Context) bool {
+	return c.budgetAfter > 0 && c.attempts >= c.budgetAfter
+}
 func (c *fakeCoverage) NoteIntendedModel(_ context.Context, model string) {
 	c.intendedModel = model
 }
@@ -151,4 +159,93 @@ func TestFallbackAlternativesFallBackToAPIOnlyWhenPaidFallbackAllowed(t *testing
 	assert.True(t, coverage.apiOnlyEntered)
 	assert.Zero(t, creds.cleared)
 	assert.Equal(t, []string{"provider-a", "provider-a", "provider-a"}, creds.resolved)
+}
+
+func TestFallbackAlternativesTrySameProviderSeatsThenCustomerKeyBeforeOtherProviders(t *testing.T) {
+	coverage := &fakeCoverage{keyFunds: true, paidForbidden: true}
+	creds := &fakeFallbackCredentials{}
+	in := dispatch.FailoverInputs{
+		InitialDecision: router.Decision{Model: "model-a", Provider: "provider-a"},
+		Alternatives: []router.Decision{
+			{Model: "model-c", Provider: "provider-b"},
+			{Model: "model-b", Provider: "provider-a"},
+		},
+		BuildAlternative: func(router.Decision) (dispatch.UpstreamAttempt, error) { return nil, nil },
+	}
+	_, err := fallbackWith(coverage, creds).Dispatch(context.Background(), in)
+
+	require.ErrorIs(t, err, dispatch.ErrDispatchWithoutPurpose)
+	assert.True(t, coverage.apiOnlyEntered)
+	assert.Equal(t, 3, coverage.attempts)
+	assert.Equal(t, []string{"provider-a", "provider-a", "provider-a", "provider-b"}, creds.resolved)
+}
+
+func TestFallbackAlternativesTryCustomerKeyUnlockedByASubscriptionRefusal(t *testing.T) {
+	coverage := &fakeCoverage{keyFundsAfter: 1, paidForbidden: true}
+	creds := &fakeFallbackCredentials{}
+	in := dispatch.FailoverInputs{
+		InitialDecision:  router.Decision{Model: "model-a", Provider: "provider-a"},
+		Alternatives:     []router.Decision{{Model: "model-c", Provider: "provider-b"}},
+		BuildAlternative: func(router.Decision) (dispatch.UpstreamAttempt, error) { return nil, nil },
+	}
+	_, err := fallbackWith(coverage, creds).Dispatch(context.Background(), in)
+
+	require.ErrorIs(t, err, dispatch.ErrDispatchWithoutPurpose)
+	assert.True(t, coverage.apiOnlyEntered)
+	assert.Equal(t, []string{"provider-a", "provider-a", "provider-b"}, creds.resolved)
+}
+
+func TestFallbackAlternativesTryCustomerKeyAfterRotationBudgetIsSpent(t *testing.T) {
+	coverage := &fakeCoverage{keyFunds: true, budgetAfter: 1, paidForbidden: true}
+	creds := &fakeFallbackCredentials{}
+	in := dispatch.FailoverInputs{
+		InitialDecision: router.Decision{Model: "model-a", Provider: "provider-a"},
+		Alternatives: []router.Decision{
+			{Model: "model-b", Provider: "provider-a"},
+			{Model: "model-c", Provider: "provider-b"},
+		},
+		BuildAlternative: func(router.Decision) (dispatch.UpstreamAttempt, error) { return nil, nil },
+	}
+	_, err := fallbackWith(coverage, creds).Dispatch(context.Background(), in)
+
+	require.ErrorIs(t, err, dispatch.ErrDispatchWithoutPurpose)
+	assert.True(t, coverage.apiOnlyEntered)
+	assert.Equal(t, 1, coverage.attempts)
+	assert.Equal(t, []string{"provider-a", "provider-a"}, creds.resolved)
+}
+
+func TestFallbackAlternativesKeepRankWhenCustomerKeyCannotFund(t *testing.T) {
+	coverage := &fakeCoverage{paidForbidden: true}
+	creds := &fakeFallbackCredentials{}
+	in := dispatch.FailoverInputs{
+		InitialDecision: router.Decision{Model: "model-a", Provider: "provider-a"},
+		Alternatives: []router.Decision{
+			{Model: "model-c", Provider: "provider-b"},
+			{Model: "model-b", Provider: "provider-a"},
+		},
+		BuildAlternative: func(router.Decision) (dispatch.UpstreamAttempt, error) { return nil, nil },
+	}
+	_, err := fallbackWith(coverage, creds).Dispatch(context.Background(), in)
+
+	require.ErrorIs(t, err, errPoolExhausted)
+	assert.False(t, coverage.apiOnlyEntered)
+	assert.Equal(t, []string{"provider-a", "provider-b", "provider-a"}, creds.resolved)
+}
+
+func TestFallbackAlternativesTryCustomerKeyUnlockedByALaterSeatRefusal(t *testing.T) {
+	coverage := &fakeCoverage{keyFundsAfter: 2, paidForbidden: true}
+	creds := &fakeFallbackCredentials{}
+	in := dispatch.FailoverInputs{
+		InitialDecision: router.Decision{Model: "model-a", Provider: "provider-a"},
+		Alternatives: []router.Decision{
+			{Model: "model-c", Provider: "provider-b"},
+			{Model: "model-b", Provider: "provider-a"},
+		},
+		BuildAlternative: func(router.Decision) (dispatch.UpstreamAttempt, error) { return nil, nil },
+	}
+	_, err := fallbackWith(coverage, creds).Dispatch(context.Background(), in)
+
+	require.ErrorIs(t, err, dispatch.ErrDispatchWithoutPurpose)
+	assert.True(t, coverage.apiOnlyEntered)
+	assert.Equal(t, []string{"provider-a", "provider-b", "provider-a", "provider-a"}, creds.resolved)
 }
