@@ -26,6 +26,7 @@ Index of Markdown documentation in the `router/` repo.
 | [ROUTER_ARCHITECTURE.md](ROUTER_ARCHITECTURE.md) | Serving and router layers, atoms with their owner packages, the strategy contract and the check that enforces each rule. |
 | [ENDPOINTS.md](ENDPOINTS.md) | API endpoints, health checks, and cost response fields. |
 | [CONFIGURATION.md](CONFIGURATION.md) | Environment variables, provider keys (gateways, model aliases, key-pair auth), BYOK encryption, OTel knobs. |
+| [PROFILING.md](PROFILING.md) | Opt-in CPU and allocation profiling: settings, object layout, units, privacy, limits and failure behavior. |
 | [INFERENCE_BOUNDARY.md](INFERENCE_BOUNDARY.md) | Inference operation inventory, policy-boundary exceptions, and staged migration enforcement. |
 | [POLICY_INFERENCE.md](POLICY_INFERENCE.md) | Generated static registry of inference purposes, selection policy, constraints, fallback, and migration status. |
 | [ANALYTICS_EXPORT.md](ANALYTICS_EXPORT.md) | Deprecated `/v1/analytics/*` raw routing-decision export: read-only keys, cursor paging, row grain, field reference. |
