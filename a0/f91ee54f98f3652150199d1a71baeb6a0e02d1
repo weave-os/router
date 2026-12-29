@@ -1,0 +1,21 @@
+internal/providers/openai/codex_wire_shape.go
+  s_a017f32a97701d::t_e1b58a5bb3483b 5,27-29,44-75
+internal/providers/openai/codex_wire_shape_scan_internal_test.go
+  s_a017f32a97701d::t_8d3872c520ea2f 1-99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a0f91ee54f98f3652150199d1a71baeb6a0e02d1",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

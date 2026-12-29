@@ -1,0 +1,264 @@
+internal/providers/openai/codex_response_collector.go
+  h_16c9377d4ebc00 8,86
+internal/translate/anthropic_final_assistant.go
+  h_16c9377d4ebc00 8,31,40,46,56,65,68,77,87,93
+internal/translate/anthropic_footer.go
+  h_16c9377d4ebc00 9,88,98,136
+internal/translate/anthropic_images.go
+  h_16c9377d4ebc00 12,49-50
+internal/translate/anthropic_marker.go
+  h_16c9377d4ebc00 7,159-160,189,194,209,212
+internal/translate/anthropic_sampling.go
+  h_16c9377d4ebc00 4,19,30,44-45
+internal/translate/anthropic_sse_tool_blocks.go
+  h_16c9377d4ebc00 6,9
+internal/translate/anthropic_stream_error.go
+  h_16c9377d4ebc00 7,39,42,65-67,78,92,96
+internal/translate/anthropic_system_placement.go
+  h_16c9377d4ebc00 8,12,24,47,62,87,174,194
+internal/translate/anthropic_tool_reference.go
+  h_16c9377d4ebc00 6,22-23,34,68
+internal/translate/assistant_echo.go
+  h_16c9377d4ebc00 6,18,23,28,39,41,48
+internal/translate/autonomy_append.go
+  h_16c9377d4ebc00 7,23,29-30,32-33,35
+internal/translate/available_tools.go
+  h_16c9377d4ebc00 7,15,20,48,54,76
+internal/translate/cache_control.go
+  h_16c9377d4ebc00 10,296,305-306,311,315
+internal/translate/chat_tool_call_id_clamp.go
+  h_16c9377d4ebc00 9,32,49,52,57,71,79
+internal/translate/claude_route.go
+  h_16c9377d4ebc00 3,12,22,26,28,32-33,53,57,66,86
+internal/translate/claudecode_tool_filter.go
+  h_16c9377d4ebc00 8,133,139,153,160,192-193,195-196,230,245,262,276,291,313,323
+internal/translate/client_compaction.go
+  h_16c9377d4ebc00 6,10,14,30,36,41,50
+internal/translate/client_response_text.go
+  h_16c9377d4ebc00 8,16-17,32,35-36,44,49,56
+internal/translate/codex_agent.go
+  h_16c9377d4ebc00 6,12,19,21,51
+internal/translate/codex_skill_turn.go
+  h_16c9377d4ebc00 6,17,30
+internal/translate/codex_tool_timing.go
+  h_16c9377d4ebc00 8,25,73
+internal/translate/command_history.go
+  h_16c9377d4ebc00 7,35,41,68,103,113,125,148,178,218,227,229,233,236,244,274,286,297,351,358
+internal/translate/command_replay.go
+  h_16c9377d4ebc00 9,43,58,65,72,90,102,119
+internal/translate/comment_invariants_internal_test.go
+  h_16c9377d4ebc00 13-14,39-41
+internal/translate/configuration_hashes.go
+  h_16c9377d4ebc00 8,15
+internal/translate/conversation_messages.go
+  h_16c9377d4ebc00 8,66,69,101,128,153,160,165,184,189,203,208,228,237,242,269,274,291,297,303,311,316
+internal/translate/crossformat.go
+  h_16c9377d4ebc00 6,21,36,38,40,45,61
+internal/translate/devin_skill_turn.go
+  h_16c9377d4ebc00 10,36,50,55,64,74
+internal/translate/devin_skill_turn_test.go
+  h_16c9377d4ebc00 9-10,48,58
+internal/translate/effort_responses.go
+  h_16c9377d4ebc00 6,15
+internal/translate/emit_anthropic.go
+  h_16c9377d4ebc00 14,91,94,112,115,118,150,153,155,158,223,244,279,351-352,377,400,408,417,420,423,468,493,506,520,531-532,545,566,571,581,585,599,605,629,641,688,736,749,756,769,778,798,805,809,813,815,820,831-832,834,843,852-853,858,868,872,884,902,912,921,926,936,942,949,986,1163-1164,1174
+internal/translate/emit_gemini.go
+  h_16c9377d4ebc00 12,32,36,46,101,104,108,112,206,209,213,240,290,292,298,300,338,351,361,364,376,408,443,448,453,455,458,463,488,491,495-496,528,649,651,657,659,704,706,712,714,722,743,828,833,838,841,895,898,906
+internal/translate/emit_gemini_system.go
+  h_16c9377d4ebc00 3,5,7,13,17-18
+internal/translate/emit_openai.go
+  h_16c9377d4ebc00 11,18,58,88,96,104,126,137,157,164,170,183-184,226,244,249,268,311-312,318-319,332,335,359,362,372,400,402,404,409,425,432,435,445,484,506,509,517,527,530,560,584,597,653,663,675,678,686
+internal/translate/emit_openai_chat_turns.go
+  h_16c9377d4ebc00 3,5-6,13,22
+internal/translate/emit_openai_responses.go
+  h_16c9377d4ebc00 9,58,66,74,84,89,151,153,164,168,172,175,178,183,186,220,264,271,290,295,299,312,354,380,382,392-393,397,461,496,498,500,505
+internal/translate/emit_openai_responses_from_openai.go
+  h_16c9377d4ebc00 4,19,54,60-62,64,71,84-85,88,91,106,110,129,157-158,166,186-187,194,203,222,250,252,293
+internal/translate/empty_completion.go
+  h_16c9377d4ebc00 8,48,61-62,65,69-70,78,86,101,110,149,159,168,188
+internal/translate/envelope.go
+  h_16c9377d4ebc00 11,99-100,107,111,130,142,176,210,215,229,232,252,255,275,298,307,309,312,317,330-331,404,409,413,423,442,446,453,463,468,498,509,515-516,520,599,626,642,667,678,686,692
+internal/translate/envelope_overrides.go
+  h_16c9377d4ebc00 9,135,243,252,267,270,273,280,282,285,287,290,293,295,326,335,339,356
+internal/translate/envelope_overrides_internal_test.go
+  h_16c9377d4ebc00 13-14,335
+internal/translate/envelope_root_members.go
+  h_16c9377d4ebc00 7,16
+internal/translate/escalation_observation.go
+  h_16c9377d4ebc00 8,112,207,210-211,217,260,323,326,329,357,367,417,419,422-423,433,440,447-448
+internal/translate/escalation_response.go
+  h_16c9377d4ebc00 10,88,91,95,97,120,128,160,189,199,244,268,304,338,366
+internal/translate/escalation_tool_result.go
+  h_16c9377d4ebc00 7,36,44,56-57,67
+internal/translate/fastmode.go
+  h_16c9377d4ebc00 6,19,22,28,39
+internal/translate/features.go
+  h_16c9377d4ebc00 7,71-72,124,126,130,133,160,175-176,187,190,212,216-217,227,236,262,292,297,314,318,324,328,335,349,357,370,428,432,439,468,472-473,481,486,501,509
+internal/translate/features_gemini.go
+  h_16c9377d4ebc00 6,10,18,21,48,63,85,88,95,109,114,130-131,144,148,150,170,198,202-203
+internal/translate/features_images.go
+  h_16c9377d4ebc00 6,65,73,83,87,109-110
+internal/translate/features_openai.go
+  h_16c9377d4ebc00 6,10,16,19
+internal/translate/features_tool_calls.go
+  h_16c9377d4ebc00 3,5,10,20,24,37,42
+internal/translate/first_routed_prompt.go
+  h_16c9377d4ebc00 11,36,47,50,75,92,103,127,129,132,136,213,250,254,262,266,273,283,290-291,307,339,349,363,366,373,379,390
+internal/translate/footer_echo.go
+  h_16c9377d4ebc00 3,9,22,36,38
+internal/translate/force_model.go
+  h_16c9377d4ebc00 7,48,52,56,70,78,83,85,116,124,164,169,204,251,256-257,261,267-268,279,300
+internal/translate/gemini_footer.go
+  h_16c9377d4ebc00 9,104,116,127,133,152
+internal/translate/gemini_parts.go
+  h_16c9377d4ebc00 6,9,14,19,21,31,33,43,45,58,63,80
+internal/translate/gemini_placeholder_signature.go
+  h_16c9377d4ebc00 7,42-43,46-48,51-52,61-62,66,72,78
+internal/translate/gemini_response.go
+  h_16c9377d4ebc00 10,15,19,38-39,50,65,72,147-149
+internal/translate/gemini_signature_history.go
+  h_16c9377d4ebc00 3,23,27,41,45,59,63
+internal/translate/gemini_stream.go
+  h_16c9377d4ebc00 10,136,138,183,187,228
+internal/translate/gemini_to_openai_chat.go
+  h_16c9377d4ebc00 10,26,37,61,75,100,105,154,157,181,193,195-196,266,284,306,325,332
+internal/translate/gemini_tool_cache.go
+  h_16c9377d4ebc00 8,13,19,27,78,94,98
+internal/translate/handover.go
+  h_16c9377d4ebc00 7,48,57,80,106,117,126,170,193,202,223,232,241,267,276,292,300,314,325,333,349,367,373,385,392,408,423,433,437,446,461,473,485,495,508,533,552,560,566,578,581,595,615,620,626,642,650,660,673
+internal/translate/inline_defs_test.go
+  h_16c9377d4ebc00 12,314,333,407
+internal/translate/legacy_beta_history.go
+  h_16c9377d4ebc00 7,16,22,55,57,59,61,92,96,133,152,160,162,165,167
+internal/translate/loop_detection.go
+  h_16c9377d4ebc00 9,65,70,83,104,109,122,161,167,184,189,205,215,221,225-226,246
+internal/translate/message_blocks.go
+  h_16c9377d4ebc00 8,12-13,21,51-52,69,76,78,89-90,95,115,118,129,153-154,160,167,171
+internal/translate/message_strip.go
+  h_16c9377d4ebc00 8,135,140,145,161,166,177,185,219,235,238,240-241,245,249,267-268,273-275,278,281,316
+internal/translate/message_tail.go
+  h_16c9377d4ebc00 6,38,55,61,71,93-94,101,119,145,172,189,199
+internal/translate/model_variant.go
+  h_16c9377d4ebc00 6,27,31,39,43
+internal/translate/native_server_tools.go
+  h_16c9377d4ebc00 7,38,49,54,64,97
+internal/translate/notice_content.go
+  h_16c9377d4ebc00 7,30,85,92,115,127-128
+internal/translate/notice_sink.go
+  h_16c9377d4ebc00 9,140,145,147,172,213,215
+internal/translate/openai_chat_to_gemini_writer.go
+  h_16c9377d4ebc00 11,150,175,270,291,294,302,312,317,324
+internal/translate/openai_compat_keys.go
+  h_16c9377d4ebc00 4,12,17
+internal/translate/openai_footer.go
+  h_16c9377d4ebc00 10,82,108,112,116,122,140,144
+internal/translate/openai_marker.go
+  h_16c9377d4ebc00 7,78,82
+internal/translate/openai_tool_names.go
+  h_16c9377d4ebc00 6,16-17,24,32,43,47,49,58,65
+internal/translate/openai_tools_from_anthropic.go
+  h_16c9377d4ebc00 6,10,23,29
+internal/translate/output_tokens.go
+  h_16c9377d4ebc00 4,93
+internal/translate/passthrough.go
+  h_16c9377d4ebc00 8,66,80-81,83,93,100,103,110,125,135,139,142
+internal/translate/read_prefix.go
+  h_16c9377d4ebc00 8,27-28,39,47,51,70-72,76,80,88,95
+internal/translate/reasoning.go
+  h_16c9377d4ebc00 8,40,43,47,53,61,66,70,80-81
+internal/translate/requirements.go
+  h_16c9377d4ebc00 7,22-23,25,30-32,37,48-49,66-67,84,88,100,107,115-116,147,150,158,164
+internal/translate/responses.go
+  h_16c9377d4ebc00 16,57,75,124,200,269,281,287,306,329-330,752,866,871,883,891,897,904,918,978-979,986,997-998,1004,1024,1027,1042,1158,1161,1163-1164,1166,1170-1171,1173,1178,1180,1185,1187,1205,1315,1318,1328-1329,1434,1436,1623,1627,1640,1647,1666,1749
+internal/translate/responses_badge_strip.go
+  h_16c9377d4ebc00 8,23,29,35,74,80,86,102,104,140,162,182,190,196,201,216-218,223,228,255,260-262,266,270,292,294,300,320,323
+internal/translate/responses_chat_reasoning.go
+  h_16c9377d4ebc00 8,20,82,86,90,94,100,109,123,139,145,158
+internal/translate/responses_codex.go
+  h_16c9377d4ebc00 11,53,83-84,99,103,107,111,130-131,145-146,253,275,305,348,386,389,457,463,484-485,542,556,592,607-608,638,640,650,688-689,709-710,739,837,855,861
+internal/translate/responses_codex_agent_message.go
+  h_16c9377d4ebc00 7,10,56
+internal/translate/responses_codex_native_only.go
+  h_16c9377d4ebc00 6,15,35,53
+internal/translate/responses_completion.go
+  h_16c9377d4ebc00 8,56,62,65,101
+internal/translate/responses_failure.go
+  h_16c9377d4ebc00 7,15,22,25,39,42,47,50,84,91
+internal/translate/responses_function_tools.go
+  h_16c9377d4ebc00 6,11,13,25-26,30,46-47
+internal/translate/responses_gemini_signature.go
+  h_16c9377d4ebc00 8,26,43,76,82,107,109,113,115
+internal/translate/responses_image_count.go
+  h_16c9377d4ebc00 4,10-12,37,39,42,44,49
+internal/translate/responses_item_snapshot.go
+  h_16c9377d4ebc00 9,16,22,32,41
+internal/translate/responses_native_call_id.go
+  h_16c9377d4ebc00 6,10,17,25
+internal/translate/responses_native_stream.go
+  h_16c9377d4ebc00 4,12,33,61,64,68
+internal/translate/responses_previous_response.go
+  h_16c9377d4ebc00 3,9-10
+internal/translate/responses_progress.go
+  h_16c9377d4ebc00 3,46,48,52
+internal/translate/responses_response.go
+  h_16c9377d4ebc00 6,12,17,20,68,90,141,146,156-157,159
+internal/translate/responses_to_anthropic_writer.go
+  h_16c9377d4ebc00 10,253,255,263,276,278,285,289,318-319,348,355,359,366,370-371,380-381,404,411,457,478,486,545,548,582,606,609,623,655,664,668,692,729,732,734,828
+internal/translate/responses_to_openai_chat_response.go
+  h_16c9377d4ebc00 7,13,18,21,36,48,148,150,160,171,183-184,190,192
+internal/translate/responses_to_openai_chat_writer.go
+  h_16c9377d4ebc00 11,243,245,251,253,256,266,268,275,278,308,310,316-317,344-345,353,367,378,403,406,415,455,472,479,515-517
+internal/translate/responses_tool_choice.go
+  h_16c9377d4ebc00 6,9
+internal/translate/restricted_tool_callers.go
+  h_16c9377d4ebc00 3,6,11,18,26-27
+internal/translate/router_feedback.go
+  h_16c9377d4ebc00 6,49,68,142,146,148,151,154,181,185,187,189,192
+internal/translate/routing_history.go
+  h_16c9377d4ebc00 7,66,83
+internal/translate/search_recency.go
+  h_16c9377d4ebc00 6,24,26,28,36,38,51,53,66
+internal/translate/seed_tool_call_chat_writer.go
+  h_16c9377d4ebc00 8,143,158,162,172,205-207,215,220,223-224,247,249,256,258,261,273-274,277,285,287,300,302-306
+internal/translate/spiral_signals.go
+  h_16c9377d4ebc00 6,28,35,39,116,121,139,145,167-168,174
+internal/translate/stream.go
+  h_16c9377d4ebc00 11,125,127,137-138,219,222,229,241,246-248,268,275,284,300,339,342,368,711,713,759,768,771,778-779,819,869,914
+internal/translate/stream_terminal.go
+  h_16c9377d4ebc00 4,8-9,65,73
+internal/translate/system_reminder.go
+  h_16c9377d4ebc00 7,32,43,47,57,67,70,81,86
+internal/translate/tool_call_ledger.go
+  h_16c9377d4ebc00 8,172
+internal/translate/tool_choice.go
+  h_16c9377d4ebc00 3,17,33,43,47,61
+internal/translate/tool_name_writer.go
+  h_16c9377d4ebc00 12,155
+internal/translate/tool_result_coalesce.go
+  h_16c9377d4ebc00 6,29,35,41,77,83,92,104,122,165,197,203,211-212,218,223,237,265,276,287,290
+internal/translate/tool_result_order.go
+  h_16c9377d4ebc00 8,33,61,65-66,74,81,101
+internal/translate/translate.go
+  h_16c9377d4ebc00 8,21,26,29-31,49,61,71,152-153,175,180,183,190,192,240,297,302,360-361,381
+internal/translate/translated_tools_cache.go
+  h_16c9377d4ebc00 9-10,21,31
+internal/translate/translated_tools_cache_test.go
+  h_16c9377d4ebc00 7,17,22,33,58,72,89
+internal/translate/usage_projection.go
+  h_16c9377d4ebc00 6,107
+internal/translate/user_prompt.go
+  h_16c9377d4ebc00 6,18,44,62-63,70,86
+internal/translate/user_prompt_text.go
+  h_16c9377d4ebc00 6,17,21,29,33,43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ec823277a573a0b0e39283872fadfee976ec46b7",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

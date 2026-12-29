@@ -1,0 +1,21 @@
+internal/sse/response.go
+  s_a017f32a97701d::t_403e2d5e3b7d29 26-30,32-42,46
+internal/sse/response_test.go
+  s_a017f32a97701d::t_a2c4ab97a91ddf 104-136
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1173a391e010e3dfb7cd52c67f9cbbe92fdeac15",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

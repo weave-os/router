@@ -1,0 +1,69 @@
+internal/architecture/json_paths_test.go
+  s_732bcd490f6d90::t_271bc4cd274837 1-92
+docs/JSON_PATHS.md
+  s_732bcd490f6d90::t_4427e096da4f82 1-48
+.golangci.yml
+  s_732bcd490f6d90::t_eee84e6125f32c 168-172
+NOTICE
+  s_732bcd490f6d90::t_af1f42ab2cd692 17-22
+THIRD_PARTY.md
+  s_732bcd490f6d90::t_6a0b9baea16d8f 15-17
+docs/README.md
+  s_732bcd490f6d90::t_192c022650cc02 45
+go.mod
+  s_732bcd490f6d90::t_450abe6a7421cb 11,63-64,66
+go.sum
+  s_732bcd490f6d90::t_65be62d82ba320 35-40,47-48,182,188-189
+internal/jsonpath/NOTICE
+  s_732bcd490f6d90::t_d9cde2ddea014b 1-26
+internal/jsonpath/differential_test.go
+  s_732bcd490f6d90::t_66b193ac32731d 1-616
+internal/jsonpath/edit.go
+  s_732bcd490f6d90::t_4ad8b156eb116c 1-224
+internal/jsonpath/edit_path.go
+  s_732bcd490f6d90::t_fd4b742ab87bfd 1-161
+internal/jsonpath/exhaustive_test.go
+  s_732bcd490f6d90::t_bd66c710c56536 1-100
+internal/jsonpath/iterate.go
+  s_732bcd490f6d90::t_56ab2100fb62c1 1-170
+internal/jsonpath/lookup.go
+  s_732bcd490f6d90::t_66c46d3ac80b9e 1-219
+internal/jsonpath/memory.go
+  s_732bcd490f6d90::t_8fb89e40284388 1-23
+internal/jsonpath/memory_test.go
+  s_732bcd490f6d90::t_c449468d6d2338 1-89
+internal/jsonpath/path.go
+  s_732bcd490f6d90::t_fdcb632a792627 1-227
+internal/jsonpath/result.go
+  s_732bcd490f6d90::t_e9cba947641a2f 1-161
+internal/jsonpath/scan.go
+  s_732bcd490f6d90::t_b004763855ac25 1-223
+internal/jsonpath/scan_test.go
+  s_732bcd490f6d90::t_b72e9033e40858 1-92
+internal/jsonpath/select.go
+  s_732bcd490f6d90::t_f9fc985b81ab53 1-123
+internal/jsonpath/skip_portable.go
+  s_732bcd490f6d90::t_a4a1e53893eaf8 1-7
+internal/jsonpath/skip_sonic.go
+  s_732bcd490f6d90::t_b54880ac56a32a 1-14
+internal/jsonpath/text.go
+  s_732bcd490f6d90::t_7aa7511a4ecc48 1-89
+internal/jsonpath/valid.go
+  s_732bcd490f6d90::t_8da6c33364a893 1-212
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2f896ada00c90a0b05ee8567c6d9c67b851e64f4",
+  "prompts": {},
+  "sessions": {
+    "s_732bcd490f6d90": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6fa01a96-b8ae-433d-9ce2-2b4d355dc1f8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

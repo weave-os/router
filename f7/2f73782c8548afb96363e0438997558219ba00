@@ -1,0 +1,19 @@
+.github/workflows/test.yml
+  s_70ff1cfdb9d3fb::t_75cacc6857c688 354
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f72f73782c8548afb96363e0438997558219ba00",
+  "prompts": {},
+  "sessions": {
+    "s_70ff1cfdb9d3fb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "971c5d91-c838-4d15-bc73-0a8d7968357f",
+        "model": "unknown"
+      },
+      "human_author": "Drew Bailey <drew@workweave.ai>"
+    }
+  }
+}

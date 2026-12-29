@@ -1,0 +1,20 @@
+docs/SERVING_CONTROL.md
+  h_16c9377d4ebc00 486
+internal/policyregistry/serving_request_reads.go
+  h_16c9377d4ebc00 1-47
+internal/server/middleware/direct_admission.go
+  h_16c9377d4ebc00 62-63,88
+internal/server/middleware/serving_admission_request_reads_test.go
+  h_16c9377d4ebc00 1-122
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "441c49e219333e3ed7f0b3f475c330548bceebec",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

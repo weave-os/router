@@ -1,0 +1,31 @@
+internal/ingress/blind_experiment_writer.go
+  s_a017f32a97701d::t_ab3495e2557edf 11,44,171,175-176,179,184
+internal/ingress/gemini.go
+  s_a017f32a97701d::t_0c1f5064324cee 9,66
+internal/ingress/message_thread.go
+  s_a017f32a97701d::t_1444d26204fad8 7,14,18
+internal/ingress/rejected_field.go
+  s_a017f32a97701d::t_562e76c45c3d4f 4,13
+internal/ingress/responses_native_only.go
+  s_a017f32a97701d::t_79d4ab38b110e4 4,20
+internal/ingress/responses_terminal_observer.go
+  s_a017f32a97701d::t_56d60fece586e6 7,89
+internal/ingress/stream_terminal.go
+  s_a017f32a97701d::t_5148d6017e30e4 6,27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "013653156d0dcfd2936d19814c4ce1c028179927",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
