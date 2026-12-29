@@ -10,7 +10,10 @@ import (
 
 func TestScenepondRoutesGPT6Automatically(t *testing.T) {
 	scenepond := map[string]struct{}{providers.ProviderScenepond: {}}
+	targets := RoutingTargetSet(scenepond)
 	for _, model := range []string{"gpt-6-luna", "gpt-6-sol", "gpt-6.1-sol", "gpt-6-astra"} {
+		_, routable := targets[model]
+		require.True(t, routable, model)
 		binding, ok := ResolveBinding(model, scenepond)
 		require.True(t, ok, model)
 		require.Equal(t, providers.ProviderScenepond, binding.Provider, model)
