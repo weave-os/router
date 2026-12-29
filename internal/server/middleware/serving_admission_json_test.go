@@ -43,7 +43,7 @@ func TestServingAdmissionJSONObjectCompatibility(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var legacy map[string]json.RawMessage
-			valid := json.Unmarshal([]byte(tc.body), &legacy) == nil && legacy != nil
+			isJSONObject := json.Unmarshal([]byte(tc.body), &legacy) == nil && legacy != nil
 			cfg, admitted, _, _ := admissionMiddlewareFixture(t)
 			store := &directAdmissionStore{assertion: admitted}
 			var err error
@@ -56,7 +56,7 @@ func TestServingAdmissionJSONObjectCompatibility(t *testing.T) {
 				require.Equal(t, tc.body, string(body))
 				c.Status(http.StatusAccepted)
 			})
-			if valid {
+			if isJSONObject {
 				require.Equal(t, http.StatusAccepted, response.Code, response.Body.String())
 				require.Equal(t, 1, store.calls)
 			} else {
