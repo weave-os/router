@@ -8,6 +8,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/anthropic"
 	openaiCompatProvider "weave-os/router/internal/providers/openaicompat"
+	"weave-os/router/internal/server"
 )
 
 func registerDeploymentKeyedProvider(
@@ -40,10 +41,12 @@ func registerOpenAICompatProviders(
 	envKeyedProviders map[string]struct{},
 	logger *slog.Logger,
 	byokOnly bool,
-	trustedRouterPlatformEnabled bool,
+	deploymentMode server.DeploymentMode,
 	discoveryHTTPClient *http.Client,
 ) {
 	{
+		trustedRouterPlatformEnabled := deploymentMode == server.DeploymentModeSelfHosted ||
+			config.GetOr("ROUTER_TRUSTEDROUTER_PLATFORM_ENABLED", "false") == "true"
 		trustedRouterBaseURL := config.GetOr("TRUSTEDROUTER_BASE_URL", openaiCompatProvider.TrustedRouterBaseURL)
 		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
 			providers.ProviderTrustedRouter, "TrustedRouter", "TRUSTEDROUTER_API_KEY", trustedRouterBaseURL, byokOnly || !trustedRouterPlatformEnabled,
