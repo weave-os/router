@@ -10,6 +10,7 @@ import (
 	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/timing"
 
 	"github.com/gin-gonic/gin"
 )
@@ -37,7 +38,7 @@ func WithClassifierThread(service ClassifierThreadAdmission, availability Strate
 			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": "invalid_classifier_thread"})
 			return
 		}
-		body, err := httpbody.Read(c.Request.Body)
+		body, err := httpbody.Read(c.Request.Context(), c.Request.Body)
 		if err != nil || len(body) > requestcontext.MaxRequestBodyBytes {
 			observability.FromGin(c).Debug("Classifier request body read rejected", "path", c.FullPath(), "size_bytes", len(body), "max_body_bytes", requestcontext.MaxRequestBodyBytes, "err", err)
 			status := http.StatusBadRequest
@@ -47,6 +48,8 @@ func WithClassifierThread(service ClassifierThreadAdmission, availability Strate
 			c.AbortWithStatusJSON(status, gin.H{"error": "invalid_request_body"})
 			return
 		}
+		stage := timing.PathFrom(c.Request.Context()).Start(timing.Admission)
+		defer stage.End()
 		if jsonpath.GetBytes(body, classifierThreadField).Exists() {
 			var fields map[string]json.RawMessage
 			var bodyToken string
@@ -81,6 +84,7 @@ func WithClassifierThread(service ClassifierThreadAdmission, availability Strate
 		if !applyRoutingModel(c, body, availability) {
 			return
 		}
+		stage.End()
 		c.Next()
 	}
 }

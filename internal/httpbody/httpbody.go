@@ -2,10 +2,12 @@ package httpbody
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"slices"
 
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/timing"
 )
 
 type bufferedReader struct {
@@ -19,7 +21,9 @@ func Buffered(data []byte) io.ReadCloser {
 	return &bufferedReader{Reader: bytes.NewReader(data), data: data}
 }
 
-func Read(body io.Reader) ([]byte, error) {
+func Read(ctx context.Context, body io.Reader) ([]byte, error) {
+	stage := timing.PathFrom(ctx).Start(timing.RequestRead)
+	defer stage.End()
 	buffered, isBuffered := body.(*bufferedReader)
 	if !isBuffered || buffered.Len() != len(buffered.data) {
 		return io.ReadAll(io.LimitReader(body, requestcontext.MaxRequestBodyBytes+1))

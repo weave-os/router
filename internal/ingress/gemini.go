@@ -9,6 +9,7 @@ import (
 	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 )
 
@@ -27,6 +28,8 @@ var _ Adapter = Gemini{}
 func (Gemini) Format() translate.Format { return translate.FormatGemini }
 
 func (Gemini) Parse(ctx context.Context, body []byte) (*translate.RequestEnvelope, []byte, error) {
+	stage := timing.PathFrom(ctx).Start(timing.RequestParsing)
+	defer stage.End()
 	body = stripGeminiEchoes(ctx, body)
 	env, err := translate.ParseGemini(body)
 	return env, body, err

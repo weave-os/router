@@ -67,22 +67,22 @@ func (c *NativeClient) proxyCloudCode(ctx context.Context, cancel context.Cancel
 		upstream.Header.Set("Accept", "text/event-stream")
 	}
 
-	t := timing.TimingFrom(ctx)
-	t.StampUpstreamRequest()
+	attempt := timing.BeginUpstream(ctx)
+	defer attempt.End()
 	resp, err := c.http.Do(upstream)
 	if err != nil {
 		return fmt.Errorf("upstream call: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	t.StampUpstreamHeaders()
+	attempt.StampUpstreamHeaders()
 
 	if resp.StatusCode >= 400 {
 		errBody, totalRead, readErr := httputil.ReadCapped(resp.Body, providers.MaxBufferedErrorBytes)
 		if len(errBody) > 0 {
-			t.StampUpstreamFirstByte()
+			attempt.StampUpstreamFirstByte()
 		}
 		if readErr == nil {
-			t.StampUpstreamEOF()
+			attempt.StampUpstreamEOF()
 		}
 		headers := http.Header{}
 		providers.CopyUpstreamHeaders(httputil.HeaderCapture{H: headers}, resp)
@@ -97,12 +97,12 @@ func (c *NativeClient) proxyCloudCode(ctx context.Context, cancel context.Cancel
 		if err != nil {
 			return fmt.Errorf("read cloud code response: %w", err)
 		}
-		t.StampUpstreamFirstByte()
-		t.StampUpstreamEOF()
+		attempt.StampUpstreamFirstByte()
+		attempt.StampUpstreamEOF()
 		_, err = w.Write([]byte(jsonpath.GetBytes(raw, "response").Raw))
 		return err
 	}
-	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), newCloudCodeResponseUnwrapper(resp.Body), resp.StatusCode, w, t)
+	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), httputil.ObserveOutput(newCloudCodeResponseUnwrapper(resp.Body), attempt, resp.Header, providers.FamilyGemini, prep.Endpoint), resp.StatusCode, w, attempt.Timing)
 }
 
 type cloudCodeResponseUnwrapper struct {

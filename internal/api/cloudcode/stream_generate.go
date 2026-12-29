@@ -9,6 +9,7 @@ import (
 	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router/catalog"
+	"weave-os/router/internal/timing"
 
 	"github.com/gin-gonic/gin"
 )
@@ -17,6 +18,7 @@ const streamGenerateContentAction = ":streamGenerateContent"
 
 func StreamGenerateHandler(generateContent gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		timing.PathFrom(c.Request.Context()).PrepareUntilDispatch()
 		envelope, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
 		if err != nil {
 			writeCloudCodeError(c, http.StatusBadRequest, "Failed to read request body.")

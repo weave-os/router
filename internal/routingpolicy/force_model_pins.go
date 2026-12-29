@@ -10,6 +10,7 @@ import (
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 )
 
@@ -57,6 +58,8 @@ func (fp ForceModelPins) Set(
 	if fp.store == nil || installationID == uuid.Nil {
 		return nil
 	}
+	stage := timing.PathFrom(ctx).Start(timing.Bookkeeping)
+	defer stage.End()
 	if err := fp.preserveControlHistory(ctx, sessionKey, canonicalModel); err != nil {
 		return fmt.Errorf("preserve force-model control history: %w", err)
 	}
@@ -84,6 +87,8 @@ func (fp ForceModelPins) Load(
 	if fp.store == nil {
 		return sessionpin.Pin{}, false, false
 	}
+	stage := timing.PathFrom(ctx).Start(timing.Bookkeeping)
+	defer stage.End()
 	pin, found, err := fp.store.Get(ctx, sessionKey, ForceModelSessionRole)
 	if err != nil {
 		observability.FromContext(ctx).Error("force-model session pin lookup failed", "err", err)
@@ -114,6 +119,8 @@ func (fp ForceModelPins) WeaveSubagents(ctx context.Context, key [sessionpin.Ses
 	if fp.store == nil {
 		return false, nil
 	}
+	stage := timing.PathFrom(ctx).Start(timing.Bookkeeping)
+	defer stage.End()
 	pin, found, err := fp.store.Get(ctx, key, ForceModelSessionRole)
 	return found && pin.Reason == reasonWeaveSubagents && pin.PinnedUntil.After(fp.now()), err
 }
@@ -126,6 +133,8 @@ func (fp ForceModelPins) setControl(ctx context.Context, installationID uuid.UUI
 	if fp.store == nil || installationID == uuid.Nil {
 		return nil
 	}
+	stage := timing.PathFrom(ctx).Start(timing.Bookkeeping)
+	defer stage.End()
 	if err := fp.preserveControlHistory(ctx, sessionKey, ""); err != nil {
 		return fmt.Errorf("preserve force-model control history before clear: %w", err)
 	}
@@ -144,6 +153,8 @@ func (fp ForceModelPins) LoadHistory(ctx context.Context, sessionKey [sessionpin
 	if fp.store == nil {
 		return sessionpin.Pin{}
 	}
+	stage := timing.PathFrom(ctx).Start(timing.Bookkeeping)
+	defer stage.End()
 	pin, found, err := fp.store.Get(ctx, sessionKey, ForceModelHistoryRole(role))
 	if err != nil {
 		observability.FromContext(ctx).Error("force-model history lookup failed", "err", err)

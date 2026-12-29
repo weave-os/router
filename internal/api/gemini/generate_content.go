@@ -15,6 +15,7 @@ import (
 	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
+	"weave-os/router/internal/timing"
 
 	"github.com/gin-gonic/gin"
 )
@@ -30,6 +31,7 @@ type GenerateContent interface {
 
 func GenerateContentHandler(svc GenerateContent, authSvc *auth.Service, vocab ingress.ErrorVocabulary) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		timing.PathFrom(c.Request.Context()).PrepareUntilDispatch()
 		log := observability.FromGin(c)
 
 		modelAction := c.Param("modelAction")
@@ -40,7 +42,7 @@ func GenerateContentHandler(svc GenerateContent, authSvc *auth.Service, vocab in
 			return
 		}
 
-		body, err := httpbody.Read(c.Request.Body)
+		body, err := httpbody.Read(c.Request.Context(), c.Request.Body)
 		if err != nil {
 			log.Debug("Failed to read request body", "err", err)
 			writeGeminiError(c, http.StatusBadRequest, "INVALID_ARGUMENT", "Failed to read request body.")

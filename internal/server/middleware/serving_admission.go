@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 	"weave-os/router/internal/refusal"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/subscriptions/entitlement"
+	"weave-os/router/internal/timing"
 )
 
 type TestPlanAdmitter interface {
@@ -41,8 +41,10 @@ func WithServingAdmission(cfg *ServingAdmissionConfig) gin.HandlerFunc {
 	}
 	return func(c *gin.Context) {
 		started := time.Now()
-		body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
+		body, err := httpbody.Read(c.Request.Context(), c.Request.Body)
 		bodyRead := time.Since(started)
+		stage := timing.PathFrom(c.Request.Context()).Start(timing.Admission)
+		defer stage.End()
 		if err != nil {
 			observability.FromGin(c).Debug("Worker admission body read failed", "method", c.Request.Method, "err", err)
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_request_body"})
@@ -122,6 +124,7 @@ func WithServingAdmission(cfg *ServingAdmissionConfig) gin.HandlerFunc {
 			return
 		}
 		c.Request = c.Request.WithContext(ctx)
+		stage.End()
 		c.Next()
 	}
 }

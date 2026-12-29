@@ -11,6 +11,7 @@ import (
 	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
+	"weave-os/router/internal/timing"
 
 	"github.com/gin-gonic/gin"
 )
@@ -21,9 +22,10 @@ type ChatCompletions interface {
 
 func ChatCompletionHandler(svc ChatCompletions, authSvc *auth.Service, vocab ingress.ErrorVocabulary) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		timing.PathFrom(c.Request.Context()).PrepareUntilDispatch()
 		log := observability.FromGin(c)
 
-		body, err := httpbody.Read(c.Request.Body)
+		body, err := httpbody.Read(c.Request.Context(), c.Request.Body)
 		if err != nil {
 			log.Debug("Failed to read request body", "err", err)
 			writeOpenAIError(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body.")

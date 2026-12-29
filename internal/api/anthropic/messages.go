@@ -15,6 +15,7 @@ import (
 	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
+	"weave-os/router/internal/timing"
 
 	"github.com/gin-gonic/gin"
 )
@@ -35,6 +36,7 @@ type MessagesProxy interface {
 
 func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.ErrorVocabulary) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		timing.PathFrom(c.Request.Context()).PrepareUntilDispatch()
 		log := observability.FromGin(c)
 
 		body, err := readMessagesBody(c, log)
@@ -42,16 +44,16 @@ func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.Err
 			return
 		}
 
-		msgs := jsonpath.GetBytes(body, "messages")
+		stage := timing.PathFrom(c.Request.Context()).Start(timing.RequestParsing)
 		log.Debug("inbound anthropic request",
 			"body_bytes", len(body),
-			"message_count", int(msgs.Get("#").Int()),
+			"message_count", int(jsonpath.GetBytes(body, "messages").Get("#").Int()),
 			"system_chars", len(jsonpath.GetBytes(body, "system").String()),
 			"model", jsonpath.GetBytes(body, "model").String(),
 			"max_tokens", jsonpath.GetBytes(body, "max_tokens").Int(),
 			"session_id", c.Request.Header.Get("X-Claude-Code-Session-Id"),
 		)
-
+		stage.End()
 		ctx := stashClientIdentity(c.Request.Context(), c.Request.Header, body)
 		if _, agentShadow := requestcontext.AgentShadowEvalFromContext(ctx); !agentShadow {
 			ctx = auth.ResolveUserFromContext(ctx, authSvc, middleware.InstallationFrom(c), middleware.APIKeyFrom(c), requestcontext.CallerFrom(ctx))
@@ -97,7 +99,7 @@ func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.Err
 }
 
 func readMessagesBody(c *gin.Context, log *slog.Logger) ([]byte, error) {
-	body, err := httpbody.Read(c.Request.Body)
+	body, err := httpbody.Read(c.Request.Context(), c.Request.Body)
 	if err != nil {
 		log.Debug("Failed to read request body", "err", err)
 		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body.")
@@ -125,6 +127,8 @@ func withoutUpstreamGatewayEndUser(ctx context.Context, body []byte) ([]byte, er
 }
 
 func stashClientIdentity(ctx context.Context, h http.Header, body []byte) context.Context {
+	stage := timing.PathFrom(ctx).Start(timing.RequestParsing)
+	defer stage.End()
 	metaRaw := jsonpath.GetBytes(body, "metadata.user_id").String()
 	meta := requestcontext.ParseClaudeCodeMetadata(metaRaw)
 
