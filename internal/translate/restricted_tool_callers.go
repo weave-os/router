@@ -1,21 +1,21 @@
 package translate
 
-import "github.com/tidwall/gjson"
+import "weave-os/router/internal/jsonpath"
 
 func anthropicRestrictedToolCallers(body []byte) bool {
-	tools := gjson.GetBytes(body, "tools")
+	tools := jsonpath.GetBytes(body, "tools")
 	if !tools.IsArray() {
 		return false
 	}
 	restricted := false
-	tools.ForEach(func(_, tool gjson.Result) bool {
+	tools.ForEach(func(_, tool jsonpath.Result) bool {
 		restricted = requiresNativeToolCallers(tool.Get("allowed_callers"))
 		return !restricted
 	})
 	return restricted
 }
 
-func requiresNativeToolCallers(callers gjson.Result) bool {
+func requiresNativeToolCallers(callers jsonpath.Result) bool {
 	if !callers.Exists() {
 		return false
 	}
@@ -23,8 +23,8 @@ func requiresNativeToolCallers(callers gjson.Result) bool {
 		return true
 	}
 	restricted := true
-	callers.ForEach(func(_, caller gjson.Result) bool {
-		restricted = caller.Type != gjson.String || caller.Str != "direct"
+	callers.ForEach(func(_, caller jsonpath.Result) bool {
+		restricted = caller.Type != jsonpath.String || caller.Str != "direct"
 		return !restricted
 	})
 	return restricted

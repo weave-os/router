@@ -8,13 +8,11 @@ import (
 	"strings"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	modelcatalog "weave-os/router/internal/router/catalog"
-
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 const CodexAutomaticModel = string(router.ModelAutomatic)
@@ -49,11 +47,11 @@ func codexCatalogForCaller(ctx context.Context, catalog []byte) ([]byte, error) 
 }
 
 func addCodexRoutingModels(catalog []byte, includeVariants bool) ([]byte, error) {
-	models := gjson.GetBytes(catalog, "models")
+	models := jsonpath.GetBytes(catalog, "models")
 	if !models.IsArray() {
 		return nil, fmt.Errorf("codex model catalog has no models array")
 	}
-	var template, solTemplate gjson.Result
+	var template, solTemplate jsonpath.Result
 	seen := make(map[string]bool)
 	for _, model := range models.Array() {
 		modelSlug := model.Get("slug").String()
@@ -98,7 +96,7 @@ func addCodexRoutingModels(catalog []byte, includeVariants bool) ([]byte, error)
 		merged.WriteString(model.Raw)
 	}
 	merged.WriteByte(']')
-	catalog, err := sjson.SetRawBytes(catalog, "models", merged.Bytes())
+	catalog, err := jsonpath.SetRawBytes(catalog, "models", merged.Bytes())
 	if err != nil {
 		return nil, fmt.Errorf("prepend routing models: %w", err)
 	}
@@ -110,7 +108,7 @@ func buildCodexRoutingChoice(templateRaw string, choice modelcatalog.ModelChoice
 	if choice.Model == CodexAutomaticModel {
 		displayName, description = "Weave Router", "Automatically chooses the best model"
 	}
-	routingChoice, err := sjson.DeleteBytes([]byte(templateRaw), "upgrade")
+	routingChoice, err := jsonpath.DeleteBytes([]byte(templateRaw), "upgrade")
 	if err != nil {
 		return nil, fmt.Errorf("delete routing model upgrade: %w", err)
 	}
@@ -119,7 +117,7 @@ func buildCodexRoutingChoice(templateRaw string, choice modelcatalog.ModelChoice
 		"visibility": "list", "priority": 0,
 		"context_window": codexRoutingContextWindow, "max_context_window": codexRoutingContextWindow,
 	} {
-		routingChoice, err = sjson.SetBytes(routingChoice, path, value)
+		routingChoice, err = jsonpath.SetBytes(routingChoice, path, value)
 		if err != nil {
 			return nil, fmt.Errorf("set routing model %s: %w", path, err)
 		}

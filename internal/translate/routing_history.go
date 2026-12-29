@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 type RoutingHistoryProfile uint8
@@ -63,7 +63,7 @@ func (e *RequestEnvelope) WithoutDevinSkillsCatalogs() *RequestEnvelope {
 	}
 	var kept []string
 	removed := 0
-	gjson.GetBytes(e.body, "messages").ForEach(func(_, msg gjson.Result) bool {
+	jsonpath.GetBytes(e.body, "messages").ForEach(func(_, msg jsonpath.Result) bool {
 		if msg.Get("role").String() == "user" && !msg.Get("tool_calls").Exists() &&
 			isDevinSkillsCatalog(msg.Get("content")) {
 			removed++
@@ -80,7 +80,7 @@ func (e *RequestEnvelope) WithoutDevinSkillsCatalogs() *RequestEnvelope {
 	return projected
 }
 
-func isDevinSkillsCatalog(content gjson.Result) bool {
+func isDevinSkillsCatalog(content jsonpath.Result) bool {
 	const open, closeTag = "<available_skills>", "</available_skills>"
 	text := trimmedTextOnly(content)
 	return strings.HasPrefix(text, open) && strings.HasSuffix(text, closeTag) &&

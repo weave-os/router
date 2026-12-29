@@ -442,19 +442,19 @@ func (s *Service) excludedModelsForRequest(ctx context.Context) map[string]struc
 	return s.excludedModelsFor(ctx, allowedModelsForRequest(ctx))
 }
 
-func (s *Service) policyExcludedModels(ctx context.Context) map[string]struct{} {
-	return s.excludedModelsFor(ctx, installationAllowedModelSet(ctx))
+func (s *Service) excludedModelsFor(ctx context.Context, allowed map[string]struct{}) map[string]struct{} {
+	return candidates.ExcludedModels(exclusionSources(ctx, s, allowed))
 }
 
-func (s *Service) excludedModelsFor(ctx context.Context, allowed map[string]struct{}) map[string]struct{} {
-	return candidates.ExcludedModels(candidates.ExclusionSources{
+func exclusionSources(ctx context.Context, s *Service, allowed map[string]struct{}) candidates.ExclusionSources {
+	return candidates.ExclusionSources{
 		Override:             s.routing.ExcludedModelsOverride(),
 		ProductIneligible:    s.productIneligibleModels(ctx),
 		InstallationExcluded: installationExcludedModelsFromContext(ctx),
 		Allowed:              allowed,
 		Available:            s.routing.AvailableModels(),
 		GatewayUnserved:      func() map[string]struct{} { return s.gatewayUnservedModelsForRequest(ctx) },
-	})
+	}
 }
 
 func (s *Service) productIneligibleModels(ctx context.Context) map[string]struct{} {

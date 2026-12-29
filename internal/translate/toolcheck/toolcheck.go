@@ -4,13 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 )
 
@@ -62,19 +62,19 @@ type Validator struct {
 }
 
 func Compile(toolsRaw []byte) *Validator {
-	parsed := gjson.ParseBytes(toolsRaw)
+	parsed := jsonpath.ParseBytes(toolsRaw)
 	if !parsed.IsArray() {
 		return nil
 	}
 	tools := make(map[string]*toolSchema)
-	parsed.ForEach(func(_, tool gjson.Result) bool {
+	parsed.ForEach(func(_, tool jsonpath.Result) bool {
 		name := tool.Get("name").String()
 		if name == "" {
 			return true
 		}
 		ts := &toolSchema{required: make(map[string]struct{})}
 		schema := tool.Get("input_schema")
-		schema.Get("required").ForEach(func(_, r gjson.Result) bool {
+		schema.Get("required").ForEach(func(_, r jsonpath.Result) bool {
 			ts.required[r.String()] = struct{}{}
 			return true
 		})
@@ -88,7 +88,7 @@ func Compile(toolsRaw []byte) *Validator {
 	return &Validator{tools: tools}
 }
 
-func compileSchema(name string, schema gjson.Result) (compiled *jsonschema.Schema) {
+func compileSchema(name string, schema jsonpath.Result) (compiled *jsonschema.Schema) {
 	if !schema.IsObject() || len(schema.Raw) > maxSchemaBytes {
 		return nil
 	}
@@ -134,10 +134,10 @@ func (v *Validator) Check(name, argsJSON string) Verdict {
 	args := argsJSON
 	var actions []string
 
-	if !gjson.Valid(args) {
+	if !jsonpath.Valid(args) {
 		fixed, fixActions := repairJSON(args)
 		actions = append(actions, fixActions...)
-		if fixed == "" || !gjson.Valid(fixed) {
+		if fixed == "" || !jsonpath.Valid(fixed) {
 			return Verdict{
 				Args: "{}",
 				Issue: &Issue{
@@ -239,14 +239,30 @@ func validate(schema *jsonschema.Schema, args string) (verr error) {
 	return schema.Validate(instance)
 }
 
+func droppableMember(name string, required map[string]struct{}) bool {
+	_, isRequired := required[name]
+	return !isRequired && utf8.ValidString(name)
+}
+
+func deleteMember(args, name string) (out string, ok bool) {
+	path := []string{memberToken(name)}
+	if !argumentLibraryPath(path) {
+		out, err := jsonpath.Delete(args, argumentMutationPath(path))
+		return out, err == nil
+	}
+	document := newArgumentDocument(args)
+	_, ok = document.delete(path)
+	return document.materialize(), ok
+}
+
 func normalizeArgs(args string, required map[string]struct{}) (out string, actions []string) {
-	parsed := gjson.Parse(args)
+	parsed := jsonpath.Parse(args)
 	if !parsed.IsObject() {
 		return args, nil
 	}
 	type optionalMember struct {
 		key       string
-		valueType gjson.Type
+		valueType jsonpath.Type
 	}
 	var first optionalMember
 	firstValueEnd := 0
@@ -254,12 +270,12 @@ func normalizeArgs(args string, required map[string]struct{}) (out string, actio
 	var optional []optionalMember
 	found := false
 	memberCount := 0
-	parsed.ForEach(func(key, value gjson.Result) bool {
+	parsed.ForEach(func(key, value jsonpath.Result) bool {
 		memberCount++
-		if (value.Type != gjson.String || value.Str != "") && value.Type != gjson.Null {
+		if (value.Type != jsonpath.String || value.Str != "") && value.Type != jsonpath.Null {
 			return true
 		}
-		if _, req := required[key.Str]; req {
+		if !droppableMember(key.Str, required) {
 			return true
 		}
 		if !found {
@@ -281,13 +297,13 @@ func normalizeArgs(args string, required map[string]struct{}) (out string, actio
 		if len(args) >= 512 && firstIsRootMember && first.key != "" && mutationKey(first.key) == first.key && !argumentLibraryPath([]string{first.key}) {
 			out = removeFirstArgumentMember(args, parsed.Index, firstValueEnd)
 		} else {
-			var err error
-			out, err = sjson.Delete(args, argumentMutationPath([]string{first.key}))
-			if err != nil {
+			var ok bool
+			out, ok = deleteMember(args, first.key)
+			if !ok {
 				return args, nil
 			}
 		}
-		if first.valueType == gjson.String {
+		if first.valueType == jsonpath.String {
 			return out, []string{"drop_empty_optional"}
 		}
 		return out, []string{"drop_null_optional"}
@@ -295,10 +311,10 @@ func normalizeArgs(args string, required map[string]struct{}) (out string, actio
 	document := newArgumentDocument(args)
 	document.rootMemberCapacity = memberCount
 	for _, member := range optional {
-		if _, ok := document.delete([]string{member.key}); !ok {
+		if _, ok := document.delete([]string{memberToken(member.key)}); !ok {
 			continue
 		}
-		if member.valueType == gjson.String {
+		if member.valueType == jsonpath.String {
 			actions = append(actions, "drop_empty_optional")
 		} else {
 			actions = append(actions, "drop_null_optional")

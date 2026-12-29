@@ -27,6 +27,7 @@ This page is the exhaustive reference; the [README](../README.md) has the
 - [Task-domain classifier](#task-domain-classifier)
 - [BYOK encryption](#byok-encryption)
 - [Telemetry (OpenTelemetry)](#telemetry-opentelemetry)
+- [Continuous profiling](#continuous-profiling)
 
 ## Task-domain classifier
 
@@ -1510,6 +1511,13 @@ APM (HTTP server spans and Go runtime metrics, independent of the emitter above)
 The first five follow the [OTel SDK env spec](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/);
 `OTEL_BSP_*` follows the [Batch Span Processor spec](https://opentelemetry.io/docs/specs/otel/trace/sdk/#batch-span-processor).
 `OTEL_EXPORT_WORKERS` is a router-specific extension.
+
+## Continuous profiling
+
+`ROUTER_PROFILE_STORE_URI` turns on sampled allocation profiles, written to
+private storage as pprof files. It is unset by default. CPU profiles need a
+separate setting and are refused on arm64. See [PROFILING.md](PROFILING.md) for
+the settings, the known problem with CPU profiles, file layout, units and limits.
 
 ## Response context snapshot
 

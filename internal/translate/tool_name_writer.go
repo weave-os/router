@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/sse"
 )
@@ -151,9 +151,10 @@ func isJSONMediaType(contentType string) bool {
 
 func restoreAnthropicResponseToolNames(body []byte, names map[string]string) ([]byte, error) {
 	var edits []anthropicToolNameEdit
-	for _, path := range []string{"content_block", "content", "message.content"} {
-		collectAnthropicToolNameEdits(gjson.GetBytes(body, path), path, names, true, &edits)
+	for _, path := range []string{"content_block", "content"} {
+		collectAnthropicToolNameEdits(jsonpath.GetBytes(body, path), path, names, true, &edits)
 	}
+	collectAnthropicToolNameEdits(jsonpath.GetBytes(body, "message").Get("content"), "message.content", names, true, &edits)
 	rewritten, err := applyAnthropicToolNameEdits(body, edits)
 	if err != nil || bytes.Equal(rewritten, body) {
 		return rewritten, err

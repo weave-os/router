@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 type anthropicCall struct {
@@ -30,7 +30,7 @@ func (calls *anthropicCalls) beginMessage(role string) {
 	calls.inAssistantRun = role == "assistant"
 }
 
-func (calls *anthropicCalls) add(block gjson.Result) {
+func (calls *anthropicCalls) add(block jsonpath.Result) {
 	id := block.Get("id").String()
 	if id == "" {
 		return
@@ -58,12 +58,12 @@ func (calls *anthropicCalls) consume(id string) anthropicCall {
 }
 
 type positionedResult struct {
-	block    gjson.Result
+	block    jsonpath.Result
 	position int
 }
 
-func anthropicMessagesInCallOrder(body []byte) gjson.Result {
-	messages := gjson.GetBytes(body, "messages")
+func anthropicMessagesInCallOrder(body []byte) jsonpath.Result {
+	messages := jsonpath.GetBytes(body, "messages")
 	if !messages.IsArray() {
 		return messages
 	}
@@ -71,14 +71,14 @@ func anthropicMessagesInCallOrder(body []byte) gjson.Result {
 	var ordered strings.Builder
 	var results []positionedResult
 	offset := messages.Index
-	messages.ForEach(func(_, msg gjson.Result) bool {
+	messages.ForEach(func(_, msg jsonpath.Result) bool {
 		role := msg.Get("role").String()
 		if role == "assistant" && len(results) > 0 {
 			offset = writeOrderedResults(&ordered, body, offset, results)
 			results = results[:0]
 		}
 		calls.beginMessage(role)
-		msg.Get("content").ForEach(func(_, block gjson.Result) bool {
+		msg.Get("content").ForEach(func(_, block jsonpath.Result) bool {
 			switch {
 			case role == "assistant" && block.Get("type").String() == "tool_use":
 				calls.add(block)
@@ -98,7 +98,7 @@ func anthropicMessagesInCallOrder(body []byte) gjson.Result {
 		return messages
 	}
 	ordered.Write(body[offset : messages.Index+len(messages.Raw)])
-	return gjson.Parse(ordered.String())
+	return jsonpath.Parse(ordered.String())
 }
 
 func writeOrderedResults(out *strings.Builder, body []byte, offset int, results []positionedResult) int {

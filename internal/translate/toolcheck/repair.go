@@ -38,20 +38,35 @@ func repairArgs(schema *jsonschema.Schema, args string, verr error) (out string,
 	return out, actions
 }
 
+func repairPaths(document *argumentDocument, leaves []*jsonschema.ValidationError) [][]string {
+	paths := make([][]string, len(leaves))
+	for i, leaf := range leaves {
+		switch leaf.ErrorKind.(type) {
+		case *kind.AdditionalProperties, *kind.Type:
+			paths[i] = document.editPath(leaf.InstanceLocation)
+		}
+	}
+	return paths
+}
+
 func applyLeafRepairs(document *argumentDocument, verr *jsonschema.ValidationError) (actions []string) {
-	for _, leaf := range collectLeaves(verr, nil) {
+	leaves := collectLeaves(verr, nil)
+	paths := repairPaths(document, leaves)
+	for i, leaf := range leaves {
+		path := paths[i]
+		node := document.nodeAt(path)
+		if node == nil {
+			continue
+		}
 		switch k := leaf.ErrorKind.(type) {
 		case *kind.AdditionalProperties:
-
-			parentPath := leaf.InstanceLocation
-
-			if len(parentPath) == 1 && parentPath[0] == "" {
-				parentPath = nil
+			if node.kind != argumentObject {
+				continue
 			}
 			for _, prop := range k.Properties {
-				target := make([]string, len(parentPath)+1)
-				copy(target, parentPath)
-				target[len(parentPath)] = prop
+				target := make([]string, len(path)+1)
+				copy(target, path)
+				target[len(path)] = memberToken(prop)
 				if _, ok := document.delete(target); ok {
 					actions = append(actions, "drop_unknown_key")
 				}
@@ -60,7 +75,7 @@ func applyLeafRepairs(document *argumentDocument, verr *jsonschema.ValidationErr
 			if len(leaf.InstanceLocation) == 0 {
 				continue
 			}
-			if action, ok := coerceValue(document, leaf.InstanceLocation, k); ok {
+			if action, ok := coerceValue(document, path, node, k); ok {
 				actions = append(actions, action)
 			}
 		}
@@ -68,11 +83,7 @@ func applyLeafRepairs(document *argumentDocument, verr *jsonschema.ValidationErr
 	return actions
 }
 
-func coerceValue(document *argumentDocument, path []string, k *kind.Type) (action string, ok bool) {
-	value := document.lookup(path)
-	if value == nil {
-		return "", false
-	}
+func coerceValue(document *argumentDocument, path []string, value *argumentNode, k *kind.Type) (action string, ok bool) {
 	var wantNumber, wantInteger, wantBool, wantString, wantArray bool
 	for _, wantedType := range k.Want {
 		switch wantedType {

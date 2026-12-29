@@ -9,9 +9,9 @@ import (
 	"image/png"
 	"strings"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/requestcontext"
 
-	"github.com/tidwall/gjson"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 )
@@ -46,8 +46,8 @@ func fitAnthropicImages(body []byte) []byte {
 		return body
 	}
 	const maxImages = 600
-	var sources []gjson.Result
-	forEachAnthropicImage(body, func(block gjson.Result) {
+	var sources []jsonpath.Result
+	forEachAnthropicImage(body, func(block jsonpath.Result) {
 		if len(sources) <= maxImages {
 			sources = append(sources, block.Get("source"))
 		}

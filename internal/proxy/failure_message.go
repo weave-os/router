@@ -8,12 +8,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
-
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/inference"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/telemetry/turnrecord"
@@ -335,11 +333,11 @@ func upstreamErrorText(err error) string {
 	case errors.As(err, &statusErr):
 		body = statusErr.Body
 	}
-	if !gjson.ValidBytes(body) {
+	if !jsonpath.ValidBytes(body) {
 		return ""
 	}
 	for _, path := range []string{"error.message", "message"} {
-		if msg := gjson.GetBytes(body, path); msg.Type == gjson.String {
+		if msg := jsonpath.GetBytes(body, path); msg.Type == jsonpath.String {
 			text := strings.TrimSpace(msg.String())
 			if len(text) > maxUpstreamErrorText {
 				text = strings.ToValidUTF8(text[:maxUpstreamErrorText], "") + "…"
@@ -363,12 +361,12 @@ func TerminalErrorMessage(err error) string {
 
 func attributedErrorBody(body []byte, err error) []byte {
 	var attributed attributedError
-	if !errors.As(err, &attributed) || attributed.prefix == "" || !gjson.ValidBytes(body) {
+	if !errors.As(err, &attributed) || attributed.prefix == "" || !jsonpath.ValidBytes(body) {
 		return body
 	}
 	for _, path := range []string{"error.message", "message"} {
-		msg := gjson.GetBytes(body, path)
-		if msg.Type != gjson.String {
+		msg := jsonpath.GetBytes(body, path)
+		if msg.Type != jsonpath.String {
 			continue
 		}
 		if strings.HasPrefix(msg.String(), attributed.prefix) {
@@ -378,7 +376,7 @@ func attributedErrorBody(body []byte, err error) []byte {
 		if msg.String() != "" {
 			text += ": " + msg.String()
 		}
-		out, _ := sjson.SetBytes(body, path, text)
+		out, _ := jsonpath.SetBytes(body, path, text)
 		return out
 	}
 	return body

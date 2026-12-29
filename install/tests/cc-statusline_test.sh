@@ -207,11 +207,12 @@ for malformed_position in before after; do
   check_contains "malformed line $malformed_position acknowledgment preserves history" "$out" "last pin: claude-opus-4-7"
 done
 
-for transition in unchanged applied cleared malformed unsupported duplicate; do
+for transition in unchanged applied cleared subagents malformed unsupported duplicate; do
   head -n 1 "$c/pin.jsonl" > "$c/typed.jsonl"
   case "$transition" in
     applied) envelope='{"version":1,"id":"11111111-2222-4333-8444-555555555555","command":"force_model","disposition":"accepted","pin":{"transition":"applied","model":"synthetic-model","provider":"synthetic"}}' ;;
     cleared) envelope='{"version":1,"id":"11111111-2222-4333-8444-555555555555","command":"force_model","disposition":"accepted","pin":{"transition":"cleared"}}' ;;
+    subagents) envelope='{"version":1,"id":"11111111-2222-4333-8444-555555555555","command":"weave_subagents","disposition":"accepted","pin":{"transition":"cleared"}}' ;;
     malformed) envelope='{"version":1,"id":"bad","pin":{"transition":"cleared"}}' ;;
     unsupported) envelope='{"version":2,"id":"future","command":"force_model","disposition":"accepted","pin":{"transition":"cleared"}}' ;;
     *) envelope='{"version":1,"id":"11111111-2222-4333-8444-555555555555","command":"router_session","disposition":"accepted","pin":{"transition":"unchanged"}}' ;;
@@ -223,7 +224,7 @@ for transition in unchanged applied cleared malformed unsupported duplicate; do
   out="$(WEAVE_STATUSLINE_UPDATE=0 WEAVE_STATUSLINE_CONTEXT=0 render "$c/cc.sh" "$c/cache" "file://$upstream" claude-sonnet-4-5 "$c/typed.jsonl")"
   case "$transition" in
     applied) check_contains "structured apply ignores prose" "$out" "last pin: synthetic-model" ;;
-    cleared) check_not_contains "structured clear removes pin" "$out" "last pin:" ;;
+    cleared|subagents) check_not_contains "structured clear removes pin" "$out" "last pin:" ;;
     *) check_contains "$transition metadata preserves prior pin" "$out" "last pin: claude-opus-4-7" ;;
   esac
 done

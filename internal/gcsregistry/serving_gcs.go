@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"weave-os/router/internal/policyregistry"
 
@@ -121,9 +122,12 @@ func (r *Registry) readServingStateObject(ctx context.Context, name string, targ
 	if err != nil {
 		return policyregistry.ServingStateSnapshot{}, classifyStorageError("read serving control-state attributes", err)
 	}
-	payload, err := r.readObject(ctx, name, attrs.Generation)
-	if err != nil {
-		return policyregistry.ServingStateSnapshot{}, err
+	payload, held := r.heldStatePayload(name, attrs)
+	if !held {
+		payload, err = r.readObject(ctx, name, attrs.Generation)
+		if err != nil {
+			return policyregistry.ServingStateSnapshot{}, err
+		}
 	}
 	var state policyregistry.ServingControlState
 	if err := policyregistry.StrictDecode(payload, &state); err != nil {
@@ -132,7 +136,24 @@ func (r *Registry) readServingStateObject(ctx context.Context, name string, targ
 	if err := state.Validate(r.rootURI, target); err != nil {
 		return policyregistry.ServingStateSnapshot{}, err
 	}
+	if !held {
+		r.states.Store(name, statePayload{generation: attrs.Generation, crc32c: crc32.Checksum(payload, castagnoli), bytes: payload})
+	}
 	return policyregistry.ServingStateSnapshot{State: state, Generation: attrs.Generation}, nil
+}
+
+type statePayload struct {
+	generation int64
+	crc32c     uint32
+	bytes      []byte
+}
+
+var castagnoli = crc32.MakeTable(crc32.Castagnoli)
+
+func (r *Registry) heldStatePayload(name string, current *storage.ObjectAttrs) ([]byte, bool) {
+	stored, _ := r.states.Load(name)
+	payload, ok := stored.(statePayload)
+	return payload.bytes, ok && payload.generation == current.Generation && payload.crc32c == current.CRC32C
 }
 
 func (r *Registry) CompareAndSwapServingState(ctx context.Context, next policyregistry.ServingControlState, expectedGeneration int64) (policyregistry.ServingStateSnapshot, error) {

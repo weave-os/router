@@ -7,6 +7,7 @@ import (
 
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/timing"
 )
 
 type Buffered struct {
@@ -17,6 +18,9 @@ type Buffered struct {
 
 func (b Buffered) Transport() Transport {
 	return Transport{Attempt: func(ctx context.Context, attempt Attempt, client providers.Client) error {
+		helper := timing.PathFrom(ctx).Start(timing.HelperInference)
+		defer helper.End()
+		ctx = timing.WithoutCriticalPath(ctx)
 		prep, req, err := b.Prepare(ctx, attempt)
 		if err != nil {
 			return err

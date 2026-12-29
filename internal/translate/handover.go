@@ -4,8 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const HandoverSummaryTag = "[handover summary] "
@@ -46,7 +45,7 @@ func (e *RequestEnvelope) TrimLastNMessages(n int) int {
 }
 
 func (e *RequestEnvelope) rewriteAnthropicForHandover(summary string) int {
-	msgs := gjson.GetBytes(e.body, "messages")
+	msgs := jsonpath.GetBytes(e.body, "messages")
 	if !msgs.IsArray() {
 		return 0
 	}
@@ -55,7 +54,7 @@ func (e *RequestEnvelope) rewriteAnthropicForHandover(summary string) int {
 		return 0
 	}
 
-	var latestUser gjson.Result
+	var latestUser jsonpath.Result
 	for i := len(all) - 1; i >= 0; i-- {
 		if all[i].Get("role").String() == "user" {
 			latestUser = all[i]
@@ -78,7 +77,7 @@ func (e *RequestEnvelope) rewriteAnthropicForHandover(summary string) int {
 	elided := max(len(all)-preserved, 0)
 
 	newMessages := "[" + strings.Join(rebuilt, ",") + "]"
-	out, err := sjson.SetRawBytes(e.body, "messages", []byte(newMessages))
+	out, err := jsonpath.SetRawBytes(e.body, "messages", []byte(newMessages))
 	if err != nil {
 		return 0
 	}
@@ -104,7 +103,7 @@ func anthropicAssistantSummaryBlock(summary string) string {
 }
 
 func (e *RequestEnvelope) trimAnthropicLastN(n int) int {
-	msgs := gjson.GetBytes(e.body, "messages")
+	msgs := jsonpath.GetBytes(e.body, "messages")
 	if !msgs.IsArray() {
 		return 0
 	}
@@ -115,7 +114,7 @@ func (e *RequestEnvelope) trimAnthropicLastN(n int) int {
 	keep, _ := recentMessagesWithUserTextBoundary(all, n, FormatAnthropic)
 	rebuilt, _ := stripOrphanedAnthropicToolResults(keep)
 	newMessages := "[" + strings.Join(rebuilt, ",") + "]"
-	out, err := sjson.SetRawBytes(e.body, "messages", []byte(newMessages))
+	out, err := jsonpath.SetRawBytes(e.body, "messages", []byte(newMessages))
 	if err != nil {
 		return 0
 	}
@@ -124,7 +123,7 @@ func (e *RequestEnvelope) trimAnthropicLastN(n int) int {
 }
 
 func (e *RequestEnvelope) rewriteOpenAIForHandover(summary string) int {
-	msgs := gjson.GetBytes(e.body, "messages")
+	msgs := jsonpath.GetBytes(e.body, "messages")
 	if !msgs.IsArray() {
 		return 0
 	}
@@ -168,7 +167,7 @@ func (e *RequestEnvelope) rewriteOpenAIForHandover(summary string) int {
 	elided := max(len(others)-preserved, 0)
 
 	newMessages := "[" + strings.Join(rebuilt, ",") + "]"
-	out, err := sjson.SetRawBytes(e.body, "messages", []byte(newMessages))
+	out, err := jsonpath.SetRawBytes(e.body, "messages", []byte(newMessages))
 	if err != nil {
 		return 0
 	}
@@ -191,7 +190,7 @@ func openAIAssistantSummaryMessage(summary string) string {
 }
 
 func (e *RequestEnvelope) trimOpenAILastN(n int) int {
-	msgs := gjson.GetBytes(e.body, "messages")
+	msgs := jsonpath.GetBytes(e.body, "messages")
 	if !msgs.IsArray() {
 		return 0
 	}
@@ -200,7 +199,7 @@ func (e *RequestEnvelope) trimOpenAILastN(n int) int {
 		return 0
 	}
 	systems := make([]string, 0)
-	others := make([]gjson.Result, 0, len(all))
+	others := make([]jsonpath.Result, 0, len(all))
 	for _, m := range all {
 		if m.Get("role").String() == "system" {
 			systems = append(systems, m.Raw)
@@ -221,7 +220,7 @@ func (e *RequestEnvelope) trimOpenAILastN(n int) int {
 	rebuilt = append(rebuilt, systems...)
 	rebuilt = append(rebuilt, cleaned...)
 	newMessages := "[" + strings.Join(rebuilt, ",") + "]"
-	out, err := sjson.SetRawBytes(e.body, "messages", []byte(newMessages))
+	out, err := jsonpath.SetRawBytes(e.body, "messages", []byte(newMessages))
 	if err != nil {
 		return 0
 	}
@@ -230,7 +229,7 @@ func (e *RequestEnvelope) trimOpenAILastN(n int) int {
 }
 
 func (e *RequestEnvelope) rewriteGeminiForHandover(summary string) int {
-	contents := gjson.GetBytes(e.body, "contents")
+	contents := jsonpath.GetBytes(e.body, "contents")
 	if !contents.IsArray() {
 		return 0
 	}
@@ -239,7 +238,7 @@ func (e *RequestEnvelope) rewriteGeminiForHandover(summary string) int {
 		return 0
 	}
 
-	var latestUser gjson.Result
+	var latestUser jsonpath.Result
 	for i := len(all) - 1; i >= 0; i-- {
 		if all[i].Get("role").String() == "user" {
 			latestUser = all[i]
@@ -265,7 +264,7 @@ func (e *RequestEnvelope) rewriteGeminiForHandover(summary string) int {
 	elided := max(len(all)-preserved, 0)
 
 	newContents := "[" + strings.Join(rebuilt, ",") + "]"
-	out, err := sjson.SetRawBytes(e.body, "contents", []byte(newContents))
+	out, err := jsonpath.SetRawBytes(e.body, "contents", []byte(newContents))
 	if err != nil {
 		return 0
 	}
@@ -274,7 +273,7 @@ func (e *RequestEnvelope) rewriteGeminiForHandover(summary string) int {
 }
 
 func (e *RequestEnvelope) trimGeminiLastN(n int) int {
-	contents := gjson.GetBytes(e.body, "contents")
+	contents := jsonpath.GetBytes(e.body, "contents")
 	if !contents.IsArray() {
 		return 0
 	}
@@ -290,7 +289,7 @@ func (e *RequestEnvelope) trimGeminiLastN(n int) int {
 		rebuilt = stripLeadingGeminiOrphanFunctionResponses(keep)
 	}
 	newContents := "[" + strings.Join(rebuilt, ",") + "]"
-	out, err := sjson.SetRawBytes(e.body, "contents", []byte(newContents))
+	out, err := jsonpath.SetRawBytes(e.body, "contents", []byte(newContents))
 	if err != nil {
 		return 0
 	}
@@ -298,7 +297,7 @@ func (e *RequestEnvelope) trimGeminiLastN(n int) int {
 	return len(all) - len(rebuilt)
 }
 
-func recentMessagesWithUserTextBoundary(messages []gjson.Result, limit int, format Format) ([]gjson.Result, bool) {
+func recentMessagesWithUserTextBoundary(messages []jsonpath.Result, limit int, format Format) ([]jsonpath.Result, bool) {
 	if limit <= 0 || len(messages) <= limit {
 		return messages, false
 	}
@@ -312,7 +311,7 @@ func recentMessagesWithUserTextBoundary(messages []gjson.Result, limit int, form
 		if !isTextBearingUserMessage(messages[i], format) {
 			continue
 		}
-		preserved := []gjson.Result{messages[i]}
+		preserved := []jsonpath.Result{messages[i]}
 		for suffixStart := 1; suffixStart < len(recent); suffixStart++ {
 			if isAssistantMessage(recent[suffixStart], format) {
 				return append(preserved, recent[suffixStart:]...), true
@@ -323,7 +322,7 @@ func recentMessagesWithUserTextBoundary(messages []gjson.Result, limit int, form
 	return recent, false
 }
 
-func isAssistantMessage(message gjson.Result, format Format) bool {
+func isAssistantMessage(message jsonpath.Result, format Format) bool {
 	role := message.Get("role").String()
 	if format == FormatGemini {
 		return role == "model"
@@ -331,7 +330,7 @@ func isAssistantMessage(message gjson.Result, format Format) bool {
 	return role == "assistant"
 }
 
-func isTextBearingUserMessage(message gjson.Result, format Format) bool {
+func isTextBearingUserMessage(message jsonpath.Result, format Format) bool {
 	switch format {
 	case FormatAnthropic:
 		return message.Get("role").String() == "user" &&
@@ -347,7 +346,7 @@ func isTextBearingUserMessage(message gjson.Result, format Format) bool {
 	}
 }
 
-func stripOrphanedAnthropicToolResults(msgs []gjson.Result) ([]string, int) {
+func stripOrphanedAnthropicToolResults(msgs []jsonpath.Result) ([]string, int) {
 	knownIDs := collectAnthropicToolUseIDs(msgs)
 	result := make([]string, 0, len(msgs))
 	stripped := 0
@@ -365,15 +364,23 @@ func stripOrphanedAnthropicToolResults(msgs []gjson.Result) ([]string, int) {
 	return result, stripped
 }
 
-func collectAnthropicToolUseIDs(msgs []gjson.Result) map[string]struct{} {
+func collectAnthropicToolUseIDs(msgs []jsonpath.Result) map[string]struct{} {
+	return collectAnthropicBlockIDs(msgs, "assistant", "tool_use", "id")
+}
+
+func collectAnthropicToolResultIDs(msgs []jsonpath.Result) map[string]struct{} {
+	return collectAnthropicBlockIDs(msgs, "user", "tool_result", "tool_use_id")
+}
+
+func collectAnthropicBlockIDs(msgs []jsonpath.Result, role, blockType, idField string) map[string]struct{} {
 	ids := make(map[string]struct{})
 	for _, m := range msgs {
-		if m.Get("role").String() != "assistant" {
+		if m.Get("role").String() != role {
 			continue
 		}
-		m.Get("content").ForEach(func(_, block gjson.Result) bool {
-			if block.Get("type").String() == "tool_use" {
-				if id := block.Get("id").String(); id != "" {
+		m.Get("content").ForEach(func(_, block jsonpath.Result) bool {
+			if block.Get("type").String() == blockType {
+				if id := block.Get(idField).String(); id != "" {
 					ids[id] = struct{}{}
 				}
 			}
@@ -383,14 +390,14 @@ func collectAnthropicToolUseIDs(msgs []gjson.Result) map[string]struct{} {
 	return ids
 }
 
-func stripAnthropicToolResultMsg(msg gjson.Result, knownIDs map[string]struct{}) (string, int) {
+func stripAnthropicToolResultMsg(msg jsonpath.Result, knownIDs map[string]struct{}) (string, int) {
 	content := msg.Get("content")
 	if !content.IsArray() {
 		return msg.Raw, 0
 	}
 
 	hasOrphans := false
-	content.ForEach(func(_, block gjson.Result) bool {
+	content.ForEach(func(_, block jsonpath.Result) bool {
 		if block.Get("type").String() == "tool_result" {
 			id := block.Get("tool_use_id").String()
 			if _, ok := knownIDs[id]; !ok {
@@ -406,7 +413,7 @@ func stripAnthropicToolResultMsg(msg gjson.Result, knownIDs map[string]struct{})
 
 	var kept []string
 	stripped := 0
-	content.ForEach(func(_, block gjson.Result) bool {
+	content.ForEach(func(_, block jsonpath.Result) bool {
 		if block.Get("type").String() == "tool_result" {
 			id := block.Get("tool_use_id").String()
 			if _, ok := knownIDs[id]; !ok {
@@ -421,7 +428,7 @@ func stripAnthropicToolResultMsg(msg gjson.Result, knownIDs map[string]struct{})
 		return "", stripped
 	}
 	newContent := "[" + strings.Join(kept, ",") + "]"
-	out, err := sjson.SetRawBytes([]byte(msg.Raw), "content", []byte(newContent))
+	out, err := jsonpath.SetRawBytes([]byte(msg.Raw), "content", []byte(newContent))
 	if err != nil {
 		return msg.Raw, 0
 	}
@@ -431,11 +438,11 @@ func stripAnthropicToolResultMsg(msg gjson.Result, knownIDs map[string]struct{})
 func stripOrphanedOpenAIToolMessages(msgs []string) []string {
 	knownIDs := make(map[string]struct{})
 	for _, raw := range msgs {
-		parsed := gjson.Parse(raw)
+		parsed := jsonpath.Parse(raw)
 		if parsed.Get("role").String() != "assistant" {
 			continue
 		}
-		parsed.Get("tool_calls").ForEach(func(_, tc gjson.Result) bool {
+		parsed.Get("tool_calls").ForEach(func(_, tc jsonpath.Result) bool {
 			if id := tc.Get("id").String(); id != "" {
 				knownIDs[id] = struct{}{}
 			}
@@ -444,7 +451,7 @@ func stripOrphanedOpenAIToolMessages(msgs []string) []string {
 	}
 	result := make([]string, 0, len(msgs))
 	for _, raw := range msgs {
-		parsed := gjson.Parse(raw)
+		parsed := jsonpath.Parse(raw)
 		if parsed.Get("role").String() == "tool" {
 			tcID := parsed.Get("tool_call_id").String()
 			if _, ok := knownIDs[tcID]; !ok {
@@ -459,7 +466,7 @@ func stripOrphanedOpenAIToolMessages(msgs []string) []string {
 func stripOrphanedOpenAIToolCalls(msgs []string) ([]string, int) {
 	knownIDs := make(map[string]struct{})
 	for _, raw := range msgs {
-		parsed := gjson.Parse(raw)
+		parsed := jsonpath.Parse(raw)
 		if parsed.Get("role").String() != "tool" {
 			continue
 		}
@@ -471,7 +478,7 @@ func stripOrphanedOpenAIToolCalls(msgs []string) ([]string, int) {
 	result := make([]string, 0, len(msgs))
 	stripped := 0
 	for _, raw := range msgs {
-		parsed := gjson.Parse(raw)
+		parsed := jsonpath.Parse(raw)
 		if parsed.Get("role").String() != "assistant" {
 			result = append(result, raw)
 			continue
@@ -483,7 +490,7 @@ func stripOrphanedOpenAIToolCalls(msgs []string) ([]string, int) {
 		}
 
 		var kept []string
-		tc.ForEach(func(_, entry gjson.Result) bool {
+		tc.ForEach(func(_, entry jsonpath.Result) bool {
 			id := entry.Get("id").String()
 			if _, ok := knownIDs[id]; ok {
 				kept = append(kept, entry.Raw)
@@ -493,7 +500,7 @@ func stripOrphanedOpenAIToolCalls(msgs []string) ([]string, int) {
 			return true
 		})
 		if len(kept) == 0 {
-			out, err := sjson.DeleteBytes([]byte(raw), "tool_calls")
+			out, err := jsonpath.DeleteBytes([]byte(raw), "tool_calls")
 			if err != nil {
 				result = append(result, raw)
 				continue
@@ -506,7 +513,7 @@ func stripOrphanedOpenAIToolCalls(msgs []string) ([]string, int) {
 			continue
 		}
 		newTC := "[" + strings.Join(kept, ",") + "]"
-		out, err := sjson.SetRawBytes([]byte(raw), "tool_calls", []byte(newTC))
+		out, err := jsonpath.SetRawBytes([]byte(raw), "tool_calls", []byte(newTC))
 		if err != nil {
 			result = append(result, raw)
 			continue
@@ -531,7 +538,7 @@ func (e *RequestEnvelope) SanitizeOrphanedToolCalls() int {
 }
 
 func (e *RequestEnvelope) sanitizeOrphanedOpenAIToolCalls() int {
-	msgs := gjson.GetBytes(e.body, "messages")
+	msgs := jsonpath.GetBytes(e.body, "messages")
 	if !msgs.IsArray() {
 		return 0
 	}
@@ -550,7 +557,7 @@ func (e *RequestEnvelope) sanitizeOrphanedOpenAIToolCalls() int {
 		return 0
 	}
 	newMessages := "[" + strings.Join(cleaned, ",") + "]"
-	out, err := sjson.SetRawBytes(e.body, "messages", []byte(newMessages))
+	out, err := jsonpath.SetRawBytes(e.body, "messages", []byte(newMessages))
 	if err != nil {
 		return 0
 	}
@@ -558,28 +565,10 @@ func (e *RequestEnvelope) sanitizeOrphanedOpenAIToolCalls() int {
 	return callStripped + resultStripped
 }
 
-func collectAnthropicToolResultIDs(msgs []gjson.Result) map[string]struct{} {
-	ids := make(map[string]struct{})
-	for _, m := range msgs {
-		if m.Get("role").String() != "user" {
-			continue
-		}
-		m.Get("content").ForEach(func(_, block gjson.Result) bool {
-			if block.Get("type").String() == "tool_result" {
-				if id := block.Get("tool_use_id").String(); id != "" {
-					ids[id] = struct{}{}
-				}
-			}
-			return true
-		})
-	}
-	return ids
-}
-
-func stripOrphanedAnthropicToolCalls(msgs []gjson.Result) (int, []gjson.Result) {
+func stripOrphanedAnthropicToolCalls(msgs []jsonpath.Result) (int, []jsonpath.Result) {
 	knownIDs := collectAnthropicToolResultIDs(msgs)
 
-	result := make([]gjson.Result, 0, len(msgs))
+	result := make([]jsonpath.Result, 0, len(msgs))
 	stripped := 0
 	for _, m := range msgs {
 		if m.Get("role").String() != "assistant" {
@@ -593,7 +582,7 @@ func stripOrphanedAnthropicToolCalls(msgs []gjson.Result) (int, []gjson.Result) 
 		}
 
 		var kept []string
-		content.ForEach(func(_, block gjson.Result) bool {
+		content.ForEach(func(_, block jsonpath.Result) bool {
 			if block.Get("type").String() == "tool_use" {
 				id := block.Get("id").String()
 				if _, ok := knownIDs[id]; !ok {
@@ -613,18 +602,18 @@ func stripOrphanedAnthropicToolCalls(msgs []gjson.Result) (int, []gjson.Result) 
 			continue
 		}
 		newContent := "[" + strings.Join(kept, ",") + "]"
-		out, err := sjson.SetRawBytes([]byte(m.Raw), "content", []byte(newContent))
+		out, err := jsonpath.SetRawBytes([]byte(m.Raw), "content", []byte(newContent))
 		if err != nil {
 			result = append(result, m)
 			continue
 		}
-		result = append(result, gjson.ParseBytes(out))
+		result = append(result, jsonpath.ParseBytes(out))
 	}
 	return stripped, result
 }
 
 func (e *RequestEnvelope) sanitizeOrphanedAnthropicToolCalls() int {
-	msgs := gjson.GetBytes(e.body, "messages")
+	msgs := jsonpath.GetBytes(e.body, "messages")
 	if !msgs.IsArray() {
 		return 0
 	}
@@ -640,7 +629,7 @@ func (e *RequestEnvelope) sanitizeOrphanedAnthropicToolCalls() int {
 	}
 	totalStripped := callStripped + resultStripped
 	newMessages := "[" + strings.Join(cleanedRaw, ",") + "]"
-	out, err := sjson.SetRawBytes(e.body, "messages", []byte(newMessages))
+	out, err := jsonpath.SetRawBytes(e.body, "messages", []byte(newMessages))
 	if err != nil {
 		return 0
 	}
@@ -648,7 +637,7 @@ func (e *RequestEnvelope) sanitizeOrphanedAnthropicToolCalls() int {
 	return totalStripped
 }
 
-func stripLeadingGeminiOrphanFunctionResponses(kept []gjson.Result) []string {
+func stripLeadingGeminiOrphanFunctionResponses(kept []jsonpath.Result) []string {
 	out := make([]string, 0, len(kept))
 	for i, c := range kept {
 		parts := c.Get("parts")
@@ -658,7 +647,7 @@ func stripLeadingGeminiOrphanFunctionResponses(kept []gjson.Result) []string {
 		}
 		keptParts := make([]string, 0, len(parts.Array()))
 		dropped := false
-		parts.ForEach(func(_, p gjson.Result) bool {
+		parts.ForEach(func(_, p jsonpath.Result) bool {
 			if p.Get("functionResponse").Exists() {
 				dropped = true
 				return true
@@ -671,7 +660,7 @@ func stripLeadingGeminiOrphanFunctionResponses(kept []gjson.Result) []string {
 			out = append(out, c.Raw)
 		case len(keptParts) == 0:
 		default:
-			nc, err := sjson.SetRawBytes([]byte(c.Raw), "parts", []byte("["+strings.Join(keptParts, ",")+"]"))
+			nc, err := jsonpath.SetRawBytes([]byte(c.Raw), "parts", []byte("["+strings.Join(keptParts, ",")+"]"))
 			if err != nil {
 				out = append(out, c.Raw)
 				continue

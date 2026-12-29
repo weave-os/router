@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"net/http"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/sse"
-
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 type AnthropicRoutingMarkerWriter struct {
@@ -158,8 +156,8 @@ func (w *AnthropicRoutingMarkerWriter) processUpstream(data []byte) (int, error)
 			if string(eventType) == "content_block_delta" && w.onOutputProgress != nil {
 				w.onOutputProgress()
 			}
-			currentIdx := gjson.GetBytes(eventData, "index").Int()
-			rewritten, err := sjson.SetBytes(eventData, "index", currentIdx+w.indexOffset)
+			currentIdx := jsonpath.GetBytes(eventData, "index").Int()
+			rewritten, err := jsonpath.SetBytes(eventData, "index", currentIdx+w.indexOffset)
 			if err != nil {
 				if _, err := w.Inner.Write(event[:n]); err != nil {
 					return 0, err
@@ -188,12 +186,12 @@ func (w *AnthropicRoutingMarkerWriter) processUpstream(data []byte) (int, error)
 }
 
 func (w *AnthropicRoutingMarkerWriter) captureUpstreamUsage(eventData []byte) {
-	usage := gjson.GetBytes(eventData, "message.usage")
+	usage := jsonpath.GetBytes(eventData, "message.usage")
 	if !usage.Exists() {
 		return
 	}
 	w.upstreamUsage = w.upstreamUsage[:0]
-	usage.ForEach(func(key, value gjson.Result) bool {
+	usage.ForEach(func(key, value jsonpath.Result) bool {
 		if key.String() == "output_tokens" {
 			return true
 		}
@@ -208,10 +206,11 @@ func (w *AnthropicRoutingMarkerWriter) mergeUpstreamUsage(event, eventData []byt
 	}
 	merged := eventData
 	for _, f := range w.upstreamUsage {
-		if gjson.GetBytes(merged, "usage."+f.key).Exists() {
+		key := jsonpath.Escape(f.key)
+		if jsonpath.GetBytes(merged, "usage."+key).Exists() {
 			continue
 		}
-		out, err := sjson.SetRawBytes(merged, "usage."+f.key, []byte(f.raw))
+		out, err := jsonpath.SetRawBytes(merged, "usage.:"+key, []byte(f.raw))
 		if err != nil {
 			return event
 		}

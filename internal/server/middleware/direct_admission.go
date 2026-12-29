@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/policyregistry"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
@@ -50,7 +50,7 @@ func prepareDirectTest(c *gin.Context, svc *auth.Service, cfg *ServingAdmissionC
 	return assertion.TestPlan, nil
 }
 
-func directAssertion(ctx context.Context, cfg *ServingAdmissionConfig, installationID, keyID string, r *http.Request, body []byte) (policyregistry.ServingAssertion, time.Duration, time.Duration, error) {
+func directAssertion(ctx context.Context, cfg *ServingAdmissionConfig, release *policyregistry.RequestRelease, installationID, keyID string, r *http.Request, body []byte) (policyregistry.ServingAssertion, time.Duration, time.Duration, error) {
 	if assertion := policyregistry.ServingAssertionFromContext(ctx); assertion != nil {
 		return *assertion, 0, 0, nil
 	}
@@ -59,7 +59,7 @@ func directAssertion(ctx context.Context, cfg *ServingAdmissionConfig, installat
 	if pin != nil && session != "" {
 		session = "benchmark:" + pin.Activation.ID + ":" + session
 	}
-	decider := policyregistry.ServingAdmission{Store: cfg.Store}
+	decider := policyregistry.ServingAdmission{Store: cfg.Store, Release: release}
 	decide := decider.Decide
 	if pin != nil {
 		decide = pin.Admission(decide)
@@ -84,7 +84,9 @@ func directAssertion(ctx context.Context, cfg *ServingAdmissionConfig, installat
 		return policyregistry.ServingAssertion{}, decisionTime, 0, errors.New("benchmark admission changed")
 	}
 	started = time.Now()
-	_, err = policyregistry.ResolveAdmissionBinding(ctx, cfg.Store, binding)
+	if !release.Prepared(binding) {
+		_, err = policyregistry.ResolveAdmissionBinding(ctx, cfg.Store, binding)
+	}
 	bindingTime := time.Since(started)
 	if err != nil {
 		return policyregistry.ServingAssertion{}, decisionTime, bindingTime, err
@@ -96,7 +98,7 @@ func directRoutingModel(r *http.Request, body []byte) (router.RoutingModel, bool
 	if r.Method != http.MethodPost {
 		return "", false
 	}
-	model := gjson.GetBytes(body, "model").String()
+	model := jsonpath.GetBytes(body, "model").String()
 	switch r.URL.Path {
 	case "/v1/messages", "/v1/chat/completions", "/v1/responses", "/v1/route", "/v1/route/chat/completions", "/v1/route/responses", "/v1/route/preview", "/v1/route/handoff":
 	default:
@@ -124,10 +126,10 @@ func directConversationID(r *http.Request, body []byte) string {
 	case "/v1/responses", "/v1/route/responses":
 		surface = requestcontext.ConversationResponses
 	case cloudCodeStreamGeneratePath:
-		if session := requestcontext.NormalizeClientIdentifier(gjson.GetBytes(body, "request.sessionId").String()); session != "" {
+		if session := requestcontext.NormalizeClientIdentifier(jsonpath.GetBytes(body, "request.sessionId").String()); session != "" {
 			return "cloud_code_session:" + session
 		}
-		surface, body = requestcontext.ConversationGemini, []byte(gjson.GetBytes(body, "request").Raw)
+		surface, body = requestcontext.ConversationGemini, []byte(jsonpath.GetBytes(body, "request").Raw)
 	default:
 		if strings.HasPrefix(r.URL.Path, "/v1beta/models/") {
 			surface = requestcontext.ConversationGemini

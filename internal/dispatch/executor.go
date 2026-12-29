@@ -9,6 +9,7 @@ import (
 
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/timing"
 )
 
 type AttemptFunc func(ctx context.Context, attempt Attempt, client providers.Client) error
@@ -329,7 +330,9 @@ func (e *Executor) waitBeforeRetry(ctx, attemptCtx context.Context, delay time.D
 	if remaining <= 0 || delay >= remaining {
 		return false, nil
 	}
+	retry := timing.PathFrom(ctx).Start(timing.RetryWait)
 	sleepErr := e.sleep(attemptCtx, delay)
+	retry.End()
 	return sleepErr == nil && e.now().Before(retryDeadline), ctx.Err()
 }
 

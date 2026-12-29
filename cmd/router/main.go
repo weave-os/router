@@ -970,6 +970,7 @@ func main() {
 	waitForKeepWarm := startSubscriptionKeepWarm(processCtx, subscriptionRuntime, logger)
 	egressProbe.prepare(processCtx, logger, providerMap, envKeyedProviders, initializedOrigins)
 	logger.Info("Router startup initialization complete")
+	startProfiling(processCtx, logger)
 	serverFeatures := withContentCaptureMode(withRepositoryQueries(withVersionDetails(withCredentialPorts(withEnvServerConfig(withHMMAdminPorts(server.Features{
 		SeatUsage:                seatUsage,
 		SubscriptionLogins:       subscriptionLogins,
@@ -1030,14 +1031,7 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 	drainServer(shutdownCtx, srv, logger, waitForKeepWarm)
-	emitterCtx, emitterCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-	defer emitterCancel()
-	if err := emitter.Shutdown(emitterCtx); err != nil {
-		logger.Warn("OTel emitter shutdown incomplete", "err", err)
-	}
-	apmCtx, apmCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-	defer apmCancel()
-	apm.ShutdownWithContext(apmCtx)
+	flushTelemetry(emitter, logger)
 }
 
 func subscriptionCandidateSignal(snapshot usage.Snapshot, now time.Time) subscriptions.CandidateSignal {

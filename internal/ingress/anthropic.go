@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 )
 
@@ -31,6 +32,8 @@ func (a Anthropic) Parse(ctx context.Context, body []byte) (*translate.RequestEn
 }
 
 func (Anthropic) ParseMessages(ctx context.Context, body []byte) (MessagesRequest, error) {
+	stage := timing.PathFrom(ctx).Start(timing.RequestParsing)
+	defer stage.End()
 	log := observability.FromContext(ctx)
 	if strippedBody, ferr := translate.StripFeedbackFooterFromMessages(body); ferr != nil {
 		log.Error("Failed to strip feedback footer from inbound messages", "err", ferr)

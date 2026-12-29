@@ -28,6 +28,7 @@ import (
 	"weave-os/router/internal/subscriptions/entitlement"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/telemetry/spans"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 
 	"github.com/google/uuid"
@@ -161,6 +162,8 @@ func reconnectNudgeEchoed(ctx context.Context, text string) bool {
 }
 
 func withSubscriptionOnlyWarningEcho(ctx context.Context, body []byte) context.Context {
+	stage := timing.PathFrom(ctx).Start(timing.RequestParsing)
+	defer stage.End()
 	texts := make([]string, 0, len(subscriptionFundingWarnings))
 	for _, warning := range subscriptionFundingWarnings {
 		texts = append(texts, warning.text())
@@ -225,7 +228,7 @@ func (s *Service) bypassToAnthropic(
 		StripThinkingHistory:     stripThinkingHistory,
 		FastMode:                 fastModeForAttempt(ctx, decision.Model, decision.Provider),
 	}
-	prep, emitErr := routingpolicy.PrepareAnthropicForTurn(env, r.Header, opts, turnType)
+	prep, emitErr := timedTurnTranslation(ctx, routingpolicy.PrepareAnthropicForTurn, env, r.Header, opts, turnType)
 	if emitErr != nil {
 		log.Error("Failed to emit Anthropic body on usage-bypass path", "err", emitErr)
 		return fmt.Errorf("emit bypass body: %w", emitErr)
