@@ -290,3 +290,15 @@ func TestRouteHandler_UpstreamGatewayStripsEndUserMetadata(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Empty(t, capture.callerEmail)
 }
+
+func TestRouteHandler_CompactToolWithoutInputSchemaIsInvalidRequest(t *testing.T) {
+	body := `{"model":"weave-auto","messages":[{"role":"user","content":"hi"}],"max_tokens":4096,"tools":[{"name":"Read"}]}`
+	status, got := serveCompactRoute(t, &fakeRouter{decision: router.Decision{Provider: providers.ProviderAnthropic, Model: "claude-opus-5-5"}}, body)
+
+	require.Equal(t, http.StatusBadRequest, status)
+	errObj, ok := got["error"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "invalid_request", errObj["code"])
+	assert.Contains(t, errObj["message"], "Read")
+	assert.Contains(t, errObj["message"], "input_schema")
+}
