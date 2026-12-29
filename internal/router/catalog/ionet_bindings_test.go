@@ -53,10 +53,10 @@ func TestIONetBindingMetadata(t *testing.T) {
 		input, output  float64
 		cacheRead      float64
 	}{
-		{"deepseek/deepseek-v4.1-flash", "deepseek-ai/DeepSeek-V4.1-Flash", 1_048_320, 0.8202, 3.3534, 0.4101},
-		{"minimax/minimax-m2.7", "MiniMaxAI/MiniMax-M2.7", 204_800, 0.405, 1.32, 0.2025},
-		{"moonshotai/kimi-k3.1", "moonshotai/Kimi-K3.1-Pro", 1_048_576, 2, 10, 0.2},
-		{"qwen/qwen3.8-27b", "Qwen/Qwen3.8-27B", 65_536, 0.388, 2.398, 0.194},
+		{"deepseek/deepseek-v4.1-flash", "deepseek-ai/DeepSeek-V4.1-Flash", 1_048_320, 0.367, 1.498, 0.1835},
+		{"minimax/minimax-m2.7", "MiniMaxAI/MiniMax-M2.7", 204_800, 0.6, 1.8, 0.3},
+		{"moonshotai/kimi-k3.1", "moonshotai/Kimi-K3.1-Pro", 1_048_576, 2.9802, 14.7, 1.4901},
+		{"qwen/qwen3.8-27b", "Qwen/Qwen3.8-27B", 65_536, 0.39, 1.98, 0.195},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			got, ok := BindingFor(tc.id, providers.ProviderIONet)
