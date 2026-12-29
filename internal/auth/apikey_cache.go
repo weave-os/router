@@ -85,12 +85,7 @@ func (c *LRUAPIKeyCache) SetIfFresh(keyHash string, entry CachedKey, preReadSeq 
 			c.mu.Unlock()
 			return
 		}
-		hashes, ok := c.byInstallation[instID]
-		if !ok {
-			hashes = make(map[string]struct{}, 1)
-			c.byInstallation[instID] = hashes
-		}
-		hashes[keyHash] = struct{}{}
+		c.indexLocked(instID, keyHash)
 	}
 	c.mu.Unlock()
 	c.positive.Add(keyHash, entry)
@@ -109,7 +104,17 @@ func (c *LRUAPIKeyCache) SetIfFresh(keyHash string, entry CachedKey, preReadSeq 
 		c.positive.Remove(keyHash)
 		return
 	}
+	c.indexLocked(instID, keyHash)
 	c.mu.Unlock()
+}
+
+func (c *LRUAPIKeyCache) indexLocked(installationID, keyHash string) {
+	hashes, ok := c.byInstallation[installationID]
+	if !ok {
+		hashes = make(map[string]struct{}, 1)
+		c.byInstallation[installationID] = hashes
+	}
+	hashes[keyHash] = struct{}{}
 }
 
 func (c *LRUAPIKeyCache) InvalidateInstallation(installationID string) {
