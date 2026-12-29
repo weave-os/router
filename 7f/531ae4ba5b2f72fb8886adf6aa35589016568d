@@ -1,0 +1,147 @@
+internal/observability/apm/critical_path_export_test.go
+  s_8bacc5d6a8a114::t_13f4943bae402e 160,164,172-173
+  s_8bacc5d6a8a114::t_9ef6902b6b73cd 1-159,161-163,165-171,174
+internal/server/middleware/classifier_thread.go
+  s_8bacc5d6a8a114::t_6fa027802545a4 13
+  s_8bacc5d6a8a114::t_f9a6c24cf99801 28-29,87
+internal/timing/critical_path_summary.go
+  s_8bacc5d6a8a114::t_2e3f1320ef99a1 1-101
+internal/dispatch/buffered.go
+  s_8bacc5d6a8a114::t_351599128294d2 10,21-23
+internal/proxy/translation_timing.go
+  s_8bacc5d6a8a114::t_fab7b4b5c7d2d7 5,8,10,13-23,26
+  s_8bacc5d6a8a114::t_2e3f1320ef99a1 1-4,6-7,9,11-12,24-25,27
+internal/policyclient/atomic_classifier.go
+  s_8bacc5d6a8a114::t_351599128294d2 15,44-45
+internal/api/openai/completions.go
+  s_8bacc5d6a8a114::t_351599128294d2 14,25
+internal/server/middleware/caller_subscriber.go
+  s_8bacc5d6a8a114::t_f9a6c24cf99801 14-15,18,23,34
+  s_8bacc5d6a8a114::t_6fa027802545a4 7
+internal/providers/anthropic/client.go
+  s_8bacc5d6a8a114::t_351599128294d2 325-326,366,406
+internal/api/openai/responses.go
+  s_8bacc5d6a8a114::t_351599128294d2 14,25
+internal/router/decisionmodel/client.go
+  s_8bacc5d6a8a114::t_351599128294d2 14,124-125
+internal/server/middleware/apm_spans.go
+  s_8bacc5d6a8a114::t_351599128294d2 8-9,32,35,53
+internal/dispatch/executor.go
+  s_8bacc5d6a8a114::t_6fa027802545a4 12
+  s_f1e444e7d6a3b2::t_2dfde56d74b11c 333,335
+internal/policyclient/policy_request.go
+  s_8bacc5d6a8a114::t_351599128294d2 1-78
+internal/timing/critical_path.go
+  s_8bacc5d6a8a114::t_6fa027802545a4 23,84-86,90-93,99
+  s_8bacc5d6a8a114::t_3e37b9eb9b7af0 1-17,20-22,24-31,37-48,62-63,65,69-70,76-78,81-82,87-88,103,105-109,111-112,114-115,123,126-127,129-130,133,136-137,143-144,146-147,150-151
+  s_8bacc5d6a8a114::t_2e3f1320ef99a1 19,32-36,49-61,64,66-68,71-75,79-80,97-98,100-101,104,110,113,116-122,124-125,128,131-132,134-135,138-142,145,148-149
+  s_8bacc5d6a8a114::t_f9a6c24cf99801 83,89,94-96,102
+  s_8bacc5d6a8a114::t_88bd251d434e23 18
+internal/telemetry/spans/measured_span.go
+  s_8bacc5d6a8a114::t_2e3f1320ef99a1 1-23
+internal/server/critical_path_route_test.go
+  s_8bacc5d6a8a114::t_510d292206b1a6 1-13,15-19,21-55,60-132,134-140,142-144,148-240
+  s_8bacc5d6a8a114::t_fa7cf009b62298 20,56-59,133,141,145-147
+  s_8bacc5d6a8a114::t_162427ad481e15 14
+internal/api/gemini/generate_content.go
+  s_8bacc5d6a8a114::t_351599128294d2 18,34
+internal/server/middleware/subscriber_allowance.go
+  s_8bacc5d6a8a114::t_6fa027802545a4 10
+  s_8bacc5d6a8a114::t_f9a6c24cf99801 21-22,27,45,59,72,77
+internal/proxy/gemini.go
+  s_8bacc5d6a8a114::t_82173af0704adc 170
+internal/credentials/funding_authorizer.go
+  s_8bacc5d6a8a114::t_351599128294d2 14,18-19
+internal/proxy/chat_attempt.go
+  s_8bacc5d6a8a114::t_82173af0704adc 127,129,295,335,380,388
+internal/proxy/gemini_cross_format.go
+  s_8bacc5d6a8a114::t_351599128294d2 14,35,37
+internal/policyclient/task_domain.go
+  s_8bacc5d6a8a114::t_351599128294d2 18,43-44
+internal/providers/httputil/output_observer_test.go
+  s_8bacc5d6a8a114::t_b5da9c9b06f71c 1-84
+internal/server/middleware/serving_admission.go
+  s_8bacc5d6a8a114::t_f9a6c24cf99801 44-45,128
+  s_8bacc5d6a8a114::t_6fa027802545a4 20
+internal/ingress/responses.go
+  s_8bacc5d6a8a114::t_351599128294d2 9,35-36
+internal/providers/openai/client.go
+  s_8bacc5d6a8a114::t_351599128294d2 255-256,334,356
+internal/timing/critical_path_test.go
+  s_8bacc5d6a8a114::t_a7cb8282817764 1-13,17,21,25-26,66,87-90,105-106,123,125-127,132-133,136,140,142-147
+  s_8bacc5d6a8a114::t_d9c85caf2cac6e 14-16,18-20,22-24,27-65,67-86,91-104,107-122,124,128-131,134-135,137-139,141
+internal/providers/httputil/output_observer.go
+  s_8bacc5d6a8a114::t_2e3f1320ef99a1 1-128
+internal/api/anthropic/messages.go
+  s_8bacc5d6a8a114::t_351599128294d2 18,39
+internal/proxy/credential_eligibility.go
+  s_8bacc5d6a8a114::t_351599128294d2 14,32-33
+internal/dispatch/critical_path_test.go
+  s_8bacc5d6a8a114::t_666b7d0bfa526c 7,13,19-33,35-37,40-43,45-49,51-71,73-83,85-103,105-118,120-133,135-139
+  s_8bacc5d6a8a114::t_a7cb8282817764 1-6,8-12,14-18,34,38-39,44,50,72,84,104,134,140
+  s_8bacc5d6a8a114::t_0e35eb41d8ceb7 119
+internal/proxy/classifier_turn.go
+  s_8bacc5d6a8a114::t_351599128294d2 94,96
+  s_8bacc5d6a8a114::t_1445ca39d15f41 16
+internal/subscriptions/runtime.go
+  s_8bacc5d6a8a114::t_351599128294d2 14,130-131
+internal/telemetry/spans/apm_spans.go
+  s_8bacc5d6a8a114::t_351599128294d2 9,23,32
+internal/api/cloudcode/stream_generate.go
+  s_8bacc5d6a8a114::t_351599128294d2 12,21
+internal/providers/openaicompat/client.go
+  s_8bacc5d6a8a114::t_351599128294d2 291-292,351
+internal/server/middleware/observability_timing.go
+  s_8bacc5d6a8a114::t_3e37b9eb9b7af0 4-5,9-10,24-25,30,32,37,40,54-56
+  s_8bacc5d6a8a114::t_ae6899543a3868 13-16,21-23,31,33-36,38-39,41-53,57-61
+internal/proxy/usage_bypass.go
+  s_8bacc5d6a8a114::t_82173af0704adc 228
+internal/providers/google/cloud_code_client.go
+  s_8bacc5d6a8a114::t_351599128294d2 70-71,105
+internal/providers/google/native_client.go
+  s_8bacc5d6a8a114::t_351599128294d2 124-125,165
+internal/timing/upstream_attempt.go
+  s_8bacc5d6a8a114::t_a65526ca2921c3 22
+  s_8bacc5d6a8a114::t_2e3f1320ef99a1 3-6,9-13,16-21,23,25-26,28-30,35-39,43,48,51,53,56-57
+  s_8bacc5d6a8a114::t_6fa027802545a4 1-2,7-8,14-15,24,27,31-34,40-42,44-47,49-50,52,54-55,58
+internal/credentials/seat_throttle_wait.go
+  s_8bacc5d6a8a114::t_351599128294d2 14,70-71
+internal/proxy/messages_attempt.go
+  s_8bacc5d6a8a114::t_82173af0704adc 67,90,92,194
+docs/REQUEST_CRITICAL_PATH.md
+  s_8bacc5d6a8a114::t_05f269aad64d2e 1-14,16-22,24-26,28-61,71-82
+  s_8bacc5d6a8a114::t_e0cc2851a40f13 15,23,27,62-70
+internal/providers/critical_path_adapters_test.go
+  s_8bacc5d6a8a114::t_90623c886035e3 1-19,21-59,61-73,76-77,79-116
+  s_8bacc5d6a8a114::t_77a781a12ee1b5 20,60,74-75,78
+internal/proxy/billing_debit.go
+  s_8bacc5d6a8a114::t_1eeddde21ec58c 12,33-34
+internal/proxy/spend_limit.go
+  s_8bacc5d6a8a114::t_0f13e52bcda0a2 12,33-34
+docs/README.md
+  s_8bacc5d6a8a114::t_1ae340bde49279 52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7f531ae4ba5b2f72fb8886adf6aa35589016568d",
+  "prompts": {},
+  "sessions": {
+    "s_8bacc5d6a8a114": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "702309cc-18b9-462c-bc5b-b1c1b2f2b082",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    },
+    "s_f1e444e7d6a3b2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d7a965d-d60d-4834-b321-3414080f6f6a",
+        "model": "unknown"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

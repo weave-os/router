@@ -1,0 +1,27 @@
+internal/providers/openai/client.go
+  s_3a82dc1b0bccf0::t_70ded3d63817bc 337,343,357
+internal/providers/openai/client_responses_framing_test.go
+  s_3a82dc1b0bccf0::t_69ff2a8336c0c4 1-70
+internal/providers/openai/codex_response_collector.go
+  s_3a82dc1b0bccf0::t_dbf9c56801366b 21,69
+internal/providers/openai/codex_response_collector_test.go
+  s_3a82dc1b0bccf0::t_a15ec3556bf303 5,40-88
+internal/providers/openai/responses_failure_observer.go
+  s_3a82dc1b0bccf0::t_20c2f02661bdd6 1-48
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8e1c5875473e47eddcce467c2686c389afe9b00e",
+  "prompts": {},
+  "sessions": {
+    "s_3a82dc1b0bccf0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "32e9eba5-c984-4cd9-9cb7-7dc2f09fed10",
+        "model": "unknown"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

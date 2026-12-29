@@ -1,0 +1,33 @@
+internal/providers/anthropic/client.go
+  s_8bacc5d6a8a114::t_501c2165be1754 325-326,332,338,341,366,406
+internal/providers/google/native_client.go
+  s_8bacc5d6a8a114::t_501c2165be1754 124-125,131,137,140,165
+internal/providers/openai/client.go
+  s_8bacc5d6a8a114::t_501c2165be1754 255-256,262,284,287,334,356
+internal/providers/google/cloud_code_client.go
+  s_8bacc5d6a8a114::t_501c2165be1754 70-71,77,82,85,100-101,105
+internal/api/anthropic/messages.go
+  s_8bacc5d6a8a114::t_501c2165be1754 47-56
+internal/timing/critical_path.go
+  s_8bacc5d6a8a114::t_501c2165be1754 122-125
+internal/providers/openaicompat/client.go
+  s_8bacc5d6a8a114::t_501c2165be1754 291-292,298,303,306,351
+internal/timing/critical_path_test.go
+  s_8bacc5d6a8a114::t_501c2165be1754 76-91
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3e450c626e817e6cb8a00d308ad64289e1817eb2",
+  "prompts": {},
+  "sessions": {
+    "s_8bacc5d6a8a114": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "702309cc-18b9-462c-bc5b-b1c1b2f2b082",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

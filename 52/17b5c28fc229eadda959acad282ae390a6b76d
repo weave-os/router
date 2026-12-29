@@ -1,0 +1,45 @@
+docs/PROXY_TURN_LOOP.md
+  s_28245fdc47b8c1::t_7d5c3d0c0deb25 83-85
+internal/proxy/force_model_internal_test.go
+  s_28245fdc47b8c1::t_7d5c3d0c0deb25 205
+internal/proxy/dispatch_plan_test.go
+  s_28245fdc47b8c1::t_7d5c3d0c0deb25 138
+internal/dispatch/bindings_for_dispatch_test.go
+  s_28245fdc47b8c1::t_7d5c3d0c0deb25 124,130-140,146
+internal/router/policy/resolver_test.go
+  s_28245fdc47b8c1::t_7d5c3d0c0deb25 53,62,64
+docs/HMM_GO_SELECTION.md
+  s_28245fdc47b8c1::t_7d5c3d0c0deb25 67
+install/tests/cc-statusline_test.sh
+  s_28245fdc47b8c1::t_7d5c3d0c0deb25 276,288,296,346
+internal/proxy/fallback_test.go
+  s_28245fdc47b8c1::t_7d5c3d0c0deb25 920-921,928,932-933
+internal/router/policy/inference_routed_test.go
+  s_28245fdc47b8c1::t_7d5c3d0c0deb25 24
+internal/proxy/baseline_failover_integration_test.go
+  s_28245fdc47b8c1::t_7d5c3d0c0deb25 84,126,171
+internal/proxy/failover_integration_test.go
+  s_28245fdc47b8c1::t_7d5c3d0c0deb25 113-114,127,140,244,257
+internal/dispatch/bindings_for_dispatch.go
+  s_28245fdc47b8c1::t_7d5c3d0c0deb25 12,26,80-81,86,94,101-104
+internal/router/policy/product_eligibility_test.go
+  s_28245fdc47b8c1::t_7d5c3d0c0deb25 17,28,36,77,91,97
+docs/FAILOVER.md
+  s_28245fdc47b8c1::t_7d5c3d0c0deb25 51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5217b5c28fc229eadda959acad282ae390a6b76d",
+  "prompts": {},
+  "sessions": {
+    "s_28245fdc47b8c1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a274c1-5ea4-7980-bd61-dc38ac512f64",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Drew Bailey <drew@workweave.ai>"
+    }
+  }
+}

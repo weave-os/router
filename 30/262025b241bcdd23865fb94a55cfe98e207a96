@@ -1,0 +1,18 @@
+internal/usage/facts_test.go
+  h_16c9377d4ebc00 18-21,63
+internal/usage/parse.go
+  h_16c9377d4ebc00 6,9-10,16,26-27,31,66
+internal/usage/transition.go
+  h_16c9377d4ebc00 1-27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "30262025b241bcdd23865fb94a55cfe98e207a96",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

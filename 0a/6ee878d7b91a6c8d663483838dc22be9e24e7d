@@ -1,0 +1,25 @@
+internal/server/middleware/classifier_thread.go
+  s_a017f32a97701d::t_d7e134a3e79dae 10,50
+internal/server/middleware/direct_admission.go
+  s_a017f32a97701d::t_4ee8676103d05b 12,101,129,132
+internal/server/middleware/route_error_envelope.go
+  s_a017f32a97701d::t_7ed362a6b3519c 11,111,122,143,147
+internal/server/middleware/routing_model.go
+  s_a017f32a97701d::t_d25b0f17392956 8,90
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0a6ee878d7b91a6c8d663483838dc22be9e24e7d",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

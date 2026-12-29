@@ -1,0 +1,25 @@
+internal/translate/gemini_inline_image_request_test.go
+  s_3a82dc1b0bccf0::t_ef0943219c7b41 1-59
+internal/translate/gemini_inline_image.go
+  s_3a82dc1b0bccf0::t_55d091f5cc6111 1-33
+internal/translate/emit_gemini.go
+  s_3a82dc1b0bccf0::t_36b80facd545ae 311
+internal/translate/gemini_inline_image_internal_test.go
+  s_3a82dc1b0bccf0::t_9638443f849475 1-63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e9084a95e7dbff22e5b19392b653dbaf72992a43",
+  "prompts": {},
+  "sessions": {
+    "s_3a82dc1b0bccf0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "32e9eba5-c984-4cd9-9cb7-7dc2f09fed10",
+        "model": "unknown"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

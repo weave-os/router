@@ -1,0 +1,31 @@
+internal/api/anthropic/messages_debug_log_test.go
+  s_a017f32a97701d::t_128523dbe45f28 1-86
+internal/api/anthropic/zz_obslive_test.go
+  s_a017f32a97701d::t_df719c7368b15f 1-159
+internal/api/anthropic/zz_obsops_test.go
+  s_a017f32a97701d::t_b37a33a3dd7ad3 1-68
+internal/api/anthropic/zz_obsprof_test.go
+  s_a017f32a97701d::t_4e4fbe6a415150 1-231
+internal/conversation/zz_toolhistory_diff_test.go
+  s_a017f32a97701d::t_1cd9226297d81b 1-151
+internal/telemetry/iolog/log_io_internal_test.go
+  s_a017f32a97701d::t_224e9241ab32e6 1-53
+internal/translate/tool_history_internal_test.go
+  s_a017f32a97701d::t_d9907e957052fa 1-72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c368673cb19d7269b727611792b19616997944c4",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

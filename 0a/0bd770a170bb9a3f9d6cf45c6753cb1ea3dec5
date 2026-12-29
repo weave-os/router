@@ -1,0 +1,14 @@
+internal/conversation/pi_handoff.go
+  h_16c9377d4ebc00 12,97,104,117,142,146,159
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0a0bd770a170bb9a3f9d6cf45c6753cb1ea3dec5",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

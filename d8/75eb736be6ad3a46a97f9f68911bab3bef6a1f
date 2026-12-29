@@ -1,0 +1,14 @@
+internal/router/escalation/floor/llm.go
+  h_16c9377d4ebc00 14,92
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d875eb736be6ad3a46a97f9f68911bab3bef6a1f",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

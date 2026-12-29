@@ -1,0 +1,14 @@
+third_party/vendor/gjson/gjson.go
+  h_16c9377d4ebc00 3553
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2b8fc75767fe9a23bb48a40d86d2e7e275f7fa2c",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
