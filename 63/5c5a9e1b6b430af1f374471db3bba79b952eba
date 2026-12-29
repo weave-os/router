@@ -1,0 +1,25 @@
+internal/proxy/zz_reqfixture_test.go
+  s_a017f32a97701d::t_6033f3520aafd8 1-196
+internal/proxy/zz_reqbench_test.go
+  s_a017f32a97701d::t_86c09548ffa297 1-172
+internal/proxy/zz_dump_test.go
+  s_a017f32a97701d::t_f2dbe703cf616b 1-19
+internal/translate/zz_hash_bench_test.go
+  s_a017f32a97701d::t_e39dccabec9f73 1-28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "635c5a9e1b6b430af1f374471db3bba79b952eba",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

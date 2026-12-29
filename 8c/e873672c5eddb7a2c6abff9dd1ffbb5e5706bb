@@ -1,0 +1,19 @@
+internal/postgres/serving/admission_profile_test.go
+  s_9cd3cdb867f7eb::t_268853ab84b73e 92-96,98-102,104-108,110-114
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8ce873672c5eddb7a2c6abff9dd1ffbb5e5706bb",
+  "prompts": {},
+  "sessions": {
+    "s_9cd3cdb867f7eb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5442e1b4-16ff-4019-a89e-413251cfac2d",
+        "model": "claude-haiku-5-5"
+      },
+      "human_author": "review <r@x>"
+    }
+  }
+}

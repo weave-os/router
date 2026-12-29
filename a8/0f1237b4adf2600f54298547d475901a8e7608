@@ -1,0 +1,27 @@
+install/install.sh
+  s_49a0bd506ace1d::t_3f302df0ff2cca 7203,7223-7228,7234-7240,7248,9191,9211-9216,9222-9228,9236,9251-9253
+install/RELEASE_SIGNING.md
+  s_49a0bd506ace1d::t_3f302df0ff2cca 95-97
+install/tests/manifest_integrity_test.sh
+  s_49a0bd506ace1d::t_3f302df0ff2cca 186,369-380,436-447,592,613,616,630-637
+install/codex-status.sh
+  s_49a0bd506ace1d::t_3f302df0ff2cca 261,281-286,292-298,306
+install/cc-statusline.sh
+  s_49a0bd506ace1d::t_3f302df0ff2cca 350,370-375,381-387,395,410-412
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a80f1237b4adf2600f54298547d475901a8e7608",
+  "prompts": {},
+  "sessions": {
+    "s_49a0bd506ace1d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25c9b-0b41-7501-815a-c8572ec7612a",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Drew Bailey <drew@workweave.ai>"
+    }
+  }
+}

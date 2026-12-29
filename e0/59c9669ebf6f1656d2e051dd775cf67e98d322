@@ -1,0 +1,19 @@
+internal/router/escalation/floor/llm.go
+  s_732bcd490f6d90::t_e100226d9f0513 14,92
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e059c9669ebf6f1656d2e051dd775cf67e98d322",
+  "prompts": {},
+  "sessions": {
+    "s_732bcd490f6d90": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6fa01a96-b8ae-433d-9ce2-2b4d355dc1f8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

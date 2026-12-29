@@ -1,0 +1,87 @@
+internal/dispatch/reasoning_channel_test.go
+  s_5fd653132d2651::t_53a6165a6356c4 1-24,26,28-42,44-60
+  s_5fd653132d2651::t_dc62574f44d75d 25,27,43
+internal/proxy/max_api_native_test.go
+  s_5fd653132d2651::t_47092803cf04f4 68
+  s_5fd653132d2651::t_d4c243feebb2c6 1-14,16-67,69-86,88-117,119-122
+  s_5fd653132d2651::t_c525242b731f4a 15,118
+  s_5fd653132d2651::t_74e00e84ce9fc6 123-163
+  s_5fd653132d2651::t_9059da3916562c 87
+internal/translate/inline_thinking_filter.go
+  s_5fd653132d2651::t_d222ee20ca0352 5,12-14,19,22-26,31-34,42,46-47,51-57,59,67,69-72,74-83,85-88,90,92,94,97-106,108,110
+  s_5fd653132d2651::t_3df9440e881ed6 1-4,6-11,15-18,20-21,27-30,35-41,44-45,48-50,60-66,68,73,84,89,91,93,95-96,107,109,118
+  s_5fd653132d2651::t_18ce2b09576ea7 43
+  s_5fd653132d2651::t_fed89582b9b206 58,111-117
+internal/proxy/passthrough_entrypoint.go
+  s_5fd653132d2651::t_f0bcd1115b065b 14-18
+internal/proxy/requested_product_model.go
+  s_5fd653132d2651::t_554aa9164b9f21 1-4,6,8-10,12,14-16,19-32,49
+  s_5fd653132d2651::t_f585461da87d43 18,56-59
+  s_5fd653132d2651::t_66ae6416dca824 5,46-48
+  s_5fd653132d2651::t_75d57acab7ecbf 7,11,13,17,33-45
+  s_5fd653132d2651::t_18ce2b09576ea7 50-55,60
+internal/proxy/provider_attempt.go
+  s_5fd653132d2651::t_d222ee20ca0352 28
+internal/translate/tool_name_writer.go
+  s_5fd653132d2651::t_76ccdd8705d5ef 27,59,93,117-134,137,155
+internal/router/catalog/catalog.go
+  s_5fd653132d2651::t_d892677b4ba104 451
+internal/proxy/turnloop.go
+  s_5fd653132d2651::t_18ce2b09576ea7 341
+internal/router/catalog/model_accessors.go
+  s_5fd653132d2651::t_d892677b4ba104 14-39
+internal/proxy/force_model_exclusions.go
+  s_5fd653132d2651::t_9059da3916562c 12,21,30-32,41-43
+internal/proxy/product_model_discovery.go
+  s_5fd653132d2651::t_8428e265db28c7 1-8,10-30,37-52
+  s_5fd653132d2651::t_a7f82c40ca1167 9,31
+  s_5fd653132d2651::t_1f97b09e3d88e5 32-36
+internal/dispatch/reasoning_channel.go
+  s_5fd653132d2651::t_d892677b4ba104 24
+  s_5fd653132d2651::t_d222ee20ca0352 1-23,25-32
+internal/router/catalog/README.md
+  s_5fd653132d2651::t_d892677b4ba104 26-27
+internal/proxy/max_api_test.go
+  s_5fd653132d2651::t_b0def5d34dc257 16
+  s_5fd653132d2651::t_eac51d3a24a70c 88-90
+  s_5fd653132d2651::t_4e456042d35d6d 78,87,91-92,94-97,100,103-104,106,108
+  s_5fd653132d2651::t_fa25e0321bf5d3 1-15,17-19,21-42,44-46,48,50-63,65-77,79-83,85-86,93,165-168,170-178,180-200,283
+  s_5fd653132d2651::t_d02d4e8212cd17 269-282
+  s_5fd653132d2651::t_de2bafad0fe682 64,84,169,179
+  s_5fd653132d2651::t_2fd0d0af7153cb 20,201-268
+  s_5fd653132d2651::t_18ce2b09576ea7 98-99,101-102,105,107,109-164
+  s_5fd653132d2651::t_2705e9c6dcbb07 43,47,49
+internal/ingress/product_model_discovery.go
+  s_5fd653132d2651::t_2e6d87e78faf71 1-61
+internal/proxy/turn_admission.go
+  s_5fd653132d2651::t_f0bcd1115b065b 8-9
+  s_a30a47cec1a943::t_918f413fd25bda 41-45
+internal/proxy/blind_experiment.go
+  s_5fd653132d2651::t_f585461da87d43 23-24
+internal/server/client_passthrough_routes.go
+  s_5fd653132d2651::t_f0bcd1115b065b 47-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ef15da4fed5a83da1b272afe4ffae7ba40ab6807",
+  "prompts": {},
+  "sessions": {
+    "s_5fd653132d2651": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "25dbade1-6648-4677-a16d-c6cf433cc732",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    },
+    "s_a30a47cec1a943": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0a3b1fec-9e4e-400f-ab99-bfe1595cce1e",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

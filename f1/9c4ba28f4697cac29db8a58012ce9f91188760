@@ -1,0 +1,21 @@
+docs/UPSTREAM_GATEWAY_SERVICE.md
+  s_e8f957fa41345e::t_a43b7c08c5bfd6 259-260
+internal/proxy/prompt_suggestion_history_test.go
+  s_e8f957fa41345e::t_d7588e703dc11e 55,65,78,89,97,104-105,107,121,133-134,186,197
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f19c4ba28f4697cac29db8a58012ce9f91188760",
+  "prompts": {},
+  "sessions": {
+    "s_e8f957fa41345e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ad15965c-f9cf-4c1b-b492-832cbc6246c4",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
