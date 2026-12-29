@@ -1,12 +1,14 @@
 package auth_test
 
 import (
+	"sync"
 	"testing"
 	"time"
 
 	"weave-os/router/internal/auth"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestNoOpAPIKeyCache_DropsWritesAndAlwaysMisses(t *testing.T) {
@@ -96,11 +98,33 @@ func TestLRUAPIKeyCache_NaturalEvictionKeepsSecondaryIndexConsistent(t *testing.
 		"after an LRU eviction-then-reinsert under the same installation, InvalidateInstallation must still drop the surviving entry")
 }
 
+func TestLRUAPIKeyCache_EntryRefilledDuringEvictionStaysIndexed(t *testing.T) {
+	const installationID = "inst-A"
+	cache := auth.NewLRUAPIKeyCache(1, 1, time.Hour, time.Hour)
+	fill := func(keyHash string) {
+		cache.SetIfFresh(keyHash, auth.CachedKey{
+			APIKey:       &auth.APIKey{ID: keyHash},
+			Installation: &auth.Installation{ID: installationID},
+		}, cache.Generation())
+	}
+	for range 5000 {
+		fill("refilled")
+		var fills sync.WaitGroup
+		fills.Go(func() { fill("refilled") })
+		fills.Go(func() { fill("evicting") })
+		fills.Wait()
+		cache.InvalidateInstallation(installationID)
+		for _, keyHash := range []string{"refilled", "evicting"} {
+			_, cached := cache.Get(keyHash)
+			require.False(t, cached, "%s was cached without an index entry", keyHash)
+		}
+	}
+}
+
 // TestLRUAPIKeyCache_InvalidationDuringSetEvictsOrphan covers the race where
-// Set indexes byInstallation before positive.Add completes while
-// InvalidateInstallation runs concurrently. Without the generation-counter
-// recheck in Set, the entry would land in the LRU after the index was
-// already cleared, orphaning it until TTL. The true race is flaky to
+// InvalidateInstallation runs between positive.Add and the index write in
+// Set. Without the generation-counter recheck in Set, the entry would stay
+// in the LRU, orphaned until TTL. The true race is flaky to
 // trigger, so this drives the same interleaving deterministically.
 func TestLRUAPIKeyCache_InvalidationDuringSetEvictsOrphan(t *testing.T) {
 	cache := auth.NewLRUAPIKeyCache(8, 8, time.Hour, time.Hour)
