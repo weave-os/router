@@ -272,7 +272,9 @@ func main() {
 		}
 	}
 
-	registerOpenAICompatProviders(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
+	trustedRouterPlatformEnabled := deploymentMode == server.DeploymentModeSelfHosted ||
+		config.GetOr("ROUTER_TRUSTEDROUTER_PLATFORM_ENABLED", "false") == "true"
+	registerOpenAICompatProviders(providerMap, envKeyedProviders, logger, byokOnly, trustedRouterPlatformEnabled, discoveryHTTPClient)
 
 	registerWaferAnthropicProvider(providerMap, envKeyedProviders, logger, byokOnly, discoveryHTTPClient)
 

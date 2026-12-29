@@ -942,6 +942,7 @@ and keeps the default.
 | `ROUTER_POLICY_DEADLINE_DEFAULT_MODEL` | *(none)* | Static fallback for a deadline miss with no pin; empty keeps the 503. |
 | `ROUTER_SUBSCRIBER_ALLOWANCE_ENABLED` | `false` | Enforces and meters individual Max/Boost allowances. Only meaningful with billing wired. |
 | `ROUTER_OPENROUTER_PLATFORM_ENABLED` | `false` | Lets a `managed` deployment use its own OpenRouter key as a platform source. `selfhosted` always reads `OPENROUTER_API_KEY`; BYOK OpenRouter keys dispatch either way. |
+| `ROUTER_TRUSTEDROUTER_PLATFORM_ENABLED` | `false` | Lets a `managed` deployment use its own TrustedRouter key as a platform source. `selfhosted` always reads `TRUSTEDROUTER_API_KEY`; BYOK TrustedRouter keys dispatch either way. |
 | `ROUTER_SSE_KEEPALIVE_INTERVAL_SECONDS` | `15`, 0 allowed | Interval between SSE keepalive comments; `0` disables them. Keep it well below the load balancer's idle reaper. |
 | `ROUTER_FEEDBACK_LINK_SECRET` | *(none)* | Signs feedback links. Feedback links are emitted only when this and `ROUTER_FEEDBACK_BASE_URL` are both set. |
 | `ROUTER_FEEDBACK_LINK_TTL_SEC` | `2592000` (30 days), 0 allowed | Feedback-link lifetime; `0` means links never expire. |

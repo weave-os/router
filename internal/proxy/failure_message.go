@@ -33,6 +33,7 @@ var providerDisplayNames = map[string]string{
 	providers.ProviderOpenAIGateway:        "your gateway",
 	providers.ProviderGoogle:               "Gemini",
 	providers.ProviderOpenRouter:           "OpenRouter",
+	providers.ProviderTrustedRouter:        "TrustedRouter",
 	providers.ProviderFireworks:            "Fireworks",
 	providers.ProviderDeepInfra:            "DeepInfra",
 	providers.ProviderBedrock:              "Bedrock",

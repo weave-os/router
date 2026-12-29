@@ -40,12 +40,13 @@ func registerOpenAICompatProviders(
 	envKeyedProviders map[string]struct{},
 	logger *slog.Logger,
 	byokOnly bool,
+	trustedRouterPlatformEnabled bool,
 	discoveryHTTPClient *http.Client,
 ) {
 	{
 		trustedRouterBaseURL := config.GetOr("TRUSTEDROUTER_BASE_URL", openaiCompatProvider.TrustedRouterBaseURL)
 		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
-			providers.ProviderTrustedRouter, "TrustedRouter", "TRUSTEDROUTER_API_KEY", trustedRouterBaseURL, byokOnly,
+			providers.ProviderTrustedRouter, "TrustedRouter", "TRUSTEDROUTER_API_KEY", trustedRouterBaseURL, byokOnly || !trustedRouterPlatformEnabled,
 			func(key, baseURL string) providers.Client {
 				return openaiCompatProvider.NewClientWithModelIDMap(key, baseURL, upstreamIDsForProvider(providers.ProviderTrustedRouter), openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
 			})
