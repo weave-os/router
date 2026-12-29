@@ -52,6 +52,7 @@ Index of Markdown documentation in the `router/` repo.
 | [CI.md](CI.md) | CI timing baseline, completed improvements, and the remaining optimization backlog. |
 | [REQUEST_CRITICAL_PATH.md](REQUEST_CRITICAL_PATH.md) | Per-request wall-clock attribution on the HTTP server span: attributes, stages, coverage and missing data. |
 | [PROXY_TURN_LOOP.md](PROXY_TURN_LOOP.md) | Turn-loop precedence, session-key derivation, force-model resolution and the handover credential boundary. |
+| [ROUTER_ATOMIZATION.md](ROUTER_ATOMIZATION.md) | Target serving and strategy boundaries, migration phases, and behavior-preserving checks. |
 
 For engineering conventions (layer model, package layout, recipes), see the
 root [`CLAUDE.md`](../CLAUDE.md) (and its mirror [`AGENTS.md`](../AGENTS.md)).
