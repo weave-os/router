@@ -53,8 +53,8 @@ func WithServingAdmission(cfg *ServingAdmissionConfig) gin.HandlerFunc {
 			return
 		}
 		if c.Request.Method == http.MethodPost {
-			var requestObject map[string]json.RawMessage
-			if len(bytes.TrimSpace(body)) == 0 || json.Unmarshal(body, &requestObject) != nil || requestObject == nil {
+			trimmed := bytes.TrimSpace(body)
+			if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(body) {
 				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_request_body"})
 				return
 			}
