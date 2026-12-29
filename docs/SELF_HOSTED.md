@@ -1,89 +1,183 @@
-# Self-hosted production router
+# Self-hosted router
 
-This guide runs the router on your own host with the same router image,
-classifier image, classifier package and `prod/stable` routing graph that the
-managed service serves. It uses
-[`deploy/selfhosted/docker-compose.yml`](../deploy/selfhosted/docker-compose.yml).
+This guide covers two self-hosted installs:
 
-The repository root `docker-compose.yml` is a local-development stack with a stub
-classifier and fixed credentials. Don't deploy it.
+- **[Standalone](#standalone-install-from-the-release-bundle)**: a public
+  release bundle that runs the router, its own Postgres and a Pub/Sub emulator
+  with Docker Compose. It needs no Weave app and no cloud account.
+- **[Linked to a self-hosted Weave app](#linked-to-a-self-hosted-weave-app)**:
+  the router shares a Weave app's Postgres and Pub/Sub emulator.
 
-## What runs
+> **The standalone bundle does not provide intelligent routing, and it is not
+> the managed router.** Its classifier is a local stub fixture named for
+> staging. `ROUTER_DEFAULT_STRATEGY` is fixed to `hmm_embedding`, and the stub
+> always returns `low`, so every turn lands in the same routing group. The
+> bundle gives you the router's API surface, dashboard and key management, not
+> model selection that adapts to the request.
 
-| Service | Image | Role |
-| --- | --- | --- |
-| `router` | Managed router image, pinned by digest | Serves `/v1/*`. Its `/ui` dashboard is on standalone and off once linked to Weave; `ROUTER_UI_ENABLED` overrides. |
-| `classifier` | The prod classifier-service image, pinned by digest, in `local` mode | Serves the v5 classifier API from the exported release, selection and package. Embeddings come from Gemini or your own Vertex AI project. The router reaches it at `http://classifier:8080`. |
-| `policy` | Policy bundle | Copies the exported serving registry and the classifier package into the `router_policy` volume, then stays up. |
-| `migrate` | Router migrations | Creates the `router` schema, applies every router migration in this release, then stays up. |
-| `postgres` | `postgres:15-alpine` | Standalone only. |
-| `pubsub-emulator` | Pub/Sub emulator | Standalone only. Carries cache invalidations between router replicas. |
+## Standalone: install from the release bundle
 
-`migrate` and `policy` keep running after they finish because Distr treats any
-exited container as a failed deployment. The router starts only after `migrate`
-and `policy` are healthy and the classifier's `/readyz` passes.
+A tag-only workflow publishes each standalone release for tags that match
+`selfhosted-vMAJOR.MINOR.PATCH`. A release contains:
 
-## Where the routing graph comes from
+- the GitHub Release asset `router-standalone-selfhosted-vX.Y.Z.tar.gz` and its
+  checksum, `router-standalone-selfhosted-vX.Y.Z.tar.gz.sha256`;
+- three multi-arch (`linux/amd64`, `linux/arm64`) images on GHCR:
+  `ghcr.io/weave-os/router-standalone`, `ghcr.io/weave-os/router-standalone-migrate`
+  and `ghcr.io/weave-os/router-standalone-classifier`.
 
-The release runs `policyctl serving export-selfhosted` against the managed
-`prod/stable` target (see
-[`SERVING_CONTROL.md`](SERVING_CONTROL.md#self-hosted-export)). The command
-copies that activation's router candidate, classifier release and policies
-unchanged. It writes a new selection set, serving state and classifier runtime
-binding for a worker identified as `project=selfhosted`, `region=local` and
-`revision=selfhosted-router`, then boots the result through the router's own
-`PrepareWorker` before it prints anything.
+The tarball unpacks to `router-standalone-selfhosted-vX.Y.Z/` and holds the
+Compose file with every image pinned by digest (`docker-compose.yml`),
+`.env.example`, `pubsub.sh` (the Pub/Sub emulator entrypoint the Compose file
+mounts), `manifest.json` and a read-only `registry/` directory. The
+manifest records the release tag, the source revision, the router schema
+version and the pinned image references.
 
-The router runs the exact image digest the copied candidate names. Its boot
-check rejects any other image, so a self-hosted router can't run a build that
-production didn't serve.
+You need Docker with Compose v2 on a host that can pull anonymously from GHCR,
+`openssl` and `jq`.
 
-## Classifier service and the local release
+### 1. Verify and unpack
 
-The classifier is the prod `classifier-service` image run with
-`CLASSIFIER_SERVICE_MODE=local`. It reads the exported classifier files from the
-policy volume:
+Set `VERSION` to the release you chose on the repository's Releases page
+(`X.Y.Z`, without the `selfhosted-v` prefix), then download both assets into an
+empty directory:
 
-- `CLASSIFIER_LOCAL_RELEASE_MANIFEST_PATH` (`classifier/release.json`): the
-  classifier release manifest.
-- `CLASSIFIER_LOCAL_SELECTION_PATH` (`classifier/selection.json`): the exact
-  re-bound serving selection-set bytes. The router sends SHA-256 of these bytes as
-  `classifier_selection_id`, so the two agree by construction.
-- `CLASSIFIER_LOCAL_PACKAGE_PATH` and `CLASSIFIER_LOCAL_PACKAGE_SHA256`: the
-  classifier package, checked against its digest at boot.
+```bash
+VERSION=X.Y.Z   # a published selfhosted-v release
+sha256sum -c "router-standalone-selfhosted-v${VERSION}.tar.gz.sha256"
+tar -xzf "router-standalone-selfhosted-v${VERSION}.tar.gz"
+cd "router-standalone-selfhosted-v${VERSION}"
+```
 
-`CLASSIFIER_IMAGE_DIGEST` must equal the image the release pins. The router's
-readiness check rejects a mismatch.
+On macOS use `shasum -a 256 -c` in place of `sha256sum -c`. Don't continue if
+the check fails. Use the files exactly as released; the Compose file's digests
+are part of the release.
 
-The release's `runtime_image_digest` names the classifier image prod serves. When
-the customer runs that same image, the exporter keeps the release unchanged:
-`classifier.rebound` is `false`. When the customer runs a different image (the
-build-from-source fallback), the exporter re-binds the release to that digest and
-says so in `classifier.rebound` and `classifier.rebind_reason`. Compare those
-fields in the release notes before you deploy.
+### 2. Configure `.env`
 
-## Standalone
+Copy `.env.example` to `.env` beside `docker-compose.yml` and keep it private.
+Compose refuses to start until these three values are set:
 
-1. Copy [`deploy/selfhosted/.env.example`](../deploy/selfhosted/.env.example) to
-   `.env` next to the compose file and keep `COMPOSE_PROFILES=standalone`.
-2. Fill in the release block from the release notes. A Distr release fills it in
-   for you. `CLASSIFIER_IMAGE` is the classifier-service image and
-   `CLASSIFIER_IMAGE_DIGEST` the digest the release pins.
-3. Set the secrets. Compose refuses to start until each one is set.
-   - `ROUTER_POSTGRES_PASSWORD`
-   - `DATABASE_URL`: `postgres://router:<password>@postgres:5432/router?sslmode=disable`, with the password URL-encoded.
-   - `EXTERNAL_KEY_ENCRYPTION_KEY`
-   - `ROUTER_ADMIN_PASSWORD`
-4. Set at least one provider key, plus `GEMINI_API_KEY` or the three Vertex
-   variables for classifier embeddings (the `classifier` service reads them).
-   Off a GCP VM, Vertex also needs a service-account key mounted through
-   `HMM_VERTEX_CREDENTIALS_DIR` and `HMM_VERTEX_CREDENTIALS_FILE`.
-5. Create the shared network once: `docker network create weave-router-link`.
-   Compose treats it as external, so a linked Weave app and this app can share it.
-6. Run `docker compose up -d`.
+- `ROUTER_POSTGRES_PASSWORD` and `ROUTER_ADMIN_PASSWORD`: distinct random
+  values, for example `openssl rand -hex 32`. The database URL carries no
+  password, so there is nothing to URL-encode.
+- `EXTERNAL_KEY_ENCRYPTION_KEY`: a one-line Tink AES-256-GCM JSON keyset that
+  encrypts stored provider keys. Generate one and paste it into `.env`:
 
-The router listens on `127.0.0.1:8080` by default. Put a TLS proxy in front of it,
-or set `ROUTER_BIND_ADDRESS` deliberately.
+  ```bash
+  key=$( { printf '\032\040'; openssl rand 32; } | openssl base64 -A )
+  jq -cn --arg key "$key" '{primaryKeyId:1,key:[{keyData:{typeUrl:"type.googleapis.com/google.crypto.tink.AesGcmKey",value:$key,keyMaterialType:"SYMMETRIC"},status:"ENABLED",keyId:1,outputPrefixType:"TINK"}]}'
+  ```
+
+  Back this key up with the database and never regenerate it during an
+  upgrade: stored provider keys can't be decrypted without it.
+
+Provider keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and the others in the
+template) are optional. They aren't needed to start the router or to create a
+router key. Set the ones you want the router to use for upstream calls. The
+stub classifier needs no API credentials.
+
+Nothing else is required. There is no external Docker network to create, and
+no Google Cloud Pub/Sub project or credentials: Pub/Sub is the bundled
+emulator. The router listens on `127.0.0.1:${ROUTER_PORT}` (default `8080`)
+because `ROUTER_BIND_ADDRESS` defaults to `127.0.0.1`. To reach it from other
+hosts, put a TLS proxy in front of it rather than widening the bind address.
+Leave `ROUTER_COOKIE_INSECURE=false` behind TLS; `true` is only for a plain-HTTP
+loopback install.
+
+### 3. Start
+
+```bash
+docker compose up -d
+```
+
+The first start runs `migrate` once. It creates the `router` schema and
+applies the release's migrations, and the router starts only after that
+succeeds. The `migrate` container exits when it finishes, which is expected.
+Postgres must provide the `btree_gist` extension, which a router migration
+installs in the `router` schema. The bundled Postgres image provides it, and
+`migrate` stops with a clear message if it is missing or installed in another
+schema.
+
+### 4. Verify
+
+```bash
+curl -fsS http://127.0.0.1:8080/readyz
+curl -fsS http://127.0.0.1:8080/v1/version
+jq .router_schema_version manifest.json
+```
+
+`router_schema_version` from `/v1/version` should equal the manifest's value.
+
+### 5. Create the first key
+
+There is no seed step. Open `http://127.0.0.1:8080/ui` on the loopback port,
+sign in with `ROUTER_ADMIN_PASSWORD`, and create the first key under
+**Settings → Router API keys → Create key**. Copy the token when it is shown;
+it is displayed once.
+
+Remember what you're running: every request through this key is classified by
+the stub, so all turns land in one routing group. Use the bundle to confirm that
+the router, dashboard, keys and your provider credentials work, not to evaluate
+how the router would route your traffic.
+
+### 6. Send a request
+
+Put the key in `ROUTER_KEY` and call the Messages API. Both router-key headers
+are valid on `/v1/messages`: send `x-api-key` or `Authorization: Bearer`, not
+both.
+
+```bash
+curl --fail-with-body http://127.0.0.1:8080/v1/messages \
+  -H "x-api-key: ${ROUTER_KEY}" \
+  -H 'anthropic-version: 2023-06-01' \
+  -H 'content-type: application/json' \
+  -d '{"model":"weave-auto","max_tokens":4096,"messages":[{"role":"user","content":"Reply with the word ready."}]}'
+
+# Equivalent authentication:
+#   -H "Authorization: Bearer ${ROUTER_KEY}"
+```
+
+A completion needs an upstream provider credential: one set in `.env`, or one
+your client supplies. The fixture routes every turn to a single OpenAI arm,
+`openai/gpt-5.6-sol`, so the request is only served when the router key is
+eligible for that arm and an OpenAI credential is available. A key that isn't
+eligible for it won't be served, however the request is phrased. If the reply is empty, reports an empty completion or
+stops at `max_tokens`, retry with a larger `max_tokens`: a reasoning model can
+spend a small output budget before it emits visible text. If it persists,
+check `docker compose logs router`.
+
+### Upgrade and restore
+
+Upgrades are forward-only. Run them in the same Compose project and with the
+same Postgres volume; the bundle's Compose project is named `router-standalone`,
+so unpack each release anywhere and keep using the same volume.
+
+1. Stop the router: `docker compose stop router`.
+2. Back up the Postgres volume (`router-standalone_router_postgres_data`) and
+   keep `.env`, including `EXTERNAL_KEY_ENCRYPTION_KEY`, with it. For example,
+   with Postgres stopped:
+
+   ```bash
+   docker compose stop postgres
+   docker run --rm -v router-standalone_router_postgres_data:/data:ro -v "$PWD":/backup \
+     docker.io/library/alpine tar -czf /backup/router-postgres-backup.tar.gz -C /data .
+   ```
+
+3. Unpack and verify the new release as above, reuse your `.env`, and run
+   `docker compose up -d` from the new directory.
+
+`migrate` refuses a dirty `router.schema_migrations` row and a database schema
+newer than the release's, and it won't adopt a database with existing router
+tables but no migration version. It never migrates down, and an older release's
+images are not supported against a newer schema.
+
+Rolling back means restoring the pre-upgrade backup: stop the stack, restore
+the volume, and start the matching earlier release with the `.env` from that
+time. Anything written after the backup is lost.
+
+The linked install below follows the Weave app's compose template and is not
+upgraded with this bundle.
 
 ## Linked to a self-hosted Weave app
 
@@ -122,37 +216,25 @@ writes when the version is outside the range it supports.
 Moving an existing standalone router database into a linked install isn't
 supported.
 
-## Verify
+## Source and development paths
 
-```bash
-curl -s http://127.0.0.1:8080/readyz
-curl -s http://127.0.0.1:8080/v1/version
-docker compose logs router | grep -E 'Managed serving admission enabled|Serving self-hosted export'
-```
+These paths build or exercise the router from a source checkout. They are not
+the release bundle.
 
-`/v1/version` reports these fields:
+- [`deploy/selfhosted/docker-compose.yml`](../deploy/selfhosted/docker-compose.yml)
+  and its [environment template](../deploy/selfhosted/.env.example) are the
+  linked install's compose inputs. Their release values are blank.
+- `deploy/selfhosted/standalone/` holds the sources the release workflow
+  packages into the standalone bundle: the Compose template, `package.py`,
+  the classifier stub and `smoke.sh`.
+- The repository root `docker-compose.yml` is a local-development stack with a
+  stub classifier and fixed credentials. Don't deploy it.
 
-- `router_schema_version`: the highest applied router migration.
-- `serving_source`: the managed activation the routing graph came from, as
-  `{target, activation_id, selection_set_sha256}`. It matches `source` in the
-  release notes.
+## Maintainer note: publishing a release
 
-Then send one request through Claude Code or `curl` with a router key: a key
-from `/ui` when standalone, or from Weave when linked. The router's
-`strategy: hmm_embedding` decision log records the classifier label.
-
-## Upgrade and rollback
-
-Each release pins every image and the routing graph together, so upgrading or
-rolling back means choosing a different release in Distr.
-
-- **Upgrade.** `policy` swaps the volume contents only when the bundle changed.
-  `migrate` applies the new release's migrations before the new router starts.
-- **Rollback.** Router migrations add columns and tables rather than rewriting
-  them, so an older router runs against a newer schema. `migrate` in the older
-  release finds no pending migrations; it never migrates down. Undoing a
-  migration is a manual `migrate down` against a backup.
-- A release that fails `PrepareWorker` or the classifier's `/readyz` never
-  becomes healthy, and Distr keeps reporting the deployment as failed.
-- Back up Postgres before every upgrade, and the `router` schema at minimum when
-  linked.
+Pushing a `selfhosted-vMAJOR.MINOR.PATCH` tag on a commit reachable from `main`
+runs the release workflow. It refuses to replace an existing release. Before the
+first asset release, an owner must set all three GHCR packages
+(`router-standalone`, `router-standalone-migrate` and
+`router-standalone-classifier`) to public. The workflow's anonymous-pull check
+fails otherwise; make the packages public and rerun it.

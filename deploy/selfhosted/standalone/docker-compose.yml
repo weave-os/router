@@ -1,0 +1,133 @@
+# Source template; the release packager inserts immutable image references.
+# See docs/SELF_HOSTED.md for the public standalone release instructions.
+name: router-standalone
+
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+x-database: &database
+  DATABASE_URL: postgres://router@postgres:5432/router?sslmode=disable
+  PGPASSWORD: ${ROUTER_POSTGRES_PASSWORD:?set ROUTER_POSTGRES_PASSWORD in .env}
+  PGCONNECT_TIMEOUT: "5"
+
+services:
+  postgres:
+    image: docker.io/library/postgres:15.18-alpine@sha256:3d0f7584ed7d04e27fa050d6683a74746608faf21f202be78460d679cc56461f
+    logging: *default-logging
+    environment:
+      POSTGRES_USER: router
+      POSTGRES_DB: router
+      POSTGRES_PASSWORD: ${ROUTER_POSTGRES_PASSWORD:?set ROUTER_POSTGRES_PASSWORD in .env}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "router", "-d", "router"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - router_postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  pubsub-emulator:
+    image: gcr.io/google.com/cloudsdktool/google-cloud-cli:581.0.0-emulators@sha256:25300472f1fa63b4df0e0c3a5dd67bdc6774b39f6dd440605e520a6d04ae0f26
+    logging: *default-logging
+    init: true
+    environment:
+      PUBSUB_PROJECT_ID: router-local
+      PUBSUB_TOPIC_ROUTER_INVALIDATION: router-installation-invalidate
+    entrypoint: ["/bin/sh", "/bundle/pubsub.sh"]
+    volumes:
+      - type: bind
+        source: ./pubsub.sh
+        target: /bundle/pubsub.sh
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8085/v1/projects/$$PUBSUB_PROJECT_ID/topics/$$PUBSUB_TOPIC_ROUTER_INVALIDATION"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  migrate:
+    image: "@MIGRATE_IMAGE@"
+    logging: *default-logging
+    # The image uses the Postgres client; it doesn't need the base image's data volume.
+    tmpfs:
+      - /var/lib/postgresql/data
+    environment: *database
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  classifier:
+    image: "@CLASSIFIER_IMAGE@"
+    logging: *default-logging
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "/hmm-stub", "healthcheck"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  router:
+    image: "@ROUTER_IMAGE@"
+    logging: *default-logging
+    mem_limit: ${ROUTER_MEM_LIMIT:-4g}
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file: ./registry/router.env
+    environment:
+      <<: *database
+      PORT: "8080"
+      ROUTER_DEPLOYMENT_MODE: selfhosted
+      ROUTER_UI_ENABLED: "true"
+      ROUTER_ADMIN_PASSWORD: ${ROUTER_ADMIN_PASSWORD:?set ROUTER_ADMIN_PASSWORD in .env}
+      ROUTER_COOKIE_INSECURE: ${ROUTER_COOKIE_INSECURE:-false}
+      EXTERNAL_KEY_ENCRYPTION_KEY: ${EXTERNAL_KEY_ENCRYPTION_KEY:?set EXTERNAL_KEY_ENCRYPTION_KEY in .env}
+      PUBSUB_EMULATOR_HOST: pubsub-emulator:8085
+      PUBSUB_PROJECT_ID: router-local
+      PUBSUB_TOPIC_ROUTER_INVALIDATION: router-installation-invalidate
+      PUBSUB_SUBSCRIPTION_ROUTER_INVALIDATION: router-installation-invalidate
+      ROUTER_SERVING_REGISTRY_URI: /policy/registry
+      ROUTER_HMM_SIDECAR_AUTH: none
+      # Satisfies router boot with the fixture; the classifier always returns low.
+      ROUTER_DEFAULT_STRATEGY: hmm_embedding
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      FIREWORKS_API_KEY: ${FIREWORKS_API_KEY:-}
+      TOGETHER_API_KEY: ${TOGETHER_API_KEY:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      pubsub-emulator:
+        condition: service_healthy
+        restart: true
+      classifier:
+        condition: service_healthy
+        restart: true
+    volumes:
+      - type: bind
+        source: ./registry
+        target: /policy/registry
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "${ROUTER_BIND_ADDRESS:-127.0.0.1}:${ROUTER_PORT:-8080}:8080"
+    restart: unless-stopped
+
+volumes:
+  router_postgres_data:
