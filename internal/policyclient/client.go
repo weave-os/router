@@ -35,12 +35,6 @@ const (
 	sidecarInferenceFloor  = 1800 * time.Millisecond
 )
 
-type Option func(*Client)
-
-func WithAttemptTimeout(timeout time.Duration) Option {
-	return func(c *Client) { c.attemptTimeout = timeout }
-}
-
 func DeriveAttemptTimeout(timeout time.Duration) time.Duration {
 	if timeout <= 0 {
 		timeout = DefaultTimeout
@@ -76,6 +70,7 @@ type Client struct {
 	timeout              time.Duration
 	attemptTimeout       time.Duration
 	expectedPolicySHA256 string
+	escalationUnserved   bool
 }
 
 func validClassifierSHA256(value string) bool {
