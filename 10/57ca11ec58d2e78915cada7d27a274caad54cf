@@ -1,0 +1,23 @@
+internal/dispatch/bindings_for_dispatch_test.go
+  s_28245fdc47b8c1::t_5550f419f1f277 143,217-225
+internal/proxy/fallback.go
+  s_28245fdc47b8c1::t_5550f419f1f277 69
+internal/providers/error_code.go
+  s_28245fdc47b8c1::t_5550f419f1f277 1-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1057ca11ec58d2e78915cada7d27a274caad54cf",
+  "prompts": {},
+  "sessions": {
+    "s_28245fdc47b8c1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a274c1-5ea4-7980-bd61-dc38ac512f64",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Drew Bailey <drew@workweave.ai>"
+    }
+  }
+}

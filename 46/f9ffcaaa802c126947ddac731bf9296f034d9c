@@ -1,0 +1,25 @@
+internal/api/anthropic/messages.go
+  s_a017f32a97701d::t_f5ce0fa0d77cc7 46,92-106
+internal/api/anthropic/messages_debug_log_test.go
+  s_a017f32a97701d::t_dc0be630993b21 1-86
+internal/telemetry/iolog/log_io.go
+  s_a017f32a97701d::t_f5e37ce4d1a109 4,12
+internal/telemetry/iolog/log_io_internal_test.go
+  s_a017f32a97701d::t_b92a420d77bfe0 1-53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "46f9ffcaaa802c126947ddac731bf9296f034d9c",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

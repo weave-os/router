@@ -1,0 +1,19 @@
+sidecars/hmm/tests/test_route_attribution.py
+  s_ba84b907ef5ae5::t_66af86bee4e084 236,243,249,255-258
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2aa17f9a30f1775359395b828753bcd497adb833",
+  "prompts": {},
+  "sessions": {
+    "s_ba84b907ef5ae5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b8d298cb-7d9f-4b78-abf7-ec6ec7a53ab0",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

@@ -1,0 +1,29 @@
+internal/translate/notice.go
+  s_a017f32a97701d::t_b28ba758370145 96,137,157,179,182-183,187-188,196,209-210,216,220,225-226,233-235,237,253,285
+internal/translate/notice_sink.go
+  s_a017f32a97701d::t_a151427d592461 160,166-168,176-186
+internal/translate/notice_relay_cost_test.go
+  h_16c9377d4ebc00 1-58,60-84
+  s_a017f32a97701d::t_9f0c828b526a3e 59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7f41e3a4eb71518fb493ad4b1c26159190f96be4",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  },
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

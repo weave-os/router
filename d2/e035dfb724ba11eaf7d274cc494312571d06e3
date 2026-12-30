@@ -1,0 +1,19 @@
+internal/server/middleware/serving_admission_json_test.go
+  s_d53f2192a78828::t_a8456cc0725109 46,59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d2e035dfb724ba11eaf7d274cc494312571d06e3",
+  "prompts": {},
+  "sessions": {
+    "s_d53f2192a78828": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4198ccaa-858d-4444-9c34-e4097b2f4591",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

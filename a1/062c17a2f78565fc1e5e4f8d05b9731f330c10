@@ -1,0 +1,67 @@
+internal/translate/toolcheck/arguments_fuzz_test.go
+  s_a017f32a97701d::t_9e8629e9d41d86 151
+  s_a017f32a97701d::t_410cc711159416 88-89,113-119
+  s_a017f32a97701d::t_a43eaf474c8029 26
+internal/translate/claudecode_tool_filter.go
+  s_a017f32a97701d::t_53c5b9bf6f5b49 263
+internal/translate/anthropic_final_assistant.go
+  s_a017f32a97701d::t_e15a2077566180 32
+internal/translate/read_prefix.go
+  s_a017f32a97701d::t_a2dc40245868ef 77,89
+internal/translate/toolcheck/repair.go
+  s_a017f32a97701d::t_cade0543216417 42-43,48,55-60,63-64,67-69,78,86
+  s_a017f32a97701d::t_3e6a37802f04c4 41,44-47,49-54
+internal/translate/toolcheck/toolcheck.go
+  s_a017f32a97701d::t_c6d8c29fc7d8ab 7,243-247,279,315
+  s_a017f32a97701d::t_2185cc722cb3a0 248-258,301-303
+internal/translate/responses_response.go
+  s_a017f32a97701d::t_105ea635ba6d87 33-34,57,66,93,95,101,114,129-152
+internal/translate/tool_name_writer.go
+  s_a017f32a97701d::t_88d2836cf4a13c 154,157
+internal/translate/message_blocks.go
+  s_a017f32a97701d::t_dd14a2f31a128f 114-120
+internal/translate/first_routed_prompt.go
+  s_a017f32a97701d::t_b61e4d0d286a3f 391
+internal/translate/anthropic_marker_usage_names_internal_test.go
+  s_a017f32a97701d::t_baab4ced34d0c2 1-23
+internal/translate/anthropic_marker.go
+  s_a017f32a97701d::t_356d6531572e05 211-212,215
+internal/translate/responses.go
+  s_a017f32a97701d::t_eca6318d0e0165 1116
+internal/translate/anthropic_tool_reference.go
+  s_a017f32a97701d::t_1557a1ce69235e 24
+internal/translate/toolcheck/argument_paths.go
+  s_a017f32a97701d::t_51af263996462a 96,105-142,144-157,162,165,167-168
+  s_a017f32a97701d::t_7e5cd284703681 78-87,143,158-161,163-164,166,169,174,176,182,188,192,195-200,203
+  s_a017f32a97701d::t_a8a6d473d4237d 170-173
+internal/translate/openai_tool_names.go
+  s_a017f32a97701d::t_002be1d4aa7e40 43-44,48,50-51,57-60,64-65
+internal/translate/toolcheck/member_names_test.go
+  s_a017f32a97701d::t_d65d4b3f909108 1-11,13-16,23-29
+  s_a017f32a97701d::t_b208849a06ad92 31-43
+  s_a017f32a97701d::t_6192a6baf03c5a 12
+  s_a017f32a97701d::t_7628f57266e8ea 22
+  s_a017f32a97701d::t_dba3fe1a0dbfa8 17-21,53-64
+  s_a017f32a97701d::t_e4f438a04381f2 30
+  s_a017f32a97701d::t_b0048184c6d642 44-52
+internal/translate/toolcheck/argument_edits.go
+  s_a017f32a97701d::t_b9a7d26cad6003 11-13
+  s_a017f32a97701d::t_c61f2143f18efb 14,129,244
+  s_a017f32a97701d::t_75ca5c33e74d9e 148
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a1062c17a2f78565fc1e5e4f8d05b9731f330c10",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

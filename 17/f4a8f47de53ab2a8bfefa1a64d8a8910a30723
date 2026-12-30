@@ -1,0 +1,19 @@
+internal/translate/responses_native_parse_cost_test.go
+  s_a017f32a97701d::t_1fbea360f747e8 1-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "17f4a8f47de53ab2a8bfefa1a64d8a8910a30723",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

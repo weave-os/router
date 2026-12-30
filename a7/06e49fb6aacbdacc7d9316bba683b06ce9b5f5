@@ -1,0 +1,27 @@
+internal/api/anthropic/zz_obsprof_test.go
+  s_a017f32a97701d::t_5c8421315d6902 1-226
+  s_a017f32a97701d::t_87d99dbb9882b2 227-231
+internal/api/anthropic/zz_obslive_test.go
+  s_a017f32a97701d::t_210d1f72cd229b 1-139
+  s_a017f32a97701d::t_50d21c22f3d254 140-159
+internal/api/anthropic/zz_obsops_test.go
+  s_a017f32a97701d::t_dbef552498028d 1-68
+internal/conversation/zz_spiral_bench_test.go
+  s_a017f32a97701d::t_abeaf1f5ff1597 1-58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a706e49fb6aacbdacc7d9316bba683b06ce9b5f5",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

@@ -1,0 +1,26 @@
+internal/proxy/turnloop_unused_scans_internal_test.go
+  s_a017f32a97701d::t_0f1a6d87402f74 1-137
+  s_a017f32a97701d::t_371593fcad43db 138-148
+internal/proxy/search_scope.go
+  s_a017f32a97701d::t_b2e22e44089b0e 8,49-52,54,62-68
+internal/proxy/task_arm_experiment.go
+  s_a017f32a97701d::t_b1a748b8547728 37-40,42,144
+internal/proxy/turnloop.go
+  s_a017f32a97701d::t_4e951aad975c8c 228,338
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6add5ab906f4973fcccfc8050496e6bc2d9847fe",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

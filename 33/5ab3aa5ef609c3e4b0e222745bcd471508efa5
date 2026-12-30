@@ -1,0 +1,55 @@
+internal/translate/claudecode_tool_filter.go
+  febc3524d92e40e9 263
+internal/translate/toolcheck/repair.go
+  s_a017f32a97701d::t_cade0543216417 42-52,55-56,59-61,70,78
+internal/translate/toolcheck/arguments_fuzz_test.go
+  s_a017f32a97701d::t_9e8629e9d41d86 143
+internal/translate/anthropic_marker_usage_names_internal_test.go
+  s_a017f32a97701d::t_baab4ced34d0c2 1-23
+internal/translate/toolcheck/argument_paths.go
+  s_a017f32a97701d::t_51af263996462a 86,95-154
+internal/translate/toolcheck/member_names_test.go
+  s_a017f32a97701d::t_d65d4b3f909108 1-22
+internal/translate/toolcheck/toolcheck.go
+  s_a017f32a97701d::t_c6d8c29fc7d8ab 7,243-247,268,291,304
+internal/translate/anthropic_marker.go
+  s_a017f32a97701d::t_356d6531572e05 211-212,215
+internal/providers/openai/codex_wire_shape.go
+  s_a017f32a97701d::t_bcc5626802a856 90-94
+internal/translate/anthropic_final_assistant.go
+  s_a017f32a97701d::t_e15a2077566180 32
+internal/translate/anthropic_tool_reference.go
+  s_a017f32a97701d::t_1557a1ce69235e 24
+internal/translate/emit_anthropic.go
+  s_a017f32a97701d::t_c9e22a042f940f 938
+internal/translate/first_routed_prompt.go
+  s_a017f32a97701d::t_b61e4d0d286a3f 391
+internal/translate/message_blocks.go
+  s_a017f32a97701d::t_dd14a2f31a128f 114-120
+internal/translate/openai_tool_names.go
+  s_a017f32a97701d::t_002be1d4aa7e40 43-44,48,50-51,57-60,64-65
+internal/translate/read_prefix.go
+  s_a017f32a97701d::t_a2dc40245868ef 77,89
+internal/translate/responses.go
+  s_a017f32a97701d::t_eca6318d0e0165 1116
+internal/translate/responses_response.go
+  s_a017f32a97701d::t_105ea635ba6d87 33-34,57,66,93,95,101,114,129-152
+internal/translate/tool_name_writer.go
+  s_a017f32a97701d::t_88d2836cf4a13c 154,157
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "335ab3aa5ef609c3e4b0e222745bcd471508efa5",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
