@@ -2,7 +2,9 @@ package providers_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/providers/httputil"
 )
 
 // TestIsRetryable_UpstreamIdleTimeout pins the classification of the SSE
@@ -59,6 +62,39 @@ func TestIsRetryable_ResponseHeaderTimeout(t *testing.T) {
 	assert.Contains(t, err.Error(), "timeout awaiting response headers")
 	assert.True(t, providers.IsRetryable(err))
 	assert.True(t, providers.IsResponseHeaderTimeout(err))
+}
+
+func TestIsRetryable_ConnectTimeout(t *testing.T) {
+	// Expire only the dial budget, independent of the clock resolution.
+	client := httputil.NewClient(httputil.NewTransport(-time.Second, time.Second))
+	request, buildErr := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:1", strings.NewReader(`{}`))
+	require.NoError(t, buildErr)
+	resp, err := client.Do(request)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+
+	require.NoError(t, t.Context().Err(), "the caller is still waiting")
+	var timeout *net.OpError
+	require.ErrorAs(t, err, &timeout)
+	assert.Equal(t, "dial", timeout.Op)
+	assert.True(t, timeout.Timeout())
+	require.NotErrorIs(t, err, context.DeadlineExceeded)
+	assert.True(t, providers.IsRetryable(err))
+	assert.False(t, providers.IsRetryable(errors.Join(err, context.Canceled)))
+	assert.False(t, providers.IsRetryable(errors.Join(err, context.DeadlineExceeded)))
+}
+
+func TestConnectTimeoutPreservesCallerDeadline(t *testing.T) {
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	transport := httputil.NewTransport(time.Second, time.Second)
+	conn, err := transport.DialContext(ctx, "tcp", "127.0.0.1:1")
+	if conn != nil {
+		_ = conn.Close()
+	}
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.False(t, providers.IsRetryable(err))
 }
 
 func TestIsRetryable_RequestDeadlineExceeded(t *testing.T) {

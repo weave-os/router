@@ -12,6 +12,9 @@ copyrights, and attribution when redistributing them.
   modification notice, and original license are in
   [internal/router/llmescalation/NOTICE](internal/router/llmescalation/NOTICE)
   and [LICENSE.switchyard](internal/router/llmescalation/LICENSE.switchyard).
+- **gjson and sjson:** MIT, Josh Baker. `internal/jsonpath` reproduces their path
+  syntax and results and adapts parts of their algorithms. The versions and the
+  original license are in [internal/jsonpath/NOTICE](internal/jsonpath/NOTICE).
 - **Go dependencies and the Go runtime:** retain the upstream license and
   notice files when redistributing them. These are not all Apache-2.0: for example,
   `github.com/hashicorp/golang-lru/v2` is MPL-2.0. Its unmodified source is

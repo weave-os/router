@@ -3,11 +3,48 @@ package policyregistry
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestDirectoryPolicyReadsFileAndRelativeLink(t *testing.T) {
+	dir := t.TempDir()
+	payload := []byte("{}")
+	digest := Digest(payload)
+	name := PolicyObjectPrefix + digest + ".json"
+	ref := ObjectRef{URI: classifierContractRegistryRoot + "/" + name, SHA256: digest, Generation: 1}
+	require.NoError(t, WriteDirectoryServingRegistry(dir, classifierContractRegistryRoot, map[string][]byte{name: payload}))
+	read, err := ReadDirectoryPolicyPayload(dir, classifierContractRegistryRoot, ref)
+	require.NoError(t, err)
+	require.Equal(t, payload, read)
+
+	path := filepath.Join(dir, name)
+	require.NoError(t, os.Rename(path, path+".data"))
+	require.NoError(t, os.Symlink(filepath.Base(path)+".data", path))
+	read, err = ReadDirectoryPolicyPayload(dir, classifierContractRegistryRoot, ref)
+	require.NoError(t, err)
+	require.Equal(t, payload, read)
+}
+
+func TestDirectoryPolicyRequiresObjectInsideRegistry(t *testing.T) {
+	dir := t.TempDir()
+	payload := []byte("{}")
+	digest := Digest(payload)
+	name := PolicyObjectPrefix + digest + ".json"
+	ref := ObjectRef{URI: classifierContractRegistryRoot + "/" + name, SHA256: digest, Generation: 1}
+	source := filepath.Join(t.TempDir(), "policy.json")
+	require.NoError(t, os.WriteFile(source, payload, 0o600))
+	link := filepath.Join(dir, name)
+	require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o700))
+	require.NoError(t, os.Symlink(source, link))
+
+	_, err := ReadDirectoryPolicyPayload(dir, classifierContractRegistryRoot, ref)
+	require.Error(t, err)
+}
 
 func TestDirectoryServingStoreReadsContentAddressedObjectsUnderItsRoot(t *testing.T) {
 	release := classifierContractRelease()

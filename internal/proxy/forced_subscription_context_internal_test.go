@@ -69,6 +69,50 @@ func TestForcedSubscriptionContextEstimatePreservesHardExclusions(t *testing.T) 
 	}
 }
 
+func subscriptionContextTurn(t *testing.T, upstreamURL string, clientPick, directSubscription, forceWithEffort bool) func(string, string) (*httptest.ResponseRecorder, error) {
+	t.Helper()
+	store := &forcedPinStore{pin: sessionpin.Pin{
+		Provider: providers.ProviderAnthropic, Model: gatewayCompactionOpusModel,
+		Reason: translate.ReasonUserForceModel, PinnedUntil: routingpolicy.PinNeverExpires,
+	}}
+	svc := withHMMPorts(NewService(nil, dispatch.NewClients(map[string]providers.Client{
+		providers.ProviderAnthropic: anthropic.NewClient("synthetic-paid-key", upstreamURL),
+		providers.ProviderOpenAI:    planClient{&fakeClient{name: providers.ProviderOpenAI}},
+	}), nil, store, false, "", "", nil)).
+		WithManagedSubscriptions(&stateModelLeaser{activeProviders: map[subscriptions.Provider]bool{subscriptions.ProviderClaude: true}}).
+		WithAvailableModels(candidates.ModelSet([]string{gatewayCompactionOpusModel, catalog.ModelGPT6Luna})).
+		WithDeploymentKeyedProviders(candidates.ModelSet([]string{providers.ProviderAnthropic, providers.ProviderOpenAI})).
+		WithRetrySleep(func(context.Context, time.Duration) error { return nil })
+	ctx := context.WithValue(withClaudeCreditFallback(context.Background()), requestcontext.APIKeyIDContextKey{}, "synthetic-key")
+	ctx = context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, uuid.NewString())
+	ctx = context.WithValue(ctx, ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppClaudeCode, SessionID: "synthetic-session"})
+	ctx = context.WithValue(ctx, credentials.ManagedSubscriptionProvidersContextKey{}, map[auth.SubscriptionProvider]struct{}{auth.SubscriptionProviderClaude: {}})
+	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenActiveContextKey{}, []string{gatewayCompactionOpusModel})
+	ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenInactiveContextKey{}, []string{gatewayCompactionOpusModel})
+	if clientPick {
+		svc.pinStore = nil
+		ctx = auth.WithClientModelPassthrough(ctx)
+	}
+	if directSubscription {
+		ctx = context.WithValue(ctx, credentials.AnthropicSubscriptionContextKey{}, "sk-ant-oat01-synthetic-token")
+	}
+
+	return func(history, system string) (*httptest.ResponseRecorder, error) {
+		body, err := json.Marshal(map[string]any{
+			"model": gatewayCompactionOpusModel, "max_tokens": 128_000,
+			"system": system, "messages": []map[string]string{{"role": "user", "content": history}},
+		})
+		require.NoError(t, err)
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequestWithContext(ctx, http.MethodPost, requestcontext.RoutePathMessages, strings.NewReader(string(body)))
+		if forceWithEffort {
+			request.Header.Set(requestcontext.ForceModelHeader, gatewayCompactionOpusModel+":high")
+		}
+		err = svc.ProxyMessages(credentials.WithManagedSubscriptionUsage(ctx), body, recorder, request)
+		return recorder, err
+	}
+}
+
 func TestForcedSubscriptionContextEstimateReachesAnthropic(t *testing.T) {
 	for _, scenario := range []struct {
 		name               string
@@ -76,7 +120,9 @@ func TestForcedSubscriptionContextEstimateReachesAnthropic(t *testing.T) {
 		overflow           bool
 		directSubscription bool
 		forceWithEffort    bool
+		clientPick         bool
 	}{
+		{name: "client picker reaches subscription past estimate", clientPick: true},
 		{name: "estimate exceeds window but provider accepts"},
 		{name: "inbound subscription does not bypass pool during estimated overflow", directSubscription: true},
 		{name: "effort-qualified force header survives estimated overflow", forceWithEffort: true},
@@ -120,45 +166,9 @@ func TestForcedSubscriptionContextEstimateReachesAnthropic(t *testing.T) {
 				_, _ = io.WriteString(w, `{"id":"synthetic","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"synthetic answer"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":2}}`)
 			}))
 			defer upstream.Close()
-			store := &forcedPinStore{pin: sessionpin.Pin{
-				Provider: providers.ProviderAnthropic, Model: gatewayCompactionOpusModel,
-				Reason: translate.ReasonUserForceModel, PinnedUntil: routingpolicy.PinNeverExpires,
-			}}
-			svc := withHMMPorts(NewService(nil, dispatch.NewClients(map[string]providers.Client{
-				providers.ProviderAnthropic: anthropic.NewClient("synthetic-paid-key", upstream.URL),
-				providers.ProviderOpenAI:    planClient{&fakeClient{name: providers.ProviderOpenAI}},
-			}), nil, store, false, "", "", nil)).
-				WithManagedSubscriptions(&stateModelLeaser{activeProviders: map[subscriptions.Provider]bool{subscriptions.ProviderClaude: true}}).
-				WithAvailableModels(candidates.ModelSet([]string{gatewayCompactionOpusModel, catalog.ModelGPT6Luna})).
-				WithDeploymentKeyedProviders(candidates.ModelSet([]string{providers.ProviderAnthropic, providers.ProviderOpenAI})).
-				WithRetrySleep(func(context.Context, time.Duration) error { return nil })
-			ctx := context.WithValue(withClaudeCreditFallback(context.Background()), requestcontext.APIKeyIDContextKey{}, "synthetic-key")
-			ctx = context.WithValue(ctx, requestcontext.InstallationIDContextKey{}, uuid.NewString())
-			ctx = context.WithValue(ctx, ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppClaudeCode, SessionID: "synthetic-session"})
-			ctx = context.WithValue(ctx, credentials.ManagedSubscriptionProvidersContextKey{}, map[auth.SubscriptionProvider]struct{}{auth.SubscriptionProviderClaude: {}})
-			ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenActiveContextKey{}, []string{gatewayCompactionOpusModel})
-			ctx = context.WithValue(ctx, requestcontext.InstallationSubscriptionModelsWhenInactiveContextKey{}, []string{gatewayCompactionOpusModel})
-			if scenario.directSubscription {
-				ctx = context.WithValue(ctx, credentials.AnthropicSubscriptionContextKey{}, "sk-ant-oat01-synthetic-token")
-			}
-
-			// The body estimate plus output reserve exceeds Opus's window while
-			// a larger-window model remains routable, as in a long tool history.
+			proxyTurn := subscriptionContextTurn(t, upstream.URL, scenario.clientPick, scenario.directSubscription, scenario.forceWithEffort)
+			// The estimate exceeds Opus's window while a wider model remains routable.
 			largeHistory := strings.Repeat("x", 3_600_000)
-			proxyTurn := func(history, system string) (*httptest.ResponseRecorder, error) {
-				body, err := json.Marshal(map[string]any{
-					"model": gatewayCompactionOpusModel, "max_tokens": 128_000,
-					"system": system, "messages": []map[string]string{{"role": "user", "content": history}},
-				})
-				require.NoError(t, err)
-				recorder := httptest.NewRecorder()
-				request := httptest.NewRequestWithContext(ctx, http.MethodPost, requestcontext.RoutePathMessages, strings.NewReader(string(body)))
-				if scenario.forceWithEffort {
-					request.Header.Set(requestcontext.ForceModelHeader, gatewayCompactionOpusModel+":high")
-				}
-				err = svc.ProxyMessages(credentials.WithManagedSubscriptionUsage(ctx), body, recorder, request)
-				return recorder, err
-			}
 
 			recorder, err := proxyTurn(largeHistory, "synthetic coding task")
 			if scenario.overflow {

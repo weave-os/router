@@ -29,7 +29,7 @@ func TestBuildRouteUsageParamsUsesServedProviderPricing(t *testing.T) {
 	require.NoError(t, err)
 
 	now := time.Unix(1700000000, 0).UTC()
-	params, ok := BuildRouteUsageParams(RouteUsageParamsInput{
+	params, _, ok := BuildRouteUsageParams(RouteUsageParamsInput{
 		InstallationID:   uuid.New(),
 		ServedProvider:   providers.ProviderOpenRouter,
 		DecidedAt:        now,

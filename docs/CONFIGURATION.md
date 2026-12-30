@@ -27,6 +27,7 @@ This page is the exhaustive reference; the [README](../README.md) has the
 - [Task-domain classifier](#task-domain-classifier)
 - [BYOK encryption](#byok-encryption)
 - [Telemetry (OpenTelemetry)](#telemetry-opentelemetry)
+- [Continuous profiling](#continuous-profiling)
 
 ## Task-domain classifier
 
@@ -593,6 +594,17 @@ than `gpt-5.6-sol`); the PUT returns 400 otherwise. A model new to
 the router still needs a catalog and roster entry before routing can pick it. Set `compact` on an upstream gateway's
 organization and restrict its installation's `AllowedModels` to the same
 models.
+
+To offer a model only on explicit opt-in, prefix its catalog ID with
+`header:` in the stored `route_decision_models` list. For example,
+`claude-sonnet-5-5,header:claude-sonnet-5-6` keeps Sonnet 5.5 as the
+default. A request can include `claude-sonnet-5-6` in
+`x-weave-allowed-models` to enable Sonnet 5.6 for that turn. Only the exact
+catalog ID opts in. Aliases such as `sonnet` still work for plain entries.
+A session pin or force command cannot opt in on its own. Usage callbacks
+can report the served model without repeating the header. A marked fallback
+requires opt-in on the original turn. A route-decision model map
+replaces the flag list, including these opt-in rules.
 
 `ROUTER_UPSTREAM_GATEWAY_ISSUERS` holds a JSON array. Unset or empty disables
 the mode, and an invalid entry aborts boot. An entry uses OIDC discovery
@@ -1436,8 +1448,16 @@ The router exports per-request trace spans to any OTLP-compatible collector.
 Each proxied request emits two spans (`router.decision` and `router.upstream`)
 with routing decisions, token usage, cost estimates, and latency. Export is
 async/non-blocking; when `OTEL_EXPORTER_OTLP_ENDPOINT` is unset, OTel is
-fully disabled at zero runtime cost. Everything the router records leaves the
-process over OTLP only — there is no hardcoded analytics endpoint.
+fully disabled at zero runtime cost. The exporter has no fallback analytics
+destination.
+
+On a trace request timeout, managed workers using the authenticated Weave
+ingest endpoint wait 250–750 ms before retrying once to avoid synchronized
+retries. The retry sends only the original `router.decision`, `router.upstream`
+and `router.usage_bypass` spans that carry both `external_id` and `request_id`.
+Ingest deduplicates these reports by request ID and span type. Each attempt
+uses the configured HTTP timeout. Shutdown can cancel the wait or either attempt.
+Other collectors, other spans and logs get a single attempt.
 
 Router-originated provider calls that are not the client's turn (switch
 handover and pre-compaction summaries) are billed to the
@@ -1481,7 +1501,7 @@ asking for `full` under a `hashed` deployment still gets `hashed`.
 | -------------------------------- | ------------ | ------- |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`    | *(disabled)* | Collector base URL (e.g. `https://api.honeycomb.io`). Required to enable. |
 | `OTEL_EXPORTER_OTLP_HEADERS`     | *(none)*     | Comma-separated `key=value` headers (e.g. auth tokens). |
-| `OTEL_EXPORTER_OTLP_TIMEOUT`     | `10000`      | Per-export HTTP timeout in ms. |
+| `OTEL_EXPORTER_OTLP_TIMEOUT`     | `10000`      | Per-attempt HTTP timeout in ms. |
 | `OTEL_SERVICE_NAME`              | `router`     | `service.name` resource attribute. |
 | `OTEL_RESOURCE_ATTRIBUTES`       | *(none)*     | Comma-separated `key=value` resource attributes. |
 | `OTEL_BSP_MAX_QUEUE_SIZE`        | `1000`       | Span queue capacity. Spans drop when full. |
@@ -1499,6 +1519,13 @@ APM (HTTP server spans and Go runtime metrics, independent of the emitter above)
 The first five follow the [OTel SDK env spec](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/);
 `OTEL_BSP_*` follows the [Batch Span Processor spec](https://opentelemetry.io/docs/specs/otel/trace/sdk/#batch-span-processor).
 `OTEL_EXPORT_WORKERS` is a router-specific extension.
+
+## Continuous profiling
+
+`ROUTER_PROFILE_STORE_URI` turns on sampled allocation profiles, written to
+private storage as pprof files. It is unset by default. CPU profiles need a
+separate setting and are refused on arm64. See [PROFILING.md](PROFILING.md) for
+the settings, the known problem with CPU profiles, file layout, units and limits.
 
 ## Response context snapshot
 

@@ -291,15 +291,6 @@ func main() {
 	}
 
 	{
-		makoraBaseURL := config.GetOr("MAKORA_BASE_URL", openaiCompatProvider.MakoraBaseURL)
-		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
-			providers.ProviderMakora, "Makora", "MAKORA_API_KEY", makoraBaseURL, byokOnly,
-			func(key, baseURL string) providers.Client {
-				return openaiCompatProvider.NewClientWithModelIDMap(key, baseURL, upstreamIDsForProvider(providers.ProviderMakora), openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
-			})
-	}
-
-	{
 		togetherBaseURL := config.GetOr("TOGETHER_BASE_URL", openaiCompatProvider.TogetherBaseURL)
 		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
 			providers.ProviderTogether, "Together", "TOGETHER_API_KEY", togetherBaseURL, byokOnly,
@@ -1042,6 +1033,7 @@ func main() {
 	waitForKeepWarm := startSubscriptionKeepWarm(processCtx, subscriptionRuntime, logger)
 	egressProbe.prepare(processCtx, logger, providerMap, envKeyedProviders, initializedOrigins)
 	logger.Info("Router startup initialization complete")
+	startProfiling(processCtx, logger)
 	serverFeatures := withContentCaptureMode(withRepositoryQueries(withVersionDetails(withCredentialPorts(withEnvServerConfig(withHMMAdminPorts(server.Features{
 		SeatUsage:                seatUsage,
 		SubscriptionLogins:       subscriptionLogins,
@@ -1069,7 +1061,7 @@ func main() {
 	}
 	srv := &http.Server{
 		Addr:              address,
-		Handler:           server.WithClientPathPrefixes(engine),
+		Handler:           middleware.WithBenchmarkPin(server.WithClientPathPrefixes(engine), servingAdmission, authSvc),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 20,
@@ -1102,14 +1094,7 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 	drainServer(shutdownCtx, srv, logger, waitForKeepWarm)
-	emitterCtx, emitterCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-	defer emitterCancel()
-	if err := emitter.Shutdown(emitterCtx); err != nil {
-		logger.Warn("OTel emitter shutdown incomplete", "err", err)
-	}
-	apmCtx, apmCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-	defer apmCancel()
-	apm.ShutdownWithContext(apmCtx)
+	flushTelemetry(emitter, logger)
 }
 
 func subscriptionCandidateSignal(snapshot usage.Snapshot, now time.Time) subscriptions.CandidateSignal {

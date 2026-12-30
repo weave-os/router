@@ -1,7 +1,6 @@
 package translate
 
 import (
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -9,13 +8,11 @@ import (
 	"sort"
 	"strings"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/websearch"
-
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 var (
@@ -31,11 +28,11 @@ func (e *RequestEnvelope) PrepareGemini(_ http.Header, opts EmitOptions) (provid
 	}
 	if e.format == FormatGemini {
 		body := e.body
-		body, err = sjson.DeleteBytes(body, "model")
+		body, err = jsonpath.DeleteBytes(body, "model")
 		if err != nil {
 			return providers.PreparedRequest{}, fmt.Errorf("strip model field: %w", err)
 		}
-		body, err = sjson.DeleteBytes(body, "stream")
+		body, err = jsonpath.DeleteBytes(body, "stream")
 		if err != nil {
 			return providers.PreparedRequest{}, fmt.Errorf("strip stream field: %w", err)
 		}
@@ -45,7 +42,7 @@ func (e *RequestEnvelope) PrepareGemini(_ http.Header, opts EmitOptions) (provid
 		}
 		if forced := resolveReasoningEffortFor(opts); forced != "" {
 			if raw := thinkingConfigRaw(forced, opts.TargetModel); raw != "" {
-				body, err = sjson.SetRawBytes(body, "generationConfig.thinkingConfig", []byte(raw))
+				body, err = jsonpath.SetRawBytes(body, "generationConfig.thinkingConfig", []byte(raw))
 				if err != nil {
 					return providers.PreparedRequest{}, fmt.Errorf("set forced thinkingConfig: %w", err)
 				}
@@ -100,18 +97,18 @@ func (e *RequestEnvelope) PrepareGemini(_ http.Header, opts EmitOptions) (provid
 const GeminiStreamHintHeader = "X-Router-Gemini-Stream"
 
 func sanitizeGeminiTools(body []byte) ([]byte, error) {
-	if !gjson.GetBytes(body, "tools").Exists() {
+	if !jsonpath.GetBytes(body, "tools").Exists() {
 		return body, nil
 	}
-	tools, err := sanitizeGeminiToolsRaw(gjson.GetBytes(body, "tools").Value())
+	tools, err := sanitizeGeminiToolsRaw(jsonpath.GetBytes(body, "tools").Value())
 	if err != nil {
 		return nil, err
 	}
-	body, err = sjson.SetBytes(body, "tools", tools)
+	body, err = jsonpath.SetBytes(body, "tools", tools)
 	if err != nil {
 		return nil, fmt.Errorf("set sanitized tools: %w", err)
 	}
-	if allowed := gjson.GetBytes(body, "toolConfig.functionCallingConfig.allowedFunctionNames"); allowed.Exists() {
+	if allowed := jsonpath.GetBytes(body, "toolConfig.functionCallingConfig.allowedFunctionNames"); allowed.Exists() {
 		declared := geminiDeclarationNames(tools)
 		for _, name := range allowed.Array() {
 			if _, ok := declared[name.String()]; !ok {
@@ -205,14 +202,14 @@ func copyMap(m map[string]any) map[string]any {
 }
 
 func writeGeminiFromOpenAI(jw *jsonWriter, body []byte, opts EmitOptions) error {
-	msgs := gjson.GetBytes(body, "messages")
+	msgs := jsonpath.GetBytes(body, "messages")
 
 	toolNames := make(map[string]string)
-	msgs.ForEach(func(_, msg gjson.Result) bool {
+	msgs.ForEach(func(_, msg jsonpath.Result) bool {
 		if msg.Get("role").String() != "assistant" {
 			return true
 		}
-		msg.Get("tool_calls").ForEach(func(_, tc gjson.Result) bool {
+		msg.Get("tool_calls").ForEach(func(_, tc jsonpath.Result) bool {
 			if id := tc.Get("id").String(); id != "" {
 				toolNames[id] = tc.Get("function.name").String()
 			}
@@ -239,7 +236,7 @@ func writeGeminiFromOpenAI(jw *jsonWriter, body []byte, opts EmitOptions) error 
 
 	entries := make([]contentEntry, 0, 8)
 	var walkErr error
-	msgs.ForEach(func(_, msg gjson.Result) bool {
+	msgs.ForEach(func(_, msg jsonpath.Result) bool {
 		role := msg.Get("role").String()
 		switch role {
 		case "system", "developer":
@@ -289,17 +286,17 @@ func writeGeminiFromOpenAI(jw *jsonWriter, body []byte, opts EmitOptions) error 
 	return nil
 }
 
-func openAIUserPartsGJSON(content gjson.Result) []string {
+func openAIUserPartsGJSON(content jsonpath.Result) []string {
 	switch content.Type {
-	case gjson.String:
+	case jsonpath.String:
 		s := content.String()
 		if s == "" {
 			return nil
 		}
 		return []string{geminiTextPart(s)}
-	case gjson.JSON:
+	case jsonpath.JSON:
 		var parts []string
-		content.ForEach(func(_, p gjson.Result) bool {
+		content.ForEach(func(_, p jsonpath.Result) bool {
 			switch p.Get("type").String() {
 			case "text":
 				if s := p.Get("text").String(); s != "" {
@@ -311,23 +308,13 @@ func openAIUserPartsGJSON(content gjson.Result) []string {
 				if !ok {
 					return true
 				}
-				if _, err := base64.StdEncoding.DecodeString(data); err != nil {
+				if !validGeminiInlineImageBase64(data) {
 					return true
 				}
 				if mime == "" {
 					mime = "image/jpeg"
 				}
-				pw := newJSONWriter()
-				pw.Obj()
-				pw.Key("inlineData")
-				pw.Obj()
-				pw.Key("mimeType")
-				pw.Str(mime)
-				pw.Key("data")
-				pw.Str(data)
-				pw.EndObj()
-				pw.EndObj()
-				parts = append(parts, string(pw.Bytes()))
+				parts = append(parts, geminiOpenAIInlineImagePart(mime, data))
 			}
 			return true
 		})
@@ -337,7 +324,7 @@ func openAIUserPartsGJSON(content gjson.Result) []string {
 	return nil
 }
 
-func openAIAssistantPartsGJSON(msg gjson.Result) ([]string, error) {
+func openAIAssistantPartsGJSON(msg jsonpath.Result) ([]string, error) {
 	var parts []string
 
 	content := msg.Get("content")
@@ -350,7 +337,7 @@ func openAIAssistantPartsGJSON(msg gjson.Result) ([]string, error) {
 		inheritedSig = sig
 	}
 	if inheritedSig == "" {
-		msg.Get("tool_calls").ForEach(func(_, tc gjson.Result) bool {
+		msg.Get("tool_calls").ForEach(func(_, tc jsonpath.Result) bool {
 			if sig := extractThoughtSignature(tc); sig != "" {
 				inheritedSig = sig
 				return false
@@ -360,10 +347,10 @@ func openAIAssistantPartsGJSON(msg gjson.Result) ([]string, error) {
 	}
 
 	var parseErr error
-	msg.Get("tool_calls").ForEach(func(_, tc gjson.Result) bool {
+	msg.Get("tool_calls").ForEach(func(_, tc jsonpath.Result) bool {
 		name := tc.Get("function.name").String()
 		argsStr := tc.Get("function.arguments").String()
-		if argsStr != "" && !gjson.Valid(argsStr) {
+		if argsStr != "" && !jsonpath.Valid(argsStr) {
 			parseErr = fmt.Errorf("parse tool_call arguments: invalid JSON")
 			return false
 		}
@@ -375,7 +362,7 @@ func openAIAssistantPartsGJSON(msg gjson.Result) ([]string, error) {
 		pw.Key("name")
 		pw.Str(name)
 		pw.Key("args")
-		if argsStr != "" && gjson.Parse(argsStr).IsObject() {
+		if argsStr != "" && jsonpath.Parse(argsStr).IsObject() {
 			pw.Raw(argsStr)
 		} else {
 			pw.Raw("{}")
@@ -407,7 +394,7 @@ func geminiTextPart(text string) string {
 }
 
 func writeGeminiToolsFromOpenAI(jw *jsonWriter, body []byte) error {
-	tools := gjson.GetBytes(body, "tools")
+	tools := jsonpath.GetBytes(body, "tools")
 	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
 		return nil
 	}
@@ -442,27 +429,27 @@ func writeGeminiGenerationConfigFromOpenAI(jw *jsonWriter, body []byte, opts Emi
 	}
 	thinking := geminiThinkingActive(intent, opts)
 
-	if r := gjson.GetBytes(body, "temperature"); r.Exists() && r.Type == gjson.Number {
+	if r := jsonpath.GetBytes(body, "temperature"); r.Exists() && r.Type == jsonpath.Number {
 		fw := newJSONWriter()
 		fw.Float(r.Num)
 		fields = append(fields, field{"temperature", string(fw.Bytes())})
 	}
-	if r := gjson.GetBytes(body, "top_p"); r.Exists() && r.Type == gjson.Number {
+	if r := jsonpath.GetBytes(body, "top_p"); r.Exists() && r.Type == jsonpath.Number {
 		fw := newJSONWriter()
 		fw.Float(r.Num)
 		fields = append(fields, field{"topP", string(fw.Bytes())})
 	}
-	if r := gjson.GetBytes(body, "max_completion_tokens"); r.Exists() && r.Type == gjson.Number {
+	if r := jsonpath.GetBytes(body, "max_completion_tokens"); r.Exists() && r.Type == jsonpath.Number {
 		fields = append(fields, field{"maxOutputTokens", geminiMaxOutputTokensRaw(int64(r.Num), thinking, model)})
-	} else if r := gjson.GetBytes(body, "max_tokens"); r.Exists() && r.Type == gjson.Number {
+	} else if r := jsonpath.GetBytes(body, "max_tokens"); r.Exists() && r.Type == jsonpath.Number {
 		fields = append(fields, field{"maxOutputTokens", geminiMaxOutputTokensRaw(int64(r.Num), thinking, model)})
 	}
-	if r := gjson.GetBytes(body, "stop"); r.Exists() {
+	if r := jsonpath.GetBytes(body, "stop"); r.Exists() {
 		if raw := stopToArrayRaw(r); raw != "" {
 			fields = append(fields, field{"stopSequences", raw})
 		}
 	}
-	if r := gjson.GetBytes(body, "response_format"); r.Exists() && r.IsObject() {
+	if r := jsonpath.GetBytes(body, "response_format"); r.Exists() && r.IsObject() {
 		if r.Get("type").String() == "json_object" {
 			fields = append(fields, field{"responseMimeType", `"application/json"`})
 		}
@@ -487,15 +474,15 @@ func writeGeminiGenerationConfigFromOpenAI(jw *jsonWriter, body []byte, opts Emi
 }
 
 func writeGeminiFromAnthropic(jw *jsonWriter, body []byte, opts EmitOptions) error {
-	system := gjson.GetBytes(body, "system")
+	system := jsonpath.GetBytes(body, "system")
 	var sysParts []string
 	switch system.Type {
-	case gjson.String:
+	case jsonpath.String:
 		if stripped := stripAnthropicBillingHeader(system.String()); stripped != "" {
 			sysParts = append(sysParts, stripped)
 		}
-	case gjson.JSON:
-		system.ForEach(func(_, block gjson.Result) bool {
+	case jsonpath.JSON:
+		system.ForEach(func(_, block jsonpath.Result) bool {
 			if block.Get("type").String() == "text" {
 				if text := block.Get("text").String(); text != "" {
 					if stripped := stripAnthropicBillingHeader(text); stripped != "" {
@@ -527,7 +514,7 @@ func writeGeminiFromAnthropic(jw *jsonWriter, body []byte, opts EmitOptions) err
 
 	var calls anthropicCalls
 	entries := make([]contentEntry, 0, 8)
-	msgs.ForEach(func(_, msg gjson.Result) bool {
+	msgs.ForEach(func(_, msg jsonpath.Result) bool {
 		role := msg.Get("role").String()
 		calls.beginMessage(role)
 		switch role {
@@ -648,17 +635,17 @@ func geminiEmitsValidatedToolMode(body []byte, model string, format Format) bool
 	return kind == toolChoiceAbsent || kind == toolChoiceAuto
 }
 
-func anthropicUserPartsGJSON(content gjson.Result, calls *anthropicCalls) []string {
+func anthropicUserPartsGJSON(content jsonpath.Result, calls *anthropicCalls) []string {
 	switch content.Type {
-	case gjson.String:
+	case jsonpath.String:
 		s := content.String()
 		if s == "" {
 			return nil
 		}
 		return []string{geminiTextPart(s)}
-	case gjson.JSON:
+	case jsonpath.JSON:
 		var parts []string
-		content.ForEach(func(_, block gjson.Result) bool {
+		content.ForEach(func(_, block jsonpath.Result) bool {
 			switch block.Get("type").String() {
 			case "text":
 				if text := block.Get("text").String(); text != "" {
@@ -703,17 +690,17 @@ func anthropicUserPartsGJSON(content gjson.Result, calls *anthropicCalls) []stri
 	return nil
 }
 
-func anthropicAssistantPartsGJSON(content gjson.Result, calls *anthropicCalls) []string {
+func anthropicAssistantPartsGJSON(content jsonpath.Result, calls *anthropicCalls) []string {
 	switch content.Type {
-	case gjson.String:
+	case jsonpath.String:
 		s := content.String()
 		if s == "" {
 			return nil
 		}
 		return []string{geminiTextPart(s)}
-	case gjson.JSON:
+	case jsonpath.JSON:
 		var inheritedSig string
-		content.ForEach(func(_, block gjson.Result) bool {
+		content.ForEach(func(_, block jsonpath.Result) bool {
 			if sig := extractThoughtSignature(block); sig != "" {
 				inheritedSig = sig
 				return false
@@ -721,7 +708,7 @@ func anthropicAssistantPartsGJSON(content gjson.Result, calls *anthropicCalls) [
 			return true
 		})
 		var parts []string
-		content.ForEach(func(_, block gjson.Result) bool {
+		content.ForEach(func(_, block jsonpath.Result) bool {
 			switch block.Get("type").String() {
 			case "text":
 				text := block.Get("text").String()
@@ -742,7 +729,7 @@ func anthropicAssistantPartsGJSON(content gjson.Result, calls *anthropicCalls) [
 				calls.add(block)
 				name := block.Get("name").String()
 				inputRaw := block.Get("input").Raw
-				if !gjson.Parse(inputRaw).IsObject() {
+				if !jsonpath.Parse(inputRaw).IsObject() {
 					inputRaw = "{}"
 				}
 				pw := newJSONWriter()
@@ -827,20 +814,20 @@ func writeGeminiGenerationConfigFromAnthropic(jw *jsonWriter, body []byte, opts 
 	}
 	thinking := geminiThinkingActive(intent, opts)
 
-	if r := gjson.GetBytes(body, "temperature"); r.Exists() && r.Type == gjson.Number {
+	if r := jsonpath.GetBytes(body, "temperature"); r.Exists() && r.Type == jsonpath.Number {
 		fw := newJSONWriter()
 		fw.Float(r.Num)
 		fields = append(fields, field{"temperature", string(fw.Bytes())})
 	}
-	if r := gjson.GetBytes(body, "top_p"); r.Exists() && r.Type == gjson.Number {
+	if r := jsonpath.GetBytes(body, "top_p"); r.Exists() && r.Type == jsonpath.Number {
 		fw := newJSONWriter()
 		fw.Float(r.Num)
 		fields = append(fields, field{"topP", string(fw.Bytes())})
 	}
-	if r := gjson.GetBytes(body, "max_tokens"); r.Exists() && r.Type == gjson.Number {
+	if r := jsonpath.GetBytes(body, "max_tokens"); r.Exists() && r.Type == jsonpath.Number {
 		fields = append(fields, field{"maxOutputTokens", geminiMaxOutputTokensRaw(int64(r.Num), thinking, model)})
 	}
-	if r := gjson.GetBytes(body, "stop_sequences"); r.Exists() {
+	if r := jsonpath.GetBytes(body, "stop_sequences"); r.Exists() {
 		if raw := stopToArrayRaw(r); raw != "" {
 			fields = append(fields, field{"stopSequences", raw})
 		}
@@ -894,10 +881,10 @@ func clampToModelOutputCap(v int64, model string) int64 {
 	return min(v, modelOutputTokenLimit(model))
 }
 
-func stopToArrayRaw(r gjson.Result) string {
+func stopToArrayRaw(r jsonpath.Result) string {
 	var items []string
 	if r.IsArray() {
-		r.ForEach(func(_, v gjson.Result) bool {
+		r.ForEach(func(_, v jsonpath.Result) bool {
 			if s := v.String(); s != "" {
 				sw := newJSONWriter()
 				sw.Str(s)
@@ -905,7 +892,7 @@ func stopToArrayRaw(r gjson.Result) string {
 			}
 			return true
 		})
-	} else if r.Type == gjson.String {
+	} else if r.Type == jsonpath.String {
 		if s := r.String(); s != "" {
 			sw := newJSONWriter()
 			sw.Str(s)

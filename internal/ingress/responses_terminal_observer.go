@@ -5,10 +5,9 @@ import (
 	"io"
 	"net/http"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/translate"
-
-	"github.com/tidwall/gjson"
 )
 
 const (
@@ -116,7 +115,7 @@ func (o *ResponsesTerminalObserver) observeEvent(event []byte) bool {
 	if !CompleteTailPayload(payload) {
 		return false
 	}
-	kind := gjson.GetBytes(payload, "type").String()
+	kind := jsonpath.GetBytes(payload, "type").String()
 	if kind == "" {
 		kind = string(eventType)
 	}
@@ -128,7 +127,7 @@ func (o *ResponsesTerminalObserver) observeEvent(event []byte) bool {
 	default:
 		o.state.MarkStarted()
 	}
-	isIncomplete := kind == responsesIncompleteEvent && framed && gjson.GetBytes(payload, "response.status").Str == "incomplete"
+	isIncomplete := kind == responsesIncompleteEvent && framed && jsonpath.GetBytes(payload, "response.status").Str == "incomplete"
 	if isIncomplete && o.incompleteErr == nil {
 		o.incompleteErr = translate.NativeResponsesIncompleteError(payload)
 	}

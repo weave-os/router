@@ -5,19 +5,27 @@ import (
 	"errors"
 	"net/http"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/usage"
-
-	"github.com/tidwall/gjson"
 )
 
 func applyResponsesCompletionStatus(env map[string]any, finishReason string, hasToolCalls bool) string {
-	if finishReason == "length" && !hasToolCalls {
-		env["status"] = "incomplete"
-		env["incomplete_details"] = map[string]any{"reason": "max_output_tokens"}
-		return "response.incomplete"
+	var reason string
+	switch finishReason {
+	case string(chatFinishFiltered):
+		reason = string(chatFinishFiltered)
+	case string(chatFinishLength):
+		if !hasToolCalls {
+			reason = "max_output_tokens"
+		}
 	}
-	env["status"] = "completed"
-	return "response.completed"
+	if reason == "" {
+		env["status"] = "completed"
+		return "response.completed"
+	}
+	env["status"] = "incomplete"
+	env["incomplete_details"] = map[string]any{"reason": reason}
+	return "response.incomplete"
 }
 
 func shouldAppendResponsesChatFooter(footer, text, finishReason string, hasToolCalls bool) bool {
@@ -45,16 +53,16 @@ func (t *ResponsesWriter) emitCompleted() error {
 }
 
 type bufferedChatCompletion struct {
-	root     gjson.Result
+	root     jsonpath.Result
 	parseErr error
 	emptyErr error
 }
 
 func classifyBufferedChatCompletion(body []byte) *bufferedChatCompletion {
-	if !gjson.ValidBytes(body) {
+	if !jsonpath.ValidBytes(body) {
 		return &bufferedChatCompletion{parseErr: errors.New("invalid JSON")}
 	}
-	completion := &bufferedChatCompletion{root: gjson.ParseBytes(body)}
+	completion := &bufferedChatCompletion{root: jsonpath.ParseBytes(body)}
 	choice := completion.root.Get("choices.0")
 	hasOutput := chatMessageHasUsableOutput(choice.Get("message"))
 	if !responsesHasOutputOrCap(hasOutput, choice.Get("finish_reason").Str) {
@@ -90,7 +98,7 @@ func (t *ResponsesWriter) finalizeBufferedTranslatedCompletion() error {
 		return err
 	}
 
-	t.observeUsage(gjson.GetBytes(body, "usage"), usage.ParseOpenAI, nil)
+	t.observeUsage(jsonpath.GetBytes(body, "usage"), usage.ParseOpenAI, nil)
 	translated, err := completion.toResponse(t.responseID, t.model, t.createdAt, t.toolMappings, t.computeBadgeText(), t.footerText, t.UsageFacts())
 	if err != nil {
 		t.inner.Header().Set("Content-Type", "application/json")

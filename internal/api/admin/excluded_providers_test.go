@@ -105,6 +105,39 @@ func (r *excludedProvidersInstallationRepo) UpdateExcludedProviders(_ context.Co
 	return nil
 }
 
+func TestExcludedProviders_RetiredExclusionDoesNotBlockEdits(t *testing.T) {
+	repo := &excludedProvidersInstallationRepo{}
+	svc := auth.NewService(repo, nil, nil, nil, auth.NoOpAPIKeyCache{}, nil, time.Now)
+	installation := &auth.Installation{ID: "inst-1", ExcludedProviders: []string{providers.ProviderMakora, providers.ProviderOpenAI}}
+	engine := gin.New()
+	engine.Use(func(c *gin.Context) { c.Set("router_installation", installation) })
+	const path = "/admin/v1/excluded-providers"
+	engine.GET(path, admin.GetExcludedProvidersHandler(svc, hmmProviderRoster(), nil))
+	engine.PUT(path, admin.UpdateExcludedProvidersHandler(svc, hmmProviderRoster(), nil))
+
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var body struct {
+		Excluded []string `json:"excluded"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, []string{providers.ProviderOpenAI}, body.Excluded)
+
+	save := func(excluded ...string) int {
+		payload, err := json.Marshal(map[string][]string{"excluded": excluded})
+		require.NoError(t, err)
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPut, path, bytes.NewReader(payload)))
+		return rec.Code
+	}
+	assert.Equal(t, http.StatusOK, save(providers.ProviderMakora, providers.ProviderAnthropic))
+	assert.Equal(t, []string{providers.ProviderAnthropic}, repo.stored)
+	assert.Equal(t, http.StatusBadRequest, save(providers.ProviderMakora, "unknown"))
+	installation.ExcludedProviders = repo.stored
+	assert.Equal(t, http.StatusBadRequest, save(providers.ProviderMakora))
+}
+
 func TestUpdateExcludedProvidersHandler_SavesFallbackOnlyProvider(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	repo := &excludedProvidersInstallationRepo{}

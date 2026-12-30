@@ -64,6 +64,7 @@ class LocalPackageClassifierRuntime:
             )
             | {"route_id": request.request_id},
             session_id=session_id,
+            include_attribution=False,
         )
         return ClassifierFactsV5(
             predicted_label=readout.label,

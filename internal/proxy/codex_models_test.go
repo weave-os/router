@@ -39,27 +39,27 @@ func TestCodexModelCatalog_UsesCallerOAuth(t *testing.T) {
 	headers.Set("ChatGPT-Account-ID", "account-123")
 	catalog, err := svc.CodexModelCatalog(context.Background(), headers, "0.155.1")
 	require.NoError(t, err)
-	assert.Equal(t, proxy.CodexAutomaticModel, gjson.GetBytes(catalog, "models.0.slug").String())
-	assert.Equal(t, "max", gjson.GetBytes(catalog, "models.0.supported_reasoning_levels.0.effort").String())
-	assert.Equal(t, "gpt-6-sol", gjson.GetBytes(catalog, "models.1.slug").String())
+	assert.Equal(t, proxy.CodexAutomaticModel, gjson.GetBytes(catalog.Body, "models.0.slug").String())
+	assert.Equal(t, "max", gjson.GetBytes(catalog.Body, "models.0.supported_reasoning_levels.0.effort").String())
+	assert.Equal(t, "gpt-6-sol", gjson.GetBytes(catalog.Body, "models.1.slug").String())
 	identity := requestcontext.ServingIdentity{Target: string(policyregistry.TargetInternal), ReleaseID: "synthetic-release", BindingID: "synthetic-binding", CredentialIdentity: "synthetic-principal"}
 	internalCatalog, err := svc.CodexModelCatalog(requestcontext.WithServingIdentity(context.Background(), identity), headers, "0.155.1")
 	require.NoError(t, err)
-	require.Len(t, gjson.GetBytes(internalCatalog, "models").Array(), 6)
-	assert.Equal(t, proxy.CodexAutomaticModel, gjson.GetBytes(internalCatalog, "models.0.slug").String())
-	assert.Equal(t, string(router.ModelHMM), gjson.GetBytes(internalCatalog, "models.1.slug").String())
-	assert.Equal(t, string(router.ModelHMMBeta), gjson.GetBytes(internalCatalog, "models.2.slug").String())
-	assert.Equal(t, string(router.ModelQwen), gjson.GetBytes(internalCatalog, "models.3.slug").String())
-	assert.Equal(t, string(router.ModelDecision), gjson.GetBytes(internalCatalog, "models.4.slug").String())
-	assert.Equal(t, "gpt-6-sol", gjson.GetBytes(internalCatalog, "models.5.slug").String())
+	require.Len(t, gjson.GetBytes(internalCatalog.Body, "models").Array(), 6)
+	assert.Equal(t, proxy.CodexAutomaticModel, gjson.GetBytes(internalCatalog.Body, "models.0.slug").String())
+	assert.Equal(t, string(router.ModelHMM), gjson.GetBytes(internalCatalog.Body, "models.1.slug").String())
+	assert.Equal(t, string(router.ModelHMMBeta), gjson.GetBytes(internalCatalog.Body, "models.2.slug").String())
+	assert.Equal(t, string(router.ModelQwen), gjson.GetBytes(internalCatalog.Body, "models.3.slug").String())
+	assert.Equal(t, string(router.ModelDecision), gjson.GetBytes(internalCatalog.Body, "models.4.slug").String())
+	assert.Equal(t, "gpt-6-sol", gjson.GetBytes(internalCatalog.Body, "models.5.slug").String())
 	identity.Plan = string(entitlement.PlanMax)
 	subscriberCatalog, err := svc.CodexModelCatalog(requestcontext.WithServingIdentity(context.Background(), identity), headers, "0.155.1")
 	require.NoError(t, err)
-	require.Len(t, gjson.GetBytes(subscriberCatalog, "models").Array(), 2)
+	require.Len(t, gjson.GetBytes(subscriberCatalog.Body, "models").Array(), 2)
 	identity.Plan = string(entitlement.PlanBoost)
 	boostCatalog, err := svc.CodexModelCatalog(requestcontext.WithServingIdentity(context.Background(), identity), headers, "0.155.1")
 	require.NoError(t, err)
-	assert.Equal(t, string(router.ModelQwen), gjson.GetBytes(boostCatalog, "models.3.slug").String())
+	assert.Equal(t, string(router.ModelQwen), gjson.GetBytes(boostCatalog.Body, "models.3.slug").String())
 }
 
 func TestCodexModelCatalog_RequiresPairedOAuth(t *testing.T) {
@@ -85,7 +85,7 @@ func TestCodexSelectionCatalog_APIKeyLoginGetsBundledCatalog(t *testing.T) {
 	catalog, err := svc.CodexSelectionCatalog(context.Background(), headers, "0.164.0")
 
 	require.NoError(t, err)
-	models := gjson.GetBytes(catalog, "models").Array()
+	models := gjson.GetBytes(catalog.Body, "models").Array()
 	require.Greater(t, len(models), 1, "model_catalog_url replaces Codex's list, so native models must stay")
 	assert.Equal(t, proxy.CodexAutomaticModel, models[0].Get("slug").String())
 	assert.NotEmpty(t, models[1].Get("base_instructions").String(), "bundled entries keep the metadata Codex needs")
@@ -106,8 +106,8 @@ func TestCodexSelectionCatalog_ChatGPTLoginGetsAccountCatalog(t *testing.T) {
 	catalog, err := svc.CodexSelectionCatalog(context.Background(), headers, "0.164.0")
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{proxy.CodexAutomaticModel, "gpt-account-only"}, []string{gjson.GetBytes(catalog, "models.0.slug").String(), gjson.GetBytes(catalog, "models.1.slug").String()})
-	assert.Len(t, gjson.GetBytes(catalog, "models").Array(), 2)
+	assert.Equal(t, []string{proxy.CodexAutomaticModel, "gpt-account-only"}, []string{gjson.GetBytes(catalog.Body, "models.0.slug").String(), gjson.GetBytes(catalog.Body, "models.1.slug").String()})
+	assert.Len(t, gjson.GetBytes(catalog.Body, "models").Array(), 2)
 }
 
 func TestCodexSelectionCatalog_HidesRoutingChoicesFromBlindExperimentSubjects(t *testing.T) {
@@ -121,12 +121,12 @@ func TestCodexSelectionCatalog_HidesRoutingChoicesFromBlindExperimentSubjects(t 
 		}
 		return out
 	}
-	require.Contains(t, slugs(visible), proxy.CodexAutomaticModel)
+	require.Contains(t, slugs(visible.Body), proxy.CodexAutomaticModel)
 	for _, arm := range []auth.BlindExperimentArm{auth.BlindExperimentArmPassthrough, auth.BlindExperimentArmRouterOn} {
 		ctx := context.WithValue(context.Background(), auth.BlindExperimentContextKey{}, auth.BlindExperimentState{Active: true, Arm: arm})
 		hidden, err := svc.CodexSelectionCatalog(ctx, make(http.Header), "0.155.1")
 		require.NoError(t, err)
-		assert.NotContains(t, slugs(hidden), proxy.CodexAutomaticModel, "arm %s", arm)
-		assert.Len(t, slugs(hidden), len(slugs(visible))-1, "arm %s keeps every named model", arm)
+		assert.NotContains(t, slugs(hidden.Body), proxy.CodexAutomaticModel, "arm %s", arm)
+		assert.Len(t, slugs(hidden.Body), len(slugs(visible.Body))-1, "arm %s keeps every named model", arm)
 	}
 }

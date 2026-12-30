@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const anthropicToolsRawSample = `[
@@ -14,12 +14,12 @@ const anthropicToolsRawSample = `[
 ]`
 
 func TestTranslatedToolsCacheMatchesUncachedBuild(t *testing.T) {
-	builders := map[string]func(gjson.Result) ([]byte, error){
+	builders := map[string]func(jsonpath.Result) ([]byte, error){
 		"anthropic-openai": buildOpenAIToolsFromAnthropic,
 		"anthropic-gemini": buildGeminiToolsFragmentFromAnthropic,
 	}
 	for target, build := range builders {
-		fresh, err := build(gjson.Parse(anthropicToolsRawSample))
+		fresh, err := build(jsonpath.Parse(anthropicToolsRawSample))
 		if err != nil {
 			t.Fatalf("%s uncached build: %v", target, err)
 		}
@@ -30,7 +30,7 @@ func TestTranslatedToolsCacheMatchesUncachedBuild(t *testing.T) {
 		if len(fresh) == 0 || !bytes.Equal(cached, fresh) {
 			t.Fatalf("%s cached fragment differs: cached=%s fresh=%s", target, cached, fresh)
 		}
-		warm, err := cachedToolsFragment(target, anthropicToolsRawSample, func(gjson.Result) ([]byte, error) {
+		warm, err := cachedToolsFragment(target, anthropicToolsRawSample, func(jsonpath.Result) ([]byte, error) {
 			t.Errorf("%s warm lookup rebuilt the fragment", target)
 			return nil, nil
 		})
@@ -55,7 +55,7 @@ func TestTranslatedToolsCacheSeparatesTargets(t *testing.T) {
 }
 
 func TestSanitizeAnthropicToolSchemasRawCached(t *testing.T) {
-	tools := gjson.Parse(anthropicToolsRawSample)
+	tools := jsonpath.Parse(anthropicToolsRawSample)
 	first, changed, err := sanitizeAnthropicToolSchemasRaw(tools)
 	if err != nil || !changed {
 		t.Fatalf("first: changed=%v err=%v", changed, err)
@@ -69,7 +69,7 @@ func TestSanitizeAnthropicToolSchemasRawCached(t *testing.T) {
 func TestTranslatedToolsCacheBuildsOncePerToolSet(t *testing.T) {
 	toolsRaw := `[{"name":"builds_once","input_schema":{"type":"object"}}]`
 	builds := 0
-	build := func(gjson.Result) ([]byte, error) {
+	build := func(jsonpath.Result) ([]byte, error) {
 		builds++
 		return []byte(`[{"name":"builds_once"}]`), nil
 	}
@@ -86,7 +86,7 @@ func TestTranslatedToolsCacheBuildsOncePerToolSet(t *testing.T) {
 func TestTranslatedToolsCacheSkipsOversizedFragments(t *testing.T) {
 	toolsRaw := `[{"name":"oversized","input_schema":{"type":"object"}}]`
 	builds := 0
-	build := func(gjson.Result) ([]byte, error) {
+	build := func(jsonpath.Result) ([]byte, error) {
 		builds++
 		return bytes.Repeat([]byte("x"), maxCachedToolsFragmentBytes+1), nil
 	}

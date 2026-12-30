@@ -308,7 +308,7 @@ var Registry = []Definition{
 	{
 		Key:            KeyRouteDecisionModels,
 		Kind:           KindString,
-		Description:    "Comma-separated catalog model IDs a compact POST /v1/route decision may return; routing and pin reuse are limited to them. Setting; default every model the deployment serves, limited by the installation's allowed models.",
+		Description:    "Comma-separated catalog model IDs for compact POST /v1/route. Prefix an ID with header: to require explicit inclusion in x-weave-allowed-models on each turn. Defaults to every deployed model the installation allows.",
 		OrgOverridable: true,
 	},
 }

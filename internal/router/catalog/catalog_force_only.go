@@ -3,6 +3,22 @@ package catalog
 import "weave-os/router/internal/providers"
 
 var forceOnlyModels = []Model{
+	{ID: "meta/muse-ember-1.1", Source: SourceClosedSource, ForceModelOnly: true, ContextWindow: 1_048_576, MaxOutputTokens: 524_288, Providers: []ProviderBinding{
+		{Provider: providers.ProviderOpenRouter,
+			Price: Pricing{InputUSDPer1M: 0.07, OutputUSDPer1M: 0.35, CacheReadMultiplier: 0.002 / 0.07}},
+	}},
+	{ID: "inclusionai/ling-3.2-air", Source: SourceOpenSource, ForceModelOnly: true, ContextWindow: 262_144, MaxOutputTokens: 32_768, Providers: []ProviderBinding{
+		{Provider: providers.ProviderOpenRouter,
+			Price: Pricing{InputUSDPer1M: 0.50, OutputUSDPer1M: 1.00, CacheReadMultiplier: 0.05 / 0.50}},
+	}},
+	{ID: "z-ai/glm-5.4", Source: SourceOpenSource, ForceModelOnly: true, ContextWindow: 1_048_576, MaxOutputTokens: 131_072, Providers: []ProviderBinding{
+		{Provider: providers.ProviderOpenRouter,
+			Price: Pricing{InputUSDPer1M: 1.40, OutputUSDPer1M: 4.40, CacheReadMultiplier: 0.26 / 1.40}},
+	}},
+	{ID: "qwen/qwen3.8-flash-next", Source: SourceOpenSource, ForceModelOnly: true, ContextWindow: 262_144, MaxOutputTokens: 32_768, Providers: []ProviderBinding{
+		{Provider: providers.ProviderOpenRouter,
+			Price: Pricing{InputUSDPer1M: 0.15, OutputUSDPer1M: 0.50, CacheReadMultiplier: 0.03 / 0.15}},
+	}},
 	{ID: "qwen/qwen4-max", Source: SourceClosedSource, ForceModelOnly: true, ContextWindow: 1_000_000, MaxOutputTokens: 131_072, Providers: []ProviderBinding{
 		{Provider: providers.ProviderDeepInfra, UpstreamID: "Qwen/Qwen4-Max",
 			Price: Pricing{InputUSDPer1M: 1.413, OutputUSDPer1M: 4.240, CacheReadMultiplier: 0.071 / 1.413}},

@@ -47,7 +47,7 @@ func TestStripHistoricalCommandsFromResponsesInput_CodexRollout(t *testing.T) {
 		codexAssistantItem(forceModelAck),
 		codexUserItem("why does the agent keep reading my fm command?"),
 	)
-	out, err := translate.StripHistoricalCommandsFromResponsesInput(body)
+	out, err := translate.StripHistoricalCommandsFromResponsesInput(body, true)
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"<environment_context><cwd>/x</cwd></environment_context>",
@@ -65,7 +65,7 @@ func TestStripHistoricalCommandsFromResponsesInput_SkillAttachmentGoesWithDirect
 		codexAssistantItem(forceModelAck),
 		codexUserItem("now fix the bug"),
 	)
-	out, err := translate.StripHistoricalCommandsFromResponsesInput(body)
+	out, err := translate.StripHistoricalCommandsFromResponsesInput(body, true)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"hello", "now fix the bug"}, inputTexts(t, out))
 }
@@ -101,7 +101,7 @@ func TestStripHistoricalCommandsFromResponsesInput_DropsSkillExecCallAndOutput(t
 					codexUserItem("read source"), ordinaryCall, ordinaryOutput, codexUserItem("next turn"),
 				)
 
-				out, err := translate.StripHistoricalCommandsFromResponsesInput(body)
+				out, err := translate.StripHistoricalCommandsFromResponsesInput(body, true)
 				require.NoError(t, err)
 				items := gjson.GetBytes(out, "input").Array()
 				require.Len(t, items, 6)
@@ -118,7 +118,7 @@ func TestStripHistoricalCommandsFromResponsesInput_DropsSkillExecCallAndOutput(t
 				require.NoError(t, err)
 				env, err := translate.ParseOpenAI(conversion.Body)
 				require.NoError(t, err)
-				_, err = env.StripHistoricalCommands()
+				_, err = env.StripHistoricalCommands(false)
 				require.NoError(t, err)
 				prepared, err := env.PrepareGemini(nil, translate.EmitOptions{TargetModel: "gemini-2.5-flash"})
 				require.NoError(t, err)
@@ -142,7 +142,7 @@ func TestStripHistoricalCommandsFromResponsesInput_TrailingDirectiveUntouched(t 
 		map[string]any{"type": "custom_tool_call", "call_id": "call_skill", "name": "exec", "input": "/x/skills/fm/scripts/emit.sh astra"},
 		map[string]any{"type": "custom_tool_call_output", "call_id": "call_skill", "output": " /force-model astra"},
 	)
-	out, err := translate.StripHistoricalCommandsFromResponsesInput(body)
+	out, err := translate.StripHistoricalCommandsFromResponsesInput(body, true)
 	require.NoError(t, err)
 	assert.Equal(t, body, out, "the live directive must survive for ExtractForceModelCommand")
 }
@@ -155,7 +155,7 @@ func TestStripHistoricalCommandsFromResponsesInput_OpeningDirectiveIsStripped(t 
 		codexAssistantItem(forceModelAck),
 		codexUserItem("next"),
 	)
-	out, err := translate.StripHistoricalCommandsFromResponsesInput(body)
+	out, err := translate.StripHistoricalCommandsFromResponsesInput(body, true)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"next"}, inputTexts(t, out))
 }
@@ -167,7 +167,7 @@ func TestStripHistoricalCommandsFromResponsesInput_MixedMessageKeepsRemainder(t 
 		codexAssistantItem("done"),
 		codexUserItem("thanks, now the tests"),
 	)
-	out, err := translate.StripHistoricalCommandsFromResponsesInput(body)
+	out, err := translate.StripHistoricalCommandsFromResponsesInput(body, true)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"<environment_context><cwd>/x</cwd></environment_context>", "please refactor the parser", "thanks, now the tests"}, inputTexts(t, out))
 }
@@ -186,7 +186,7 @@ func TestStripHistoricalCommandsFromResponsesInput_EveryDirectiveFamily(t *testi
 				codexAssistantItem("ack"),
 				codexUserItem("next"),
 			)
-			out, err := translate.StripHistoricalCommandsFromResponsesInput(body)
+			out, err := translate.StripHistoricalCommandsFromResponsesInput(body, true)
 			require.NoError(t, err)
 			assert.Equal(t, []string{"hello", "next"}, inputTexts(t, out))
 		})
@@ -199,7 +199,7 @@ func TestStripHistoricalCommandsFromResponsesInput_ProseMentionIsNotADirective(t
 		codexAssistantItem("great"),
 		codexUserItem("next"),
 	)
-	out, err := translate.StripHistoricalCommandsFromResponsesInput(body)
+	out, err := translate.StripHistoricalCommandsFromResponsesInput(body, true)
 	require.NoError(t, err)
 	assert.Equal(t, body, out)
 }
@@ -214,7 +214,7 @@ func TestStripHistoricalCommandsFromResponsesInput_TaggedRemainderIsUserText(t *
 		codexAssistantItem("looking"),
 		codexUserItem("next"),
 	)
-	out, err := translate.StripHistoricalCommandsFromResponsesInput(body)
+	out, err := translate.StripHistoricalCommandsFromResponsesInput(body, true)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"hello", "<error>panic: nil map</error>", "next"}, inputTexts(t, out))
 }
@@ -233,7 +233,7 @@ func TestStripHistoricalCommandsFromResponsesInput_LeavesToolItemsPaired(t *test
 		codexAssistantItem("pinned"),
 		codexUserItem("next"),
 	)
-	out, err := translate.StripHistoricalCommandsFromResponsesInput(body)
+	out, err := translate.StripHistoricalCommandsFromResponsesInput(body, true)
 	require.NoError(t, err)
 	items := gjson.GetBytes(out, "input").Array()
 	require.Len(t, items, 7)
@@ -246,7 +246,7 @@ func TestStripHistoricalCommandsFromResponsesInput_LeavesToolItemsPaired(t *test
 	require.NoError(t, err)
 	env, err := translate.ParseOpenAI(conversion.Body)
 	require.NoError(t, err)
-	_, err = env.StripHistoricalCommands()
+	_, err = env.StripHistoricalCommands(false)
 	require.NoError(t, err)
 	prepared, err := env.PrepareGemini(nil, translate.EmitOptions{TargetModel: "gemini-2.5-flash"})
 	require.NoError(t, err)
@@ -268,7 +268,7 @@ func TestStripHistoricalCommandsFromResponsesInput_CodexAppWrappedDirective(t *t
 				codexAssistantItem(forceModelAck),
 				codexUserItem("now fix the bug"),
 			)
-			out, err := translate.StripHistoricalCommandsFromResponsesInput(body)
+			out, err := translate.StripHistoricalCommandsFromResponsesInput(body, true)
 			require.NoError(t, err)
 			for _, text := range inputTexts(t, out) {
 				assert.NotContains(t, text, "$fm")
@@ -288,7 +288,7 @@ func TestStripHistoricalCommands_HookContextKeepsTheCurrentDirective(t *testing.
 		codexDeveloperItem(codexHookContext),
 		codexUserItem(codexSkillBlob),
 	)
-	out, err := translate.StripHistoricalCommandsFromResponsesInput(body)
+	out, err := translate.StripHistoricalCommandsFromResponsesInput(body, true)
 	require.NoError(t, err)
 	assert.Contains(t, inputTexts(t, out), "$fm astra", "the current turn's directive is not history")
 
@@ -296,7 +296,7 @@ func TestStripHistoricalCommands_HookContextKeepsTheCurrentDirective(t *testing.
 	require.NoError(t, err)
 	env, err := translate.ParseOpenAI(conv.Body)
 	require.NoError(t, err)
-	_, err = env.StripHistoricalCommands()
+	_, err = env.StripHistoricalCommands(false)
 	require.NoError(t, err)
 	res, found := env.ExtractForceModelCommand()
 	require.True(t, found)
@@ -311,8 +311,17 @@ func TestStripHistoricalCommandsFromResponsesInput_HookContextKeepsAttachmentWit
 		codexAssistantItem(forceModelAck),
 		codexUserItem("now fix the bug"),
 	)
-	out, err := translate.StripHistoricalCommandsFromResponsesInput(body)
+	out, err := translate.StripHistoricalCommandsFromResponsesInput(body, true)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"now fix the bug"}, inputTexts(t, out), "the prior turn's skill block goes with its directive")
 	assert.Contains(t, string(out), codexHookContext, "hook context is not a directive and stays")
+}
+
+func TestSubagentsHistoryOutsideCodex(t *testing.T) {
+	body := []byte(`{"messages":[{"role":"user","content":"$weave-subagents on"},{"role":"assistant","content":"hello"},{"role":"user","content":"continue"}]}`)
+	env, err := translate.ParseOpenAI(body)
+	require.NoError(t, err)
+	removed, err := env.StripHistoricalCommands(false)
+	require.NoError(t, err)
+	require.Zero(t, removed)
 }

@@ -1,8 +1,7 @@
 package proxy
 
 import (
-	"github.com/tidwall/gjson"
-
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/translate"
 )
@@ -17,7 +16,7 @@ func routeDecisionEffort(endpoint router.TranslationEndpoint, body []byte, caps 
 	if resolved != "" {
 		return resolved
 	}
-	requested := router.CanonicalizeEffort(gjson.GetBytes(body, requestedEffortPaths[endpoint]).String())
+	requested := router.CanonicalizeEffort(jsonpath.GetBytes(body, requestedEffortPaths[endpoint]).String())
 	if !router.IsValidEffort(requested) {
 		return ""
 	}

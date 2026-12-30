@@ -3,7 +3,7 @@ package translate
 import (
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func parseDataURL(url string) (mime, data string, ok bool) {
@@ -18,7 +18,7 @@ func parseDataURL(url string) (mime, data string, ok bool) {
 	return mime, data, true
 }
 
-func extractThoughtSignature(part gjson.Result) string {
+func extractThoughtSignature(part jsonpath.Result) string {
 	if sig := part.Get("thought_signature").String(); sig != "" {
 		return sig
 	}
@@ -33,16 +33,16 @@ func extractThoughtSignature(part gjson.Result) string {
 	return ""
 }
 
-func toolResultContentGJSON(content gjson.Result) string {
+func toolResultContentGJSON(content jsonpath.Result) string {
 	switch content.Type {
-	case gjson.String:
+	case jsonpath.String:
 		return content.String()
-	case gjson.JSON:
+	case jsonpath.JSON:
 		if !content.IsArray() {
 			return ""
 		}
 		var parts []string
-		content.ForEach(func(_, block gjson.Result) bool {
+		content.ForEach(func(_, block jsonpath.Result) bool {
 			if block.Get("type").String() == "text" {
 				if text := block.Get("text").String(); text != "" {
 					parts = append(parts, text)
@@ -58,7 +58,7 @@ func toolResultContentGJSON(content gjson.Result) string {
 
 const toolResultErrorMarker = "[tool error]"
 
-func markAnthropicToolResultError(block gjson.Result, text string) string {
+func markAnthropicToolResultError(block jsonpath.Result, text string) string {
 	if !block.Get("is_error").Bool() {
 		return text
 	}

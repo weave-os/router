@@ -3,15 +3,14 @@ package translate
 import (
 	"encoding/json"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
-
-	"github.com/tidwall/gjson"
 )
 
 func writeResponsesToolsFromAnthropic(jw *jsonWriter, body []byte) error {
-	return writeCachedResponsesTools(jw, body, "anthropic-responses", func(tools gjson.Result) []responsesFunctionTool {
+	return writeCachedResponsesTools(jw, body, "anthropic-responses", func(tools jsonpath.Result) []responsesFunctionTool {
 		var collected []responsesFunctionTool
-		tools.ForEach(func(_, tool gjson.Result) bool {
+		tools.ForEach(func(_, tool jsonpath.Result) bool {
 			collected = append(collected, responsesFunctionTool{
 				name:        tool.Get("name").String(),
 				description: tool.Get("description"),
@@ -23,12 +22,12 @@ func writeResponsesToolsFromAnthropic(jw *jsonWriter, body []byte) error {
 	})
 }
 
-func writeCachedResponsesTools(jw *jsonWriter, body []byte, target string, collect func(tools gjson.Result) []responsesFunctionTool) error {
-	tools := gjson.GetBytes(body, "tools")
+func writeCachedResponsesTools(jw *jsonWriter, body []byte, target string, collect func(tools jsonpath.Result) []responsesFunctionTool) error {
+	tools := jsonpath.GetBytes(body, "tools")
 	if !tools.Exists() {
 		return nil
 	}
-	fragment, err := cachedToolsFragment(target, tools.Raw, func(tools gjson.Result) ([]byte, error) {
+	fragment, err := cachedToolsFragment(target, tools.Raw, func(tools jsonpath.Result) ([]byte, error) {
 		return responsesFunctionToolsFragment(collect(tools))
 	})
 	if err != nil {
@@ -44,8 +43,8 @@ func writeCachedResponsesTools(jw *jsonWriter, body []byte, target string, colle
 
 type responsesFunctionTool struct {
 	name        string
-	description gjson.Result
-	schema      gjson.Result
+	description jsonpath.Result
+	schema      jsonpath.Result
 }
 
 func responsesFunctionToolsFragment(tools []responsesFunctionTool) ([]byte, error) {

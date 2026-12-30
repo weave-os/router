@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
@@ -51,9 +51,9 @@ func TestNativeIncompleteResponseDeliveryAndAccounting(t *testing.T) {
 				require.Len(t, trace.Telemetry, 1)
 				row, err := json.Marshal(trace.Telemetry[0])
 				require.NoError(t, err)
-				require.Equal(t, tc.class, gjson.GetBytes(row, "ErrorClass").Str)
-				require.EqualValues(t, 12, gjson.GetBytes(row, "InputTokens").Int())
-				require.EqualValues(t, 7, gjson.GetBytes(row, "OutputTokens").Int())
+				require.Equal(t, tc.class, jsonpath.GetBytes(row, "ErrorClass").Str)
+				require.EqualValues(t, 12, jsonpath.GetBytes(row, "InputTokens").Int())
+				require.EqualValues(t, 7, jsonpath.GetBytes(row, "OutputTokens").Int())
 				var terminals []string
 				for body := h.lastResponseBody; len(body) > 0; {
 					frame, n := sse.SplitNext(body)
@@ -62,7 +62,7 @@ func TestNativeIncompleteResponseDeliveryAndAccounting(t *testing.T) {
 					event, data := sse.ParseJSONEvent(frame)
 					switch string(event) {
 					case "response.incomplete":
-						terminals = append(terminals, gjson.GetBytes(data, "response.incomplete_details.reason").Str)
+						terminals = append(terminals, jsonpath.GetBytes(data, "response.incomplete_details.reason").Str)
 					case "response.failed", "response.completed", "error":
 						t.Fatalf("unexpected terminal %s", event)
 					}
