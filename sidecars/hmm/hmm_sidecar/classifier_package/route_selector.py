@@ -305,13 +305,13 @@ class ComplexityRouteSelector:
     def serving_features(
         self,
         *,
-        embedding: list[float],
+        embedding: Sequence[float],
         gamma_row: list[float],
         current_state: int,
         previous_state: int,
         position: int,
         prefix_length: int,
-        embedding_prefix: list[list[float]] | None = None,
+        embedding_prefix: Sequence[Sequence[float]] | None = None,
         packet: CognitiveStatePacket | None = None,
         tool_context_features: np.ndarray | None = None,
         belief_dynamics: Sequence[float] | None = None,
@@ -423,7 +423,7 @@ class ComplexityRouteSelector:
     def _element_lookback_features(
         self,
         element_lookback: ElementLookback,
-        embedding_prefix: list[list[float]],
+        embedding_prefix: Sequence[Sequence[float]],
     ) -> np.ndarray:
         """Earlier rounds' vectors from the declared source, as the dataset builder fills them."""
         kinds = _routing_prefix_kinds(len(embedding_prefix))
