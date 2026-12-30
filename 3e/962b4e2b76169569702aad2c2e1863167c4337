@@ -1,0 +1,14 @@
+internal/providers/openai/client.go
+  h_16c9377d4ebc00 316-317
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3e962b4e2b76169569702aad2c2e1863167c4337",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
