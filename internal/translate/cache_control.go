@@ -2,7 +2,6 @@ package translate
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -24,7 +23,7 @@ func CacheControlClientMessage(err error) string {
 const anthropicCacheControlCapacity = 4
 
 func applyAnthropicCachePolicy(body []byte, injectRouterBreakpoints bool) ([]byte, error) {
-	request, err := decodeJSONObjectWithNumbers(body)
+	request, err := decodeAnthropicCacheShape(body)
 	if err != nil {
 		return nil, fmt.Errorf("decode Anthropic cache policy: %w", err)
 	}
@@ -63,11 +62,7 @@ func applyAnthropicCachePolicy(body []byte, injectRouterBreakpoints bool) ([]byt
 	if count > anthropicCacheControlCapacity {
 		return nil, fmt.Errorf("%w: got %d, maximum is %d", ErrAnthropicCacheControlOverflow, count, anthropicCacheControlCapacity)
 	}
-	encoded, err := json.Marshal(request)
-	if err != nil {
-		return nil, fmt.Errorf("encode Anthropic cache policy: %w", err)
-	}
-	return encoded, nil
+	return marshalCanonicalJSON(request, len(body)+len(body)/8), nil
 }
 
 type anthropicCacheControlTTL int
@@ -147,7 +142,7 @@ func dropUnsupportedCacheControlFields(body []byte, firstParty bool, beta string
 	if !bytes.Contains(body, []byte(`"scope"`)) && !bytes.Contains(body, []byte(`"evict_on_complete"`)) {
 		return body, nil
 	}
-	request, err := decodeJSONObjectWithNumbers(body)
+	request, err := decodeAnthropicCacheShape(body)
 	if err != nil {
 		return nil, fmt.Errorf("decode Anthropic cache policy: %w", err)
 	}
@@ -172,11 +167,7 @@ func dropUnsupportedCacheControlFields(body []byte, firstParty bool, beta string
 	if !dropped {
 		return body, nil
 	}
-	encoded, err := json.Marshal(request)
-	if err != nil {
-		return nil, fmt.Errorf("encode Anthropic cache policy: %w", err)
-	}
-	return encoded, nil
+	return marshalCanonicalJSON(request, len(body)+len(body)/8), nil
 }
 
 func validateAnthropicCacheControl(v any) (anthropicCacheControlTTL, error) {
