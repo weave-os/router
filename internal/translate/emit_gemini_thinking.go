@@ -3,9 +3,7 @@ package translate
 import (
 	"errors"
 
-	"github.com/tidwall/sjson"
 	"weave-os/router/internal/jsonpath"
-
 	"weave-os/router/internal/router"
 )
 
@@ -15,11 +13,11 @@ func setGeminiForcedThinking(body []byte, thinking string) ([]byte, error) {
 	if jsonpath.GetBytes(body, "generation_config").Exists() {
 		return mergeGeminiGenerationConfig(jsonpath.ParseBytes(body), thinking)
 	}
-	body, err := sjson.DeleteBytes(body, "generationConfig.thinking_config")
+	body, err := jsonpath.DeleteBytes(body, "generationConfig.thinking_config")
 	if err != nil {
 		return nil, err
 	}
-	return sjson.SetRawBytes(body, "generationConfig.thinkingConfig", []byte(thinking))
+	return jsonpath.SetRawBytes(body, "generationConfig.thinkingConfig", []byte(thinking))
 }
 
 func thinkingConfigRaw(effort, model string) string {
