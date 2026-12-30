@@ -3,6 +3,7 @@ package translate
 import (
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -82,6 +83,21 @@ func TestCacheShapeKeepsTheNestingLimit(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestCacheRequestWritingDoesNotAllocatePerNestingLevel(t *testing.T) {
+	allocated := func(depth int) uint64 {
+		text := strings.Repeat("x", 64<<10)
+		shape, err := decodeAnthropicCacheShape([]byte(`{"input":` + strings.Repeat(`{"b":0,"a":`, depth) + `"` + text + `"` + strings.Repeat("}", depth) + "}"))
+		require.NoError(t, err)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		written := marshalCanonicalJSON(shape, 2*len(text))
+		runtime.ReadMemStats(&after)
+		require.Contains(t, string(written), text)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	require.Less(t, allocated(maxCacheShapeDepth-1), 2*allocated(1), "out-of-order objects must share one buffer")
 }
 
 func TestCacheShapeMatchesFullDecodeOnGeneratedRequests(t *testing.T) {

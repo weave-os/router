@@ -202,35 +202,36 @@ func skipJSONValue(body []byte, i int) (int, bool) {
 	case '"':
 		return skipJSONString(body, i)
 	case '{', '[':
-		return skipJSONContainer(body, i)
+		end, _, ok := skipJSONContainer(body, i)
+		return end, ok
 	default:
 		return skipJSONScalar(body, i)
 	}
 }
 
-func skipJSONContainer(body []byte, i int) (int, bool) {
+func skipJSONContainer(body []byte, i int) (end, levels int, ok bool) {
 	depth := 0
 	for j := i; j < len(body); j++ {
 		switch body[j] {
 		case '"':
-			end, ok := skipJSONString(body, j)
-			if !ok {
-				return 0, false
+			if end, ok = skipJSONString(body, j); !ok {
+				return 0, 0, false
 			}
 			j = end - 1
 		case '{', '[':
 			depth++
+			levels = max(levels, depth)
 		case '}', ']':
 			depth--
 			if depth == 0 {
-				return j + 1, true
+				return j + 1, levels, true
 			}
 			if depth < 0 {
-				return 0, false
+				return 0, 0, false
 			}
 		}
 	}
-	return 0, false
+	return 0, 0, false
 }
 
 func skipJSONScalar(body []byte, i int) (int, bool) {

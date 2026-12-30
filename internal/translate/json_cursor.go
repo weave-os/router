@@ -38,23 +38,11 @@ func (c *jsonCursor) container(closer byte, item func()) {
 
 func (c *jsonCursor) raw() rawJSON {
 	start := c.pos
-	if c.json[start] != '{' && c.json[start] != '[' {
+	if c.json[start] == '{' || c.json[start] == '[' {
+		end, levels, _ := skipJSONContainer(c.json, start)
+		c.pos, c.deepest = end, max(c.deepest, c.depth+levels)
+	} else {
 		c.pos, _ = skipJSONValue(c.json, start)
-		return c.json[start:c.pos:c.pos]
 	}
-	for depth := c.depth; ; c.pos++ {
-		switch c.json[c.pos] {
-		case '"':
-			c.pos, _ = skipJSONString(c.json, c.pos)
-			c.pos--
-		case '{', '[':
-			depth++
-			c.deepest = max(c.deepest, depth)
-		case '}', ']':
-			if depth--; depth == c.depth {
-				c.pos++
-				return c.json[start:c.pos:c.pos]
-			}
-		}
-	}
+	return c.json[start:c.pos:c.pos]
 }

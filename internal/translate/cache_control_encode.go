@@ -9,14 +9,16 @@ import (
 	"unicode/utf8"
 )
 
+type canonicalRequestWriter struct{ unsorted []byte }
+
 func marshalCanonicalJSON(value any, sizeHint int) []byte {
-	return appendCanonicalValue(make([]byte, 0, sizeHint), value)
+	return new(canonicalRequestWriter).appendValue(make([]byte, 0, sizeHint), value)
 }
 
-func appendCanonicalValue(dst []byte, value any) []byte {
+func (w *canonicalRequestWriter) appendValue(dst []byte, value any) []byte {
 	switch value := value.(type) {
 	case rawJSON:
-		return appendCanonicalJSON(dst, &jsonCursor{json: value})
+		return w.appendRaw(dst, &jsonCursor{json: value})
 	case map[string]any:
 		if value == nil {
 			return append(dst, "null"...)
@@ -26,7 +28,7 @@ func appendCanonicalValue(dst []byte, value any) []byte {
 			if i > 0 {
 				dst = append(dst, ',')
 			}
-			dst = appendCanonicalValue(append(appendCanonicalValue(dst, key), ':'), value[key])
+			dst = w.appendValue(append(w.appendValue(dst, key), ':'), value[key])
 		}
 		return append(dst, '}')
 	case []any:
@@ -35,7 +37,7 @@ func appendCanonicalValue(dst []byte, value any) []byte {
 			if i > 0 {
 				dst = append(dst, ',')
 			}
-			dst = appendCanonicalValue(dst, element)
+			dst = w.appendValue(dst, element)
 		}
 		return append(dst, ']')
 	default:
@@ -44,12 +46,12 @@ func appendCanonicalValue(dst []byte, value any) []byte {
 	}
 }
 
-func appendCanonicalJSON(dst []byte, cursor *jsonCursor) []byte {
+func (w *canonicalRequestWriter) appendRaw(dst []byte, cursor *jsonCursor) []byte {
 	switch cursor.json[cursor.pos] {
 	case '"':
 		return appendCanonicalString(dst, cursor.raw())
 	case '{':
-		return appendCanonicalObject(dst, cursor)
+		return w.appendObject(dst, cursor)
 	case '[':
 		start := len(dst)
 		dst = append(dst, '[')
@@ -57,7 +59,7 @@ func appendCanonicalJSON(dst []byte, cursor *jsonCursor) []byte {
 			if len(dst) > start+1 {
 				dst = append(dst, ',')
 			}
-			dst = appendCanonicalJSON(dst, cursor)
+			dst = w.appendRaw(dst, cursor)
 		})
 		return append(dst, ']')
 	default:
@@ -70,7 +72,7 @@ type writtenMember struct {
 	start, end int
 }
 
-func appendCanonicalObject(dst []byte, cursor *jsonCursor) []byte {
+func (w *canonicalRequestWriter) appendObject(dst []byte, cursor *jsonCursor) []byte {
 	var storage [16]writtenMember
 	members, sorted, start := storage[:0], true, len(dst)
 	dst = append(dst, '{')
@@ -79,7 +81,7 @@ func appendCanonicalObject(dst []byte, cursor *jsonCursor) []byte {
 			dst = append(dst, ',')
 		}
 		member := writtenMember{name: decodeJSONString(key), start: len(dst) - start}
-		dst = appendCanonicalJSON(append(appendCanonicalString(dst, key), ':'), cursor)
+		dst = w.appendRaw(append(appendCanonicalString(dst, key), ':'), cursor)
 		member.end = len(dst) - start
 		sorted = sorted && (len(members) == 0 || members[len(members)-1].name < member.name)
 		members = append(members, member)
@@ -87,7 +89,7 @@ func appendCanonicalObject(dst []byte, cursor *jsonCursor) []byte {
 	if sorted {
 		return append(dst, '}')
 	}
-	unsorted := bytes.Clone(dst[start:])
+	w.unsorted = append(w.unsorted[:0], dst[start:]...)
 	dst = append(dst[:start], '{')
 	slices.SortStableFunc(members, func(a, b writtenMember) int { return strings.Compare(a.name, b.name) })
 	for i, member := range members {
@@ -97,7 +99,7 @@ func appendCanonicalObject(dst []byte, cursor *jsonCursor) []byte {
 		if len(dst) > start+1 {
 			dst = append(dst, ',')
 		}
-		dst = append(dst, unsorted[member.start:member.end]...)
+		dst = append(dst, w.unsorted[member.start:member.end]...)
 	}
 	return append(dst, '}')
 }
