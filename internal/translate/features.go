@@ -68,7 +68,7 @@ func (e *RequestEnvelope) routerReasoningTransportBytes() (signatureBytes, idByt
 		}
 		return 0
 	}
-	jsonpath.GetBytes(e.structuralBody(), "messages").ForEach(func(_, message jsonpath.Result) bool {
+	jsonpath.BorrowBytes(e.structuralBody(), "messages").ForEach(func(_, message jsonpath.Result) bool {
 		message.Get("content").ForEach(func(_, block jsonpath.Result) bool {
 			switch block.Get("type").String() {
 			case "thinking":
@@ -123,7 +123,7 @@ func (e *RequestEnvelope) anthropicRoutingFeatures() RoutingFeatures {
 	var b strings.Builder
 	appendText(&b, systemTextGJSON(jsonpath.GetBytes(e.structuralBody(), "system")))
 
-	msgs := jsonpath.GetBytes(e.structuralBody(), "messages")
+	msgs := jsonpath.BorrowBytes(e.structuralBody(), "messages")
 	var (
 		msgCount               int
 		assistantToolCallCount int
@@ -205,11 +205,11 @@ func previewText(text string) string {
 	if text == "" {
 		return ""
 	}
-	return observability.Preview(strings.Join(strings.Fields(text), " "), previewMaxChars)
+	return strings.Clone(observability.Preview(strings.Join(strings.Fields(text), " "), previewMaxChars))
 }
 
 func (e *RequestEnvelope) anthropicLastUserMessage() LastUserMessageInfo {
-	msgs := jsonpath.GetBytes(e.structuralBody(), "messages")
+	msgs := jsonpath.BorrowBytes(e.structuralBody(), "messages")
 	if !msgs.IsArray() {
 		return LastUserMessageInfo{}
 	}
@@ -226,7 +226,7 @@ func (e *RequestEnvelope) anthropicLastUserMessage() LastUserMessageInfo {
 	content := lastUser.Get("content")
 	if content.Type == jsonpath.String {
 		s := content.String()
-		return LastUserMessageInfo{HasText: s != "", Text: s}
+		return LastUserMessageInfo{HasText: s != "", Text: strings.Clone(s)}
 	}
 	if !content.IsArray() {
 		return LastUserMessageInfo{}
@@ -259,7 +259,7 @@ func (e *RequestEnvelope) anthropicLastUserMessage() LastUserMessageInfo {
 }
 
 func openAILastUserMessage(body []byte) LastUserMessageInfo {
-	msgs := jsonpath.GetBytes(body, "messages")
+	msgs := jsonpath.BorrowBytes(body, "messages")
 	if !msgs.IsArray() {
 		return LastUserMessageInfo{}
 	}
@@ -280,7 +280,7 @@ func openAILastUserMessage(body []byte) LastUserMessageInfo {
 			text := openAIContentTextGJSON(all[i].Get("content"))
 			if text != "" {
 				info.HasText = true
-				info.Text = text
+				info.Text = strings.Clone(text)
 			}
 		}
 		break
@@ -289,7 +289,7 @@ func openAILastUserMessage(body []byte) LastUserMessageInfo {
 }
 
 func openAISystemText(body []byte) string {
-	msgs := jsonpath.GetBytes(body, "messages")
+	msgs := jsonpath.BorrowBytes(body, "messages")
 	if !msgs.IsArray() {
 		return ""
 	}
@@ -470,7 +470,7 @@ func anthropicImageCount(body []byte) int {
 }
 
 func forEachAnthropicImage(body []byte, visit func(jsonpath.Result)) {
-	jsonpath.GetBytes(body, "messages").ForEach(func(_, msg jsonpath.Result) bool {
+	jsonpath.BorrowBytes(body, "messages").ForEach(func(_, msg jsonpath.Result) bool {
 		if !mayContainJSONString(msg.Raw, `"image"`) {
 			return true
 		}
@@ -498,7 +498,7 @@ func forEachAnthropicImage(body []byte, visit func(jsonpath.Result)) {
 
 func openAIImageCount(body []byte) int {
 	count := 0
-	jsonpath.GetBytes(body, "messages").ForEach(func(_, msg jsonpath.Result) bool {
+	jsonpath.BorrowBytes(body, "messages").ForEach(func(_, msg jsonpath.Result) bool {
 		if !mayContainJSONString(msg.Raw, `"image_url"`) {
 			return true
 		}

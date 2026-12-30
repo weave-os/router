@@ -46,7 +46,7 @@ func (e *RequestEnvelope) StripRouterFeedbackArtifacts() int {
 	default:
 		return 0
 	}
-	msgs := jsonpath.GetBytes(e.structuralBody(), "messages")
+	msgs := jsonpath.BorrowBytes(e.structuralBody(), "messages")
 	if !msgs.IsArray() {
 		return 0
 	}

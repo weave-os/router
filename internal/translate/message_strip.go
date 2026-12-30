@@ -132,7 +132,7 @@ func stripFeedbackFooterText(text string) (string, bool) {
 }
 
 func stripFromMessages(body []byte, strip textStripFn) []byte {
-	messages := jsonpath.GetBytes(body, "messages")
+	messages := jsonpath.BorrowBytes(body, "messages")
 	if !messages.Exists() || !messages.IsArray() {
 		return body
 	}

@@ -685,7 +685,7 @@ func (e *RequestEnvelope) buildAnthropicFromAnthropic(opts EmitOptions) ([]byte,
 }
 
 func normalizeAnthropicSystemOnlyContentBlocks(body []byte) ([]byte, error) {
-	msgs := jsonpath.GetBytes(body, "messages")
+	msgs := jsonpath.BorrowBytes(body, "messages")
 	if !msgs.IsArray() {
 		return body, nil
 	}
@@ -766,7 +766,7 @@ func containsAnthropicSystemOnlyContentBlock(content jsonpath.Result) bool {
 }
 
 func containsAnthropicSystemOnlyContentBlocks(body []byte) bool {
-	for _, msg := range jsonpath.GetBytes(body, "messages").Array() {
+	for _, msg := range jsonpath.BorrowBytes(body, "messages").Array() {
 		if containsAnthropicSystemOnlyContentBlock(msg.Get("content")) {
 			return true
 		}
@@ -775,7 +775,7 @@ func containsAnthropicSystemOnlyContentBlocks(body []byte) bool {
 }
 
 func hoistAnthropicSystemMessages(body []byte) ([]byte, error) {
-	msgs := jsonpath.GetBytes(body, "messages")
+	msgs := jsonpath.BorrowBytes(body, "messages")
 	if !msgs.IsArray() {
 		return body, nil
 	}

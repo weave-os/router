@@ -113,7 +113,7 @@ func (e *RequestEnvelope) extractLeadingCommandWithSource(parse func(text string
 	default:
 		return false, false
 	}
-	msgs := jsonpath.GetBytes(e.structuralBody(), "messages")
+	msgs := jsonpath.BorrowBytes(e.structuralBody(), "messages")
 	if !msgs.IsArray() {
 		return false, false
 	}
@@ -130,7 +130,7 @@ func (e *RequestEnvelope) extractLeadingCommandWithSource(parse func(text string
 		}
 		switch role {
 		case "user", "tool":
-			lastIdx, lastRole, lastContent = i, role, e.originalMessage(i, all[i]).Get("content")
+			lastIdx, lastRole, lastContent = i, role, jsonpath.Parse(strings.Clone(e.originalMessage(i, all[i]).Get("content").Raw))
 		}
 		if lastIdx >= 0 {
 			break

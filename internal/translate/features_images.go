@@ -80,7 +80,7 @@ func anthropicImageBytes(body []byte) (total, count int) {
 }
 
 func openAIImageBytes(body []byte) (total, count int) {
-	jsonpath.GetBytes(body, "messages").ForEach(func(_, msg jsonpath.Result) bool {
+	jsonpath.BorrowBytes(body, "messages").ForEach(func(_, msg jsonpath.Result) bool {
 		if !mayContainJSONString(msg.Raw, `"image_url"`) {
 			return true
 		}

@@ -82,7 +82,7 @@ func LastReplayedResponsesModel(body []byte) string {
 }
 
 func lastAnnouncedResponsesModel(body []byte, pattern *regexp.Regexp) string {
-	items := jsonpath.GetBytes(body, "input").Array()
+	items := jsonpath.BorrowBytes(body, "input").Array()
 	for i := len(items) - 1; i >= 0; i-- {
 		item := items[i]
 		if item.Get("role").Str != "assistant" || (item.Get("type").Str != "message" && item.Get("type").Str != "") {
@@ -112,7 +112,7 @@ func lastAnnouncedResponsesModel(body []byte, pattern *regexp.Regexp) string {
 var replayedAnnouncementPattern = regexp.MustCompile(`(?s)\A(?:` + regexp.QuoteMeta(routerNoticeSentinel) + `.*?\n\n|` + legacyRoutingMarkerExpression + `|` + trimmedRoutingMarkerExpression + `)` + rescueDetailExpression)
 
 func LastAnnouncedMessagesModel(body []byte) string {
-	messages := jsonpath.GetBytes(body, "messages").Array()
+	messages := jsonpath.BorrowBytes(body, "messages").Array()
 	for i := len(messages) - 1; i >= 0; i-- {
 		if messages[i].Get("role").Str != "assistant" {
 			continue
@@ -150,7 +150,7 @@ func announcedModel(text string, pattern *regexp.Regexp) string {
 				line = strings.TrimPrefix(line, "Delegating work with ")
 				fields := strings.Fields(line)
 				if len(fields) > 0 {
-					model = fields[0]
+					model = strings.Clone(fields[0])
 				}
 			}
 		}

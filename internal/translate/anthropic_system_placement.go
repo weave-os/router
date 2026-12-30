@@ -9,7 +9,7 @@ import (
 )
 
 func placeAnthropicSystemMessagesBytes(body []byte) ([]byte, error) {
-	msgs := jsonpath.GetBytes(body, "messages")
+	msgs := jsonpath.BorrowBytes(body, "messages")
 	if !msgs.IsArray() {
 		return body, nil
 	}

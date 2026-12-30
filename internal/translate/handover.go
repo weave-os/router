@@ -538,7 +538,7 @@ func (e *RequestEnvelope) SanitizeOrphanedToolCalls() int {
 }
 
 func (e *RequestEnvelope) sanitizeOrphanedOpenAIToolCalls() int {
-	msgs := jsonpath.GetBytes(e.body, "messages")
+	msgs := jsonpath.BorrowBytes(e.body, "messages")
 	if !msgs.IsArray() {
 		return 0
 	}
@@ -613,7 +613,7 @@ func stripOrphanedAnthropicToolCalls(msgs []jsonpath.Result) (int, []jsonpath.Re
 }
 
 func (e *RequestEnvelope) sanitizeOrphanedAnthropicToolCalls() int {
-	msgs := jsonpath.GetBytes(e.body, "messages")
+	msgs := jsonpath.BorrowBytes(e.body, "messages")
 	if !msgs.IsArray() {
 		return 0
 	}

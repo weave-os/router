@@ -20,7 +20,7 @@ var (
 )
 
 func StripRoutingBadgeFromResponsesInput(body []byte) ([]byte, error) {
-	input := jsonpath.GetBytes(body, "input")
+	input := jsonpath.BorrowBytes(body, "input")
 	if !input.IsArray() {
 		return body, nil
 	}
@@ -71,7 +71,7 @@ func StripFeedbackFooterFromResponsesInput(body []byte) ([]byte, error) {
 		!bytes.Contains(body, jsonUnicodeEscapeBytes) {
 		return body, nil
 	}
-	input := jsonpath.GetBytes(body, "input")
+	input := jsonpath.BorrowBytes(body, "input")
 	if !input.IsArray() {
 		return body, nil
 	}
