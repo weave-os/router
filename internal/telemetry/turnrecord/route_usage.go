@@ -59,14 +59,6 @@ func MarshalRouteUsageTelemetry(t RouteUsageTelemetry) (json.RawMessage, error) 
 	return raw, nil
 }
 
-func ParseRouteUsageTelemetry(payload json.RawMessage) RouteUsageTelemetry {
-	var tel RouteUsageTelemetry
-	if err := json.Unmarshal(payload, &tel); err != nil {
-		return RouteUsageTelemetry{}
-	}
-	return tel
-}
-
 type RouteUsageParamsInput struct {
 	InstallationID   uuid.UUID
 	SessionKey       []byte
@@ -87,7 +79,12 @@ func BuildRouteUsageParams(in RouteUsageParamsInput) (InsertTelemetryParams, int
 	if in.InstallationID == uuid.Nil {
 		return InsertTelemetryParams{}, 0, false
 	}
-	tel := ParseRouteUsageTelemetry(in.TelemetryPayload)
+	var tel RouteUsageTelemetry
+	if len(in.TelemetryPayload) > 0 {
+		if err := json.Unmarshal(in.TelemetryPayload, &tel); err != nil {
+			return InsertTelemetryParams{}, 0, false
+		}
+	}
 	requestID := tel.RequestID
 	if requestID == "" {
 		return InsertTelemetryParams{}, 0, false

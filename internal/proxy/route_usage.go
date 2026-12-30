@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"slices"
@@ -224,8 +225,14 @@ func routeUsageReportedBinding(ctx context.Context, roster, enabled, planProvide
 	if model == decided {
 		return routeDecision.DecidedModel, routeDecision.DecidedProvider, true
 	}
-	optedIn := turnrecord.ParseRouteUsageTelemetry(routeDecision.Telemetry).OptedInModels
-	models, _, _ := routeDecisionModels(ctx, roster, optedIn)
+	var telemetry turnrecord.RouteUsageTelemetry
+	if len(routeDecision.Telemetry) > 0 {
+		if err := json.Unmarshal(routeDecision.Telemetry, &telemetry); err != nil {
+			observability.FromContext(ctx).Warn("Failed to decode route usage telemetry", "err", err)
+			telemetry.OptedInModels = nil
+		}
+	}
+	models, _, _ := routeDecisionModels(ctx, roster, telemetry.OptedInModels)
 	fallbacks := router.RouteDecisionModelsAllowedBy(models, allowedModelsForRequest(ctx))
 	if !slices.Contains(fallbacks, model) {
 		return routeDecision.DecidedModel, routeDecision.DecidedProvider, false

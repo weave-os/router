@@ -103,8 +103,8 @@ func TestRouteAnthropicRequest_CompactExplicitClaudeListKeepsOnlyTheClaudeModels
 }
 
 func TestCompactRouteHeaderOnlyModelsRespectBothAllowlists(t *testing.T) {
-	const base, first, second = "claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"
-	ctx, headers := routeDecisionRosterCtx(base + ",header:" + first + ",header:" + second)
+	const base, headerSonnet, headerOpus = "claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"
+	ctx, headers := routeDecisionRosterCtx(base + ",header:" + headerSonnet + ",header:" + headerOpus)
 	for _, tc := range []struct {
 		header    string
 		installed []string
@@ -114,12 +114,12 @@ func TestCompactRouteHeaderOnlyModelsRespectBothAllowlists(t *testing.T) {
 		{base, nil, []string{base}},
 		{"opus," + base, nil, []string{base}},
 		{"sonnet," + base, nil, []string{base}},
-		{"opus," + base + "," + second, nil, []string{base, second}},
-		{"sonnet," + first + "," + base, nil, []string{base, first}},
-		{first, nil, []string{first}},
-		{second, nil, []string{second}},
-		{first + "," + second, nil, []string{first, second}},
-		{base + "," + first + "," + second, []string{base, second}, []string{base, second}},
+		{"opus," + base + "," + headerOpus, nil, []string{base, headerOpus}},
+		{"sonnet," + headerSonnet + "," + base, nil, []string{base, headerSonnet}},
+		{headerSonnet, nil, []string{headerSonnet}},
+		{headerOpus, nil, []string{headerOpus}},
+		{headerSonnet + "," + headerOpus, nil, []string{headerSonnet, headerOpus}},
+		{base + "," + headerSonnet + "," + headerOpus, []string{base, headerOpus}, []string{base, headerOpus}},
 	} {
 		t.Run(tc.header, func(t *testing.T) {
 			store := newHistoryRowPinStore()
@@ -151,16 +151,16 @@ func TestCompactRouteHeaderOnlyModelsRespectBothAllowlists(t *testing.T) {
 }
 
 func TestCompactRouteUsageRequiresDecisionTimeOptInForMarkedFallback(t *testing.T) {
-	const base, first, second = "claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"
-	ctx, headers := routeDecisionRosterCtx(base + ",header:" + first + ",header:" + second)
+	const base, headerSonnet, headerOpus = "claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"
+	ctx, headers := routeDecisionRosterCtx(base + ",header:" + headerSonnet + ",header:" + headerOpus)
 	for _, tc := range []struct {
 		header string
 		want   string
 	}{
 		{"", base},
 		{base + ",opus", base},
-		{base + "," + first, base},
-		{base + "," + second, second},
+		{base + "," + headerSonnet, base},
+		{base + "," + headerOpus, headerOpus},
 	} {
 		t.Run(tc.header, func(t *testing.T) {
 			store := newHistoryRowPinStore()
@@ -175,7 +175,7 @@ func TestCompactRouteUsageRequiresDecisionTimeOptInForMarkedFallback(t *testing.
 			require.NoError(t, err)
 			require.Equal(t, base, result.Model)
 			require.Eventually(t, func() bool { return store.historyRow().LastServedModel == base }, 2*time.Second, 10*time.Millisecond)
-			applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, result.UsageToken, router.RouteUsageReport{Model: second, InputTokens: 42})
+			applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, result.UsageToken, router.RouteUsageReport{Model: headerOpus, InputTokens: 42})
 			require.NoError(t, err)
 			require.True(t, applied)
 			assert.Equal(t, tc.want, store.historyRow().LastServedModel)

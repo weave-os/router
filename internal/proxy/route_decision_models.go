@@ -44,6 +44,5 @@ func withRouteDecisionModels(ctx context.Context, roster map[string]struct{}) (c
 	if len(effective) == 0 {
 		return ctx, nil, errNoRouteDecisionModel
 	}
-	subset := RequestAllowedModels{Requested: models, Effective: effective, Caller: prior.Caller, explicitCatalogIDs: optedIn}
-	return context.WithValue(ctx, requestcontext.RequestAllowedModelsContextKey{}, subset), models, nil
+	return context.WithValue(ctx, requestcontext.RequestAllowedModelsContextKey{}, RequestAllowedModels{Requested: models, Effective: effective, Caller: prior.Caller, explicitCatalogIDs: optedIn}), models, nil
 }
