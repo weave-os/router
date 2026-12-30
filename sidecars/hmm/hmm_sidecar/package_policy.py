@@ -25,7 +25,10 @@ class PackagePolicy:
         self, payload: dict[str, Any]
     ) -> tuple[ClassificationResult, RouteTimings]:
         started = time.perf_counter()
-        readout, infer = await self.runtime.classify(payload)
+        debug_enabled = payload.get("debug_enabled") is True
+        readout, infer = await self.runtime.classify(
+            payload, include_attribution=debug_enabled
+        )
         total_ms = (time.perf_counter() - started) * 1000.0
         fetched = int(infer.embed_cache_misses)
         cached = int(infer.embed_cache_hits)
@@ -44,7 +47,7 @@ class PackagePolicy:
             ),
         )
         debug = None
-        if payload.get("debug_enabled") is True:
+        if debug_enabled:
             debug = {**readout.debug, "raw_v5_policy": True}
         result = ClassificationResult(
             schema_version=SCHEMA_VERSION,
