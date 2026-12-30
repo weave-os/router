@@ -1,0 +1,20 @@
+internal/requestcontext/codex_installation.go
+  h_16c9377d4ebc00 7,16-17
+internal/requestcontext/codex_model_selection.go
+  h_16c9377d4ebc00 7,18
+internal/requestcontext/conversation.go
+  h_16c9377d4ebc00 12,109,111,135,139,145,158,171,174-175,179,183,202,220-221,225-226
+internal/requestcontext/credentials.go
+  h_16c9377d4ebc00 9,100,103
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1fdaad40a0a3624929a3dd426eb5d1840c80560a",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

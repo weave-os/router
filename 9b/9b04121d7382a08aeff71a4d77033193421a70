@@ -1,0 +1,18 @@
+internal/websearch/anthropic_request.go
+  h_16c9377d4ebc00 7,26,32-33,47,76,83,96-97,100,103-104,106,119,127-128,151,153,157
+internal/websearch/responses.go
+  h_16c9377d4ebc00 11,26,40,69,78-79,90,115,126,145
+internal/websearch/websearch.go
+  h_16c9377d4ebc00 7,40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9b9b04121d7382a08aeff71a4d77033193421a70",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

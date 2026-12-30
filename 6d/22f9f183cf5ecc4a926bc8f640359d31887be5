@@ -1,0 +1,26 @@
+internal/ingress/blind_experiment_writer.go
+  h_16c9377d4ebc00 11,44,171,175-176,179,184
+internal/ingress/gemini.go
+  h_16c9377d4ebc00 9,66
+internal/ingress/message_thread.go
+  h_16c9377d4ebc00 7,14,18
+internal/ingress/rejected_field.go
+  h_16c9377d4ebc00 4,13
+internal/ingress/responses_native_only.go
+  h_16c9377d4ebc00 4,20
+internal/ingress/responses_terminal_observer.go
+  h_16c9377d4ebc00 7,89
+internal/ingress/stream_terminal.go
+  h_16c9377d4ebc00 6,27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6d22f9f183cf5ecc4a926bc8f640359d31887be5",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+internal/server/middleware/serving_admission_body_allocs_test.go
+  s_a017f32a97701d::t_89c361c9f8539a 1-28
+internal/server/middleware/serving_admission.go
+  s_a017f32a97701d::t_be5d16a5846822 54-56,124-127
+internal/server/middleware/serving_admission_body_test.go
+  s_a017f32a97701d::t_0ceb6e78b87f3a 1-81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5559a9b2e5a925063a1668a73c71d01d76e1538b",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

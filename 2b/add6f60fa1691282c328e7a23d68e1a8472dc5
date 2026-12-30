@@ -1,0 +1,41 @@
+docs/SERVING_CONTROL.md
+  s_a017f32a97701d::t_76230effb66d59 484,487,498
+internal/gcsregistry/gcs.go
+  s_a017f32a97701d::t_ac08dc499a49a1 10,25
+internal/gcsregistry/serving_gcs.go
+  s_a017f32a97701d::t_eb6cfc8c072513 8,125-130,139-141,145-158
+internal/policyregistry/serving_admission.go
+  s_a017f32a97701d::t_955059a092116e 69,103
+internal/policyregistry/serving_snapshot.go
+  s_a017f32a97701d::t_6142879befa19e 99,111-125,134-138,145,203-215
+internal/policyregistry/serving_state_read_test.go
+  s_a017f32a97701d::t_6e55b4d623a9c9 1-159
+internal/server/middleware/direct_admission.go
+  s_a017f32a97701d::t_09313581619ffa 62,87-91
+internal/server/middleware/serving_admission.go
+  s_a017f32a97701d::t_ceba6f363c1d67 54-56,124-127
+internal/server/middleware/serving_admission_body_allocs_test.go
+  s_a017f32a97701d::t_3452198199109a 1-28
+internal/server/middleware/serving_admission_body_test.go
+  s_a017f32a97701d::t_83696e13b91511 1-81
+internal/server/middleware/serving_admission_prepared_test.go
+  s_a017f32a97701d::t_b8ae5107b14777 1-80
+internal/server/middleware/serving_admission_selection_set_test.go
+  s_a017f32a97701d::t_fe16192248e609 1-161
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2badd6f60fa1691282c328e7a23d68e1a8472dc5",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

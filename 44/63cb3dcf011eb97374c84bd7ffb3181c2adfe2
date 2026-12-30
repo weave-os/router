@@ -1,0 +1,27 @@
+internal/translate/cache_control_shape.go
+  s_8bacc5d6a8a114::t_c5738fb1a9d86d 7,9,16-17,20,22,26-30,34,37,39,42,50,53,66,69,72,74-77,81-82,86
+internal/translate/cache_control_encode.go
+  s_8bacc5d6a8a114::t_ee3cdc3223e377 19,47-48,50,52,54,56-57,60-61,64,68,70,73-79,81-88,90-92,97,100,115,118-120,123-132
+internal/translate/anthropic_emit_benchmark_test.go
+  s_8bacc5d6a8a114::t_289c2c5a629f32 34,36,39,48,50,52
+internal/translate/cache_control_parity_test.go
+  s_8bacc5d6a8a114::t_4666c04cbc6640 76-86
+internal/translate/json_cursor.go
+  s_8bacc5d6a8a114::t_8f6954db816a93 1-60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4463cb3dcf011eb97374c84bd7ffb3181c2adfe2",
+  "prompts": {},
+  "sessions": {
+    "s_8bacc5d6a8a114": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "702309cc-18b9-462c-bc5b-b1c1b2f2b082",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

@@ -1,0 +1,29 @@
+internal/providers/anthropic/client.go
+  s_16f759783bfbe4::t_18e55a8fd6ed07 364,366,406
+internal/providers/critical_path_adapters_test.go
+  s_23e80d11dd2006::t_dc66fcb181fcae 117-144
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8683f24ab3daf5f5078d3107157e074756c46105",
+  "prompts": {},
+  "sessions": {
+    "s_16f759783bfbe4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b7c09ce4-ebb0-4686-bb1e-926d18dcbb02",
+        "model": "unknown"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    },
+    "s_23e80d11dd2006": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "194685f1-e5fa-4579-8e48-ba07019874c1",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

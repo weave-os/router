@@ -1,0 +1,21 @@
+sidecars/hmm/hmm_sidecar/classifier_package/agent_flow_sidecar.py
+  s_36641848b99980::t_f023444badc00b 10,551-554,1007
+sidecars/hmm/tests/test_gemini_concurrency.py
+  s_36641848b99980::t_0bf10c78f142ba 2-7,10,13-16,159-263
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f781330407ba3c72f9eb45c28726779d1dc3870f",
+  "prompts": {},
+  "sessions": {
+    "s_36641848b99980": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "8de766fd-b6ed-49e9-894f-f40479713e00",
+        "model": "unknown"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

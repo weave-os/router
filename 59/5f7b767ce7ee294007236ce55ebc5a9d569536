@@ -1,0 +1,23 @@
+internal/providers/cyber_refusal.go
+  s_732bcd490f6d90::t_8eb9d328ac46df 9,39,42-43
+internal/providers/model_list_parse.go
+  s_732bcd490f6d90::t_ed3c96ee2182fc 8,33,35,58-59
+internal/providers/provider.go
+  s_732bcd490f6d90::t_dc12aafbe5c793 17,545,548
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "595f7b767ce7ee294007236ce55ebc5a9d569536",
+  "prompts": {},
+  "sessions": {
+    "s_732bcd490f6d90": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6fa01a96-b8ae-433d-9ce2-2b4d355dc1f8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+internal/auth/apikey_cache.go
+  s_d53f2192a78828::t_301882b00c3efc 83,85-87,98-103
+internal/auth/apikey_cache_test.go
+  s_d53f2192a78828::t_facaf7f7242c3f 4,11,101-123,125-127
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "40eb68d4141c9a5e6fc31b8476fbe3fee2cf208d",
+  "prompts": {},
+  "sessions": {
+    "s_d53f2192a78828": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4198ccaa-858d-4444-9c34-e4097b2f4591",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

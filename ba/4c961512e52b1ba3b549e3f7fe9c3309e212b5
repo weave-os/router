@@ -1,0 +1,23 @@
+.golangci.yml
+  s_732bcd490f6d90::t_90768ddee069e8 78-89
+docs/REQUEST_ENVELOPE.md
+  s_732bcd490f6d90::t_1be191825b885e 7
+internal/architecture/json_paths_test.go
+  s_732bcd490f6d90::t_a242b548e700b7 54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ba4c961512e52b1ba3b549e3f7fe9c3309e212b5",
+  "prompts": {},
+  "sessions": {
+    "s_732bcd490f6d90": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6fa01a96-b8ae-433d-9ce2-2b4d355dc1f8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

@@ -1,0 +1,31 @@
+internal/proxy/effort.go
+  s_df0cb29eb308cb::t_d2fb2031c7766f 8,52-56
+internal/proxy/openai_chat_emit_options.go
+  s_df0cb29eb308cb::t_27c6bff2291fe3 1-25
+internal/proxy/openai_chat_entrypoint.go
+  s_df0cb29eb308cb::t_503371ebde2595 208
+internal/proxy/responses_effort_anthropic_test.go
+  s_df0cb29eb308cb::t_2a259d5cd5263e 1-47
+internal/translate/emit_anthropic.go
+  s_df0cb29eb308cb::t_73007218340565 231
+internal/translate/emit_anthropic_effort.go
+  s_df0cb29eb308cb::t_698c627faa7a4a 1-41
+internal/translate/emit_options.go
+  s_df0cb29eb308cb::t_c3b1be13eb2550 24-25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b5f29272215fbd8cc1a4ebea7b062e47eef90c95",
+  "prompts": {},
+  "sessions": {
+    "s_df0cb29eb308cb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9f7a64d9-dd28-4bdf-9b16-83a29e2de279",
+        "model": "unknown"
+      },
+      "human_author": "munir-weave <munir@workweave.ai>"
+    }
+  }
+}

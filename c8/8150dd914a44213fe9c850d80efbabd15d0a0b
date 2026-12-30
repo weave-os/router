@@ -1,0 +1,14 @@
+internal/translate/notice_relay_cost_test.go
+  h_16c9377d4ebc00 1-83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c88150dd914a44213fe9c850d80efbabd15d0a0b",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
