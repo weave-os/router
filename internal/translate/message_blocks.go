@@ -122,7 +122,7 @@ func rewriteMessageBlocks(
 	needsRewrite func(block jsonpath.Result) bool,
 	rewrite func(blockRaw string) (string, error),
 ) ([]byte, error) {
-	messages := jsonpath.GetBytes(body, "messages")
+	messages := jsonpath.BorrowBytes(body, "messages")
 	if !messages.Exists() || !messages.IsArray() {
 		return body, nil
 	}

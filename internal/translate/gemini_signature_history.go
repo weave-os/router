@@ -20,7 +20,7 @@ func (e *RequestEnvelope) HasUnsignedToolCallHistory() bool {
 
 func anthropicHasUnsignedToolUse(body []byte) bool {
 	found := false
-	jsonpath.GetBytes(body, "messages").ForEach(func(_, msg jsonpath.Result) bool {
+	jsonpath.BorrowBytes(body, "messages").ForEach(func(_, msg jsonpath.Result) bool {
 		if msg.Get("role").String() != "assistant" {
 			return true
 		}
@@ -38,7 +38,7 @@ func anthropicHasUnsignedToolUse(body []byte) bool {
 
 func openAIHasUnsignedToolCalls(body []byte) bool {
 	found := false
-	jsonpath.GetBytes(body, "messages").ForEach(func(_, msg jsonpath.Result) bool {
+	jsonpath.BorrowBytes(body, "messages").ForEach(func(_, msg jsonpath.Result) bool {
 		if msg.Get("role").String() != "assistant" {
 			return true
 		}

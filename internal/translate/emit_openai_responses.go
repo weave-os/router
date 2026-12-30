@@ -180,7 +180,7 @@ func openAIParamsNeedChatCompletions(body []byte) bool {
 
 func openAIContentNeedsChatCompletions(body []byte) bool {
 	unsupported := false
-	jsonpath.GetBytes(body, "messages").ForEach(func(_, msg jsonpath.Result) bool {
+	jsonpath.BorrowBytes(body, "messages").ForEach(func(_, msg jsonpath.Result) bool {
 		content := msg.Get("content")
 		if content.IsArray() {
 			content.ForEach(func(_, part jsonpath.Result) bool {

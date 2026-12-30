@@ -355,7 +355,7 @@ func StripHistoricalCommandsFromResponsesInput(body []byte, supportsSubagents bo
 }
 
 func (e *RequestEnvelope) historicalCommandCandidateMessages() (jsonpath.Result, bool) {
-	msgs := jsonpath.GetBytes(e.body, "messages")
+	msgs := jsonpath.BorrowBytes(e.body, "messages")
 	if !msgs.IsArray() {
 		return jsonpath.Result{}, false
 	}

@@ -62,7 +62,7 @@ type assistantToolCallEntry struct {
 }
 
 func anthropicAssistantToolCallEntries(body []byte) []assistantToolCallEntry {
-	msgs := jsonpath.GetBytes(body, "messages")
+	msgs := jsonpath.BorrowBytes(body, "messages")
 	if !msgs.IsArray() {
 		return nil
 	}
@@ -101,7 +101,7 @@ func anthropicAssistantToolCallEntries(body []byte) []assistantToolCallEntry {
 }
 
 func openAIAssistantToolCallEntries(body []byte) []assistantToolCallEntry {
-	msgs := jsonpath.GetBytes(body, "messages")
+	msgs := jsonpath.BorrowBytes(body, "messages")
 	if !msgs.IsArray() {
 		return nil
 	}
@@ -153,7 +153,7 @@ func sigsFromEntries(entries []assistantToolCallEntry) []ToolCallSig {
 	}
 	sigs := make([]ToolCallSig, len(entries))
 	for i, entry := range entries {
-		sigs[i] = ToolCallSig{Name: entry.Name, InputHash: hashCanonicalJSON(entry.InputRaw)}
+		sigs[i] = ToolCallSig{Name: strings.Clone(entry.Name), InputHash: hashCanonicalJSON(entry.InputRaw)}
 	}
 	return sigs
 }

@@ -28,7 +28,7 @@ func prepareAnthropicMessageTail(body []byte, supportsPrefill bool) ([]byte, err
 }
 
 func normalizeAnthropicFinalAssistant(body []byte) ([]byte, error) {
-	messages := listOnly(jsonpath.GetBytes(body, "messages")).Array()
+	messages := listOnly(jsonpath.BorrowBytes(body, "messages")).Array()
 	for messageIndex := len(messages) - 1; messageIndex >= 0; messageIndex-- {
 		message := messages[messageIndex]
 		if EscalationRole(message.Get("role").String()) != EscalationRoleAssistant {
@@ -84,7 +84,7 @@ func normalizeAnthropicFinalAssistant(body []byte) ([]byte, error) {
 
 func dropAnthropicFinalAssistant(body []byte) ([]byte, error) {
 	for {
-		messages := jsonpath.GetBytes(body, "messages").Array()
+		messages := jsonpath.BorrowBytes(body, "messages").Array()
 		last := len(messages) - 1
 		if last < 1 || EscalationRole(messages[last].Get("role").String()) != EscalationRoleAssistant {
 			return body, nil

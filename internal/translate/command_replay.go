@@ -46,7 +46,7 @@ func StripCommandOutcomesFromResponsesInput(body []byte) ([]byte, error) {
 }
 
 func stripCommandOutcomes(body []byte, collection string) ([]byte, error) {
-	items := jsonpath.GetBytes(body, collection)
+	items := jsonpath.BorrowBytes(body, collection)
 	if !items.IsArray() {
 		return body, nil
 	}

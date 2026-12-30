@@ -40,7 +40,7 @@ func parseGeminiSignatureCarrier(item jsonpath.Result) (callID, signature string
 }
 
 func restoreGeminiSignaturesInResponsesInput(body []byte) ([]byte, error) {
-	items := jsonpath.GetBytes(body, "input").Array()
+	items := jsonpath.BorrowBytes(body, "input").Array()
 	signatures := map[string]string{}
 	for _, item := range items {
 		if callID, signature, ok := parseGeminiSignatureCarrier(item); ok {

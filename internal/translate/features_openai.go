@@ -7,7 +7,7 @@ import (
 )
 
 func (e *RequestEnvelope) openAIRoutingFeatures() RoutingFeatures {
-	messages := jsonpath.GetBytes(e.body, "messages")
+	messages := jsonpath.BorrowBytes(e.body, "messages")
 
 	var promptBuilder strings.Builder
 	var (
