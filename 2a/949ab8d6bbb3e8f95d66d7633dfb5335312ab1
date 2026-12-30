@@ -1,0 +1,27 @@
+internal/providers/openai/codex_images.go
+  s_15a792f5e9962c::t_8b167fa05402f0 36
+internal/proxy/codex_models.go
+  s_15a792f5e9962c::t_8b167fa05402f0 56-57,60
+internal/providers/openai/codex_catalog_tag_internal_test.go
+  s_15a792f5e9962c::t_e88ce86c13dce1 1-49
+internal/providers/openai/client.go
+  s_15a792f5e9962c::t_8b167fa05402f0 301
+internal/proxy/codex_catalog_etag_internal_test.go
+  s_15a792f5e9962c::t_dcaa42861f4a49 86
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2a949ab8d6bbb3e8f95d66d7633dfb5335312ab1",
+  "prompts": {},
+  "sessions": {
+    "s_15a792f5e9962c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b149d7f6-ee62-4f10-9d20-8eccdf543011",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
