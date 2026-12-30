@@ -15,7 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 type conversationOutcomeCase struct {
@@ -40,8 +40,8 @@ func (f *conversationOutcomeFixture) serve(w http.ResponseWriter, r *http.Reques
 	request, err := io.ReadAll(r.Body)
 	assert.NoError(f.t, err)
 	assert.Equal(f.t, "/v1/responses", r.URL.Path)
-	assert.Equal(f.t, "one logical turn", gjson.GetBytes(request, "input").Str)
-	assert.Equal(f.t, f.mode.conversation, gjson.GetBytes(request, "conversation").Str == "conv_outcome_fixture")
+	assert.Equal(f.t, "one logical turn", jsonpath.GetBytes(request, "input").Str)
+	assert.Equal(f.t, f.mode.conversation, jsonpath.GetBytes(request, "conversation").Str == "conv_outcome_fixture")
 	if f.calls == 1 && f.mode.rejected {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusTooManyRequests)
@@ -168,7 +168,7 @@ func verifyConversationOutcome(t *testing.T, stream bool, mode conversationOutco
 		conversation = `,"conversation":"conv_outcome_fixture"`
 	}
 	body := fmt.Sprintf(`{"model":"gpt-5.6-luna","stream":%t,"input":"one logical turn"%s}`, stream, conversation)
-	require.True(t, gjson.Valid(body))
+	require.True(t, jsonpath.Valid(body))
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/responses", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	err := svc.ProxyOpenAIResponses(proxyContextWithExternalID(t, "unknown-outcome-fixture"), []byte(body), rec, req)
@@ -176,10 +176,10 @@ func verifyConversationOutcome(t *testing.T, stream bool, mode conversationOutco
 	debits := len(repo.recordedDebits())
 	response := rec.Result()
 	defer func() { _ = response.Body.Close() }()
-	code := gjson.Get(rec.Body.String(), "error.code").Str
+	code := jsonpath.Get(rec.Body.String(), "error.code").Str
 	if mode.committed {
 		_, frame, _ := strings.Cut(rec.Body.String(), "event: response.failed\ndata: ")
-		code = gjson.Get(frame, "response.error.code").Str
+		code = jsonpath.Get(frame, "response.error.code").Str
 	}
 	t.Logf("calls=%d appends=%d debits=%d http=%d retry_header=%q code=%q", calls, appends, debits, response.StatusCode, response.Header.Get("X-Should-Retry"), code)
 	if !mode.conversation || mode.rejected {

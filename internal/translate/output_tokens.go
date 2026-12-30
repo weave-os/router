@@ -1,10 +1,9 @@
 package translate
 
 import (
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
-
-	"github.com/tidwall/gjson"
 )
 
 var modelMaxOutputTokens = map[string]int{
@@ -91,7 +90,7 @@ func anthropicOutputBudget(opts EmitOptions, body []byte, reasoning bool) int64 
 	imgBytes, imgCount := anthropicImageBytes(body)
 	promptTokens := densePromptTokens(len(body), imgBytes, imgCount)
 	room := contextOutputRoom(opts, promptTokens)
-	if r := gjson.GetBytes(body, "max_tokens"); r.Exists() {
+	if r := jsonpath.GetBytes(body, "max_tokens"); r.Exists() {
 		return max(r.Int(), min(reasoningOutputFloor(r.Int(), reasoning), room))
 	}
 	return min(reasoningOutputFloor(defaultOutputTokensForPrompt(opts, promptTokens), reasoning), room)

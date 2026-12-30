@@ -5,15 +5,15 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/tidwall/gjson"
-
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/conversation"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/routingpolicy"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 	"weave-os/router/internal/websearch"
 )
@@ -34,7 +34,7 @@ func (s *Service) withClassifierInput(ctx context.Context, strategy router.Strat
 	if _, pinned := router.HonouredPolicyPin(ctx); pinned {
 		return ctx, router.ErrClassifierThreadInvalid
 	}
-	if conversation.PreparingHandoff(ctx) || gjson.GetBytes(body, conversation.PiSessionField).Exists() || gjson.GetBytes(body, conversation.PiHandoffField).Exists() {
+	if conversation.PreparingHandoff(ctx) || jsonpath.GetBytes(body, conversation.PiSessionField).Exists() || jsonpath.GetBytes(body, conversation.PiHandoffField).Exists() {
 		return ctx, router.ErrClassifierThreadInvalid
 	}
 	var observation translate.EscalationObservation
@@ -91,7 +91,9 @@ func (s *Service) runClassifierTurn(ctx context.Context, strategy router.Strateg
 		}
 		return turn, err
 	}
+	classification := timing.PathFrom(ctx).Start(timing.Classification)
 	prediction, err := s.classifyThread(ctx, input)
+	classification.End()
 	if err != nil {
 		return turn, err
 	}

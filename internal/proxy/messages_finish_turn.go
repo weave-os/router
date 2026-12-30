@@ -170,7 +170,9 @@ func messagesSubscriberTelemetry(ctx context.Context, s *Service, t *messagesFin
 				"upstream_finish_reason", t.respSummary.UpstreamFinishReason,
 				"would_failover", true,
 			)
-			s.evictPinAfterDegenerateResponse(ctx, t.strategy, t.stickyHit, t.decision.Reason, t.facts.InstallationID, t.routeRes.SessionKey, stickyStateRole(t.routeRes))
+			if !t.routeRes.CacheShape().PromptSuggestion {
+				s.evictPinAfterDegenerateResponse(ctx, t.strategy, t.stickyHit, t.decision.Reason, t.facts.InstallationID, t.routeRes.SessionKey, stickyStateRole(t.routeRes))
+			}
 		}
 		tel := settlementTelemetryRow(ctx, s, settlementRowFacts{
 			installationID: t.facts.InstallationID.String(), requestID: t.facts.RequestID, requestStart: t.requestStart,

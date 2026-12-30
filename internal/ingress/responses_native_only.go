@@ -1,8 +1,7 @@
 package ingress
 
 import (
-	"github.com/tidwall/gjson"
-
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/translate"
 )
 
@@ -18,7 +17,7 @@ func NativeOnlyReasons(report []translate.ResponseTransform, body []byte) []stri
 			break
 		}
 		reason := transform.Code + "@" + transform.Path
-		if itemType := gjson.GetBytes(body, transform.Path+".type").String(); itemType != "" {
+		if itemType := jsonpath.GetBytes(body, transform.Path+".type").String(); itemType != "" {
 			reason += ":" + itemType
 		}
 		reasons = append(reasons, reason)

@@ -26,7 +26,7 @@ def test_existing_self_hosted_app_mounts_versioned_classifier_routes() -> None:
 class FakePackageRuntime:
     classes = ("fast", "maximum")
 
-    async def classify(self, payload, *, session_id=None):
+    async def classify(self, payload, *, session_id=None, include_attribution=True):
         return (
             SimpleNamespace(
                 label="fast",

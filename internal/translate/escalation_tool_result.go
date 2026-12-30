@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strconv"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 type codexExecTool string
@@ -33,7 +33,7 @@ func (block EscalationBlock) ToolResultFailed(call EscalationBlock, codexToolRes
 	default:
 		return false
 	}
-	output := gjson.Parse(block.ContentJSON)
+	output := jsonpath.Parse(block.ContentJSON)
 	if output.IsArray() {
 		fragments := output.Array()
 		if len(fragments) != 1 || escalationWireType(fragments[0].Get("type").String()) != escalationWireInputText {
@@ -41,7 +41,7 @@ func (block EscalationBlock) ToolResultFailed(call EscalationBlock, codexToolRes
 		}
 		output = fragments[0].Get("text")
 	}
-	if output.Type != gjson.String {
+	if output.Type != jsonpath.String {
 		return false
 	}
 	header := codexExecExitHeader.FindStringSubmatch(output.String())
@@ -53,8 +53,8 @@ func (block EscalationBlock) ToolResultFailed(call EscalationBlock, codexToolRes
 }
 
 func codexScriptFailed(contentJSON string) bool {
-	content := gjson.Parse(contentJSON)
-	fragments := []gjson.Result{content}
+	content := jsonpath.Parse(contentJSON)
+	fragments := []jsonpath.Result{content}
 	if content.IsArray() {
 		fragments = content.Array()
 		for index, fragment := range fragments {
@@ -64,7 +64,7 @@ func codexScriptFailed(contentJSON string) bool {
 			fragments[index] = fragment.Get("text")
 		}
 	}
-	if len(fragments) == 0 || fragments[0].Type != gjson.String {
+	if len(fragments) == 0 || fragments[0].Type != jsonpath.String {
 		return false
 	}
 	header := codexScriptHeader.FindStringSubmatch(fragments[0].String())

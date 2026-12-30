@@ -7,10 +7,9 @@ import (
 	"net/http"
 
 	"weave-os/router/internal/inference"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
-
-	"github.com/tidwall/gjson"
 )
 
 var ErrTargetMismatch = errors.New("prepared request does not match plan target")
@@ -18,9 +17,9 @@ var ErrTargetMismatch = errors.New("prepared request does not match plan target"
 var ErrRoutingModelOnWire = errors.New("routing model must not be sent to an upstream provider")
 
 func ValidatePreparedTarget(prep providers.PreparedRequest, target inference.Target) error {
-	var model gjson.Result
+	var model jsonpath.Result
 	modelCount := 0
-	gjson.ParseBytes(prep.Body).ForEach(func(key, value gjson.Result) bool {
+	jsonpath.ParseBytes(prep.Body).ForEach(func(key, value jsonpath.Result) bool {
 		if key.String() == "model" {
 			modelCount++
 			model = value

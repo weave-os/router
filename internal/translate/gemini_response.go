@@ -7,17 +7,16 @@ import (
 	"strings"
 	"time"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/usage"
-
-	"github.com/tidwall/gjson"
 )
 
 func GeminiToOpenAIResponse(body []byte, requestModel string) ([]byte, error) {
-	return geminiToOpenAIResponse(body, requestModel, usage.ParseGemini(gjson.GetBytes(body, "usageMetadata")))
+	return geminiToOpenAIResponse(body, requestModel, usage.ParseGemini(jsonpath.GetBytes(body, "usageMetadata")))
 }
 
 func geminiToOpenAIResponse(body []byte, requestModel string, facts usage.Facts) ([]byte, error) {
-	if !gjson.ValidBytes(body) {
+	if !jsonpath.ValidBytes(body) {
 		return nil, fmt.Errorf("unmarshal gemini response: invalid JSON")
 	}
 	jw := newJSONWriter()
@@ -36,8 +35,8 @@ func geminiToOpenAIResponse(body []byte, requestModel string, facts usage.Facts)
 	jw.Key("index")
 	jw.Int(0)
 	jw.Key("message")
-	hasToolCalls, _ := writeOpenAIMessageFromGemini(jw, gjson.GetBytes(body, "candidates.0"))
-	finishReason := mapGeminiFinishReason(gjson.GetBytes(body, "candidates.0.finishReason").String(), hasToolCalls)
+	hasToolCalls, _ := writeOpenAIMessageFromGemini(jw, jsonpath.GetBytes(body, "candidates.0"))
+	finishReason := mapGeminiFinishReason(jsonpath.GetBytes(body, "candidates.0.finishReason").String(), hasToolCalls)
 	jw.Key("finish_reason")
 	jw.Str(finishReason)
 	jw.EndObj()
@@ -48,7 +47,7 @@ func geminiToOpenAIResponse(body []byte, requestModel string, facts usage.Facts)
 	return jw.Bytes(), nil
 }
 
-func writeOpenAIMessageFromGemini(jw *jsonWriter, candidate gjson.Result) (hasToolCalls bool, leadingSig string) {
+func writeOpenAIMessageFromGemini(jw *jsonWriter, candidate jsonpath.Result) (hasToolCalls bool, leadingSig string) {
 	parts := candidate.Get("content.parts")
 
 	var texts []string
@@ -63,14 +62,14 @@ func writeOpenAIMessageFromGemini(jw *jsonWriter, candidate gjson.Result) (hasTo
 	sourceIndex := 0
 
 	var inheritedSig string
-	parts.ForEach(func(_, part gjson.Result) bool {
+	parts.ForEach(func(_, part jsonpath.Result) bool {
 		if sig := part.Get("thoughtSignature").String(); sig != "" {
 			inheritedSig = sig
 			return false
 		}
 		return true
 	})
-	parts.ForEach(func(_, part gjson.Result) bool {
+	parts.ForEach(func(_, part jsonpath.Result) bool {
 		if fc := part.Get("functionCall"); fc.Exists() {
 			name := fc.Get("name").String()
 			args := fc.Get("args").Raw
@@ -145,9 +144,9 @@ func writeOpenAIMessageFromGemini(jw *jsonWriter, candidate gjson.Result) (hasTo
 }
 
 func GeminiToOpenAIError(body []byte) []byte {
-	code := gjson.GetBytes(body, "error.code")
-	msg := gjson.GetBytes(body, "error.message").String()
-	status := gjson.GetBytes(body, "error.status").String()
+	code := jsonpath.GetBytes(body, "error.code")
+	msg := jsonpath.GetBytes(body, "error.message").String()
+	status := jsonpath.GetBytes(body, "error.status").String()
 	if msg == "" && status == "" {
 		return body
 	}

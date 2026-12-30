@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/routingpolicy"
 
 	"weave-os/router/internal/dispatch"
@@ -18,8 +19,6 @@ import (
 	"weave-os/router/internal/translate"
 	"weave-os/router/internal/translate/toolcheck"
 	providerusage "weave-os/router/internal/usage"
-
-	"github.com/tidwall/sjson"
 )
 
 type chatAttemptDeps struct {
@@ -87,7 +86,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 			var prep providers.PreparedRequest
 			switch surface {
 			case surfaceResponsesNative:
-				outBody, setErr := sjson.SetBytes(deps.responsesBody, "model", d.Model)
+				outBody, setErr := jsonpath.SetBytes(deps.responsesBody, "model", d.Model)
 				if setErr != nil {
 					deps.log.Error("Failed to set routed model on Codex Responses body", "err", setErr, "decision_model", d.Model)
 					return fmt.Errorf("set codex model: %w", setErr)
@@ -125,9 +124,9 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 				*deps.fastServed = attemptOpts.FastMode
 				var emitErr error
 				if surface == surfaceResponsesTranslated {
-					prep, emitErr = deps.env.PrepareOpenAIResponses(deps.request.Header, attemptOpts)
+					prep, emitErr = timedTranslation(actx, deps.env.PrepareOpenAIResponses, deps.request.Header, attemptOpts)
 				} else {
-					prep, emitErr = routingpolicy.PrepareOpenAIForTurn(deps.env, deps.request.Header, attemptOpts, deps.routeRes.TurnType)
+					prep, emitErr = timedTurnTranslation(actx, routingpolicy.PrepareOpenAIForTurn, deps.env, deps.request.Header, attemptOpts, deps.routeRes.TurnType)
 				}
 				if emitErr != nil {
 					deps.log.Error("Failed to emit OpenAI body", "err", emitErr,
@@ -293,7 +292,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 		}, nil
 	case providers.FamilyGemini:
 		*deps.crossFormat = true
-		prep, emitErr := deps.env.PrepareGemini(deps.request.Header, targetOpts)
+		prep, emitErr := timedTranslation(ctx, deps.env.PrepareGemini, deps.request.Header, targetOpts)
 		if emitErr != nil {
 			deps.log.Error("Failed to translate OpenAI request to Gemini format", "err", emitErr)
 			return nil, fmt.Errorf("translate openai request to gemini: %w", emitErr)
@@ -333,7 +332,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 		}, nil
 	case providers.FamilyAnthropic:
 		*deps.crossFormat = true
-		prep, emitErr := deps.env.PrepareAnthropic(deps.request.Header, targetOpts)
+		prep, emitErr := timedTranslation(ctx, deps.env.PrepareAnthropic, deps.request.Header, targetOpts)
 		if emitErr != nil {
 			deps.log.Error("Failed to translate OpenAI request to Anthropic format", "err", emitErr)
 			return nil, fmt.Errorf("translate openai request: %w", emitErr)
@@ -378,7 +377,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 			attemptPrep := prep
 			if attemptOpts.FastMode != targetOpts.FastMode {
 				var emitErr error
-				attemptPrep, emitErr = deps.env.PrepareAnthropic(deps.request.Header, attemptOpts)
+				attemptPrep, emitErr = timedTranslation(actx, deps.env.PrepareAnthropic, deps.request.Header, attemptOpts)
 				if emitErr != nil {
 					deps.log.Error("Failed to re-translate OpenAI request to Anthropic format for fast-tier change", "err", emitErr)
 					return fmt.Errorf("translate openai request: %w", emitErr)
@@ -386,7 +385,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 			}
 			finalize, rawErr := dispatchAnthropic(actx, d, p, attemptPrep, attemptOpts.FastMode)
 			rawErr, _ = retryAnthropicStandardSpeed(deps.log, deps.preludeBuf, d, attemptOpts, rawErr, func(standardOpts translate.EmitOptions) (func() error, error) {
-				standardPrep, emitErr := deps.env.PrepareAnthropic(deps.request.Header, standardOpts)
+				standardPrep, emitErr := timedTranslation(actx, deps.env.PrepareAnthropic, deps.request.Header, standardOpts)
 				if emitErr != nil {
 					return nil, emitErr
 				}

@@ -6,7 +6,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/sse"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const maxSummaryNesting = 10000
@@ -77,9 +77,9 @@ func (f *responseFrames) event(event []byte) {
 		defer func() { f.overflow = nil }()
 	}
 	_, payload := sse.ParseJSONEvent(event)
-	kind := gjson.GetBytes(payload, "type").Str
+	kind := jsonpath.GetBytes(payload, "type").Str
 	if f.stored && (kind == "response.completed" || kind == "response.incomplete") {
-		f.completed = gjson.ValidBytes(payload)
+		f.completed = jsonpath.ValidBytes(payload)
 	}
 	if kind == "response.failed" || kind == "error" {
 		f.fail(payload)
@@ -108,17 +108,17 @@ func (f *responseFrames) finish() {
 		f.pending = f.overflow.data
 	}
 	tail := bytes.TrimSpace(f.pending)
-	if len(tail) > 0 && tail[0] == '{' && gjson.GetBytes(tail, "status").Str == "failed" {
+	if len(tail) > 0 && tail[0] == '{' && jsonpath.GetBytes(tail, "status").Str == "failed" {
 		f.fail(tail)
 	}
 }
 
 func (f *responseFrames) incomplete() bool {
 	if f.failure != nil {
-		return !gjson.ValidBytes(f.failure.Body)
+		return !jsonpath.ValidBytes(f.failure.Body)
 	}
 	if f.raw {
-		return !gjson.ValidBytes(f.pending)
+		return !jsonpath.ValidBytes(f.pending)
 	}
 	return !f.completed
 }

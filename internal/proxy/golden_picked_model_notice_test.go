@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -15,6 +16,32 @@ import (
 )
 
 const goldenPickedModelNotice = "not routing: " + goldenAnthropicModel + " was picked"
+
+func TestGoldenPickedModelPastContextEstimate(t *testing.T) {
+	// Repetitive text exceeds the byte estimate for Haiku while a wider model fits.
+	body := strings.Replace(goldenPickedModelBody("", true), "Fix the synthetic parser", strings.Repeat("x", 900_000), 1)
+	for _, tc := range []struct {
+		name string
+		step goldenStep
+		want string
+	}{
+		{"accepted", anthropicOK(true, "found it"), "found it"},
+		{"overflow", goldenUpstreamError(http.StatusBadRequest, goldenOverflowBody), "prompt is too long"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sc := goldenScenario{name: tc.name, ingress: ingressAnthropic, decisions: []router.Decision{goldenRescueDecision},
+				upstreams: map[string][]goldenStep{providers.ProviderAnthropic: {tc.step}}}
+			h := newGoldenHarness(t, sc)
+			h.svc = h.svc.WithAvailableModels(map[string]struct{}{goldenAnthropicModel: {}, goldenSiblingModel: {}})
+			trace := h.serve(t, sc.ingress, goldenRequest{body: body, decorateContext: goldenPickedModelCtx})
+			require.Len(t, trace.Attempts, 1)
+			require.Equal(t, goldenAnthropicModel, trace.Attempts[0].Model)
+			response, err := json.Marshal([]any{trace.Response, trace.DispatchError})
+			require.NoError(t, err)
+			require.Contains(t, string(response), tc.want)
+		})
+	}
+}
 
 func goldenPickedModelBody(history string, tools bool) string {
 	toolsField := ""

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/httputil"
@@ -18,8 +19,6 @@ import (
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/timing"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -41,13 +40,13 @@ const (
 )
 
 func maxEffortToXhigh(body []byte, model string) []byte {
-	if gjson.GetBytes(body, "reasoning.effort").String() != "max" {
+	if jsonpath.GetBytes(body, "reasoning.effort").String() != "max" {
 		return body
 	}
 	if slices.Contains(router.Lookup(model).Reasoning().Levels, "max") {
 		return body
 	}
-	out, err := sjson.SetBytes(body, "reasoning.effort", "xhigh")
+	out, err := jsonpath.SetBytes(body, "reasoning.effort", "xhigh")
 	if err != nil {
 		return body
 	}
@@ -149,12 +148,12 @@ func rewriteModelField(body []byte, modelIDMap map[string]string) []byte {
 	if len(modelIDMap) == 0 || len(body) == 0 {
 		return body
 	}
-	model := gjson.GetBytes(body, "model").String()
+	model := jsonpath.GetBytes(body, "model").String()
 	upstream, ok := modelIDMap[model]
 	if !ok {
 		return body
 	}
-	out, err := sjson.SetBytes(body, "model", upstream)
+	out, err := jsonpath.SetBytes(body, "model", upstream)
 	if err != nil {
 		return body
 	}
@@ -222,7 +221,7 @@ func (c *Client) Proxy(callerCtx context.Context, decision router.Decision, prep
 	}
 	reqBody = requestcontext.ApplyModelAlias(ctx, reqBody, decision.Model)
 	if useCodex {
-		if err := c.checkCodexIncludedQuota(ctx, gjson.GetBytes(reqBody, "model").String(), c.allowCodexExtraCredits); err != nil {
+		if err := c.checkCodexIncludedQuota(ctx, jsonpath.GetBytes(reqBody, "model").String(), c.allowCodexExtraCredits); err != nil {
 			return err
 		}
 	}
@@ -247,20 +246,20 @@ func (c *Client) Proxy(callerCtx context.Context, decision router.Decision, prep
 		upstream.Header.Set(codexOpenAIBetaHeader, codexOpenAIBetaValue)
 		upstream.Header.Set(codexOriginatorHeader, codexOriginatorValue)
 		upstream.Header.Set(codexUserAgentHeader, codexUserAgentValue)
-		affinity := requestcontext.NormalizeClientIdentifier(gjson.GetBytes(reqBody, "prompt_cache_key").String())
+		affinity := requestcontext.NormalizeClientIdentifier(jsonpath.GetBytes(reqBody, "prompt_cache_key").String())
 		if affinity != "" && httpguts.ValidHeaderFieldValue(affinity) {
 			upstream.Header.Set(codexSessionIDHeader, affinity)
 		}
 	}
 
-	t := timing.TimingFrom(ctx)
-	t.StampUpstreamRequest()
+	attempt := timing.BeginUpstream(ctx)
+	defer attempt.End()
 	resp, err := c.http.Do(upstream)
 	if err != nil {
 		return conversationAttempt.headersError(callerCtx, fmt.Errorf("upstream call: %w", err))
 	}
 	defer func() { _ = resp.Body.Close() }()
-	t.StampUpstreamHeaders()
+	attempt.StampUpstreamHeaders()
 	providers.ObserveUpstreamHeaders(ctx, resp.Header)
 
 	idleTimeout := c.idleTimeoutFor(prep.Endpoint)
@@ -282,10 +281,10 @@ func (c *Client) Proxy(callerCtx context.Context, decision router.Decision, prep
 			logStreamStall(ctx, decision.Model, path, idleTimeout, totalRead, httputil.ErrUpstreamIdleTimeout)
 		}
 		if len(bufBody) > 0 {
-			t.StampUpstreamFirstByte()
+			attempt.StampUpstreamFirstByte()
 		}
 		if drainErr == nil {
-			t.StampUpstreamEOF()
+			attempt.StampUpstreamEOF()
 		}
 		httputil.LogUpstreamStatus(
 			ctx,
@@ -299,7 +298,7 @@ func (c *Client) Proxy(callerCtx context.Context, decision router.Decision, prep
 			"body_total_bytes", totalRead,
 		)
 		errHeaders := http.Header{}
-		providers.CopyUpstreamHeaders(httputil.HeaderCapture{H: errHeaders}, resp)
+		copyServedHeaders(ctx, httputil.HeaderCapture{H: errHeaders}, resp, r.Header)
 		return &providers.UpstreamErrorResponse{
 			Status:     resp.StatusCode,
 			Headers:    errHeaders,
@@ -314,7 +313,7 @@ func (c *Client) Proxy(callerCtx context.Context, decision router.Decision, prep
 		collector = newCodexResponseCollector(w)
 		w = collector
 	}
-	providers.CopyUpstreamHeaders(w, resp)
+	copyServedHeaders(ctx, w, resp, r.Header)
 	w.WriteHeader(resp.StatusCode)
 	status := resp.StatusCode
 
@@ -332,16 +331,21 @@ func (c *Client) Proxy(callerCtx context.Context, decision router.Decision, prep
 		}
 	}
 
-	body := &progressReader{r: resp.Body}
+	body := &progressReader{r: httputil.ObserveOutput(resp.Body, attempt, resp.Header, providers.FamilyOpenAICompat, prep.Endpoint)}
 	debug := log.Enabled(ctx, slog.LevelDebug)
 	var opts []httputil.StreamOption
+	var responseFailure responsesFailureObserver
 	frames := responseFrames{stored: conversationAttempt != nil}
 	if prep.Endpoint == providers.EndpointResponses {
 		opts = append(opts, httputil.WithOnChunk(func(chunk []byte, first bool) {
 			if debug && first {
 				log.Debug("OpenAI upstream first chunk", "bytes", len(chunk))
 			}
-			frames.push(chunk)
+			if conversationAttempt != nil {
+				frames.push(chunk)
+			} else {
+				responseFailure.observeChunk(chunk)
+			}
 		}))
 	}
 
@@ -354,9 +358,13 @@ func (c *Client) Proxy(callerCtx context.Context, decision router.Decision, prep
 			}
 		}))
 	}
-	streamErr := httputil.StreamBody(ctx, cancel, idleTimeout, body, status, w, t, opts...)
-	frames.finish()
-	streamErr = conversationAttempt.terminalError(callerCtx, streamErr, &frames)
+	streamErr := httputil.StreamBody(ctx, cancel, idleTimeout, body, status, w, attempt.Timing, opts...)
+	if conversationAttempt != nil {
+		frames.finish()
+		streamErr = conversationAttempt.terminalError(callerCtx, streamErr, &frames)
+	} else {
+		streamErr = responseFailure.apply(streamErr)
+	}
 	if streamErr == nil && collector != nil {
 		streamErr = collector.finish()
 	}
@@ -375,7 +383,7 @@ func (c *Client) Proxy(callerCtx context.Context, decision router.Decision, prep
 
 func responsesFailureStatus(failureBody []byte) int {
 	for _, path := range []string{"error.code", "response.error.code", "code"} {
-		if gjson.GetBytes(failureBody, path).String() == responsesContextOverflowCode {
+		if jsonpath.GetBytes(failureBody, path).String() == responsesContextOverflowCode {
 			return http.StatusBadRequest
 		}
 	}

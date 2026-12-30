@@ -5,11 +5,10 @@ import (
 	"fmt"
 	"net/http"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/translate"
-
-	"github.com/tidwall/gjson"
 )
 
 var errCodexStreamWithoutTerminal = fmt.Errorf("%w: Codex stream ended without a terminal response", translate.ErrStreamIncomplete)
@@ -19,6 +18,7 @@ type codexResponseCollector struct {
 	header   http.Header
 	status   int
 	pending  []byte
+	framing  sse.Scanner
 	items    translate.ResponsesItemSnapshot
 	response []byte
 	sawEvent bool
@@ -45,7 +45,7 @@ func (c *codexResponseCollector) ArmReasoningProgress(mark func()) bool {
 	return true
 }
 
-func (c *codexResponseCollector) markProgress(root gjson.Result) {
+func (c *codexResponseCollector) markProgress(root jsonpath.Result) {
 	mark := c.onOutputProgress
 	switch root.Get("type").Str {
 	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
@@ -66,7 +66,7 @@ func (c *codexResponseCollector) markProgress(root gjson.Result) {
 func (c *codexResponseCollector) Write(p []byte) (int, error) {
 	c.pending = append(c.pending, p...)
 	for {
-		event, n := sse.SplitNext(c.pending)
+		event, n := c.framing.Next(c.pending)
 		if n == 0 {
 			return len(p), nil
 		}
@@ -77,10 +77,10 @@ func (c *codexResponseCollector) Write(p []byte) (int, error) {
 
 func (c *codexResponseCollector) observe(event []byte) {
 	_, payload := sse.ParseJSONEvent(event)
-	if !gjson.ValidBytes(payload) {
+	if !jsonpath.ValidBytes(payload) {
 		return
 	}
-	root := gjson.ParseBytes(payload)
+	root := jsonpath.ParseBytes(payload)
 	c.sawEvent = true
 	c.items.Observe(root)
 	c.markProgress(root)
@@ -92,7 +92,7 @@ func (c *codexResponseCollector) observe(event []byte) {
 
 func (c *codexResponseCollector) finish() error {
 	if tail := bytes.TrimSpace(c.pending); len(tail) > 0 {
-		if !c.sawEvent && tail[0] == '{' && gjson.ValidBytes(tail) {
+		if !c.sawEvent && tail[0] == '{' && jsonpath.ValidBytes(tail) {
 			c.response = bytes.Clone(tail)
 		} else {
 			c.observe(tail)

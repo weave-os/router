@@ -12,7 +12,7 @@ import (
 	"weave-os/router/internal/translate"
 
 	"github.com/stretchr/testify/require"
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func TestResponsesConversation_UnknownOutcomeKeepsResponseCapture(t *testing.T) {
@@ -65,7 +65,7 @@ func TestResponsesConversation_UnknownOutcomeAfterEagerNotice(t *testing.T) {
 	_, failed, ok := strings.Cut(rec.Body.String(), "event: response.failed\ndata: ")
 	require.True(t, ok)
 	require.Equal(t, 1, strings.Count(rec.Body.String(), "event: response.failed"))
-	require.Equal(t, gjson.Get(created, "response.id").Str, gjson.Get(failed, "response.id").Str)
-	require.EqualValues(t, 7, gjson.Get(failed, "sequence_number").Int())
-	require.Equal(t, providers.ConversationOutcomeUnknownCode, gjson.Get(failed, "response.error.code").Str)
+	require.Equal(t, jsonpath.Get(created, "response.id").Str, jsonpath.Get(failed, "response.id").Str)
+	require.EqualValues(t, 7, jsonpath.Get(failed, "sequence_number").Int())
+	require.Equal(t, providers.ConversationOutcomeUnknownCode, jsonpath.Get(failed, "response.error.code").Str)
 }

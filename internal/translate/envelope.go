@@ -7,14 +7,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync/atomic"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/translate/toolcheck"
-
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 var ErrNotJSONObject = errors.New("request body must be a JSON object")
@@ -35,28 +32,28 @@ type RequestEnvelope struct {
 
 	threadDiscriminator *string
 
-	stats atomic.Pointer[envelopeBodyStats]
+	bodyMemos
 }
 
 type envelopeBodyStats struct {
-	imageBytes           int
-	imageCount           int
-	signatureBytes       int
-	carrierIDBytes       int
-	base64SignatureBytes int
+	imageBytes              int
+	imageBlocks, imageCount int
+	signatureBytes          int
+	carrierIDBytes          int
+	base64SignatureBytes    int
 }
 
 func (e *RequestEnvelope) setBody(body []byte) {
 	e.body = body
 	e.routeShape = nil
-	e.stats.Store(nil)
+	e.forget()
 }
 
 func (e *RequestEnvelope) bodyStats() *envelopeBodyStats {
 	if cached := e.stats.Load(); cached != nil {
 		return cached
 	}
-	stats := &envelopeBodyStats{}
+	stats := &envelopeBodyStats{imageBlocks: e.countImageBlocks()}
 	stats.imageBytes, stats.imageCount = e.base64ImageStats()
 	stats.signatureBytes, stats.carrierIDBytes = e.routerReasoningTransportBytes()
 	if e.format == FormatAnthropic {
@@ -99,19 +96,19 @@ func ParseGemini(body []byte) (*RequestEnvelope, error) {
 func (e *RequestEnvelope) SourceFormat() Format { return e.format }
 
 func (e *RequestEnvelope) Stream() bool {
-	r := gjson.GetBytes(e.body, "stream")
-	if r.Type == gjson.Number {
+	r := jsonpath.GetBytes(e.body, "stream")
+	if r.Type == jsonpath.Number {
 		return false
 	}
 	return r.Bool()
 }
 
 func (e *RequestEnvelope) Model() string {
-	return gjson.GetBytes(e.structuralBody(), "model").String()
+	return jsonpath.GetBytes(e.structuralBody(), "model").String()
 }
 
 func (e *RequestEnvelope) MetadataUserID() string {
-	return gjson.GetBytes(e.structuralBody(), "metadata.user_id").String()
+	return jsonpath.GetBytes(e.structuralBody(), "metadata.user_id").String()
 }
 
 func (e *RequestEnvelope) ClientSessionID() string {
@@ -130,7 +127,7 @@ func (e *RequestEnvelope) ClientSessionID() string {
 func (e *RequestEnvelope) SystemText() string {
 	switch e.format {
 	case FormatAnthropic:
-		return systemTextGJSON(gjson.GetBytes(e.structuralBody(), "system"))
+		return systemTextGJSON(jsonpath.GetBytes(e.structuralBody(), "system"))
 	case FormatOpenAI:
 		return openAISystemText(e.body)
 	case FormatGemini:
@@ -142,7 +139,7 @@ func (e *RequestEnvelope) SystemText() string {
 
 func (e *RequestEnvelope) SystemBlocks() []string {
 	if e.format == FormatAnthropic {
-		return anthropicSystemTexts(gjson.GetBytes(e.body, "system"))
+		return anthropicSystemTexts(jsonpath.GetBytes(e.body, "system"))
 	}
 	if text := e.SystemText(); text != "" {
 		return []string{text}
@@ -176,7 +173,7 @@ func (e *RequestEnvelope) FirstUserMessageText() string {
 	if e.format == FormatGemini {
 		return geminiFirstUserMessageText(e.body)
 	}
-	first := gjson.GetBytes(e.body, "messages.0")
+	first := jsonpath.GetBytes(e.body, "messages.0")
 	if !first.Exists() {
 		return ""
 	}
@@ -210,12 +207,12 @@ func (e *RequestEnvelope) captureThreadDiscriminator() {
 }
 
 func (e *RequestEnvelope) HasTools() bool {
-	r := gjson.GetBytes(e.structuralBody(), "tools.#")
+	r := jsonpath.GetBytes(e.structuralBody(), "tools.#")
 	return r.Int() > 0
 }
 
 func (e *RequestEnvelope) ToolValidator() *toolcheck.Validator {
-	tools := gjson.GetBytes(e.body, "tools")
+	tools := jsonpath.GetBytes(e.body, "tools")
 	if !tools.IsArray() {
 		return nil
 	}
@@ -229,10 +226,10 @@ func (e *RequestEnvelope) ToolValidator() *toolcheck.Validator {
 	}
 }
 
-func anthropicToolShapeFromOpenAI(tools gjson.Result) []byte {
+func anthropicToolShapeFromOpenAI(tools jsonpath.Result) []byte {
 	jw := newJSONWriter()
 	jw.Arr()
-	tools.ForEach(func(_, tool gjson.Result) bool {
+	tools.ForEach(func(_, tool jsonpath.Result) bool {
 		fn := tool.Get("function")
 		if !fn.Exists() {
 			return true
@@ -252,10 +249,10 @@ func anthropicToolShapeFromOpenAI(tools gjson.Result) []byte {
 }
 
 func (e *RequestEnvelope) RequestsTitleSchema() bool {
-	return requestRootRequestsTitleSchema(gjson.ParseBytes(e.body), e.format)
+	return requestRootRequestsTitleSchema(jsonpath.ParseBytes(e.body), e.format)
 }
 
-func requestRootRequestsTitleSchema(root gjson.Result, format Format) bool {
+func requestRootRequestsTitleSchema(root jsonpath.Result, format Format) bool {
 	switch format {
 	case FormatAnthropic:
 		formatNode := root.Get("output_config.format")
@@ -275,7 +272,7 @@ func requestRootRequestsTitleSchema(root gjson.Result, format Format) bool {
 	}
 }
 
-func requestRootRequestsCodexTitleSchema(root gjson.Result) bool {
+func requestRootRequestsCodexTitleSchema(root jsonpath.Result) bool {
 	formatNode := root.Get("text.format")
 	if formatNode.Get("type").String() != "json_schema" {
 		return false
@@ -298,7 +295,7 @@ func requestRootRequestsCodexTitleSchema(root gjson.Result) bool {
 		return false
 	}
 	additionalProperties := schema.Get("additionalProperties")
-	return additionalProperties.Exists() && additionalProperties.Type == gjson.False
+	return additionalProperties.Exists() && additionalProperties.Type == jsonpath.False
 }
 
 const (
@@ -307,17 +304,17 @@ const (
 	codexThreadTitleSource          = "thread_title"
 )
 
-func requestRootCodexTurnIsThreadTitle(root gjson.Result) bool {
+func requestRootCodexTurnIsThreadTitle(root jsonpath.Result) bool {
 	metadata := root.Get("client_metadata.x-codex-turn-metadata")
-	if metadata.Type != gjson.String || !gjson.Valid(metadata.Str) {
+	if metadata.Type != jsonpath.String || !jsonpath.Valid(metadata.Str) {
 		return false
 	}
-	turn := gjson.Parse(metadata.Str)
+	turn := jsonpath.Parse(metadata.Str)
 	return turn.Get("thread_source").Str == codexThreadTitleSource ||
 		turn.Get("turn_trigger").Str == codexThreadTitleSource
 }
 
-func requestRootRequestsCodexTitle(root gjson.Result) bool {
+func requestRootRequestsCodexTitle(root jsonpath.Result) bool {
 	if requestRootRequestsCodexTitleSchema(root) || requestRootCodexTurnIsThreadTitle(root) {
 		return true
 	}
@@ -330,8 +327,8 @@ func requestRootRequestsCodexTitle(root gjson.Result) bool {
 		strings.Contains(lower, codexDirectResponsePromptMarker)
 }
 
-func freshCodexResponsesUserText(input gjson.Result) (string, bool) {
-	if input.Type == gjson.String {
+func freshCodexResponsesUserText(input jsonpath.Result) (string, bool) {
+	if input.Type == jsonpath.String {
 		return input.Str, input.Str != ""
 	}
 	if !input.IsArray() {
@@ -404,16 +401,16 @@ func (e *RequestEnvelope) emitSameFormat(ov EmitOverrides) ([]byte, error) {
 	return applyOverrides(e.body, ov)
 }
 
-func isThinkingBlock(block gjson.Result) bool {
+func isThinkingBlock(block jsonpath.Result) bool {
 	blockType := block.Get("type").String()
 	return blockType == "thinking" || blockType == "redacted_thinking"
 }
 
-func isUnsignedThinkingBlock(block gjson.Result) bool {
+func isUnsignedThinkingBlock(block jsonpath.Result) bool {
 	return block.Get("type").String() == "thinking" && block.Get("signature").String() == ""
 }
 
-func isForeignSignedThinkingBlock(block gjson.Result) bool {
+func isForeignSignedThinkingBlock(block jsonpath.Result) bool {
 	if block.Get("type").String() != "thinking" {
 		return false
 	}
@@ -423,7 +420,7 @@ func isForeignSignedThinkingBlock(block gjson.Result) bool {
 
 func dropMatchedBlock(string) (string, error) { return "", nil }
 
-func blockNeedsToolUseIDSanitize(block gjson.Result) bool {
+func blockNeedsToolUseIDSanitize(block jsonpath.Result) bool {
 	switch block.Get("type").String() {
 	case "tool_use":
 		id := block.Get("id").String()
@@ -442,18 +439,18 @@ func anthropicRequestToolUseID(id string) string {
 }
 
 func sanitizeBlockToolUseID(raw string) (string, error) {
-	block := gjson.Parse(raw)
+	block := jsonpath.Parse(raw)
 	switch block.Get("type").String() {
 	case "tool_use":
 		id := block.Get("id").String()
-		out, err := sjson.Set(raw, "id", anthropicRequestToolUseID(id))
+		out, err := jsonpath.Set(raw, "id", anthropicRequestToolUseID(id))
 		if err != nil {
 			return "", fmt.Errorf("rewrite tool_use id: %w", err)
 		}
 		return out, nil
 	case "tool_result":
 		id := block.Get("tool_use_id").String()
-		out, err := sjson.Set(raw, "tool_use_id", anthropicRequestToolUseID(id))
+		out, err := jsonpath.Set(raw, "tool_use_id", anthropicRequestToolUseID(id))
 		if err != nil {
 			return "", fmt.Errorf("rewrite tool_use_id: %w", err)
 		}
@@ -463,12 +460,12 @@ func sanitizeBlockToolUseID(raw string) (string, error) {
 	}
 }
 
-func hasThoughtSignature(block gjson.Result) bool {
+func hasThoughtSignature(block jsonpath.Result) bool {
 	return block.Get("thought_signature").Exists()
 }
 
 func deleteThoughtSignature(raw string) (string, error) {
-	out, err := sjson.Delete(raw, "thought_signature")
+	out, err := jsonpath.Delete(raw, "thought_signature")
 	if err != nil {
 		return "", fmt.Errorf("delete thought_signature: %w", err)
 	}
@@ -498,7 +495,7 @@ func resolveOpenAIOverrides(body []byte, opts EmitOptions) EmitOverrides {
 
 	ov.DeleteKeys = append(ov.DeleteKeys, "thinking")
 
-	if gjson.GetBytes(body, "reasoning_effort").Exists() &&
+	if jsonpath.GetBytes(body, "reasoning_effort").Exists() &&
 		(!opts.Capabilities.Supports(router.CapReasoning) ||
 			!reasoningEffortAcceptedOnChatCompletions(opts, hasNonEmptyTools(body))) {
 		ov.DeleteKeys = append(ov.DeleteKeys, "reasoning_effort")
@@ -509,18 +506,18 @@ func resolveOpenAIOverrides(body []byte, opts EmitOptions) EmitOverrides {
 
 	if !samplersAccepted(opts) {
 		for _, key := range []string{"temperature", "top_p"} {
-			if gjson.GetBytes(body, key).Exists() {
+			if jsonpath.GetBytes(body, key).Exists() {
 				ov.DeleteKeys = append(ov.DeleteKeys, key)
 			}
 		}
 	}
 
-	hasMaxTokens := gjson.GetBytes(body, "max_tokens").Exists()
-	hasMaxComp := gjson.GetBytes(body, "max_completion_tokens").Exists()
+	hasMaxTokens := jsonpath.GetBytes(body, "max_tokens").Exists()
+	hasMaxComp := jsonpath.GetBytes(body, "max_completion_tokens").Exists()
 
 	if hasMaxTokens && supportsReasoning {
 		if !hasMaxComp {
-			val := gjson.GetBytes(body, "max_tokens").Int()
+			val := jsonpath.GetBytes(body, "max_tokens").Int()
 			ov.SetMaxCompletionTokens = &val
 		}
 		ov.DeleteKeys = append(ov.DeleteKeys, "max_tokens")
@@ -599,7 +596,7 @@ func resolveAnthropicOverrides(body []byte, opts EmitOptions) EmitOverrides {
 		ov.ForceOutputConfigEffort = forced
 	}
 
-	thinkingResult := gjson.GetBytes(body, "thinking")
+	thinkingResult := jsonpath.GetBytes(body, "thinking")
 	if thinkingResult.Exists() {
 		thinkingType := thinkingResult.Get("type").String()
 		shouldDelete := false
@@ -626,7 +623,7 @@ func resolveAnthropicOverrides(body []byte, opts EmitOptions) EmitOverrides {
 				ov.RewriteThinkingAdaptive = true
 				ov.OutputConfigEffort = effortLow
 				ov.FloorMaxTokensValue = minReasoningOutputTokens
-				if gjson.GetBytes(body, "temperature").Exists() && !slices.Contains(ov.DeleteKeys, "temperature") {
+				if jsonpath.GetBytes(body, "temperature").Exists() && !slices.Contains(ov.DeleteKeys, "temperature") {
 					ov.DeleteKeys = append(ov.DeleteKeys, "temperature")
 				}
 			} else {
@@ -642,7 +639,7 @@ func resolveAnthropicOverrides(body []byte, opts EmitOptions) EmitOverrides {
 
 	if !opts.Capabilities.Supports(router.CapAdaptiveThinking) {
 		for _, key := range []string{"context_management", "effort", "output_config"} {
-			if gjson.GetBytes(body, key).Exists() {
+			if jsonpath.GetBytes(body, key).Exists() {
 				ov.DeleteKeys = append(ov.DeleteKeys, key)
 			}
 		}
@@ -667,7 +664,7 @@ func resolveAnthropicOverrides(body []byte, opts EmitOptions) EmitOverrides {
 	ov.StripUnsignedThinkingBlocks = true
 	ov.StripForeignSignedThinkingBlocks = true
 
-	if !gjson.GetBytes(body, "max_tokens").Exists() {
+	if !jsonpath.GetBytes(body, "max_tokens").Exists() {
 		ov.DefaultMaxTokensKey = "max_tokens"
 		ov.DefaultMaxTokensValue = defaultAnthropicOutputTokens(opts.TargetModel, opts.Capabilities)
 	}
@@ -678,7 +675,7 @@ func resolveAnthropicOverrides(body []byte, opts EmitOptions) EmitOverrides {
 func resolvePassthroughOverrides(body []byte) (EmitOverrides, bool) {
 	var deleteKeys []string
 	for _, key := range []string{"effort", "thinking", "context_management", "output_config"} {
-		if gjson.GetBytes(body, key).Exists() {
+		if jsonpath.GetBytes(body, key).Exists() {
 			deleteKeys = append(deleteKeys, key)
 		}
 	}
@@ -686,13 +683,13 @@ func resolvePassthroughOverrides(body []byte) (EmitOverrides, bool) {
 		return EmitOverrides{}, false
 	}
 	return EmitOverrides{
-		Model:      gjson.GetBytes(body, "model").String(),
+		Model:      jsonpath.GetBytes(body, "model").String(),
 		DeleteKeys: deleteKeys,
 	}, true
 }
 
 func (e *RequestEnvelope) setMessages(rebuilt []string, ret int) int {
-	out, err := sjson.SetRawBytes(e.body, "messages", []byte("["+strings.Join(rebuilt, ",")+"]"))
+	out, err := jsonpath.SetRawBytes(e.body, "messages", []byte("["+strings.Join(rebuilt, ",")+"]"))
 	if err != nil {
 		return 0
 	}

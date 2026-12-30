@@ -121,23 +121,23 @@ func (c *NativeClient) Proxy(ctx context.Context, decision router.Decision, prep
 		upstream.Header.Set("Accept", "text/event-stream")
 	}
 
-	t := timing.TimingFrom(ctx)
-	t.StampUpstreamRequest()
+	attempt := timing.BeginUpstream(ctx)
+	defer attempt.End()
 	resp, err := c.http.Do(upstream)
 	if err != nil {
 		return fmt.Errorf("upstream call: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	t.StampUpstreamHeaders()
+	attempt.StampUpstreamHeaders()
 	providers.ObserveUpstreamHeaders(ctx, resp.Header)
 
 	if resp.StatusCode >= 400 {
 		body, totalRead, readErr := httputil.ReadCapped(resp.Body, providers.MaxBufferedErrorBytes)
 		if len(body) > 0 {
-			t.StampUpstreamFirstByte()
+			attempt.StampUpstreamFirstByte()
 		}
 		if readErr == nil {
-			t.StampUpstreamEOF()
+			attempt.StampUpstreamEOF()
 		}
 		headers := http.Header{}
 		providers.CopyUpstreamHeaders(httputil.HeaderCapture{H: headers}, resp)
@@ -162,7 +162,7 @@ func (c *NativeClient) Proxy(ctx context.Context, decision router.Decision, prep
 		}
 	}
 
-	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), resp.Body, resp.StatusCode, w, t)
+	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), httputil.ObserveOutput(resp.Body, attempt, resp.Header, providers.FamilyGemini, prep.Endpoint), resp.StatusCode, w, attempt.Timing)
 }
 
 func (c *NativeClient) Passthrough(ctx context.Context, prep providers.PreparedRequest, w http.ResponseWriter, r *http.Request) error {

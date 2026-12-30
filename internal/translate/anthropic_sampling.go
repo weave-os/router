@@ -1,9 +1,8 @@
 package translate
 
 import (
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/router"
-
-	"github.com/tidwall/gjson"
 )
 
 var anthropicSamplingParams = []string{"temperature", "top_p", "top_k"}
@@ -17,7 +16,7 @@ func writeAnthropicSamplingParams(jw *jsonWriter, body []byte, capabilities rout
 		if key == "top_p" && dropTopP {
 			continue
 		}
-		if value := gjson.GetBytes(body, key); value.Exists() {
+		if value := jsonpath.GetBytes(body, key); value.Exists() {
 			jw.Key(key)
 			jw.Raw(value.Raw)
 		}
@@ -28,7 +27,7 @@ func rejectedSamplingParams(body []byte, capabilities router.ModelSpec) []string
 	if capabilities.Supports(router.CapSamplingParamsUnsupported) {
 		var keys []string
 		for _, key := range anthropicSamplingParams {
-			if gjson.GetBytes(body, key).Exists() {
+			if jsonpath.GetBytes(body, key).Exists() {
 				keys = append(keys, key)
 			}
 		}
@@ -42,6 +41,6 @@ func rejectedSamplingParams(body []byte, capabilities router.ModelSpec) []string
 
 func dropsTopPForTemperature(body []byte, capabilities router.ModelSpec) bool {
 	return capabilities.Supports(router.CapTemperatureOrTopP) &&
-		gjson.GetBytes(body, "temperature").Exists() &&
-		gjson.GetBytes(body, "top_p").Exists()
+		jsonpath.GetBytes(body, "temperature").Exists() &&
+		jsonpath.GetBytes(body, "top_p").Exists()
 }

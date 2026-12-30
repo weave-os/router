@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/server/middleware"
@@ -65,14 +65,14 @@ func RouteUsageHandler(svc RouteUsageRecorder) gin.HandlerFunc {
 }
 
 func parseRouteUsageReport(body []byte) (router.RouteUsageReport, string) {
-	if !gjson.ValidBytes(body) || !gjson.ParseBytes(body).IsObject() {
+	if !jsonpath.ValidBytes(body) || !jsonpath.ParseBytes(body).IsObject() {
 		return router.RouteUsageReport{}, "Request body must be a JSON object."
 	}
-	model := gjson.GetBytes(body, "model")
-	if model.Type != gjson.String || strings.TrimSpace(model.Str) == "" {
+	model := jsonpath.GetBytes(body, "model")
+	if model.Type != jsonpath.String || strings.TrimSpace(model.Str) == "" {
 		return router.RouteUsageReport{}, "Request body must include model."
 	}
-	usage := gjson.GetBytes(body, "usage")
+	usage := jsonpath.GetBytes(body, "usage")
 	if !usage.IsObject() {
 		return router.RouteUsageReport{}, "Request body must include a usage object."
 	}
@@ -85,8 +85,8 @@ func parseRouteUsageReport(body []byte) (router.RouteUsageReport, string) {
 		return router.RouteUsageReport{}, validationMessage
 	}
 	inferenceGeo := ""
-	if geo := usage.Get("inference_geo"); geo.Exists() && geo.Type != gjson.Null {
-		if geo.Type != gjson.String {
+	if geo := usage.Get("inference_geo"); geo.Exists() && geo.Type != jsonpath.Null {
+		if geo.Type != jsonpath.String {
 			return router.RouteUsageReport{}, "usage.inference_geo must be a string."
 		}
 		switch strings.TrimSpace(geo.Str) {
@@ -95,7 +95,7 @@ func parseRouteUsageReport(body []byte) (router.RouteUsageReport, string) {
 		}
 	}
 	servedBy := ""
-	if served := gjson.GetBytes(body, "served_by"); served.Type == gjson.String {
+	if served := jsonpath.GetBytes(body, "served_by"); served.Type == jsonpath.String {
 		servedBy = strings.TrimSpace(served.Str)
 	}
 	return router.RouteUsageReport{
@@ -113,7 +113,7 @@ func parseRouteUsageReport(body []byte) (router.RouteUsageReport, string) {
 	}, ""
 }
 
-func routeUsageCounts(body []byte, usage gjson.Result) (map[routeUsageCount]int, string, bool, string) {
+func routeUsageCounts(body []byte, usage jsonpath.Result) (map[routeUsageCount]int, string, bool, string) {
 	if shape, ok := openAIUsageShapeOf(body, usage); ok {
 		return openAIRouteUsageCounts(body, usage, shape)
 	}
@@ -125,16 +125,16 @@ func routeUsageCounts(body []byte, usage gjson.Result) (map[routeUsageCount]int,
 		}
 		counts[field] = count
 	}
-	stopReason := strings.TrimSpace(gjson.GetBytes(body, "stop_reason").String())
+	stopReason := strings.TrimSpace(jsonpath.GetBytes(body, "stop_reason").String())
 	return counts, stopReason, stopReason == stopReasonMaxTokens, ""
 }
 
-func usageCountAt(usage gjson.Result, path string) (int, string) {
+func usageCountAt(usage jsonpath.Result, path string) (int, string) {
 	value := usage.Get(path)
-	if !value.Exists() || value.Type == gjson.Null {
+	if !value.Exists() || value.Type == jsonpath.Null {
 		return 0, ""
 	}
-	if value.Type != gjson.Number || value.Num < 0 || value.Num != math.Trunc(value.Num) || value.Num > math.MaxInt32 {
+	if value.Type != jsonpath.Number || value.Num < 0 || value.Num != math.Trunc(value.Num) || value.Num > math.MaxInt32 {
 		return 0, "usage." + path + " must be a non-negative integer."
 	}
 	return int(value.Int()), ""

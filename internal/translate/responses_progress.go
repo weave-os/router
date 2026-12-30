@@ -1,6 +1,6 @@
 package translate
 
-import "github.com/tidwall/gjson"
+import "weave-os/router/internal/jsonpath"
 
 type responsesEventType string
 
@@ -43,13 +43,13 @@ const (
 	responsesRefusal    responsesContentType = "refusal"
 )
 
-func completedReasoningHasProgress(item gjson.Result) bool {
+func completedReasoningHasProgress(item jsonpath.Result) bool {
 	id, encrypted := item.Get("id"), item.Get("encrypted_content")
-	if id.Type == gjson.String && id.Str != "" && encrypted.Type == gjson.String && encrypted.Str != "" {
+	if id.Type == jsonpath.String && id.Str != "" && encrypted.Type == jsonpath.String && encrypted.Str != "" {
 		return true
 	}
 	for _, summary := range item.Get("summary").Array() {
-		if text := summary.Get("text"); text.Type == gjson.String && text.Str != "" {
+		if text := summary.Get("text"); text.Type == jsonpath.String && text.Str != "" {
 			return true
 		}
 	}

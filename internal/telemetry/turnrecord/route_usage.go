@@ -16,6 +16,7 @@ import (
 )
 
 type RouteUsageTelemetry struct {
+	OptedInModels             []string `json:"opted_in_models,omitempty"`
 	RequestID                 string   `json:"req,omitempty"`
 	RequestedModel            string   `json:"req_model,omitempty"`
 	BaselineModel             string   `json:"base_model,omitempty"`

@@ -18,6 +18,7 @@ import (
 	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/telemetry/capture"
 	"weave-os/router/internal/telemetry/iolog"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 )
 
@@ -67,13 +68,13 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 		return err
 	}
 	codexTitleGen, _ := ctx.Value(codexTitleGenerationContextKey{}).(bool)
-	feats := env.RoutingFeatures()
+	feats := timing.Measure(ctx, timing.RequestAnalysis, env.RoutingFeatures)
 	ctx = requestcontext.WithRequestImageCount(ctx, feats.ImageCount)
 	if codexTitleGen {
 		feats.TitleGenHint = true
 	}
 	promptText, embedInput := conversation.TurnPromptText(feats)
-	conversation.LogTurnStart(log, "ProxyOpenAIChatCompletion start", env.Stream(), feats, s.zdrLogField(ctx, observability.Preview(promptText, 200)))
+	conversation.LogTurnStart(log, "ProxyOpenAIChatCompletion start", timing.Measure(ctx, timing.RequestAnalysis, env.Stream), feats, s.zdrLogField(ctx, observability.Preview(promptText, 200)))
 
 	forceModelSessionKey := deriveForceModelSessionKeyForRequest(ctx, env, facts.APIKeyID, sessionKey)
 
@@ -84,11 +85,11 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 	}
 	agentForceModel, requestBodyChanged := outcome.AgentForceModel, outcome.BodyChanged
 
-	if coalesced := env.CoalesceDuplicateToolResults(); coalesced > 0 {
+	if coalesced := timing.Measure(ctx, timing.RequestParsing, env.CoalesceDuplicateToolResults); coalesced > 0 {
 		log.Info("Coalesced duplicate tool results before dispatch", "coalesced", coalesced)
 		requestBodyChanged = true
 	}
-	if sanitized := env.SanitizeOrphanedToolCalls(); sanitized > 0 {
+	if sanitized := timing.Measure(ctx, timing.RequestParsing, env.SanitizeOrphanedToolCalls); sanitized > 0 {
 		log.Info("Sanitized orphaned tool calls before dispatch", "sanitized", sanitized)
 		requestBodyChanged = true
 	}
@@ -97,7 +98,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 		routingEnv.SanitizeOrphanedToolCalls()
 	}
 	if requestBodyChanged {
-		feats = env.RoutingFeatures()
+		feats = timing.Measure(ctx, timing.RequestAnalysis, env.RoutingFeatures)
 		ctx = requestcontext.WithRequestImageCount(ctx, feats.ImageCount)
 		if codexTitleGen {
 			feats.TitleGenHint = true
@@ -133,11 +134,11 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 	}
 
 	responsesBody, _ := ctx.Value(codexResponsesBodyContextKey{}).([]byte)
-	reasoningConfigurationHash := env.ReasoningConfigurationSHA256()
+	reasoningConfigurationHash := timing.Measure(ctx, timing.RequestAnalysis, env.ReasoningConfigurationSHA256)
 	if nativeResponsesHash, ok := ctx.Value(nativeResponsesReasoningHashContextKey{}).(string); ok {
 		reasoningConfigurationHash = nativeResponsesHash
 	}
-	toolConfigurationHash := env.ToolConfigurationSHA256()
+	toolConfigurationHash := timing.Measure(ctx, timing.RequestAnalysis, env.ToolConfigurationSHA256)
 	if nativeResponsesHash, ok := ctx.Value(nativeResponsesToolHashContextKey{}).(string); ok {
 		toolConfigurationHash = nativeResponsesHash
 	}
@@ -145,7 +146,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 	outputReserveOAI, prefiltered := prefilterTurn(ctx, s, turnPrefilterInput{
 		env: env, feats: feats, eligibility: eligibility, header: r.Header, log: log,
 	})
-	inboundLastUser := env.LastUserMessage()
+	inboundLastUser := timing.Measure(ctx, timing.RequestAnalysis, env.LastUserMessage)
 	inboundUserPromptOpenAI := routingEndsWithUserPrompt(ctx, env)
 	overflowEstimateOAI := prefiltered.OverflowEstimate
 	feats, routingPromptText, routingMessages := routingTurnInputForRequest(ctx, env, feats, promptText)
@@ -193,7 +194,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 	}
 
 	setDecisionHeaders(w.Header(), decision)
-	setContextEstimateHeaders(w.Header(), env.ContextOverflowTokenEstimate(), outputReserveOAI)
+	setContextEstimateHeaders(w.Header(), timing.Measure(ctx, timing.RequestAnalysis, env.ContextOverflowTokenEstimate), outputReserveOAI)
 	s.setFeedbackLinkHeader(ctx, w, facts.InstallationID, facts.ExternalID, facts.RequestID, auth.UserIDFrom(ctx))
 
 	reqPricing, _ := catalog.PrimaryPriceFor(s.baselineFor(ctx, feats.Model))
@@ -212,7 +213,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 		SessionAffinity:          sessionAffinityHint(routeRes.SessionKey),
 		EnableServerSideFallback: s.rescueConfig.AnthropicServerSideFallbackEnabled(ctx),
 		StripThinkingHistory:     routeRes.StripsAllThinkingHistory(),
-		EnableExtendedContext:    shouldEnableExtendedContext(env.FullTokenEstimate(), outputReserveOAI),
+		EnableExtendedContext:    shouldEnableExtendedContext(timing.Measure(ctx, timing.RequestAnalysis, env.FullTokenEstimate), outputReserveOAI),
 	}
 	effortServed := s.resolveEffort(ctx, decision, opts.Capabilities, routeRes.EscalateEffort)
 	effortServed.Apply(&opts)
@@ -226,10 +227,10 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 			Provider:       decision.Provider,
 			Capabilities:   opts.Capabilities,
 			HasTools:       feats.HasTools,
-			ChatOnlyParams: env.RequiresChatCompletionsParams(opts.Capabilities),
+			ChatOnlyParams: requiresChatCompletions(ctx, env, opts.Capabilities),
 			Broad:          s.ingress.ResponsesBroad(ctx),
 		}) && !s.engine.GatewayCaps().LacksResponses(responsesEndpointKey)
-		if !env.RequiresChatCompletionsParams(opts.Capabilities) && !s.engine.GatewayCaps().LacksResponses(responsesEndpointKey) && s.supportsSubscriptionTransport(decision.Provider) &&
+		if !requiresChatCompletions(ctx, env, opts.Capabilities) && !s.engine.GatewayCaps().LacksResponses(responsesEndpointKey) && s.supportsSubscriptionTransport(decision.Provider) &&
 			(credentials.ServedOnCodexSubscription(resolvedCtx) || credentials.ManagedSubscriptionCanServe(ctx, decision.Provider, decision.Model)) {
 			openAIResponsesEndpoint = true
 		}

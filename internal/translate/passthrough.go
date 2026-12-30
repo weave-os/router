@@ -5,9 +5,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
-
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 )
@@ -65,7 +63,7 @@ func (e *RequestEnvelope) PrepareAnthropicVerbatim(in http.Header, opts EmitOpti
 		return providers.PreparedRequest{}, err
 	}
 	if verbatimServerSideFallback(body, opts) {
-		if body, err = sjson.SetBytes(body, "fallbacks", "default"); err != nil {
+		if body, err = jsonpath.SetBytes(body, "fallbacks", "default"); err != nil {
 			return providers.PreparedRequest{}, fmt.Errorf("set fallbacks: %w", err)
 		}
 		beta = ensureBetaToken(beta, serverSideFallbackBeta)
@@ -79,10 +77,10 @@ func (e *RequestEnvelope) PrepareAnthropicVerbatim(in http.Header, opts EmitOpti
 func (e *RequestEnvelope) WithClientThinking(body []byte) ([]byte, error) {
 	for _, key := range []string{"thinking", "output_config"} {
 		var err error
-		if v := gjson.GetBytes(e.body, key); v.Exists() {
-			body, err = sjson.SetRawBytes(body, key, []byte(v.Raw))
+		if v := jsonpath.GetBytes(e.body, key); v.Exists() {
+			body, err = jsonpath.SetRawBytes(body, key, []byte(v.Raw))
 		} else {
-			body, err = sjson.DeleteBytes(body, key)
+			body, err = jsonpath.DeleteBytes(body, key)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("restore %s: %w", key, err)
@@ -92,24 +90,24 @@ func (e *RequestEnvelope) WithClientThinking(body []byte) ([]byte, error) {
 }
 
 func withModelThinkingOff(body []byte, off router.ThinkingOff) ([]byte, error) {
-	if off == router.ThinkingOffDisabled || gjson.GetBytes(body, "thinking.type").String() != "disabled" {
+	if off == router.ThinkingOffDisabled || jsonpath.GetBytes(body, "thinking.type").String() != "disabled" {
 		return body, nil
 	}
 	if off == router.ThinkingOffBetweenTools {
 		return setThinkingType(body, "between_tools")
 	}
 	body, err := setThinkingType(body, "adaptive")
-	if err != nil || gjson.GetBytes(body, "output_config.effort").Exists() {
+	if err != nil || jsonpath.GetBytes(body, "output_config.effort").Exists() {
 		return body, err
 	}
-	if body, err = sjson.SetBytes(body, "output_config.effort", effortLow); err != nil {
+	if body, err = jsonpath.SetBytes(body, "output_config.effort", effortLow); err != nil {
 		return nil, fmt.Errorf("set output_config.effort: %w", err)
 	}
 	return body, nil
 }
 
 func setThinkingType(body []byte, thinkingType string) ([]byte, error) {
-	out, err := sjson.SetRawBytes(body, "thinking", []byte(`{"type":"`+thinkingType+`"}`))
+	out, err := jsonpath.SetRawBytes(body, "thinking", []byte(`{"type":"`+thinkingType+`"}`))
 	if err != nil {
 		return nil, fmt.Errorf("set thinking: %w", err)
 	}
@@ -124,7 +122,7 @@ func ExtendedContextBeta(beta string, opts EmitOptions) string {
 }
 
 func ServerSideFallbackBeta(beta string, body []byte) string {
-	if gjson.GetBytes(body, "fallbacks").Exists() {
+	if jsonpath.GetBytes(body, "fallbacks").Exists() {
 		return ensureBetaToken(beta, serverSideFallbackBeta)
 	}
 	return beta
@@ -134,14 +132,14 @@ func verbatimServerSideFallback(body []byte, opts EmitOptions) bool {
 	return opts.EnableServerSideFallback &&
 		opts.TargetProvider == providers.ProviderAnthropic &&
 		opts.Capabilities.Supports(router.CapServerSideFallback) &&
-		!gjson.GetBytes(body, "fallbacks").Exists()
+		!jsonpath.GetBytes(body, "fallbacks").Exists()
 }
 
 func (e *RequestEnvelope) PrepareOpenAIVerbatim(opts EmitOptions) (providers.PreparedRequest, bool) {
-	if e.format != FormatOpenAI || opts.TargetModel != e.Model() || opts.StripPromptCacheKey && gjson.GetBytes(e.body, "prompt_cache_key").Exists() {
+	if e.format != FormatOpenAI || opts.TargetModel != e.Model() || opts.StripPromptCacheKey && jsonpath.GetBytes(e.body, "prompt_cache_key").Exists() {
 		return providers.PreparedRequest{}, false
 	}
-	if e.Stream() && opts.IncludeStreamUsage && !gjson.GetBytes(e.body, "stream_options.include_usage").Bool() {
+	if e.Stream() && opts.IncludeStreamUsage && !jsonpath.GetBytes(e.body, "stream_options.include_usage").Bool() {
 		return providers.PreparedRequest{}, false
 	}
 	return providers.PreparedRequest{Body: e.body, Headers: make(http.Header)}, true

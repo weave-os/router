@@ -6,7 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/tidwall/gjson"
+
+	"weave-os/router/internal/jsonpath"
 )
 
 func TestDevinForceModelRequiresMatchingSuccessfulSkill(t *testing.T) {
@@ -44,7 +45,7 @@ func TestDevinParentAndClearSkills(t *testing.T) {
 		{"unforce-model", "", "/unforce-model"},
 	} {
 		t.Run(tc.skill, func(t *testing.T) {
-			history := gjson.Parse(`[{"role":"user","content":"<!-- weave-router managed ` + tc.skill + ` skill -->"}]`).Array()
+			history := jsonpath.Parse(`[{"role":"user","content":"<!-- weave-router managed ` + tc.skill + ` skill -->"}]`).Array()
 			command := "/home/dev/.codex/skills/" + tc.skill + "/scripts/emit.sh" + tc.args
 			output := "Output from command in shell abc:\n " + tc.directive + "\n\n\nExit code: 0"
 			assert.Equal(t, tc.directive, devinSkillDirective(history, command, output))
@@ -54,7 +55,7 @@ func TestDevinParentAndClearSkills(t *testing.T) {
 
 func TestDevinQuotedSkillCommand(t *testing.T) {
 	const path = "/home/dev/.codex/skills/fm/scripts/emit.sh"
-	history := gjson.Parse(`[{"role":"user","content":"<!-- weave-router managed fm skill -->"}]`).Array()
+	history := jsonpath.Parse(`[{"role":"user","content":"<!-- weave-router managed fm skill -->"}]`).Array()
 	for _, tc := range []struct{ command, model string }{
 		{`"` + path + `" opus`, "opus"},
 		{`'` + path + `' 'opus' "high"`, "opus high"},

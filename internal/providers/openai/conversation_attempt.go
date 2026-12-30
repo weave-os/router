@@ -11,7 +11,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/httputil"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 type conversationAttempt struct {
@@ -36,7 +36,7 @@ func storedConversationAttempt(endpoint providers.Endpoint, codex bool, body []b
 	if endpoint != providers.EndpointResponses || codex {
 		return nil
 	}
-	ref := gjson.GetBytes(body, "conversation")
+	ref := jsonpath.GetBytes(body, "conversation")
 	if ref.Str == "" && ref.Get("id").Str == "" {
 		return nil
 	}
@@ -56,7 +56,7 @@ func (a *conversationAttempt) bodyError(ctx context.Context, readErr, err error,
 	}
 	if errors.Is(err, readErr) || errors.Is(err, httputil.ErrUpstreamIdleTimeout) ||
 		errors.Is(err, httputil.ErrUpstreamOutputStall) || errors.Is(err, httputil.ErrUpstreamSlowThroughput) {
-		if terminalErr != nil && gjson.ValidBytes(terminalErr.Body) {
+		if terminalErr != nil && jsonpath.ValidBytes(terminalErr.Body) {
 			return terminalErr
 		}
 		return providers.ConversationOutcomeUnknown(err)
