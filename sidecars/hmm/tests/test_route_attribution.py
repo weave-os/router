@@ -233,23 +233,26 @@ def test_package_policy_does_not_compute_attribution_without_a_debug_grant(
     monkeypatch: pytest.MonkeyPatch,
     debug_grant: dict[str, object],
 ) -> None:
-    result, _ = asyncio.run(
+    classification, _ = asyncio.run(
         _package_policy(package_classifier, monkeypatch).classify_with_timings(
             SYNTHETIC_TURN | debug_grant
         )
     )
 
     assert explained_features == []
-    assert result.debug is None
+    assert classification.debug is None
 
 
 def test_package_policy_returns_attribution_with_a_debug_grant(
     package_classifier: PackageClassifier, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    result, _ = asyncio.run(
+    classification, _ = asyncio.run(
         _package_policy(package_classifier, monkeypatch).classify_with_timings(
             SYNTHETIC_TURN | {"debug_enabled": True}
         )
     )
 
-    assert result.debug["attribution"]["chosen_label"] == result.predicted_label
+    assert (
+        classification.debug["attribution"]["chosen_label"]
+        == classification.predicted_label
+    )
