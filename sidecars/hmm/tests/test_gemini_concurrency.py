@@ -261,3 +261,52 @@ def test_element_chain_reads_packed_vectors_and_rejects_non_finite(
             match="state encoder returned a non-finite vector",
         ):
             sidecar._raw_feature_matrix(turns, [pack(first), pack(broken)])
+
+
+@pytest.mark.parametrize("fail_shared", [False, True])
+async def test_completed_embedding_is_reusable_while_peer_is_pending(
+    monkeypatch, fail_shared
+):
+    monkeypatch.setattr(agent_flow_sidecar, "EMBEDDING_CACHE_MAX_TEXTS", 1)
+    started, ready, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def fetch(texts, **kwargs):
+        calls.append(texts)
+        if "shared" in texts:
+            started.set()
+            await release.wait()
+            if fail_shared:
+                raise ValueError("shared fetch failed")
+        else:
+            ready.set()
+        return {text: [float(len(text))] for text in texts}, None
+
+    sidecar = CacheOnlySidecar(
+        workweave_dir=Path("."), bundle_dir=Path("unused"), embed_uncached=fetch
+    )
+    turn = agent_flow_sidecar.LiveFlowTurn
+    async with asyncio.timeout(2):
+        owner = asyncio.create_task(sidecar.embed("shared"))
+        await started.wait()
+        mixed = asyncio.create_task(sidecar.ainfer_turns([turn("shared"), turn("new")]))
+        await ready.wait()
+        try:
+            assert not mixed.done()
+            result, timing = await sidecar.ainfer_turns_with_timings([turn("new")])
+        finally:
+            release.set()
+            outcomes = await asyncio.gather(owner, mixed, return_exceptions=True)
+
+    assert calls == [["shared"], ["new"]]
+    assert result == [[3.0]]
+    assert timing.embed_cache_hits == 1
+    assert sidecar._embed_cache_misses_total == 2
+    if fail_shared:
+        assert all(isinstance(outcome, ValueError) for outcome in outcomes)
+        assert list(sidecar._embedding_cache) == ["new"]
+        assert sidecar._embed_cache_evictions_total == 0
+    else:
+        assert outcomes == [[[6.0]], [[6.0], [3.0]]]
+        assert list(sidecar._embedding_cache) == ["shared"]
+        assert sidecar._embed_cache_evictions_total == 1
