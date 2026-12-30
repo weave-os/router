@@ -313,7 +313,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 		collector = newCodexResponseCollector(w)
 		w = collector
 	}
-	providers.CopyUpstreamHeaders(w, resp)
+	copyServedHeaders(ctx, w, resp, r.Header)
 	w.WriteHeader(resp.StatusCode)
 	status := resp.StatusCode
 

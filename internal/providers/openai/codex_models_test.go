@@ -19,6 +19,7 @@ func TestFetchCodexModelCatalog_UsesCallerOAuth(t *testing.T) {
 		assert.Equal(t, "0.155.1", r.URL.Query().Get("client_version"))
 		assert.Equal(t, "Bearer subscription-token", r.Header.Get("Authorization"))
 		assert.Equal(t, "account-123", r.Header.Get("ChatGPT-Account-ID"))
+		w.Header().Set("ETag", `W/"account-catalog"`)
 		_, _ = w.Write([]byte(`{"models":[{"slug":"gpt-6-sol"}]}`))
 	}))
 	defer upstream.Close()
@@ -29,7 +30,8 @@ func TestFetchCodexModelCatalog_UsesCallerOAuth(t *testing.T) {
 	})
 	catalog, err := client.FetchCodexModelCatalog(ctx, "0.155.1")
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"models":[{"slug":"gpt-6-sol"}]}`, string(catalog))
+	assert.JSONEq(t, `{"models":[{"slug":"gpt-6-sol"}]}`, string(catalog.Body))
+	assert.Equal(t, `W/"account-catalog"`, catalog.ETag)
 }
 
 func TestFetchCodexModelCatalog_RejectsUnpairedCredential(t *testing.T) {

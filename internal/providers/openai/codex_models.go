@@ -8,18 +8,21 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"weave-os/router/internal/providers"
+	"weave-os/router/internal/requestcontext"
 )
 
 const maxCodexModelCatalogBytes = 1 << 20
 
-func (c *Client) FetchCodexModelCatalog(ctx context.Context, clientVersion string) ([]byte, error) {
+func (c *Client) FetchCodexModelCatalog(ctx context.Context, clientVersion string) (providers.CodexModelCatalog, error) {
 	creds := codexSubscriptionCreds(ctx)
 	if creds == nil {
-		return nil, errors.New("codex model discovery requires ChatGPT OAuth and account ID")
+		return providers.CodexModelCatalog{}, errors.New("codex model discovery requires ChatGPT OAuth and account ID")
 	}
 	endpoint, err := url.Parse(c.codexBaseURL + "/models")
 	if err != nil {
-		return nil, fmt.Errorf("parse Codex models endpoint: %w", err)
+		return providers.CodexModelCatalog{}, fmt.Errorf("parse Codex models endpoint: %w", err)
 	}
 	query := endpoint.Query()
 	if clientVersion != "" {
@@ -30,7 +33,7 @@ func (c *Client) FetchCodexModelCatalog(ctx context.Context, clientVersion strin
 	defer cancel()
 	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
-		return nil, fmt.Errorf("build Codex models request: %w", err)
+		return providers.CodexModelCatalog{}, fmt.Errorf("build Codex models request: %w", err)
 	}
 	request.Header.Set("Authorization", "Bearer "+string(creds.APIKey))
 	request.Header.Set(codexAccountIDHeader, string(creds.AccountID))
@@ -38,18 +41,23 @@ func (c *Client) FetchCodexModelCatalog(ctx context.Context, clientVersion strin
 	request.Header.Set(codexUserAgentHeader, codexUserAgentValue)
 	response, err := c.http.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("fetch Codex models: %w", err)
+		return providers.CodexModelCatalog{}, fmt.Errorf("fetch Codex models: %w", err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("codex models endpoint returned HTTP %d", response.StatusCode)
+		return providers.CodexModelCatalog{}, fmt.Errorf("codex models endpoint returned HTTP %d", response.StatusCode)
 	}
 	catalog, err := io.ReadAll(io.LimitReader(response.Body, maxCodexModelCatalogBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("read Codex models: %w", err)
+		return providers.CodexModelCatalog{}, fmt.Errorf("read Codex models: %w", err)
 	}
 	if len(catalog) > maxCodexModelCatalogBytes {
-		return nil, fmt.Errorf("codex model catalog exceeds %d bytes", maxCodexModelCatalogBytes)
+		return providers.CodexModelCatalog{}, fmt.Errorf("codex model catalog exceeds %d bytes", maxCodexModelCatalogBytes)
 	}
-	return catalog, nil
+	return providers.CodexModelCatalog{Body: catalog, ETag: response.Header.Get("ETag")}, nil
+}
+
+func copyServedHeaders(ctx context.Context, w http.ResponseWriter, upstream *http.Response, inbound http.Header) {
+	requestcontext.ScopeCodexCatalogHint(ctx, upstream.Header, inbound)
+	providers.CopyUpstreamHeaders(w, upstream)
 }
