@@ -2,7 +2,6 @@ package translate
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 
 	"weave-os/router/internal/jsonpath"
@@ -90,20 +89,40 @@ func isRouterReasoningItem(item jsonpath.Result) bool {
 	return content.Type == jsonpath.Null || (content.IsArray() && len(content.Array()) == 0)
 }
 
+func isRouterOwnedReasoning(item jsonpath.Result) bool {
+	_, _, isSignatureCarrier := parseGeminiSignatureCarrier(item)
+	return isSignatureCarrier || isRouterReasoningItem(item)
+}
+
 func StripRouterReasoningFromResponsesInput(body []byte) ([]byte, error) {
-	items := jsonpath.GetBytes(body, "input").Array()
-	out := body
-	for index := len(items) - 1; index >= 0; index-- {
-		if _, _, isSignatureCarrier := parseGeminiSignatureCarrier(items[index]); !isRouterReasoningItem(items[index]) && !isSignatureCarrier {
-			continue
-		}
-		stripped, err := jsonpath.DeleteBytes(out, "input."+strconv.Itoa(index))
-		if err != nil {
-			return nil, fmt.Errorf("strip router reasoning input %d: %w", index, err)
-		}
-		out = stripped
+	if !bodyMayContainRouterReasoning(body) {
+		return body, nil
 	}
-	return out, nil
+	input := jsonpath.GetBytes(body, "input")
+	if !input.IsArray() {
+		return stripLoneRouterReasoningInput(body, input)
+	}
+	remover := responsesItemRemover{rw: bodySpanRewriter{body: body}}
+	input.ForEach(func(_, item jsonpath.Result) bool {
+		if isRouterOwnedReasoning(item) {
+			remover.remove(item)
+		} else {
+			remover.keep(item)
+		}
+		return true
+	})
+	return remover.finish(), nil
+}
+
+func stripLoneRouterReasoningInput(body []byte, input jsonpath.Result) ([]byte, error) {
+	if !isRouterOwnedReasoning(input) {
+		return body, nil
+	}
+	stripped, err := jsonpath.DeleteBytes(body, "input.0")
+	if err != nil {
+		return nil, fmt.Errorf("strip router reasoning from lone Responses input: %w", err)
+	}
+	return stripped, nil
 }
 
 func (r *ResponsesConversion) addReasoningInput(item jsonpath.Result, path string) {

@@ -270,50 +270,48 @@ func StripRouterCommandsFromResponsesInput(body []byte) ([]byte, error) {
 	if !input.IsArray() {
 		return body, nil
 	}
-	out := body
-	changed := false
-	for itemIndex, item := range input.Array() {
+	rw := bodySpanRewriter{body: body}
+	var stripErr error
+	input.ForEach(func(_, item jsonpath.Result) bool {
 		typ := item.Get("type").Str
 		if typ != "function_call_output" && typ != "custom_tool_call_output" {
-			continue
+			return true
 		}
 		output := item.Get("output")
 		if output.Type == jsonpath.String {
-			stripped, found := stripRouterCommandText(output.Str)
-			if !found {
-				continue
-			}
-			var err error
-			out, err = jsonpath.SetBytes(out, "input."+strconv.Itoa(itemIndex)+".output", stripped)
-			if err != nil {
-				return nil, fmt.Errorf("strip router command from Responses tool output: %w", err)
-			}
-			changed = true
-			continue
+			stripErr = stripRouterCommandMember(&rw, item, "output", output)
+			return stripErr == nil
 		}
 		if !output.IsArray() {
-			continue
+			return true
 		}
-		for partIndex, part := range output.Array() {
-			if part.Get("type").Str != "input_text" {
-				continue
+		output.ForEach(func(_, part jsonpath.Result) bool {
+			if part.Get("type").Str == "input_text" {
+				stripErr = stripRouterCommandMember(&rw, part, "text", part.Get("text"))
 			}
-			stripped, found := stripRouterCommandText(part.Get("text").Str)
-			if !found {
-				continue
-			}
-			var err error
-			out, err = jsonpath.SetBytes(out, "input."+strconv.Itoa(itemIndex)+".output."+strconv.Itoa(partIndex)+".text", stripped)
-			if err != nil {
-				return nil, fmt.Errorf("strip router command from Responses tool output part: %w", err)
-			}
-			changed = true
-		}
+			return stripErr == nil
+		})
+		return stripErr == nil
+	})
+	if stripErr != nil {
+		return nil, fmt.Errorf("strip router command from Responses tool output: %w", stripErr)
 	}
-	if !changed {
-		return body, nil
+	return rw.finish(), nil
+}
+
+func stripRouterCommandMember(rw *bodySpanRewriter, owner jsonpath.Result, member string, text jsonpath.Result) error {
+	stripped, found := stripRouterCommandText(text.Str)
+	if !found {
+		return nil
 	}
-	return out, nil
+	edited, err := jsonpath.Set(owner.Raw, member, stripped)
+	if err != nil {
+		return err
+	}
+	rw.advanceTo(owner.Index)
+	rw.buf = append(rw.buf, edited...)
+	rw.cursor = owner.Index + len(owner.Raw)
+	return nil
 }
 
 func stripRouterCommandText(text string) (string, bool) {

@@ -32,11 +32,10 @@ func (e *RequestEnvelope) StripHistoricalCommands(supportsSubagents bool) (int, 
 	default:
 		return 0, nil
 	}
-	msgs := jsonpath.GetBytes(e.body, "messages")
-	if !msgs.IsArray() {
+	msgs, ok := e.historicalCommandCandidateMessages()
+	if !ok {
 		return 0, nil
 	}
-	e.captureThreadDiscriminator()
 	messages := msgs.Array()
 	lastUserIdx := trailingUserTurnIndex(messages, func(msg jsonpath.Result) bool {
 		return msg.Get("role").String() == "user"
@@ -353,6 +352,18 @@ func StripHistoricalCommandsFromResponsesInput(body []byte, supportsSubagents bo
 		return nil, fmt.Errorf("strip historical router commands from Responses input: %w", err)
 	}
 	return out, nil
+}
+
+func (e *RequestEnvelope) historicalCommandCandidateMessages() (jsonpath.Result, bool) {
+	msgs := jsonpath.GetBytes(e.body, "messages")
+	if !msgs.IsArray() {
+		return jsonpath.Result{}, false
+	}
+	e.captureThreadDiscriminator()
+	if !bodyMayContainDirective(e.body) {
+		return jsonpath.Result{}, false
+	}
+	return msgs, true
 }
 
 func responsesUserMessage(item jsonpath.Result) bool {

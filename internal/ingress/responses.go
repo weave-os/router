@@ -22,11 +22,18 @@ func (Responses) DispatchBodies(ctx context.Context, body []byte, clientApp stri
 	if !requestcontext.SupportsResponsesTerminalSurfaces(clientApp) {
 		return nativeBody, body, nil
 	}
-	nativeBody, err = stripResponsesTerminalArtifacts(nativeBody, clientApp == requestcontext.ClientAppCodex)
+	preVisualNative, err := translate.StripDirectivesFromResponsesInput(nativeBody, clientApp == requestcontext.ClientAppCodex)
 	if err != nil {
 		return nil, nil, err
 	}
 	conversionBody, err = stripResponsesVisualArtifacts(body)
+	if err != nil {
+		return nil, nil, err
+	}
+	if sameByteSlice(preVisualNative, body) {
+		return conversionBody, conversionBody, nil
+	}
+	nativeBody, err = stripResponsesVisualArtifacts(preVisualNative)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -81,14 +88,9 @@ func stripResponsesVisualArtifacts(body []byte) ([]byte, error) {
 	return stripped, nil
 }
 
-func stripResponsesTerminalArtifacts(body []byte, codex bool) ([]byte, error) {
-	stripped, err := translate.StripRouterCommandsFromResponsesInput(body)
-	if err != nil {
-		return nil, fmt.Errorf("strip Responses router command: %w", err)
+func sameByteSlice(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
 	}
-	stripped, err = translate.StripHistoricalCommandsFromResponsesInput(stripped, codex)
-	if err != nil {
-		return nil, err
-	}
-	return stripResponsesVisualArtifacts(stripped)
+	return len(a) == 0 || &a[0] == &b[0]
 }
