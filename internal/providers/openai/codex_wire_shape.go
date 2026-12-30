@@ -86,7 +86,31 @@ func disableCodexStore(body []byte) ([]byte, error) {
 }
 
 func demoteCodexSystemItems(body []byte) ([]byte, error) {
-	for i, item := range jsonpath.GetBytes(body, "input").Array() {
+	input := jsonpath.GetBytes(body, "input")
+	var systemRoles []jsonpath.Result
+	for _, item := range input.Array() {
+		if role := item.Get("role"); role.Str == "system" {
+			systemRoles = append(systemRoles, role)
+		}
+	}
+	if len(systemRoles) == 0 {
+		return body, nil
+	}
+	if !input.IsArray() || !jsonpath.ValidBytes(body) {
+		return demoteCodexSystemItemsByPath(body, input)
+	}
+	demoted := make([]byte, 0, len(body)+len(systemRoles)*len(`"developer"`))
+	copied := 0
+	for _, role := range systemRoles {
+		demoted = append(demoted, body[copied:role.Index]...)
+		demoted = append(demoted, `"developer"`...)
+		copied = role.Index + len(role.Raw)
+	}
+	return append(demoted, body[copied:]...), nil
+}
+
+func demoteCodexSystemItemsByPath(body []byte, input jsonpath.Result) ([]byte, error) {
+	for i, item := range input.Array() {
 		if item.Get("role").Str != "system" {
 			continue
 		}
