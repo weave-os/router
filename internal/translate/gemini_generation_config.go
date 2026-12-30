@@ -6,29 +6,29 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
-func mergeGeminiGenerationConfig(root gjson.Result, thinking string) ([]byte, error) {
+func mergeGeminiGenerationConfig(root jsonpath.Result, thinking string) ([]byte, error) {
 	body, config := newJSONWriter(), newJSONWriter()
 	body.Obj()
 	config.Obj()
-	seen := make(map[string]gjson.Result)
+	seen := make(map[string]jsonpath.Result)
 	var err error
-	root.ForEach(func(key, value gjson.Result) bool {
+	root.ForEach(func(key, value jsonpath.Result) bool {
 		if key.Str != "generationConfig" && key.Str != "generation_config" {
 			body.Key(key.Str)
 			body.Raw(value.Raw)
 			return true
 		}
-		if value.Type == gjson.Null {
+		if value.Type == jsonpath.Null {
 			return true
 		}
 		if !value.IsObject() {
 			err = ErrGeminiGenerationConfigAmbiguous
 			return false
 		}
-		value.ForEach(func(field, setting gjson.Result) bool {
+		value.ForEach(func(field, setting jsonpath.Result) bool {
 			name := geminiConfigFieldName(field.Str)
 			if name == "thinkingConfig" {
 				return true
@@ -80,7 +80,7 @@ func geminiConfigFieldName(name string) string {
 	return canonical.String()
 }
 
-func geminiConfigValuesEqual(left, right gjson.Result) bool {
+func geminiConfigValuesEqual(left, right jsonpath.Result) bool {
 	if left.Raw == right.Raw {
 		return true
 	}
@@ -88,11 +88,11 @@ func geminiConfigValuesEqual(left, right gjson.Result) bool {
 		return false
 	}
 	switch left.Type {
-	case gjson.Number:
+	case jsonpath.Number:
 		return geminiJSONNumbersEqual(left.Raw, right.Raw)
-	case gjson.String:
+	case jsonpath.String:
 		return left.Str == right.Str
-	case gjson.JSON:
+	case jsonpath.JSON:
 		if left.IsArray() || right.IsArray() {
 			return left.IsArray() && right.IsArray() && slices.EqualFunc(left.Array(), right.Array(), geminiConfigValuesEqual)
 		}

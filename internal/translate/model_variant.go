@@ -3,8 +3,7 @@ package translate
 import (
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const contextWindowVariantTag = "[1m]"
@@ -25,11 +24,11 @@ func StripProviderPrefix(model, provider string) (stripped string, hadPrefix boo
 }
 
 func StripProviderPrefixInBody(body []byte, provider string) (out []byte, hadPrefix bool, err error) {
-	stripped, had := StripProviderPrefix(gjson.GetBytes(body, "model").String(), provider)
+	stripped, had := StripProviderPrefix(jsonpath.GetBytes(body, "model").String(), provider)
 	if !had {
 		return body, false, nil
 	}
-	out, err = sjson.SetBytes(body, "model", stripped)
+	out, err = jsonpath.SetBytes(body, "model", stripped)
 	if err != nil {
 		return body, true, err
 	}
@@ -37,11 +36,11 @@ func StripProviderPrefixInBody(body []byte, provider string) (out []byte, hadPre
 }
 
 func CanonicalizeModelInBody(body []byte) (out []byte, hadVariantTag bool, err error) {
-	canonical, had := CanonicalModel(gjson.GetBytes(body, "model").String())
+	canonical, had := CanonicalModel(jsonpath.GetBytes(body, "model").String())
 	if !had {
 		return body, false, nil
 	}
-	out, err = sjson.SetBytes(body, "model", canonical)
+	out, err = jsonpath.SetBytes(body, "model", canonical)
 	if err != nil {
 		return body, true, err
 	}

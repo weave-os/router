@@ -14,7 +14,7 @@ import (
 )
 
 type ForceModelBinder interface {
-	Binding(ctx context.Context, model, provider string) (binding, refusalReason string, refused bool)
+	Binding(ctx context.Context, model, provider string) (binding string, refusal *ForceRefusal)
 }
 
 type ForceModelResolver interface {
@@ -107,17 +107,17 @@ func (c ForceModelCommand) force(ctx context.Context, req ForceModelRequest) (Fo
 		return ForceModelOutcome{Rejection: ForceModelUnknown, InputModel: cmd.Model, Suggestion: suggestion}, nil
 	}
 
-	binding, refusalReason, refused := c.Resolver.Binding(ctx, canonicalModel, provider)
-	if refused {
+	binding, refusal := c.Resolver.Binding(ctx, canonicalModel, provider)
+	if refusal != nil {
 		log.Warn("/force-model: rejected excluded model",
 			"input_model", cmd.Model,
 			"canonical_model", canonicalModel,
 			"provider", provider,
-			"reason", refusalReason,
+			"reason", refusal.Reason,
 			"force_model_session_key_hex", fmt.Sprintf("%x", req.ForceModelSessionKey),
 			"role", routingpolicy.ForceModelSessionRole,
 		)
-		return ForceModelOutcome{Rejection: ForceModelExcluded, Reason: refusalReason}, nil
+		return ForceModelOutcome{Rejection: ForceModelExcluded, Reason: refusal.Reason}, nil
 	}
 
 	if err := c.Controls.ClearLegacyPins(ctx, req.InstallationID, req.ThreadSessionKey); err != nil {

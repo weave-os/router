@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/proxy"
@@ -60,7 +60,7 @@ func exerciseGeminiCandidatePolicies(t *testing.T, stream bool, mode proxy.Trans
 			require.Equal(t, tc.status, trace.Response.Status)
 			if tc.status != http.StatusOK {
 				require.Empty(t, trace.Attempts)
-				require.Equal(t, int64(tc.status), gjson.GetBytes(h.lastResponseBody, "error.code").Int())
+				require.Equal(t, int64(tc.status), jsonpath.GetBytes(h.lastResponseBody, "error.code").Int())
 				return
 			}
 			require.Len(t, trace.Attempts, 1)
@@ -72,7 +72,7 @@ func exerciseGeminiCandidatePolicies(t *testing.T, stream bool, mode proxy.Trans
 			if tc.provider == providers.ProviderGoogle {
 				outbound, err := json.Marshal(trace.Attempts[0].Body)
 				require.NoError(t, err)
-				require.Equal(t, int64(2), gjson.GetBytes(outbound, "generationConfig.candidateCount").Int())
+				require.Equal(t, int64(2), jsonpath.GetBytes(outbound, "generationConfig.candidateCount").Int())
 			}
 		})
 	}
@@ -132,8 +132,8 @@ func completedGeminiCandidateIndexes(t *testing.T, body []byte, stream bool) []i
 	}
 	completed := map[int64]struct{}{}
 	for _, frame := range frames {
-		require.False(t, gjson.Get(frame, "error").Exists())
-		for _, candidate := range gjson.Get(frame, "candidates").Array() {
+		require.False(t, jsonpath.Get(frame, "error").Exists())
+		for _, candidate := range jsonpath.Get(frame, "candidates").Array() {
 			if candidate.Get("finishReason").Exists() {
 				completed[candidate.Get("index").Int()] = struct{}{}
 			}
@@ -179,10 +179,10 @@ func TestGeminiCandidateCount_ForcedEffortWithConfigAliases(t *testing.T) {
 				require.Len(t, trace.Attempts, 1)
 				outbound, err := json.Marshal(trace.Attempts[0].Body)
 				require.NoError(t, err)
-				require.Equal(t, int64(2), gjson.GetBytes(outbound, "generationConfig.candidateCount").Int())
-				require.Equal(t, "0.3", gjson.GetBytes(outbound, "generationConfig.temperature").Raw)
-				require.Equal(t, int64(1024), gjson.GetBytes(outbound, "generationConfig.thinkingConfig.thinkingBudget").Int())
-				require.False(t, gjson.GetBytes(outbound, "generation_config").Exists())
+				require.Equal(t, int64(2), jsonpath.GetBytes(outbound, "generationConfig.candidateCount").Int())
+				require.Equal(t, "0.3", jsonpath.GetBytes(outbound, "generationConfig.temperature").Raw)
+				require.Equal(t, int64(1024), jsonpath.GetBytes(outbound, "generationConfig.thinkingConfig.thinkingBudget").Int())
+				require.False(t, jsonpath.GetBytes(outbound, "generation_config").Exists())
 				require.Equal(t, []int64{0, 1}, completedGeminiCandidateIndexes(t, h.lastResponseBody, stream))
 			})
 			t.Run("conflicting counts are rejected before dispatch", func(t *testing.T) {
@@ -192,8 +192,8 @@ func TestGeminiCandidateCount_ForcedEffortWithConfigAliases(t *testing.T) {
 				trace := h.serve(t, ingressGemini, req)
 				require.Equal(t, http.StatusBadRequest, trace.Response.Status)
 				require.Empty(t, trace.Attempts)
-				require.Equal(t, "INVALID_ARGUMENT", gjson.GetBytes(h.lastResponseBody, "error.status").String())
-				require.Contains(t, gjson.GetBytes(h.lastResponseBody, "error.message").String(), "generationConfig")
+				require.Equal(t, "INVALID_ARGUMENT", jsonpath.GetBytes(h.lastResponseBody, "error.status").String())
+				require.Contains(t, jsonpath.GetBytes(h.lastResponseBody, "error.message").String(), "generationConfig")
 			})
 		})
 	}

@@ -2,6 +2,8 @@ package floor
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -213,6 +215,34 @@ func TestQwenEscalationDoesNotRequireSwitchyardActiveRollout(t *testing.T) {
 	turn := service.beginLLMEscalation(ctx, escalationTestEnvelope(t, 1), router.Request{}, &requestResult)
 	require.NotNil(t, turn)
 	require.True(t, turn.active)
+}
+
+func TestQwenEscalationHistoryCapKeepsTheMarshaledBoundary(t *testing.T) {
+	service := newTestService().
+		WithLLMEscalation(&llmEscalationStoreStub{}, nil).
+		WithQwenEscalation(&blockingEscalationJudge{})
+	ctx := flags.WithOverrides(router.WithStrategy(context.Background(), router.StrategyHMMEmbedding), flags.Overrides{Strings: map[flags.Key]string{
+		flags.KeyEscalationActiveClassifier: string(flags.EscalationClassifierLLM),
+	}})
+	begin := func(textBytes int) *llmTurn {
+		env, err := translate.ParseAnthropic([]byte(`{"model":"claude-opus-4-8","messages":[{"role":"user","content":"` + strings.Repeat("a", textBytes) + `"}]}`))
+		require.NoError(t, err)
+		return service.beginLLMEscalation(ctx, env, router.Request{}, &testResult{Strategy: router.StrategyHMMEmbedding, InstallationID: uuid.New(), TurnType: turntype.MainLoop})
+	}
+	small := begin(1)
+	require.NotNil(t, small)
+	encodedSmall, err := json.Marshal(small.observation)
+	require.NoError(t, err)
+	textAtCap := HistoryMaxBytes - len(encodedSmall) + 1
+
+	atCap := begin(textAtCap)
+	require.NotNil(t, atCap)
+	encodedAtCap, err := json.Marshal(atCap.observation)
+	require.NoError(t, err)
+	require.Len(t, encodedAtCap, HistoryMaxBytes)
+	require.Equal(t, sha256.Sum256(encodedAtCap), atCap.boundary)
+
+	require.Nil(t, begin(textAtCap+1))
 }
 
 func TestQwenEscalationReadsCodexToolOutcomesFromNativeResponses(t *testing.T) {

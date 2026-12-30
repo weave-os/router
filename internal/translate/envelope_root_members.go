@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const MaxJSONNestingDepth = 256
@@ -13,7 +13,7 @@ func ValidateJSONObject(body []byte) error {
 	if jsonNestingDepthExceeded(body, MaxJSONNestingDepth) {
 		return fmt.Errorf("%w: nesting depth exceeds %d", ErrNotJSONObject, MaxJSONNestingDepth)
 	}
-	if !gjson.ValidBytes(body) {
+	if !jsonpath.ValidBytes(body) {
 		return fmt.Errorf("%w: invalid JSON", ErrNotJSONObject)
 	}
 	seen := make(map[string]struct{}, 8)

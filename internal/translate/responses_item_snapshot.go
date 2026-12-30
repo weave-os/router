@@ -6,21 +6,20 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 type ResponsesItemSnapshot struct {
 	items map[int64]json.RawMessage
 }
 
-func (s *ResponsesItemSnapshot) Observe(event gjson.Result) {
+func (s *ResponsesItemSnapshot) Observe(event jsonpath.Result) {
 	if event.Get("type").Str != string(responsesOutputItemDone) {
 		return
 	}
 	index := event.Get("output_index")
 	item := event.Get("item")
-	if index.Type != gjson.Number || !item.IsObject() {
+	if index.Type != jsonpath.Number || !item.IsObject() {
 		return
 	}
 	if s.items == nil {
@@ -30,7 +29,7 @@ func (s *ResponsesItemSnapshot) Observe(event gjson.Result) {
 }
 
 func (s *ResponsesItemSnapshot) Backfill(payload []byte, path string) ([]byte, bool) {
-	output := gjson.GetBytes(payload, path)
+	output := jsonpath.GetBytes(payload, path)
 	if len(s.items) == 0 || !output.IsArray() || len(output.Array()) > 0 {
 		return payload, false
 	}
@@ -39,7 +38,7 @@ func (s *ResponsesItemSnapshot) Backfill(payload []byte, path string) ([]byte, b
 	for _, index := range indexes {
 		items = append(items, string(s.items[index]))
 	}
-	backfilled, err := sjson.SetRawBytes(payload, path, []byte("["+strings.Join(items, ",")+"]"))
+	backfilled, err := jsonpath.SetRawBytes(payload, path, []byte("["+strings.Join(items, ",")+"]"))
 	if err != nil {
 		return payload, false
 	}

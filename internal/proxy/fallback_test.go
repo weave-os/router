@@ -19,6 +19,7 @@ import (
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/providers/httputil"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
@@ -94,6 +95,22 @@ func responseHeaderTimeoutErr(t *testing.T) error {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.Contains(t, err.Error(), "timeout awaiting response headers")
 	return err
+}
+
+func connectTimeoutErr(t *testing.T) error {
+	t.Helper()
+	// Expire only the dial budget, independent of the clock resolution.
+	client := httputil.NewClient(httputil.NewTransport(-time.Second, time.Second))
+	request, buildErr := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:1", nil)
+	require.NoError(t, buildErr)
+	resp, err := client.Do(request)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+
+	require.Error(t, err)
+	require.NoError(t, t.Context().Err())
+	return fmt.Errorf("upstream call: %w", err)
 }
 
 func TestDispatchWithFallback_PrimarySucceedsNoRetry(t *testing.T) {
@@ -242,10 +259,17 @@ func TestDispatchWithFallback_SchemaRejectionDoesNotFailoverCrossBinding(t *test
 	assert.Equal(t, 0, fallback.calls, "no cross-binding failover within the dispatch loop")
 }
 
+func TestConnectTimeoutIsAnUpstreamFailure(t *testing.T) {
+	err := connectTimeoutErr(t)
+
+	assert.True(t, isRescuedPrimaryFailure(err))
+	assert.Equal(t, dispatch.StreamFailureUpstreamTimeout, dispatch.ClassifyStreamFailure(err, ""))
+}
+
 func TestDispatchWithFallback_RetriesOnTransportError(t *testing.T) {
 	primary := &fakeClient{
 		name:     "fireworks",
-		outcomes: []fakeOutcome{{err: errors.New("upstream call: dial tcp: i/o timeout")}},
+		outcomes: []fakeOutcome{{err: connectTimeoutErr(t)}},
 	}
 	fallback := &fakeClient{
 		name:     "openrouter",
@@ -281,6 +305,7 @@ func TestDispatchWithFallback_RetriesOnTransportError(t *testing.T) {
 	assert.Equal(t, 1, winnerIdx)
 	assert.Equal(t, 1, primary.calls)
 	assert.Equal(t, 1, fallback.calls)
+	assert.Equal(t, "rescued", rec.Body.String())
 }
 
 func TestDispatchWithFallback_RetriesOnResponseHeaderTimeout(t *testing.T) {

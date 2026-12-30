@@ -10,11 +10,10 @@ import (
 	"time"
 
 	"weave-os/router/internal/ingress"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/translate"
-
-	"github.com/tidwall/gjson"
 )
 
 type StreamFailureClass string
@@ -198,7 +197,7 @@ func (o *StreamCutObserver) scan(p []byte) {
 			break
 		}
 		o.frames++
-		eventType, data := sse.ParseEvent(event)
+		eventType, data := sse.ParseJSONEvent(event)
 		if len(eventType) > 0 {
 			o.lastEvent = string(eventType)
 		}
@@ -206,7 +205,7 @@ func (o *StreamCutObserver) scan(p []byte) {
 		case "content_block_stop":
 			o.blocksCompleted++
 		case "content_block_start":
-			switch gjson.GetBytes(data, "content_block.type").String() {
+			switch jsonpath.GetBytes(data, "content_block.type").String() {
 			case "thinking", "redacted_thinking":
 			default:
 				o.outputBlockStarted = true

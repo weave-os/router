@@ -15,6 +15,7 @@ import (
 	"weave-os/router/internal/router/planner"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/telemetry/turnrecord"
+	"weave-os/router/internal/timing"
 )
 
 func applyClientGitContextTelemetry(ctx context.Context, params *turnrecord.InsertTelemetryParams, firstTurn bool, systemBlocks []string) {
@@ -160,6 +161,8 @@ func (s attemptSink) RecordAttempt(ctx context.Context, event inference.AttemptE
 	if installationID == "" {
 		return
 	}
+	stage := timing.PathFrom(ctx).Start(timing.Bookkeeping)
+	defer stage.End()
 	if err := s.store.InsertInferenceAttempt(context.WithoutCancel(ctx), telemetry.InsertInferenceAttemptParams{
 		InstallationID: installationID,
 		Event:          event,

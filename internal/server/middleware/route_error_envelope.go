@@ -6,10 +6,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/render"
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 
 	"weave-os/router/internal/flags"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/refusal"
 )
 
@@ -109,7 +108,7 @@ func (w *routeErrorEnvelopeWriter) flush() {
 }
 
 func withRouteErrorCode(status int, raw []byte) []byte {
-	errField := gjson.GetBytes(raw, "error")
+	errField := jsonpath.GetBytes(raw, "error")
 	if !errField.IsObject() {
 		return raw
 	}
@@ -120,7 +119,7 @@ func withRouteErrorCode(status int, raw []byte) []byte {
 	if errField.Get("code").Exists() && routeErrorCode(status, code) == code {
 		return raw
 	}
-	withCode, err := sjson.SetBytes(raw, "error.code", routeErrorCode(status, code))
+	withCode, err := jsonpath.SetBytes(raw, "error.code", routeErrorCode(status, code))
 	if err != nil {
 		return raw
 	}
@@ -141,11 +140,11 @@ func routeErrorCode(status int, code string) string {
 }
 
 func compactRouteErrorBody(status int, raw []byte) gin.H {
-	parsed := gjson.ParseBytes(raw)
+	parsed := jsonpath.ParseBytes(raw)
 	errField := parsed.Get("error")
 	var code, message, betaURL string
 	switch {
-	case errField.Type == gjson.String:
+	case errField.Type == jsonpath.String:
 		code = errField.String()
 		message = parsed.Get("message").String()
 	case errField.IsObject():

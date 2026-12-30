@@ -60,7 +60,7 @@ func (ack commandAcknowledgment) render(format translate.Format) string {
 	case translate.CommandRouterSession:
 		return conversation.RouterSessionMessage(ack.sessionID, requestcontext.DirectivePrefix(ack.clientApp), format)
 	case translate.CommandRouterHelp:
-		return conversation.RouterHelpMessage(requestcontext.DirectivePrefix(ack.clientApp), format)
+		return conversation.RouterHelpMessage(ack.clientApp, format)
 	case translate.CommandListModels:
 		return conversation.ListModelsMessage(ack.forceable, requestcontext.DirectivePrefix(ack.clientApp), format)
 	case translate.CommandRouterFeedback:

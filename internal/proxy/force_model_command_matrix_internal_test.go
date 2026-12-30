@@ -26,7 +26,10 @@ func TestForceModelCommand_TypedForms(t *testing.T) {
 		wantModel  string
 		wantEffort string
 	}{
-		{"/fm opus", "claude-opus-5-5", ""},
+		{"/fm opus", "claude-opus-5-6", ""},
+		{"/fm opus 5.6", "claude-opus-5-6", ""},
+		{"/fm sonnet", "claude-sonnet-5-6", ""},
+		{"/fm sonnet 5.6", "claude-sonnet-5-6", ""},
 		{"/fm claude-opus-5.5", "claude-opus-5-5", ""},
 		{"/fm claude-opus-5-5", "claude-opus-5-5", ""},
 		{"/fm opus 5.5", "claude-opus-5-5", ""},

@@ -186,31 +186,18 @@ func TestSplitNext_TruncatedDelimitersStayIncomplete(t *testing.T) {
 	}
 }
 
-func TestParseEvent_ExtractsEventTypeAndData(t *testing.T) {
-	eventType, data := sse.ParseEvent([]byte("event: content_block_delta\ndata: {\"type\":\"text\"}"))
+func TestParseJSONEvent_ExtractsEventTypeAndData(t *testing.T) {
+	eventType, data := sse.ParseJSONEvent([]byte("event: content_block_delta\ndata: {\"type\":\"text\"}"))
 
 	assert.Equal(t, "content_block_delta", string(eventType))
 	assert.Equal(t, `{"type":"text"}`, string(data))
 }
 
-func TestParseEvent_NoEventLineLeavesEventTypeEmpty(t *testing.T) {
-	eventType, data := sse.ParseEvent([]byte("data: {\"ok\":true}"))
+func TestParseJSONEvent_NoEventLineLeavesEventTypeEmpty(t *testing.T) {
+	eventType, data := sse.ParseJSONEvent([]byte("data: {\"ok\":true}"))
 
 	assert.Empty(t, eventType)
 	assert.Equal(t, `{"ok":true}`, string(data))
-}
-
-// TestParseEvent_MultiLineDataReturnsOnlyFirstLine pins down the documented
-// behavior: for a multi-line `data:` field, only the first line is returned.
-// This holds regardless of which provider emitted the event — Anthropic,
-// OpenAI, and Gemini (via internal/translate/gemini_stream.go) all call
-// ParseEvent and all only ever emit single-line JSON payloads, so returning
-// just the first `data:` line is safe for all three.
-func TestParseEvent_MultiLineDataReturnsOnlyFirstLine(t *testing.T) {
-	eventType, data := sse.ParseEvent([]byte("event: message\ndata: first-line\ndata: second-line"))
-
-	assert.Equal(t, "message", string(eventType))
-	assert.Equal(t, "first-line", string(data))
 }
 
 func TestParseEventWithMultilineDataJoinsFieldsWithoutChangingEvent(t *testing.T) {
@@ -223,16 +210,27 @@ func TestParseEventWithMultilineDataJoinsFieldsWithoutChangingEvent(t *testing.T
 	assert.Equal(t, raw, string(event))
 }
 
-func TestParseEvent_IgnoresCarriageReturnAtLineEnd(t *testing.T) {
-	eventType, data := sse.ParseEvent([]byte("event: message\r\ndata: {}\r"))
+func TestParseJSONEvent_IgnoresCarriageReturnAtLineEnd(t *testing.T) {
+	eventType, data := sse.ParseJSONEvent([]byte("event: message\r\ndata: {}\r"))
 
 	assert.Equal(t, "message", string(eventType))
 	assert.Equal(t, "{}", string(data))
 }
 
-func TestParseEvent_EmptyEventReturnsEmptyValues(t *testing.T) {
-	eventType, data := sse.ParseEvent(nil)
+func TestParseJSONEvent_EmptyEventReturnsEmptyValues(t *testing.T) {
+	eventType, data := sse.ParseJSONEvent(nil)
 
 	assert.Empty(t, eventType)
 	assert.Nil(t, data)
+}
+
+func TestReplaceJSONData(t *testing.T) {
+	const raw = ": data: ignored\r\ndata: old\r\nid: 2\r\ndata\r\nevent: end\r\n\r\n"
+	const replacement = "{\n  \"ok\":true}"
+	assert.Equal(t, ": data: ignored\r\nid: 2\r\ndata: {\ndata:   \"ok\":true}\r\nevent: end\r\n\r\n", string(sse.ReplaceJSONData([]byte(raw), []byte(replacement))))
+	assert.Equal(t, "data:\t new\n\n", string(sse.ReplaceJSONData([]byte("data:\t old\n\n"), []byte("new"))))
+}
+
+func TestEncodeDataValuePrefixesEveryLineEnding(t *testing.T) {
+	assert.Equal(t, "{\ndata: \"n\":\ndata: 1\ndata: }", string(sse.EncodeDataValue([]byte("{\r\"n\":\r\n1\n}"))))
 }

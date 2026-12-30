@@ -2,6 +2,8 @@ package requestcontext
 
 const (
 	HeaderRouterDecision            = "x-router-decision"
+	HeaderRouterSwitchReason        = "x-router-switch-reason"
+	HeaderRouterSwitchContext       = "x-router-switch-context"
 	HeaderRouterForceModelSkipped   = "x-router-force-model-skipped"
 	HeaderRouterProvider            = "x-router-provider"
 	HeaderRouterModel               = "x-router-model"

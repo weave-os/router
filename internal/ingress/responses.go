@@ -5,20 +5,24 @@ import (
 	"fmt"
 
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 )
 
 type Responses struct{}
 
-func (Responses) DispatchBodies(body []byte, terminalResponses bool) (nativeBody, conversionBody []byte, err error) {
+func (Responses) DispatchBodies(ctx context.Context, body []byte, clientApp string) (nativeBody, conversionBody []byte, err error) {
+	stage := timing.PathFrom(ctx).Start(timing.RequestParsing)
+	defer stage.End()
 	nativeBody, err = translate.StripRouterReasoningFromResponsesInput(body)
 	if err != nil {
 		return nil, nil, err
 	}
-	if !terminalResponses {
+	if !requestcontext.SupportsResponsesTerminalSurfaces(clientApp) {
 		return nativeBody, body, nil
 	}
-	nativeBody, err = stripResponsesTerminalArtifacts(nativeBody)
+	preVisualNative, err := translate.StripDirectivesFromResponsesInput(nativeBody, clientApp == requestcontext.ClientAppCodex)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -26,11 +30,23 @@ func (Responses) DispatchBodies(body []byte, terminalResponses bool) (nativeBody
 	if err != nil {
 		return nil, nil, err
 	}
+	if sameByteSlice(preVisualNative, body) {
+		return conversionBody, conversionBody, nil
+	}
+	nativeBody, err = stripResponsesVisualArtifacts(preVisualNative)
+	if err != nil {
+		return nil, nil, err
+	}
 	return nativeBody, conversionBody, nil
 }
 
 func (Responses) ConvertCodexResponses(ctx context.Context, body []byte, portableCodex bool, shouldRescue func(conversion translate.ResponsesConversion) bool) (translate.ResponsesConversion, error) {
+	stage := timing.PathFrom(ctx).Start(timing.Translation)
+	defer stage.End()
 	conversion, err := translate.ConvertResponsesToChatCompletionsWithOptions(body, translate.ResponsesConversionOptions{PortableCodex: portableCodex})
+	if err == nil && requestcontext.ClientIdentityFrom(ctx).ClientApp == requestcontext.ClientAppDevinDesktop {
+		err = conversion.NormalizeDevinForceModelSkill()
+	}
 	if err != nil || !portableCodex || !conversion.Requirements.NativeOnly {
 		return conversion, err
 	}
@@ -72,14 +88,9 @@ func stripResponsesVisualArtifacts(body []byte) ([]byte, error) {
 	return stripped, nil
 }
 
-func stripResponsesTerminalArtifacts(body []byte) ([]byte, error) {
-	stripped, err := translate.StripRouterCommandsFromResponsesInput(body)
-	if err != nil {
-		return nil, fmt.Errorf("strip Responses router command: %w", err)
+func sameByteSlice(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
 	}
-	stripped, err = translate.StripHistoricalCommandsFromResponsesInput(stripped)
-	if err != nil {
-		return nil, err
-	}
-	return stripResponsesVisualArtifacts(stripped)
+	return len(a) == 0 || &a[0] == &b[0]
 }

@@ -3,9 +3,10 @@ package translate
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/sse"
 )
 
@@ -40,6 +41,9 @@ func NewProtocolNoticeSink(w http.ResponseWriter, capabilities NoticeCapabilitie
 	case FormatOpenAIResponses:
 		sink.responses = NewResponsesWriter(w, "")
 		sink.responses.SetPassthrough()
+		if capabilities.PreserveNativeConversationCompletion {
+			sink.responses.PreserveNativeConversationCompletion()
+		}
 		sink.ResponseWriter = sink.responses
 	default:
 		sink.ResponseWriter = w
@@ -128,19 +132,19 @@ func (s *protocolNoticeSink) EmitNotice(notice RouterNotice) error {
 }
 
 func noticeTerminal(format Format, event []byte) bool {
-	eventType, payload := sse.ParseEvent(event)
+	eventType, payload := sse.ParseJSONEvent(event)
 	switch format {
 	case FormatAnthropic:
 		return string(eventType) == "message_stop" || string(eventType) == "error"
 	case FormatOpenAIResponses:
-		switch gjson.GetBytes(payload, "type").String() {
+		switch jsonpath.GetBytes(payload, "type").String() {
 		case "response.completed", "response.incomplete", "response.failed":
 			return true
 		}
 	case FormatOpenAI:
-		return string(payload) == "[DONE]" || gjson.GetBytes(payload, "error").Exists()
+		return string(payload) == "[DONE]" || jsonpath.GetBytes(payload, "error").Exists()
 	case FormatGemini:
-		return gjson.GetBytes(payload, "candidates.0.finishReason").String() != "" || gjson.GetBytes(payload, "error").Exists()
+		return jsonpath.GetBytes(payload, "candidates.0.finishReason").String() != "" || jsonpath.GetBytes(payload, "error").Exists()
 	}
 	return false
 }
@@ -154,15 +158,18 @@ func (s *protocolNoticeSink) Write(payload []byte) (int, error) {
 	s.Header().Set("X-Content-Type-Options", "nosniff")
 	s.Header().Del("Content-Length")
 	if s.format == FormatAnthropic {
-		eventType, _ := sse.ParseEvent(payload)
+		eventType, _ := sse.ParseJSONEvent(payload)
 		if string(eventType) == "message_start" {
 			s.messageStarted = true
 		}
 	}
 	var escaped bytes.Buffer
 	json.HTMLEscape(&escaped, payload)
-	_, err := s.ResponseWriter.Write(escaped.Bytes())
-	if err == nil && s.responses != nil && !s.streaming && gjson.ValidBytes(s.responses.buf.Bytes()) {
+	n, err := s.ResponseWriter.Write(escaped.Bytes())
+	if err == nil && n != escaped.Len() {
+		return 0, io.ErrShortWrite
+	}
+	if err == nil && s.responses != nil && !s.streaming && jsonpath.ValidBytes(s.responses.buf.Bytes()) {
 		err = s.responses.Finalize()
 	}
 	return len(payload), err
@@ -196,16 +203,16 @@ func (s *protocolNoticeSink) CommitNotice() error {
 }
 
 func noticeProviderContent(format Format, event []byte) bool {
-	eventType, payload := sse.ParseEvent(event)
+	eventType, payload := sse.ParseJSONEvent(event)
 	switch format {
 	case FormatAnthropic:
 		return string(eventType) == "content_block_start" || string(eventType) == "content_block_delta"
 	case FormatOpenAI:
 		return chunkCarriesOutput(payload)
 	case FormatOpenAIResponses:
-		return nativeResponsesEventHasUsableOutput(gjson.ParseBytes(payload)) || gjson.GetBytes(payload, "type").String() == "response.output_item.added"
+		return nativeResponsesEventHasUsableOutput(jsonpath.ParseBytes(payload)) || jsonpath.GetBytes(payload, "type").String() == "response.output_item.added"
 	case FormatGemini:
-		return gjson.GetBytes(payload, "candidates.0.content.parts.#").Int() > 0
+		return jsonpath.GetBytes(payload, "candidates.0.content.parts.#").Int() > 0
 	}
 	return false
 }

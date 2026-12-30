@@ -12,6 +12,7 @@ import (
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/telemetry/capture"
+	"weave-os/router/internal/timing"
 )
 
 type turnAdmissionServices interface {
@@ -35,6 +36,8 @@ func withTurnInput(ctx context.Context, s turnAdmissionServices, body []byte, he
 }
 
 func withTurnClassifierInput(ctx context.Context, s turnAdmissionServices, body []byte, endpoint router.TranslationEndpoint) (context.Context, router.Strategy, error) {
+	stage := timing.PathFrom(ctx).Start(timing.RequestParsing)
+	defer stage.End()
 	strategy := router.StrategyFromContext(ctx)
 	ctx, err := s.withClassifierInput(ctx, strategy, body, endpoint)
 	return ctx, strategy, err

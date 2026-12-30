@@ -10,6 +10,7 @@ import (
 	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/subscriptions/entitlement"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 )
 
@@ -23,6 +24,8 @@ type turnPrefilterInput struct {
 }
 
 func prefilterTurn(ctx context.Context, s *Service, in turnPrefilterInput) (int, candidates.Prefiltered) {
+	stage := timing.PathFrom(ctx).Start(timing.RequestAnalysis)
+	defer stage.End()
 	outputReserve := max(contextWindowOutputReserve, in.feats.MaxTokens)
 	baseExcluded := s.excludeCodexOAuthOnlyModels(ctx, in.header, in.eligibility.EnabledProviders, s.excludedModelsForRequest(ctx))
 	prefiltered := candidates.Prefilter(candidates.PrefilterRequest{
@@ -52,6 +55,8 @@ type preRouteRequestInput struct {
 }
 
 func preRouteRequest(ctx context.Context, s *Service, in preRouteRequestInput) router.Request {
+	stage := timing.PathFrom(ctx).Start(timing.RequestAnalysis)
+	defer stage.End()
 	return router.Request{
 		RequestedModel:               in.feats.Model,
 		ForceModel:                   in.forceModel,

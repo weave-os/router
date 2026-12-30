@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
@@ -75,13 +75,13 @@ func TestGeminiCandidateCount_PreservesGenerationConfigWhenForcingEffort(t *test
 				TargetModel: "gemini-3.8-flash", TargetProvider: providers.ProviderGoogle, ForceReasoningEffort: "low",
 			})
 			require.NoError(t, err)
-			require.EqualValues(t, 2, gjson.GetBytes(prep.Body, tc.countPath).Int())
-			require.Equal(t, "0.3", gjson.GetBytes(prep.Body, "generationConfig.temperature").Raw)
-			require.Equal(t, "low", gjson.GetBytes(prep.Body, "generationConfig.thinkingConfig.thinkingLevel").String())
-			require.False(t, gjson.GetBytes(prep.Body, "generation_config").Exists())
-			require.False(t, gjson.GetBytes(prep.Body, "generationConfig.thinking_config").Exists())
+			require.EqualValues(t, 2, jsonpath.GetBytes(prep.Body, tc.countPath).Int())
+			require.Equal(t, "0.3", jsonpath.GetBytes(prep.Body, "generationConfig.temperature").Raw)
+			require.Equal(t, "low", jsonpath.GetBytes(prep.Body, "generationConfig.thinkingConfig.thinkingLevel").String())
+			require.False(t, jsonpath.GetBytes(prep.Body, "generation_config").Exists())
+			require.False(t, jsonpath.GetBytes(prep.Body, "generationConfig.thinking_config").Exists())
 			if tc.countPath == "generationConfig.candidateCount" {
-				require.False(t, gjson.GetBytes(prep.Body, "generationConfig.candidate_count").Exists())
+				require.False(t, jsonpath.GetBytes(prep.Body, "generationConfig.candidate_count").Exists())
 			}
 		})
 	}
@@ -112,7 +112,7 @@ func TestGeminiCandidateCount_DeduplicatesEquivalentGenerationSettings(t *testin
 		TargetModel: "gemini-3.8-flash", TargetProvider: providers.ProviderGoogle, ForceReasoningEffort: "low",
 	})
 	require.NoError(t, err)
-	config := gjson.GetBytes(prep.Body, "generationConfig")
+	config := jsonpath.GetBytes(prep.Body, "generationConfig")
 	require.Equal(t, "256", config.Get("maxOutputTokens").Raw)
 	require.False(t, config.Get("max_output_tokens").Exists())
 	require.Equal(t, `{"type":"number","enum":[0,2.00],"description":"a"}`, config.Get("responseJsonSchema").Raw)

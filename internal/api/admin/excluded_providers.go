@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router/catalog"
 
 	"github.com/gin-gonic/gin"
@@ -66,6 +68,7 @@ func GetExcludedProvidersHandler(authSvc *auth.Service, models HMMRosterSource, 
 			excluded = override.ExcludedProvidersOverride()
 		} else {
 			excluded = append([]string{}, installation.ExcludedProviders...)
+			excluded = slices.DeleteFunc(excluded, providers.IsRetired)
 			sort.Strings(excluded)
 		}
 		if excluded == nil {
@@ -110,6 +113,9 @@ func UpdateExcludedProvidersHandler(authSvc *auth.Service, models HMMRosterSourc
 			allowed[p] = struct{}{}
 		}
 
+		req.Excluded = slices.DeleteFunc(req.Excluded, func(provider string) bool {
+			return providers.IsRetired(provider) && slices.Contains(installation.ExcludedProviders, provider)
+		})
 		stored, err := authSvc.SetInstallationExcludedProviders(c.Request.Context(), installation.ExternalID, installation.ID, req.Excluded, allowed)
 		if err != nil {
 			if errors.Is(err, auth.ErrUnknownProvider) {
