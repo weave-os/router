@@ -14,28 +14,28 @@ import (
 
 var errNoRouteDecisionModel = errors.New("no route decision model is allowed for this installation")
 
-func routeDecisionModels(ctx context.Context, roster map[string]struct{}, caller []string, callback bool) ([]string, bool) {
+func routeDecisionModels(ctx context.Context, roster map[string]struct{}, explicitIDs []string) (models, optedIn []string, hasHeaderOnly bool) {
 	entries := router.RouteDecisionModelsFor(requestcontext.RouteDecisionModelAliasesFromContext(ctx), flags.RouteDecisionModelsFrom(ctx), roster)
-	models := make([]string, 0, len(entries))
-	hasHeaderOnly := false
+	models = make([]string, 0, len(entries))
 	for _, entry := range entries {
 		model, headerOnly := strings.CutPrefix(entry, flags.RouteDecisionHeaderPrefix)
 		if headerOnly {
 			hasHeaderOnly = true
-			if !callback && !slices.Contains(caller, model) {
+			if !slices.Contains(explicitIDs, model) {
 				continue
 			}
+			optedIn = append(optedIn, model)
 		}
 		models = append(models, model)
 	}
-	return models, hasHeaderOnly
+	return models, optedIn, hasHeaderOnly
 }
 
 func withRouteDecisionModels(ctx context.Context, roster map[string]struct{}) (context.Context, []string, error) {
 	prior, _ := ctx.Value(requestcontext.RequestAllowedModelsContextKey{}).(RequestAllowedModels)
 	allowed := allowedModelsForRequest(ctx)
-	optedIn := router.RouteDecisionModelsAllowedBy(prior.explicitCatalogIDs, allowed)
-	models, hasHeaderOnly := routeDecisionModels(ctx, roster, optedIn, false)
+	explicitIDs := router.RouteDecisionModelsAllowedBy(prior.explicitCatalogIDs, allowed)
+	models, optedIn, hasHeaderOnly := routeDecisionModels(ctx, roster, explicitIDs)
 	if hasHeaderOnly {
 		models = router.RouteDecisionModelsAllowedBy(models, candidates.ModelSet(prior.Caller))
 		prior.Caller = models
@@ -44,5 +44,6 @@ func withRouteDecisionModels(ctx context.Context, roster map[string]struct{}) (c
 	if len(effective) == 0 {
 		return ctx, nil, errNoRouteDecisionModel
 	}
-	return context.WithValue(ctx, requestcontext.RequestAllowedModelsContextKey{}, RequestAllowedModels{Requested: models, Effective: effective, Caller: prior.Caller}), models, nil
+	subset := RequestAllowedModels{Requested: models, Effective: effective, Caller: prior.Caller, explicitCatalogIDs: optedIn}
+	return context.WithValue(ctx, requestcontext.RequestAllowedModelsContextKey{}, subset), models, nil
 }

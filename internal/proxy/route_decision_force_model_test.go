@@ -234,7 +234,7 @@ func TestCompactRouteHeaderOnlyModelRequiresOptInOnEveryTurn(t *testing.T) {
 	optedIn := context.WithValue(ctx, requestcontext.RequestAllowedModelsContextKey{}, subset)
 	aliases, err := proxy.ParseAllowedModelsHeader("opus,"+base, []string{base, optional}, nil, nil)
 	require.NoError(t, err)
-	generic := context.WithValue(ctx, requestcontext.RequestAllowedModelsContextKey{}, aliases)
+	aliased := context.WithValue(ctx, requestcontext.RequestAllowedModelsContextKey{}, aliases)
 	forced := routeForceHeaders()
 	forced.Set(requestcontext.ForceModelHeader, optional)
 
@@ -242,7 +242,7 @@ func TestCompactRouteHeaderOnlyModelRequiresOptInOnEveryTurn(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, optional, first.Model)
 
-	for _, restricted := range []context.Context{generic, withRequestAllowedModels(ctx, base), ctx} {
+	for _, restricted := range []context.Context{aliased, withRequestAllowedModels(ctx, base), ctx} {
 		next, err := svc.RouteAnthropicRequest(restricted, []byte(routeForceFollowUp), routeForceHeaders())
 		require.NoError(t, err)
 		require.Equal(t, base, next.Model)

@@ -243,7 +243,9 @@ func routeUsageTelemetryFor(
 	routeMs int64,
 ) turnrecord.RouteUsageTelemetry {
 	decision := res.Decision
+	subset, _ := requestAllowedModelsFromContext(ctx)
 	usageTelemetry := turnrecord.RouteUsageTelemetry{
+		OptedInModels:        subset.explicitCatalogIDs,
 		RequestID:            facts.RequestID,
 		RequestedModel:       feats.Model,
 		BaselineModel:        baselineModel,

@@ -601,8 +601,9 @@ To offer a model only on explicit opt-in, prefix its catalog ID with
 default. A request can include `claude-sonnet-5-6` in
 `x-weave-allowed-models` to enable Sonnet 5.6 for that turn. Only the exact
 catalog ID opts in. Aliases such as `sonnet` still work for plain entries.
-A session pin or force command cannot opt in on its own. Usage callbacks can report the
-served model without repeating the header. A route-decision model map
+A session pin or force command cannot opt in on its own. Usage callbacks
+can report the served model without repeating the header. A marked fallback
+requires opt-in on the original turn. A route-decision model map
 replaces the flag list, including these opt-in rules.
 
 `ROUTER_UPSTREAM_GATEWAY_ISSUERS` holds a JSON array. Unset or empty disables

@@ -224,7 +224,8 @@ func routeUsageReportedBinding(ctx context.Context, roster, enabled, planProvide
 	if model == decided {
 		return routeDecision.DecidedModel, routeDecision.DecidedProvider, true
 	}
-	models, _ := routeDecisionModels(ctx, roster, nil, true)
+	optedIn := turnrecord.ParseRouteUsageTelemetry(routeDecision.Telemetry).OptedInModels
+	models, _, _ := routeDecisionModels(ctx, roster, optedIn)
 	fallbacks := router.RouteDecisionModelsAllowedBy(models, allowedModelsForRequest(ctx))
 	if !slices.Contains(fallbacks, model) {
 		return routeDecision.DecidedModel, routeDecision.DecidedProvider, false

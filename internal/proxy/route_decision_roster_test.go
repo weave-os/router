@@ -150,6 +150,40 @@ func TestCompactRouteHeaderOnlyModelsRespectBothAllowlists(t *testing.T) {
 	}
 }
 
+func TestCompactRouteUsageRequiresDecisionTimeOptInForMarkedFallback(t *testing.T) {
+	const base, first, second = "claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"
+	ctx, headers := routeDecisionRosterCtx(base + ",header:" + first + ",header:" + second)
+	for _, tc := range []struct {
+		header string
+		want   string
+	}{
+		{"", base},
+		{base + ",opus", base},
+		{base + "," + first, base},
+		{base + "," + second, second},
+	} {
+		t.Run(tc.header, func(t *testing.T) {
+			store := newHistoryRowPinStore()
+			svc := newHMMRouteDecisionSvc(&fakeRouter{decision: hmmRouteDecision(base, 0.9)}, store).WithPiHandoffSecret(routeUsageTestSecret)
+			routeCtx := ctx
+			if tc.header != "" {
+				subset, err := proxy.ParseAllowedModelsHeader(tc.header, nil, nil, nil)
+				require.NoError(t, err)
+				routeCtx = context.WithValue(ctx, requestcontext.RequestAllowedModelsContextKey{}, subset)
+			}
+			result, err := svc.RouteAnthropicRequest(routeCtx, []byte(routeForceFollowUp), headers)
+			require.NoError(t, err)
+			require.Equal(t, base, result.Model)
+			require.Eventually(t, func() bool { return store.historyRow().LastServedModel == base }, 2*time.Second, 10*time.Millisecond)
+			applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, result.UsageToken, router.RouteUsageReport{Model: second, InputTokens: 42})
+			require.NoError(t, err)
+			require.True(t, applied)
+			assert.Equal(t, tc.want, store.historyRow().LastServedModel)
+			assert.Equal(t, 42, store.historyRow().LastInputTokens)
+		})
+	}
+}
+
 func TestRouteAnthropicRequest_CompactExplicitOpenModelListStaysAHardLimit(t *testing.T) {
 	fr := &fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}
 	svc := newOpenModelRouteDecisionSvc(fr, newFakePinStore())
