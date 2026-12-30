@@ -333,38 +333,10 @@ func (c *Client) Proxy(callerCtx context.Context, decision router.Decision, prep
 
 	body := &progressReader{r: httputil.ObserveOutput(resp.Body, attempt, resp.Header, providers.FamilyOpenAICompat, prep.Endpoint)}
 	debug := log.Enabled(ctx, slog.LevelDebug)
-	var opts []httputil.StreamOption
-	var responseFailure responsesFailureObserver
-	frames := responseFrames{stored: conversationAttempt != nil}
-	if prep.Endpoint == providers.EndpointResponses {
-		opts = append(opts, httputil.WithOnChunk(func(chunk []byte, first bool) {
-			if debug && first {
-				log.Debug("OpenAI upstream first chunk", "bytes", len(chunk))
-			}
-			if conversationAttempt != nil {
-				frames.push(chunk)
-			} else {
-				responseFailure.observeChunk(chunk)
-			}
-		}))
-	}
-
-	if debug && prep.Endpoint != providers.EndpointResponses {
-		opts = append(opts, httputil.WithOnChunk(func(chunk []byte, first bool) {
-			if first {
-				log.Debug("OpenAI upstream first chunk",
-					"bytes", len(chunk),
-				)
-			}
-		}))
-	}
+	observer := responseStreamObserver{conversation: conversationAttempt}
+	opts := observer.options(prep.Endpoint, log, debug)
 	streamErr := httputil.StreamBody(ctx, cancel, idleTimeout, body, status, w, attempt.Timing, opts...)
-	if conversationAttempt != nil {
-		frames.finish()
-		streamErr = conversationAttempt.terminalError(callerCtx, streamErr, &frames)
-	} else {
-		streamErr = responseFailure.apply(streamErr)
-	}
+	streamErr = observer.finish(callerCtx, streamErr)
 	if streamErr == nil && collector != nil {
 		streamErr = collector.finish()
 	}
@@ -378,7 +350,7 @@ func (c *Client) Proxy(callerCtx context.Context, decision router.Decision, prep
 	case debug:
 		log.Debug("OpenAI upstream stream complete", "bytes_total", body.n)
 	}
-	return conversationAttempt.bodyError(callerCtx, body.readErr, streamErr, frames.failure)
+	return conversationAttempt.bodyError(callerCtx, body.readErr, streamErr, observer.frames.failure)
 }
 
 func responsesFailureStatus(failureBody []byte) int {

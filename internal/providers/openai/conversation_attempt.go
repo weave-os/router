@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptrace"
 	"sync/atomic"
@@ -75,4 +76,38 @@ func (a *conversationAttempt) terminalError(ctx context.Context, err error, fram
 		return frames.failure
 	}
 	return nil
+}
+
+type responseStreamObserver struct {
+	conversation *conversationAttempt
+	frames       responseFrames
+	failure      responsesFailureObserver
+}
+
+func (o *responseStreamObserver) options(endpoint providers.Endpoint, log *slog.Logger, debug bool) []httputil.StreamOption {
+	if endpoint != providers.EndpointResponses && !debug {
+		return nil
+	}
+	o.frames.stored = o.conversation != nil
+	return []httputil.StreamOption{httputil.WithOnChunk(func(chunk []byte, first bool) {
+		if debug && first {
+			log.Debug("OpenAI upstream first chunk", "bytes", len(chunk))
+		}
+		if endpoint != providers.EndpointResponses {
+			return
+		}
+		if o.conversation != nil {
+			o.frames.push(chunk)
+		} else {
+			o.failure.observeChunk(chunk)
+		}
+	})}
+}
+
+func (o *responseStreamObserver) finish(ctx context.Context, err error) error {
+	if o.conversation == nil {
+		return o.failure.apply(err)
+	}
+	o.frames.finish()
+	return o.conversation.terminalError(ctx, err, &o.frames)
 }
