@@ -13,6 +13,7 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/ingress"
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/server/middleware"
 )
 
@@ -28,8 +29,8 @@ type Services struct {
 	GenerateContent           geminiapi.GenerateContent
 	CloudCode                 cloudcodeapi.Upstream
 	CodexImages               openaiapi.CodexImageForwarder
-	CodexModelCatalog         func(context.Context, http.Header, string) ([]byte, error)
-	CodexSelectionCatalog     func(context.Context, http.Header, string) ([]byte, error)
+	CodexModelCatalog         func(context.Context, http.Header, string) (providers.CodexModelCatalog, error)
+	CodexSelectionCatalog     func(context.Context, http.Header, string) (providers.CodexModelCatalog, error)
 	ModelPreparer             classifierapi.RouterModelPreparer
 	ClassifierThreads         classifierapi.ClassifierThreads
 	ClassifierThreadAdmission middleware.ClassifierThreadAdmission

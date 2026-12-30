@@ -3,9 +3,12 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/jsonpath"
@@ -19,24 +22,56 @@ const CodexAutomaticModel = string(router.ModelAutomatic)
 
 const codexRoutingContextWindow = 1_000_000
 
-func (s *Service) CodexModelCatalog(ctx context.Context, headers http.Header, clientVersion string) ([]byte, error) {
+func (s *Service) CodexModelCatalog(ctx context.Context, headers http.Header, clientVersion string) (providers.CodexModelCatalog, error) {
 	client, err := s.provider(providers.ProviderOpenAI)
 	if err != nil {
-		return nil, err
+		return providers.CodexModelCatalog{}, err
 	}
 	fetcher, ok := client.(interface {
-		FetchCodexModelCatalog(context.Context, string) ([]byte, error)
+		FetchCodexModelCatalog(context.Context, string) (providers.CodexModelCatalog, error)
 	})
 	if !ok {
-		return nil, fmt.Errorf("OpenAI provider does not support Codex model discovery")
+		return providers.CodexModelCatalog{}, fmt.Errorf("OpenAI provider does not support Codex model discovery")
 	}
 	creds := requestcontext.ExtractClientCredentials(providers.ProviderOpenAI, headers)
 	ctx = requestcontext.WithCredentials(ctx, creds)
 	catalog, err := fetcher.FetchCodexModelCatalog(ctx, clientVersion)
 	if err != nil {
-		return nil, err
+		return providers.CodexModelCatalog{}, err
 	}
-	return codexCatalogForCaller(ctx, catalog)
+	body, err := codexCatalogForCaller(ctx, catalog.Body)
+	if err != nil {
+		return providers.CodexModelCatalog{}, err
+	}
+	return providers.CodexModelCatalog{Body: body, ETag: providers.ReviseCodexCatalogETag(catalog.ETag, codexCatalogRevision(ctx))}, nil
+}
+
+const codexRevisionTemplate = `{"models":[{"slug":"template-sol","display_name":"","description":"","visibility":"","priority":1,"context_window":1,"max_context_window":1,"upgrade":{}}]}`
+
+var (
+	codexSubscriberCatalogRevision = sync.OnceValue(func() string { return hashCodexRoutingModels(false) })
+	codexInternalCatalogRevision   = sync.OnceValue(func() string { return hashCodexRoutingModels(true) })
+)
+
+const codexNativeCatalogRevision = "native"
+
+func codexCatalogRevision(ctx context.Context) string {
+	if _, subject := auth.BlindExperimentFrom(ctx); subject {
+		return codexNativeCatalogRevision
+	}
+	if internalBetaSession(ctx) {
+		return codexInternalCatalogRevision()
+	}
+	return codexSubscriberCatalogRevision()
+}
+
+func hashCodexRoutingModels(includeVariants bool) string {
+	catalog, err := addCodexRoutingModels([]byte(codexRevisionTemplate), includeVariants)
+	if err != nil {
+		panic(fmt.Sprintf("hash Codex routing models: %v", err))
+	}
+	digest := sha256.Sum256(catalog)
+	return hex.EncodeToString(digest[:6])
 }
 
 func codexCatalogForCaller(ctx context.Context, catalog []byte) ([]byte, error) {
@@ -112,14 +147,17 @@ func buildCodexRoutingChoice(templateRaw string, choice modelcatalog.ModelChoice
 	if err != nil {
 		return nil, fmt.Errorf("delete routing model upgrade: %w", err)
 	}
-	for path, value := range map[string]any{
-		"slug": choice.Model, "display_name": displayName, "description": description,
-		"visibility": "list", "priority": 0,
-		"context_window": codexRoutingContextWindow, "max_context_window": codexRoutingContextWindow,
+	for _, field := range []struct {
+		path  string
+		value any
+	}{
+		{"slug", choice.Model}, {"display_name", displayName}, {"description", description},
+		{"visibility", "list"}, {"priority", 0},
+		{"context_window", codexRoutingContextWindow}, {"max_context_window", codexRoutingContextWindow},
 	} {
-		routingChoice, err = jsonpath.SetBytes(routingChoice, path, value)
+		routingChoice, err = jsonpath.SetBytes(routingChoice, field.path, field.value)
 		if err != nil {
-			return nil, fmt.Errorf("set routing model %s: %w", path, err)
+			return nil, fmt.Errorf("set routing model %s: %w", field.path, err)
 		}
 	}
 	return routingChoice, nil
