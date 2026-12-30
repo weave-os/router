@@ -582,6 +582,59 @@ func TestCrossFormat_OpenAIToAnthropic_NullToolResult(t *testing.T) {
 	assert.Equal(t, "tool_result", block["type"])
 	assert.Empty(t, mustAs[string](t, block["content"]), "null tool content must become empty string")
 }
+
+func TestCrossFormat_OpenAIToAnthropic_BlankHistory(t *testing.T) {
+	const spaced = `{"role":"assistant","content":[{"type":"text","text":"a"},{"type":"text","text":"\n"},{"type":"text","text":"b"}]}`
+	for _, tc := range []struct {
+		name, message, want string
+	}{
+		{"empty reply", `{"role":"assistant","content":""}`, ""},
+		{"null reply", `{"role":"assistant","content":null}`, ""},
+		{"whitespace reply", `{"role":"assistant","content":"\n"}`, ""},
+		{"only blank parts", `{"role":"assistant","content":[{"type":"text","text":""},{"type":"text","text":" "}]}`, ""},
+		{"image without a caption",
+			`{"role":"user","content":[{"type":"text","text":""},{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}]}`,
+			`{"role":"user","content":[{"type":"image","source":{"type":"url","url":"https://example.com/a.png"}}]}`},
+		{"whitespace between texts", spaced, spaced},
+		{"whitespace beside a tool call",
+			`{"role":"assistant","content":"\n","tool_calls":[{"id":"call_1","type":"function","function":{"name":"read","arguments":"{}"}}]}`,
+			`{"role":"assistant","content":[{"type":"text","text":"\n"},{"type":"tool_use","id":"call_1","name":"read","input":{}}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, err := translate.ParseOpenAI([]byte(`{"messages":[
+				{"role":"user","content":"Hello"},` + tc.message + `,
+				{"role":"user","content":"Still there?"}
+			]}`))
+			require.NoError(t, err)
+
+			msgs := anthropicMessages(t, env)
+			if tc.want == "" {
+				require.Len(t, msgs, 2)
+			} else {
+				require.Len(t, msgs, 3)
+				assert.JSONEq(t, tc.want, string(mustMarshalJSON(t, msgs[1])))
+			}
+			assert.Equal(t, "Hello", msgs[0]["content"])
+			blocks := getArray(t, msgs[len(msgs)-1], "content")
+			require.Len(t, blocks, 1)
+			assert.Equal(t, "Still there?", mustAs[map[string]any](t, blocks[0])["text"])
+		})
+	}
+}
+
+func TestCrossFormat_OpenAIToAnthropic_BlankUserMessage(t *testing.T) {
+	env, err := translate.ParseOpenAI([]byte(`{"messages":[
+		{"role":"user","content":"Hello"},
+		{"role":"assistant","content":"Hi"},
+		{"role":"user","content":""}
+	]}`))
+	require.NoError(t, err)
+
+	msgs := anthropicMessages(t, env)
+	require.Len(t, msgs, 3, "dropping the question could make Claude continue its own reply")
+	assert.Equal(t, "user", msgs[2]["role"])
+}
+
 func TestCrossFormat_OpenAIToGemini_SimpleText(t *testing.T) {
 	env, err := translate.ParseOpenAI(openAISimpleConversation)
 	require.NoError(t, err)

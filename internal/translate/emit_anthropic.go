@@ -303,6 +303,9 @@ func writeAnthropicSystemAndMessages(jw *jsonWriter, body []byte) {
 
 		case role == "assistant":
 			leading = false
+			if (content.Type == jsonpath.Null || isEmptyTextContent(content)) && !carriesToolCall(msg) {
+				return true
+			}
 			flushToolBatch()
 			msgParts = append(msgParts, cacheControlOnLastBlockWithPolicy(buildAnthropicAssistantMessage(msg), sourceMessageCacheControl(msg)))
 
@@ -545,12 +548,9 @@ func writeAnthropicContentValue(jw *jsonWriter, content jsonpath.Result) {
 	content.ForEach(func(_, part jsonpath.Result) bool {
 		switch part.Get("type").String() {
 		case "text":
-			jw.Obj()
-			jw.Key("type")
-			jw.Str("text")
-			jw.Key("text")
-			jw.Str(part.Get("text").String())
-			jw.EndObj()
+			if text := part.Get("text").String(); text != "" {
+				writeAnthropicTextBlock(jw, text)
+			}
 		case "image_url":
 			urlStr := part.Get("image_url.url").String()
 			if urlStr != "" {
