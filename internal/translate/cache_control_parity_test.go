@@ -75,12 +75,15 @@ func TestCacheShapeMatchesFullDecodeOnEdgeCases(t *testing.T) {
 }
 
 func TestCacheShapeKeepsTheNestingLimit(t *testing.T) {
-	for _, depth := range []int{20, maxCacheShapeDepth - 5, maxCacheShapeDepth, maxCacheShapeDepth + 5, 500, 9_990, 10_050, 200_000} {
-		for _, nesting := range [][2]string{{"[", "]"}, {`{"b":0,"a":`, "}"}} {
-			value := strings.Repeat(nesting[0], depth) + "1" + strings.Repeat(nesting[1], depth)
-			t.Run(fmt.Sprintf("%d of %s", depth, nesting[0]), func(t *testing.T) {
-				requireSameAsFullDecode(t, `{"messages":[{"role":"assistant","content":[{"type":"tool_use","input":{"value":`+value+`}}]}]}`)
-			})
+	const outerLevels = 6
+	for _, levels := range []int{20, 64, 70, 500, maxDecodedJSONDepth - 1, maxDecodedJSONDepth, maxDecodedJSONDepth + 1, 200_000} {
+		for _, nesting := range [][2]string{{"[", "]"}, {`{"b":0,"a":`, "}"}, {`{"a":[1,{"z":2,"y":{}}],"A":`, "}"}} {
+			for _, innermost := range []string{"[]", "{}", "[1]"} {
+				value := strings.Repeat(nesting[0], levels-outerLevels-1) + innermost + strings.Repeat(nesting[1], levels-outerLevels-1)
+				t.Run(fmt.Sprintf("%d levels of %s around %s", levels, nesting[0], innermost), func(t *testing.T) {
+					requireSameAsFullDecode(t, `{"messages":[{"role":"assistant","content":[{"type":"tool_use","input":{"value":`+value+`}}]}]}`)
+				})
+			}
 		}
 	}
 }
@@ -97,7 +100,7 @@ func TestCacheRequestWritingDoesNotAllocatePerNestingLevel(t *testing.T) {
 		require.Contains(t, string(written), text)
 		return after.TotalAlloc - before.TotalAlloc
 	}
-	require.Less(t, allocated(maxCacheShapeDepth-1), 2*allocated(1), "out-of-order objects must share one buffer")
+	require.Less(t, allocated(300), 2*allocated(1), "nested objects must not copy what they contain")
 }
 
 func TestCacheShapeMatchesFullDecodeOnGeneratedRequests(t *testing.T) {

@@ -4,17 +4,17 @@ import (
 	"weave-os/router/internal/jsonpath"
 )
 
-const maxCacheShapeDepth = 64
+const maxDecodedJSONDepth = 10_000
 
 type cacheShapeReader struct{ jsonCursor }
 
 func decodeAnthropicCacheShape(body []byte) (map[string]any, error) {
 	start := skipJSONSpace(body, 0)
-	if start == len(body) || body[start] != '{' || !jsonpath.ValidBytes(body) {
+	if start == len(body) || body[start] != '{' || !jsonpath.ValidBytesWithin(body, maxDecodedJSONDepth) {
 		return decodeJSONObjectWithNumbers(body)
 	}
 	reader := &cacheShapeReader{jsonCursor{json: body, pos: start}}
-	shape := reader.members(func(key string) any {
+	return reader.members(func(key string) any {
 		switch key {
 		case "tools", "system":
 			return reader.elements(reader.block)
@@ -23,11 +23,7 @@ func decodeAnthropicCacheShape(body []byte) (map[string]any, error) {
 		default:
 			return reader.raw()
 		}
-	})
-	if reader.deepest > maxCacheShapeDepth {
-		return decodeJSONObjectWithNumbers(body)
-	}
-	return shape, nil
+	}), nil
 }
 
 func (r *cacheShapeReader) message() any {
@@ -71,8 +67,8 @@ func (r *cacheShapeReader) policy() any {
 
 func (r *cacheShapeReader) members(decode func(key string) any) map[string]any {
 	members := map[string]any{}
-	r.object(func(key []byte) {
-		name := decodeJSONString(key)
+	r.object(func(keyStart, keyEnd int) {
+		name := decodeJSONString(r.json[keyStart:keyEnd])
 		members[name] = decode(name)
 	})
 	return members
