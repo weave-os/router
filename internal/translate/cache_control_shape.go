@@ -4,41 +4,42 @@ import (
 	"weave-os/router/internal/jsonpath"
 )
 
-type rawJSON []byte
+const maxCacheShapeDepth = 64
 
-type cacheShapeReader struct {
-	body []byte
-	pos  int
-}
+type cacheShapeReader struct{ jsonCursor }
 
 func decodeAnthropicCacheShape(body []byte) (map[string]any, error) {
 	start := skipJSONSpace(body, 0)
 	if start == len(body) || body[start] != '{' || !jsonpath.ValidBytes(body) {
 		return decodeJSONObjectWithNumbers(body)
 	}
-	reader := &cacheShapeReader{body: body, pos: start}
-	return reader.object(func(key string) any {
+	reader := &cacheShapeReader{jsonCursor{json: body, pos: start}}
+	shape := reader.members(func(key string) any {
 		switch key {
 		case "tools", "system":
-			return reader.array(reader.block)
+			return reader.elements(reader.block)
 		case "messages":
-			return reader.array(reader.message)
+			return reader.elements(reader.message)
 		default:
 			return reader.raw()
 		}
-	}), nil
+	})
+	if reader.deepest > maxCacheShapeDepth {
+		return decodeJSONObjectWithNumbers(body)
+	}
+	return shape, nil
 }
 
 func (r *cacheShapeReader) message() any {
-	if r.body[r.pos] != '{' {
+	if r.json[r.pos] != '{' {
 		return r.raw()
 	}
-	return r.object(func(key string) any {
+	return r.members(func(key string) any {
 		switch {
-		case key == "role", key == "content" && r.body[r.pos] == '"':
+		case key == "role", key == "content" && r.json[r.pos] == '"':
 			return r.scalar()
 		case key == "content":
-			return r.array(r.block)
+			return r.elements(r.block)
 		default:
 			return r.raw()
 		}
@@ -46,10 +47,10 @@ func (r *cacheShapeReader) message() any {
 }
 
 func (r *cacheShapeReader) block() any {
-	if r.body[r.pos] != '{' {
+	if r.json[r.pos] != '{' {
 		return r.raw()
 	}
-	return r.object(func(key string) any {
+	return r.members(func(key string) any {
 		switch key {
 		case "type":
 			return r.scalar()
@@ -62,44 +63,27 @@ func (r *cacheShapeReader) block() any {
 }
 
 func (r *cacheShapeReader) policy() any {
-	if r.body[r.pos] != '{' {
+	if r.json[r.pos] != '{' {
 		return r.raw()
 	}
-	return r.object(func(string) any { return r.scalar() })
+	return r.members(func(string) any { return r.scalar() })
 }
 
-func (r *cacheShapeReader) object(member func(key string) any) map[string]any {
+func (r *cacheShapeReader) members(decode func(key string) any) map[string]any {
 	members := map[string]any{}
-	r.pos = skipJSONSpace(r.body, r.pos+1)
-	for r.body[r.pos] != '}' {
-		if r.body[r.pos] == ',' {
-			r.pos = skipJSONSpace(r.body, r.pos+1)
-		}
-		keyStart := r.pos
-		r.pos, _ = skipJSONString(r.body, keyStart)
-		key := decodeJSONString(r.body[keyStart:r.pos])
-		r.pos = skipJSONSpace(r.body, skipJSONSpace(r.body, r.pos)+1)
-		members[key] = member(key)
-		r.pos = skipJSONSpace(r.body, r.pos)
-	}
-	r.pos++
+	r.object(func(key []byte) {
+		name := decodeJSONString(key)
+		members[name] = decode(name)
+	})
 	return members
 }
 
-func (r *cacheShapeReader) array(element func() any) any {
-	if r.body[r.pos] != '[' {
+func (r *cacheShapeReader) elements(decode func() any) any {
+	if r.json[r.pos] != '[' {
 		return r.raw()
 	}
 	elements := []any{}
-	r.pos = skipJSONSpace(r.body, r.pos+1)
-	for r.body[r.pos] != ']' {
-		if r.body[r.pos] == ',' {
-			r.pos = skipJSONSpace(r.body, r.pos+1)
-		}
-		elements = append(elements, element())
-		r.pos = skipJSONSpace(r.body, r.pos)
-	}
-	r.pos++
+	r.array(func() { elements = append(elements, decode()) })
 	return elements
 }
 
@@ -114,10 +98,4 @@ func (r *cacheShapeReader) scalar() any {
 	default:
 		return raw
 	}
-}
-
-func (r *cacheShapeReader) raw() rawJSON {
-	start := r.pos
-	r.pos, _ = skipJSONValue(r.body, start)
-	return r.body[start:r.pos:r.pos]
 }

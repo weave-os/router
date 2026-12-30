@@ -31,12 +31,12 @@ func codingSessionBody(tb testing.TB, turns, messageBreakpoints, documentBytes i
 	messages := make([]any, 0, turns*2+1)
 	for i := range turns {
 		id := fmt.Sprintf("toolu_%04d", i)
-		result := map[string]any{"type": "tool_result", "tool_use_id": fmt.Sprintf("toolu_%04d", i-1), "content": code}
+		toolResult := map[string]any{"type": "tool_result", "tool_use_id": fmt.Sprintf("toolu_%04d", i-1), "content": code}
 		if messageBreakpoints > 1 && i == turns-1 {
-			result["cache_control"] = ephemeral
+			toolResult["cache_control"] = ephemeral
 		}
 		messages = append(messages,
-			map[string]any{"role": "user", "content": []any{result, map[string]any{"type": "text", "text": "continue"}}},
+			map[string]any{"role": "user", "content": []any{toolResult, map[string]any{"type": "text", "text": "continue"}}},
 			map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "Reading the next file."}, map[string]any{"type": "tool_use", "id": id, "name": "Tool01", "input": map[string]any{"file_path": "/src/main.go", "limit": 200}}}},
 		)
 	}
@@ -45,11 +45,11 @@ func codingSessionBody(tb testing.TB, turns, messageBreakpoints, documentBytes i
 		source := map[string]any{"type": "base64", "media_type": "application/pdf", "data": strings.Repeat("QUJD", documentBytes/4)}
 		messages[0] = map[string]any{"role": "user", "content": []any{map[string]any{"type": "document", "source": source}}}
 	}
-	last := map[string]any{"type": "tool_result", "tool_use_id": fmt.Sprintf("toolu_%04d", turns-1), "content": code}
+	lastToolResult := map[string]any{"type": "tool_result", "tool_use_id": fmt.Sprintf("toolu_%04d", turns-1), "content": code}
 	if messageBreakpoints > 0 {
-		last["cache_control"] = ephemeral
+		lastToolResult["cache_control"] = ephemeral
 	}
-	messages = append(messages, map[string]any{"role": "user", "content": []any{last}})
+	messages = append(messages, map[string]any{"role": "user", "content": []any{lastToolResult}})
 	var encoded bytes.Buffer
 	encoder := json.NewEncoder(&encoded)
 	encoder.SetEscapeHTML(false)

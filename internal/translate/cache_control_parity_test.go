@@ -73,6 +73,17 @@ func TestCacheShapeMatchesFullDecodeOnEdgeCases(t *testing.T) {
 	}
 }
 
+func TestCacheShapeKeepsTheNestingLimit(t *testing.T) {
+	for _, depth := range []int{20, maxCacheShapeDepth - 5, maxCacheShapeDepth, maxCacheShapeDepth + 5, 500, 9_990, 10_050, 200_000} {
+		for _, nesting := range [][2]string{{"[", "]"}, {`{"b":0,"a":`, "}"}} {
+			value := strings.Repeat(nesting[0], depth) + "1" + strings.Repeat(nesting[1], depth)
+			t.Run(fmt.Sprintf("%d of %s", depth, nesting[0]), func(t *testing.T) {
+				requireSameAsFullDecode(t, `{"messages":[{"role":"assistant","content":[{"type":"tool_use","input":{"value":`+value+`}}]}]}`)
+			})
+		}
+	}
+}
+
 func TestCacheShapeMatchesFullDecodeOnGeneratedRequests(t *testing.T) {
 	choices := &seededChoices{state: 20261229}
 	for range 20_000 {
@@ -86,9 +97,6 @@ func FuzzCacheShapeMatchesFullDecode(f *testing.F) {
 		f.Add(generatedRequest(choices))
 	}
 	f.Fuzz(func(t *testing.T, body string) {
-		if jsonNestingDepthExceeded([]byte(body), MaxJSONNestingDepth) {
-			t.Skip("rejected before translation")
-		}
 		requireSameAsFullDecode(t, body)
 	})
 }

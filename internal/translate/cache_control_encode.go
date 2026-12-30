@@ -16,7 +16,7 @@ func marshalCanonicalJSON(value any, sizeHint int) []byte {
 func appendCanonicalValue(dst []byte, value any) []byte {
 	switch value := value.(type) {
 	case rawJSON:
-		return appendCanonicalJSON(dst, value)
+		return appendCanonicalJSON(dst, &jsonCursor{json: value})
 	case map[string]any:
 		if value == nil {
 			return append(dst, "null"...)
@@ -44,59 +44,60 @@ func appendCanonicalValue(dst []byte, value any) []byte {
 	}
 }
 
-func appendCanonicalJSON(dst, raw []byte) []byte {
-	switch raw[0] {
+func appendCanonicalJSON(dst []byte, cursor *jsonCursor) []byte {
+	switch cursor.json[cursor.pos] {
 	case '"':
-		return appendCanonicalString(dst, raw)
+		return appendCanonicalString(dst, cursor.raw())
 	case '{':
-		return appendCanonicalObject(dst, raw)
+		return appendCanonicalObject(dst, cursor)
 	case '[':
+		start := len(dst)
 		dst = append(dst, '[')
-		for i := skipJSONSpace(raw, 1); raw[i] != ']'; {
-			if raw[i] == ',' {
+		cursor.array(func() {
+			if len(dst) > start+1 {
 				dst = append(dst, ',')
-				i = skipJSONSpace(raw, i+1)
 			}
-			end, _ := skipJSONValue(raw, i)
-			dst = appendCanonicalJSON(dst, raw[i:end])
-			i = skipJSONSpace(raw, end)
-		}
+			dst = appendCanonicalJSON(dst, cursor)
+		})
 		return append(dst, ']')
 	default:
-		return append(dst, raw...)
+		return append(dst, cursor.raw()...)
 	}
 }
 
-type shapeMember struct {
+type writtenMember struct {
 	name       string
-	key, value []byte
+	start, end int
 }
 
-func appendCanonicalObject(dst, raw []byte) []byte {
-	var storage [16]shapeMember
-	members := storage[:0]
-	for i := skipJSONSpace(raw, 1); raw[i] != '}'; {
-		if raw[i] == ',' {
-			i = skipJSONSpace(raw, i+1)
-		}
-		keyEnd, _ := skipJSONString(raw, i)
-		value := skipJSONSpace(raw, skipJSONSpace(raw, keyEnd)+1)
-		valueEnd, _ := skipJSONValue(raw, value)
-		members = append(members, shapeMember{name: decodeJSONString(raw[i:keyEnd]), key: raw[i:keyEnd], value: raw[value:valueEnd]})
-		i = skipJSONSpace(raw, valueEnd)
-	}
-	slices.SortStableFunc(members, func(a, b shapeMember) int { return strings.Compare(a.name, b.name) })
+func appendCanonicalObject(dst []byte, cursor *jsonCursor) []byte {
+	var storage [16]writtenMember
+	members, sorted, start := storage[:0], true, len(dst)
 	dst = append(dst, '{')
-	separate := false
+	cursor.object(func(key []byte) {
+		if len(members) > 0 {
+			dst = append(dst, ',')
+		}
+		member := writtenMember{name: decodeJSONString(key), start: len(dst) - start}
+		dst = appendCanonicalJSON(append(appendCanonicalString(dst, key), ':'), cursor)
+		member.end = len(dst) - start
+		sorted = sorted && (len(members) == 0 || members[len(members)-1].name < member.name)
+		members = append(members, member)
+	})
+	if sorted {
+		return append(dst, '}')
+	}
+	unsorted := bytes.Clone(dst[start:])
+	dst = append(dst[:start], '{')
+	slices.SortStableFunc(members, func(a, b writtenMember) int { return strings.Compare(a.name, b.name) })
 	for i, member := range members {
 		if i+1 < len(members) && members[i+1].name == member.name {
 			continue
 		}
-		if separate {
+		if len(dst) > start+1 {
 			dst = append(dst, ',')
 		}
-		separate = true
-		dst = appendCanonicalJSON(append(appendCanonicalString(dst, member.key), ':'), member.value)
+		dst = append(dst, unsorted[member.start:member.end]...)
 	}
 	return append(dst, '}')
 }
@@ -111,43 +112,24 @@ func decodeJSONString(quoted []byte) string {
 }
 
 func appendCanonicalString(dst, quoted []byte) []byte {
-	if !utf8.Valid(quoted) {
+	if !utf8.Valid(quoted) || hasRewrittenEscape(quoted) {
 		return appendReencodedString(dst, quoted)
 	}
-	restore, copied := len(dst), 0
-	for i := 0; i < len(quoted); i++ {
-		switch quoted[i] {
-		case '\\':
-			i++
-			if strings.IndexByte(`"\bfnrt`, quoted[i]) < 0 {
-				return appendReencodedString(dst[:restore], quoted)
-			}
-		case '<', '>', '&', 0xe2:
-			escaped, width := htmlSafeEscape(quoted[i:])
-			if width > 0 {
-				dst = append(append(dst, quoted[copied:i]...), escaped...)
-				copied = i + width
-				i = copied - 1
-			}
-		}
-	}
-	return append(dst, quoted[copied:]...)
+	buffer := bytes.NewBuffer(dst)
+	json.HTMLEscape(buffer, quoted)
+	return buffer.Bytes()
 }
 
-func htmlSafeEscape(text []byte) (escaped string, width int) {
-	switch {
-	case text[0] == '<':
-		return `\u003c`, 1
-	case text[0] == '>':
-		return `\u003e`, 1
-	case text[0] == '&':
-		return `\u0026`, 1
-	case bytes.HasPrefix(text, []byte("\u2028")):
-		return `\u2028`, 3
-	case bytes.HasPrefix(text, []byte("\u2029")):
-		return `\u2029`, 3
-	default:
-		return "", 0
+func hasRewrittenEscape(quoted []byte) bool {
+	for {
+		i := bytes.IndexByte(quoted, '\\')
+		if i < 0 {
+			return false
+		}
+		if strings.IndexByte(`"\bfnrt`, quoted[i+1]) < 0 {
+			return true
+		}
+		quoted = quoted[i+2:]
 	}
 }
 
