@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"weave-os/router/internal/jsonpath"
-	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/httputil"
 	"weave-os/router/internal/requestcontext"
 )
@@ -34,7 +33,7 @@ func (c *Client) ForwardCodexImageRequest(ctx context.Context, operation string,
 		return fmt.Errorf("upstream Codex image call: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	providers.CopyUpstreamHeaders(w, resp)
+	copyServedHeaders(ctx, w, resp, inbound)
 	w.WriteHeader(resp.StatusCode)
 	if resp.StatusCode >= 400 {
 		return httputil.WritePassthroughError(ctx, w, resp, nil, nil, "Upstream Codex images returned error status", "operation", operation)

@@ -83,7 +83,7 @@ func TestCodexCatalogETagMatchesTurnHint(t *testing.T) {
 		assert.NotEmpty(t, changedHint, name)
 		assert.NotEqual(t, catalog.ETag, changedHint, "%s must still learn about a changed catalog", name)
 	}
-	assert.Equal(t, "blind", seen[`W/"v1"`], "a blind subject sees the untouched native tag")
+	assert.NotContains(t, seen, `W/"v1"`, "an unscoped tag from an older instance must not confirm any catalog")
 }
 
 func TestCodexCatalogHintForcesRefreshWhenAnotherSeatServes(t *testing.T) {

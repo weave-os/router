@@ -298,7 +298,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 			"body_total_bytes", totalRead,
 		)
 		errHeaders := http.Header{}
-		providers.CopyUpstreamHeaders(httputil.HeaderCapture{H: errHeaders}, resp)
+		copyServedHeaders(ctx, httputil.HeaderCapture{H: errHeaders}, resp, r.Header)
 		return &providers.UpstreamErrorResponse{
 			Status:     resp.StatusCode,
 			Headers:    errHeaders,

@@ -53,9 +53,11 @@ var (
 	codexInternalCatalogRevision   = sync.OnceValue(func() string { return hashCodexRoutingModels(true) })
 )
 
+const codexNativeCatalogRevision = "native"
+
 func codexCatalogRevision(ctx context.Context) string {
 	if _, subject := auth.BlindExperimentFrom(ctx); subject {
-		return ""
+		return codexNativeCatalogRevision
 	}
 	if internalBetaSession(ctx) {
 		return codexInternalCatalogRevision()

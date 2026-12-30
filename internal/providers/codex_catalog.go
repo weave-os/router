@@ -10,9 +10,6 @@ type CodexModelCatalog struct {
 }
 
 func ReviseCodexCatalogETag(etag, revision string) string {
-	if revision == "" || etag == "" {
-		return etag
-	}
 	opaque, quoted := strings.CutSuffix(etag, `"`)
 	if !quoted || !strings.Contains(opaque, `"`) {
 		return ""

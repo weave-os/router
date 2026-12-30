@@ -25,7 +25,6 @@ func TestScopeCodexCatalogHint(t *testing.T) {
 		want       string
 	}{
 		{"own login", `W/"v1"`, revised, served, login("caller-token", "caller"), `W/"v1.r1"`},
-		{"native revision", `W/"v1"`, requestcontext.WithCodexCatalogRevision(context.Background(), ""), served, login("caller-token", "caller"), `W/"v1"`},
 		{"other account", `W/"v1"`, revised, served, login("caller-token", "other"), `W/"refresh"`},
 		{"other user of the account", `W/"v1"`, revised, served, login("other-token", "caller"), `W/"refresh"`},
 		{"no caller login", `W/"v1"`, revised, served, http.Header{}, `W/"refresh"`},
