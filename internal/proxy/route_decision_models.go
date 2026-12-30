@@ -9,6 +9,7 @@ import (
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/candidates"
 )
 
 var errNoRouteDecisionModel = errors.New("no route decision model is allowed for this installation")
@@ -21,7 +22,7 @@ func routeDecisionModels(ctx context.Context, roster map[string]struct{}, caller
 		model, headerOnly := strings.CutPrefix(entry, flags.RouteDecisionHeaderPrefix)
 		if headerOnly {
 			hasHeaderOnly = true
-			if model == "" || (!callback && !slices.Contains(caller, model)) {
+			if !callback && !slices.Contains(caller, model) {
 				continue
 			}
 		}
@@ -32,14 +33,16 @@ func routeDecisionModels(ctx context.Context, roster map[string]struct{}, caller
 
 func withRouteDecisionModels(ctx context.Context, roster map[string]struct{}) (context.Context, []string, error) {
 	prior, _ := ctx.Value(requestcontext.RequestAllowedModelsContextKey{}).(RequestAllowedModels)
-	models, hasHeaderOnly := routeDecisionModels(ctx, roster, prior.Caller, false)
-	effective := router.RouteDecisionModelsAllowedBy(models, allowedModelsForRequest(ctx))
+	allowed := allowedModelsForRequest(ctx)
+	optedIn := router.RouteDecisionModelsAllowedBy(prior.explicitCatalogIDs, allowed)
+	models, hasHeaderOnly := routeDecisionModels(ctx, roster, optedIn, false)
+	if hasHeaderOnly {
+		models = router.RouteDecisionModelsAllowedBy(models, candidates.ModelSet(prior.Caller))
+		prior.Caller = models
+	}
+	effective := router.RouteDecisionModelsAllowedBy(models, allowed)
 	if len(effective) == 0 {
 		return ctx, nil, errNoRouteDecisionModel
-	}
-	if hasHeaderOnly {
-		prior.Caller = effective
-		models = effective
 	}
 	return context.WithValue(ctx, requestcontext.RequestAllowedModelsContextKey{}, RequestAllowedModels{Requested: models, Effective: effective, Caller: prior.Caller}), models, nil
 }

@@ -599,8 +599,9 @@ To offer a model only on explicit opt-in, prefix its catalog ID with
 `header:` in the stored `route_decision_models` list. For example,
 `claude-sonnet-5-5,header:claude-sonnet-5-6` keeps Sonnet 5.5 as the
 default. A request can include `claude-sonnet-5-6` in
-`x-weave-allowed-models` to enable Sonnet 5.6 for that turn. A session pin
-or force command cannot opt in on its own. Usage callbacks can report the
+`x-weave-allowed-models` to enable Sonnet 5.6 for that turn. Only the exact
+catalog ID opts in. Aliases such as `sonnet` still work for plain entries.
+A session pin or force command cannot opt in on its own. Usage callbacks can report the
 served model without repeating the header. A route-decision model map
 replaces the flag list, including these opt-in rules.
 

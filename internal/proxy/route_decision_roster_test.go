@@ -112,6 +112,10 @@ func TestCompactRouteHeaderOnlyModelsRespectBothAllowlists(t *testing.T) {
 	}{
 		{"", nil, []string{base}},
 		{base, nil, []string{base}},
+		{"opus," + base, nil, []string{base}},
+		{"sonnet," + base, nil, []string{base}},
+		{"opus," + base + "," + second, nil, []string{base, second}},
+		{"sonnet," + first + "," + base, nil, []string{base, first}},
 		{first, nil, []string{first}},
 		{second, nil, []string{second}},
 		{first + "," + second, nil, []string{first, second}},

@@ -268,8 +268,8 @@ func validateFeatureOverrides(o Overrides) error {
 
 func validateHeaderOnlyModels(models []string) error {
 	for _, entry := range models {
-		model, required := strings.CutPrefix(entry, RouteDecisionHeaderPrefix)
-		if !required {
+		model, headerOnly := strings.CutPrefix(entry, RouteDecisionHeaderPrefix)
+		if !headerOnly {
 			continue
 		}
 		if model == "" || strings.TrimSpace(model) != model || strings.HasPrefix(model, RouteDecisionHeaderPrefix) || slices.Contains(models, model) {
