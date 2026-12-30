@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const (
@@ -132,17 +132,17 @@ func stripFeedbackFooterText(text string) (string, bool) {
 }
 
 func stripFromMessages(body []byte, strip textStripFn) []byte {
-	messages := gjson.GetBytes(body, "messages")
+	messages := jsonpath.BorrowBytes(body, "messages")
 	if !messages.Exists() || !messages.IsArray() {
 		return body
 	}
 	rw := bodySpanRewriter{body: body}
-	messages.ForEach(func(_, msg gjson.Result) bool {
+	messages.ForEach(func(_, msg jsonpath.Result) bool {
 		content, ok := firstObjectField(msg, "content")
 		if !ok {
 			return true
 		}
-		if content.Type == gjson.String {
+		if content.Type == jsonpath.String {
 			if stripped, changed := strip(content.Str); changed {
 				rw.spliceString(content, stripped)
 			}
@@ -158,12 +158,12 @@ func stripFromMessages(body []byte, strip textStripFn) []byte {
 }
 
 func stripFromGeminiContents(body []byte, strip textStripFn) []byte {
-	contents := gjson.GetBytes(body, "contents")
+	contents := jsonpath.GetBytes(body, "contents")
 	if !contents.Exists() || !contents.IsArray() {
 		return body
 	}
 	rw := bodySpanRewriter{body: body}
-	contents.ForEach(func(_, content gjson.Result) bool {
+	contents.ForEach(func(_, content jsonpath.Result) bool {
 		parts, ok := firstObjectField(content, "parts")
 		if !ok || !parts.IsArray() {
 			return true
@@ -174,7 +174,7 @@ func stripFromGeminiContents(body []byte, strip textStripFn) []byte {
 	return rw.finish()
 }
 
-func rewriteTextArray(rw *bodySpanRewriter, arr gjson.Result, requireTextType bool, strip textStripFn) {
+func rewriteTextArray(rw *bodySpanRewriter, arr jsonpath.Result, requireTextType bool, strip textStripFn) {
 	var (
 		arrChanged       bool
 		firstElemStart   int
@@ -182,7 +182,7 @@ func rewriteTextArray(rw *bodySpanRewriter, arr gjson.Result, requireTextType bo
 		unchangedCount   int
 		keptElems        int
 	)
-	arr.ForEach(func(_, elem gjson.Result) bool {
+	arr.ForEach(func(_, elem jsonpath.Result) bool {
 		textVal, ok := extractArrayTextNode(elem, requireTextType)
 		if !ok {
 			keepArrayElement(rw, elem, arrChanged, &firstElemStart, &lastUnchangedEnd, &unchangedCount, &keptElems)
@@ -216,7 +216,7 @@ func rewriteTextArray(rw *bodySpanRewriter, arr gjson.Result, requireTextType bo
 	}
 }
 
-func keepArrayElement(rw *bodySpanRewriter, elem gjson.Result, arrChanged bool, firstElemStart, lastUnchangedEnd, unchangedCount, keptElems *int) {
+func keepArrayElement(rw *bodySpanRewriter, elem jsonpath.Result, arrChanged bool, firstElemStart, lastUnchangedEnd, unchangedCount, keptElems *int) {
 	if !arrChanged {
 		if *unchangedCount == 0 {
 			*firstElemStart = elem.Index
@@ -232,21 +232,21 @@ func keepArrayElement(rw *bodySpanRewriter, elem gjson.Result, arrChanged bool, 
 	*keptElems++
 }
 
-func extractArrayTextNode(elem gjson.Result, requireTextType bool) (gjson.Result, bool) {
+func extractArrayTextNode(elem jsonpath.Result, requireTextType bool) (jsonpath.Result, bool) {
 	if !requireTextType {
 		textVal, ok := firstObjectField(elem, "text")
-		return textVal, ok && textVal.Type == gjson.String
+		return textVal, ok && textVal.Type == jsonpath.String
 	}
-	if elem.Type != gjson.JSON {
-		return gjson.Result{}, false
+	if elem.Type != jsonpath.JSON {
+		return jsonpath.Result{}, false
 	}
 	var (
 		elemType string
-		textVal  gjson.Result
+		textVal  jsonpath.Result
 		hasType  bool
 		hasText  bool
 	)
-	elem.ForEach(func(k, v gjson.Result) bool {
+	elem.ForEach(func(k, v jsonpath.Result) bool {
 		switch k.Str {
 		case "type":
 			if !hasType {
@@ -264,21 +264,21 @@ func extractArrayTextNode(elem gjson.Result, requireTextType bool) (gjson.Result
 		}
 		return !hasType || !hasText
 	})
-	if elemType != "text" || !hasText || textVal.Type != gjson.String {
-		return gjson.Result{}, false
+	if elemType != "text" || !hasText || textVal.Type != jsonpath.String {
+		return jsonpath.Result{}, false
 	}
 	return textVal, true
 }
 
-func firstObjectField(obj gjson.Result, name string) (gjson.Result, bool) {
-	if obj.Type != gjson.JSON {
-		return gjson.Result{}, false
+func firstObjectField(obj jsonpath.Result, name string) (jsonpath.Result, bool) {
+	if obj.Type != jsonpath.JSON {
+		return jsonpath.Result{}, false
 	}
 	var (
-		found gjson.Result
+		found jsonpath.Result
 		ok    bool
 	)
-	obj.ForEach(func(k, v gjson.Result) bool {
+	obj.ForEach(func(k, v jsonpath.Result) bool {
 		if k.Str == name {
 			found = v
 			ok = true
@@ -313,7 +313,7 @@ func (rw *bodySpanRewriter) beginArray(arrStart, firstElemStart, lastUnchangedEn
 	}
 }
 
-func (rw *bodySpanRewriter) spliceString(target gjson.Result, value string) {
+func (rw *bodySpanRewriter) spliceString(target jsonpath.Result, value string) {
 	rw.advanceTo(target.Index)
 	rw.buf = appendMessageJSONStringNoHTMLEscape(rw.buf, value)
 	rw.cursor = target.Index + len(target.Raw)

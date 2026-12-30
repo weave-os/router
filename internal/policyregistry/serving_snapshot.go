@@ -93,9 +93,10 @@ func ServingSnapshotFromContext(ctx context.Context) *Snapshot {
 }
 
 type ServingRuntimeCache struct {
-	store   ServingStore
-	builder Builder
-	loaded  *lru.Cache[servingSnapshotKey, *Snapshot]
+	store         ServingStore
+	builder       Builder
+	loaded        *lru.Cache[servingSnapshotKey, *Snapshot]
+	selectionSets *lru.Cache[ObjectRef, SelectionSetView]
 }
 
 type servingSnapshotKey struct {
@@ -115,18 +116,18 @@ func NewServingRuntimeCache(store ServingStore, builder Builder) (*ServingRuntim
 	if err != nil {
 		return nil, err
 	}
-	return &ServingRuntimeCache{store: store, builder: builder, loaded: loaded}, nil
+	selectionSets, err := lru.New[ObjectRef, SelectionSetView](servingRuntimeCacheSize)
+	if err != nil {
+		return nil, err
+	}
+	return &ServingRuntimeCache{store: store, builder: builder, loaded: loaded, selectionSets: selectionSets}, nil
 }
 
 func (c *ServingRuntimeCache) Snapshot(ctx context.Context, admission SessionReleaseBinding) (*Snapshot, error) {
 	if c == nil {
 		return nil, errors.New("serving runtime cache is required for managed admission")
 	}
-	key := servingSnapshotKey{Target: admission.Target, ProfileKey: admission.ProfileKey, Release: admission.Selection.Release, Binding: admission.Selection.Binding}
-	if admission.Selection.Profile != nil {
-		key.Profile = *admission.Selection.Profile
-		key.HasProfile = true
-	}
+	key := servingSnapshotKeyOf(admission)
 	if snapshot, exists := c.loaded.Get(key); exists {
 		return snapshot, nil
 	}
@@ -183,4 +184,13 @@ func (c *ServingRuntimeCache) Snapshot(ctx context.Context, admission SessionRel
 		return existing, nil
 	}
 	return snapshot, nil
+}
+
+func servingSnapshotKeyOf(admission SessionReleaseBinding) servingSnapshotKey {
+	key := servingSnapshotKey{Target: admission.Target, ProfileKey: admission.ProfileKey, Release: admission.Selection.Release, Binding: admission.Selection.Binding}
+	if admission.Selection.Profile != nil {
+		key.Profile = *admission.Selection.Profile
+		key.HasProfile = true
+	}
+	return key
 }

@@ -7,10 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/sse"
-
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 type OpenAIRoutingFooterWriter struct {
@@ -81,7 +79,7 @@ func (w *OpenAIRoutingFooterWriter) processUpstream(data []byte) (int, error) {
 		}
 		if !w.footerEmitted && w.shouldInject(payload) {
 			w.footerEmitted = true
-			if gjson.GetBytes(payload, "choices.0.delta.content").String() != "" {
+			if jsonpath.GetBytes(payload, "choices.0.delta.content").String() != "" {
 				w.emitCoalescedWithFooter(payload)
 				w.buf.Next(n)
 				continue
@@ -107,21 +105,21 @@ func (w *OpenAIRoutingFooterWriter) shouldInject(payload []byte) bool {
 	if bytes.Equal(bytes.TrimSpace(payload), []byte("[DONE]")) {
 		return false
 	}
-	return gjson.GetBytes(payload, "choices.0.finish_reason").String() == "stop"
+	return jsonpath.GetBytes(payload, "choices.0.finish_reason").String() == "stop"
 }
 
 func chunkHasToolCall(payload []byte) bool {
-	return gjson.GetBytes(payload, "choices.0.delta.tool_calls.#").Int() > 0
+	return jsonpath.GetBytes(payload, "choices.0.delta.tool_calls.#").Int() > 0
 }
 
 func (w *OpenAIRoutingFooterWriter) emitCoalescedWithFooter(finishChunk []byte) {
-	contentChunk, err := sjson.SetRawBytes(append([]byte(nil), finishChunk...), "choices.0.finish_reason", []byte("null"))
+	contentChunk, err := jsonpath.SetRawBytes(append([]byte(nil), finishChunk...), "choices.0.finish_reason", []byte("null"))
 	if err != nil {
 		w.writeData(finishChunk)
 		w.emitFooterChunk(finishChunk)
 		return
 	}
-	finishOnly, err := sjson.SetRawBytes(append([]byte(nil), finishChunk...), "choices.0.delta", []byte("{}"))
+	finishOnly, err := jsonpath.SetRawBytes(append([]byte(nil), finishChunk...), "choices.0.delta", []byte("{}"))
 	if err != nil {
 		w.writeData(finishChunk)
 		w.emitFooterChunk(finishChunk)
@@ -139,11 +137,11 @@ func (w *OpenAIRoutingFooterWriter) writeData(payload []byte) {
 }
 
 func (w *OpenAIRoutingFooterWriter) emitFooterChunk(finishChunk []byte) {
-	id := gjson.GetBytes(finishChunk, "id").String()
+	id := jsonpath.GetBytes(finishChunk, "id").String()
 	if id == "" {
 		id = generateChatCmplID()
 	}
-	model := gjson.GetBytes(finishChunk, "model").String()
+	model := jsonpath.GetBytes(finishChunk, "model").String()
 
 	w.bw.WriteString(`data: {"id":`)
 	sse.WriteJSONString(w.bw, id)

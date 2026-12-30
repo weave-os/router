@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func AnthropicClientResponseText(body []byte) string {
@@ -13,8 +13,8 @@ func AnthropicClientResponseText(body []byte) string {
 	if len(trimmed) == 0 {
 		return ""
 	}
-	if gjson.ValidBytes(trimmed) {
-		root := gjson.ParseBytes(trimmed)
+	if jsonpath.ValidBytes(trimmed) {
+		root := jsonpath.ParseBytes(trimmed)
 		if root.IsObject() {
 			return cleanAnthropicResponseText(anthropicResponseContentText(root.Get("content")))
 		}
@@ -29,11 +29,11 @@ func AnthropicClientResponseText(body []byte) string {
 			continue
 		}
 		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if data == "" || data == "[DONE]" || !gjson.Valid(data) {
+		if data == "" || data == "[DONE]" || !jsonpath.Valid(data) {
 			continue
 		}
-		event := gjson.Parse(data)
-		if text := event.Get("delta.text"); text.Type == gjson.String {
+		event := jsonpath.Parse(data)
+		if text := event.Get("delta.text"); text.Type == jsonpath.String {
 			out.WriteString(text.String())
 		}
 		appendAnthropicResponseBlock(&out, event.Get("content_block"), false)
@@ -41,19 +41,19 @@ func AnthropicClientResponseText(body []byte) string {
 	return cleanAnthropicResponseText(out.String())
 }
 
-func anthropicResponseContentText(content gjson.Result) string {
+func anthropicResponseContentText(content jsonpath.Result) string {
 	if !content.IsArray() {
 		return ""
 	}
 	var out strings.Builder
-	content.ForEach(func(_, block gjson.Result) bool {
+	content.ForEach(func(_, block jsonpath.Result) bool {
 		appendAnthropicResponseBlock(&out, block, true)
 		return true
 	})
 	return out.String()
 }
 
-func appendAnthropicResponseBlock(out *strings.Builder, block gjson.Result, newlineBeforeTool bool) {
+func appendAnthropicResponseBlock(out *strings.Builder, block jsonpath.Result, newlineBeforeTool bool) {
 	switch block.Get("type").String() {
 	case "text":
 		text := block.Get("text").String()

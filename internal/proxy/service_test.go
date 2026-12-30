@@ -1296,20 +1296,18 @@ func TestService_ProxyOpenAIChatCompletion_NativeOpenRouter(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), `"chat.completion"`)
 }
 
-// Bedrock, Makora, and Together are direct providers served by the
+// Bedrock, DeepInfra, and Together are direct providers served by the
 // openaicompat client and must route through the OpenAI-emission case, not
-// the default "no translation path" branch. Regression: Makora/Together
-// (DeepSeek-V4 primaries) were missing from the old literal dispatch list and
-// 502'd in prod. Keying dispatch off the translation family fixes all of
-// them.
-func TestService_ProxyMessages_DispatchesBedrockMakoraTogether(t *testing.T) {
+// the default "no translation path" branch. Dispatch by family covers new upstreams
+// without adding them to a literal provider list.
+func TestService_ProxyMessages_DispatchesBedrockDeepInfraTogether(t *testing.T) {
 	cases := []struct {
 		name     string
 		provider string
 		model    string
 	}{
 		{"bedrock", providers.ProviderBedrock, "moonshotai/kimi-k2.5"},
-		{"makora", providers.ProviderMakora, "deepseek/deepseek-v4-flash"},
+		{"deepinfra", providers.ProviderDeepInfra, "xiaomi/mimo-v2.6-flash"},
 		{"together", providers.ProviderTogether, "deepseek/deepseek-v4-pro"},
 	}
 	for _, tc := range cases {
@@ -1336,14 +1334,14 @@ func TestService_ProxyMessages_DispatchesBedrockMakoraTogether(t *testing.T) {
 	}
 }
 
-func TestService_ProxyOpenAIChatCompletion_DispatchesBedrockMakoraTogether(t *testing.T) {
+func TestService_ProxyOpenAIChatCompletion_DispatchesBedrockDeepInfraTogether(t *testing.T) {
 	cases := []struct {
 		name     string
 		provider string
 		model    string
 	}{
 		{"bedrock", providers.ProviderBedrock, "qwen/qwen3-coder-next"},
-		{"makora", providers.ProviderMakora, "deepseek/deepseek-v4-flash"},
+		{"deepinfra", providers.ProviderDeepInfra, "xiaomi/mimo-v2.6-flash"},
 		{"together", providers.ProviderTogether, "deepseek/deepseek-v4-pro"},
 	}
 	for _, tc := range cases {

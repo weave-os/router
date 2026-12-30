@@ -8,6 +8,7 @@ import (
 
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/refusal"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/subscriptionlane"
@@ -93,10 +94,10 @@ func (b *Brokerage) RetryAfterSubscriptionOnlyBypass(ctx context.Context, log *s
 			ctx = WithSuppressedClaudeSubscription(ctx)
 			linkedSubscriptionRetry = true
 			log.Info("Subscription-only bypass hit retryable error; trying linked Claude accounts",
-				"request_id", requestID, "external_id", externalID, "model", decision.Model)
+				logsafe.Attr("request_id", requestID), logsafe.Attr("external_id", externalID), "model", decision.Model)
 		} else {
 			log.Info("Subscription-only bypass hit retryable error; refusing instead of paid reroute",
-				"request_id", requestID, "external_id", externalID)
+				logsafe.Attr("request_id", requestID), logsafe.Attr("external_id", externalID))
 			return ctx, false, SubscriptionOnlyUnavailable(ctx)
 		}
 	}

@@ -226,7 +226,11 @@ func isRecap(lastUserText string) bool {
 }
 
 func IsSideRequest(model, lastUserText string) bool {
-	return model == codexAutoReviewModel || trailingMessageOpensWith(lastUserText, promptSuggestionMarkerPhrase)
+	return model == codexAutoReviewModel || IsPromptSuggestion(lastUserText)
+}
+
+func IsPromptSuggestion(lastUserText string) bool {
+	return trailingMessageOpensWith(lastUserText, promptSuggestionMarkerPhrase)
 }
 
 func trailingMessageOpensWith(lastUserText, phrase string) bool {

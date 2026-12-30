@@ -3,9 +3,8 @@ package translate
 import (
 	"strings"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
-
-	"github.com/tidwall/gjson"
 )
 
 type MessageBlockPreview struct {
@@ -36,7 +35,7 @@ func (e *RequestEnvelope) MessageTailPreview(n, maxLen int) []MessagePreview {
 }
 
 func anthropicMessageTailPreview(body []byte, n, maxLen int) []MessagePreview {
-	msgs := gjson.GetBytes(body, "messages")
+	msgs := jsonpath.GetBytes(body, "messages")
 	if !msgs.IsArray() {
 		return nil
 	}
@@ -53,13 +52,13 @@ func anthropicMessageTailPreview(body []byte, n, maxLen int) []MessagePreview {
 		mp := MessagePreview{Role: msg.Get("role").String()}
 		content := msg.Get("content")
 		switch {
-		case content.Type == gjson.String:
+		case content.Type == jsonpath.String:
 			mp.Blocks = append(mp.Blocks, MessageBlockPreview{
 				Type:    "text",
 				Preview: observability.Preview(content.String(), maxLen),
 			})
 		case content.IsArray():
-			content.ForEach(func(_, block gjson.Result) bool {
+			content.ForEach(func(_, block jsonpath.Result) bool {
 				mp.Blocks = append(mp.Blocks, anthropicBlockPreview(block, maxLen))
 				return true
 			})
@@ -69,7 +68,7 @@ func anthropicMessageTailPreview(body []byte, n, maxLen int) []MessagePreview {
 	return out
 }
 
-func anthropicBlockPreview(block gjson.Result, maxLen int) MessageBlockPreview {
+func anthropicBlockPreview(block jsonpath.Result, maxLen int) MessageBlockPreview {
 	t := block.Get("type").String()
 	switch t {
 	case "text":
@@ -91,15 +90,15 @@ func anthropicBlockPreview(block gjson.Result, maxLen int) MessageBlockPreview {
 	}
 }
 
-func toolResultContentText(content gjson.Result) string {
-	if content.Type == gjson.String {
+func toolResultContentText(content jsonpath.Result) string {
+	if content.Type == jsonpath.String {
 		return content.String()
 	}
 	if !content.IsArray() {
 		return ""
 	}
 	var b strings.Builder
-	content.ForEach(func(_, part gjson.Result) bool {
+	content.ForEach(func(_, part jsonpath.Result) bool {
 		if part.Get("type").String() != "text" {
 			return true
 		}
@@ -117,7 +116,7 @@ func toolResultContentText(content gjson.Result) string {
 }
 
 func openAIMessageTailPreview(body []byte, n, maxLen int) []MessagePreview {
-	msgs := gjson.GetBytes(body, "messages")
+	msgs := jsonpath.GetBytes(body, "messages")
 	if !msgs.IsArray() {
 		return nil
 	}
@@ -143,7 +142,7 @@ func openAIMessageTailPreview(body []byte, n, maxLen int) []MessagePreview {
 		case "assistant":
 			toolCalls := msg.Get("tool_calls")
 			if toolCalls.IsArray() {
-				toolCalls.ForEach(func(_, tc gjson.Result) bool {
+				toolCalls.ForEach(func(_, tc jsonpath.Result) bool {
 					mp.Blocks = append(mp.Blocks, MessageBlockPreview{
 						Type:    "tool_use",
 						Name:    observability.Preview(tc.Get("function.name").String(), blockNameMaxLen),
@@ -170,7 +169,7 @@ func openAIMessageTailPreview(body []byte, n, maxLen int) []MessagePreview {
 }
 
 func geminiMessageTailPreview(body []byte, n, maxLen int) []MessagePreview {
-	contents := gjson.GetBytes(body, "contents")
+	contents := jsonpath.GetBytes(body, "contents")
 	if !contents.IsArray() {
 		return nil
 	}
@@ -187,7 +186,7 @@ func geminiMessageTailPreview(body []byte, n, maxLen int) []MessagePreview {
 		mp := MessagePreview{Role: msg.Get("role").String()}
 		parts := msg.Get("parts")
 		if parts.IsArray() {
-			parts.ForEach(func(_, part gjson.Result) bool {
+			parts.ForEach(func(_, part jsonpath.Result) bool {
 				mp.Blocks = append(mp.Blocks, geminiPartPreview(part, maxLen))
 				return true
 			})
@@ -197,7 +196,7 @@ func geminiMessageTailPreview(body []byte, n, maxLen int) []MessagePreview {
 	return out
 }
 
-func geminiPartPreview(part gjson.Result, maxLen int) MessageBlockPreview {
+func geminiPartPreview(part jsonpath.Result, maxLen int) MessageBlockPreview {
 	if text := part.Get("text").String(); text != "" {
 		if part.Get("thought").Bool() {
 			return MessageBlockPreview{Type: "thinking", Preview: observability.Preview(text, maxLen)}

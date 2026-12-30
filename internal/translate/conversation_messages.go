@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 type ConversationMessage struct {
@@ -63,15 +63,19 @@ func (e *RequestEnvelope) ClaudeCodeRoutingMessages() ([]ConversationMessage, bo
 func (e *RequestEnvelope) anthropicConversationMessages(includeClientText, claudeRouting bool) ([]ConversationMessage, bool) {
 	out := make([]ConversationMessage, 0)
 	changed := false
-	if text := strings.TrimSpace(systemTextGJSON(gjson.GetBytes(e.body, "system"))); text != "" {
+	if text := strings.TrimSpace(systemTextGJSON(jsonpath.GetBytes(e.structuralBody(), "system"))); text != "" {
 		out = append(out, ConversationMessage{Role: "system", Text: text})
 	}
-	gjson.GetBytes(e.body, "messages").ForEach(func(_, msg gjson.Result) bool {
+	jsonpath.GetBytes(e.structuralBody(), "messages").ForEach(func(index, msg jsonpath.Result) bool {
 		role := strings.TrimSpace(msg.Get("role").String())
 		if role == "" {
 			return true
 		}
 		content := msg.Get("content")
+		resultContent := content
+		if e.routeShape != nil {
+			resultContent = e.originalMessage(int(index.Int()), msg).Get("content")
+		}
 		text := textForRole(role, content)
 		if claudeRouting && role == string(EscalationRoleUser) {
 			routingText := strings.TrimSpace(userPromptTextWithClientWrappers(content, true))
@@ -85,7 +89,7 @@ func (e *RequestEnvelope) anthropicConversationMessages(includeClientText, claud
 			Role:        role,
 			Text:        text,
 			ToolCalls:   anthropicToolCalls(content),
-			ToolResults: anthropicToolResults(content),
+			ToolResults: anthropicToolResults(resultContent),
 		})
 		return true
 	})
@@ -94,7 +98,7 @@ func (e *RequestEnvelope) anthropicConversationMessages(includeClientText, claud
 
 func (e *RequestEnvelope) openAIConversationMessages() []ConversationMessage {
 	out := make([]ConversationMessage, 0)
-	gjson.GetBytes(e.body, "messages").ForEach(func(_, msg gjson.Result) bool {
+	jsonpath.GetBytes(e.body, "messages").ForEach(func(_, msg jsonpath.Result) bool {
 		role := strings.TrimSpace(msg.Get("role").String())
 		if role == "" {
 			return true
@@ -121,7 +125,7 @@ func (e *RequestEnvelope) geminiConversationMessages() []ConversationMessage {
 	if text := strings.TrimSpace(geminiSystemText(e.body)); text != "" {
 		out = append(out, ConversationMessage{Role: "system", Text: text})
 	}
-	gjson.GetBytes(e.body, "contents").ForEach(func(_, msg gjson.Result) bool {
+	jsonpath.GetBytes(e.body, "contents").ForEach(func(_, msg jsonpath.Result) bool {
 		parts := msg.Get("parts")
 		role := msg.Get("role").String()
 		switch role {
@@ -146,19 +150,19 @@ func (e *RequestEnvelope) geminiConversationMessages() []ConversationMessage {
 	return compactConversationMessages(out)
 }
 
-func textForRole(role string, content gjson.Result) string {
+func textForRole(role string, content jsonpath.Result) string {
 	if role == "user" {
 		return strings.TrimSpace(userPromptTextGJSON(content))
 	}
 	return strings.TrimSpace(contentTextGJSON(content))
 }
 
-func anthropicToolCalls(content gjson.Result) []ConversationToolCall {
+func anthropicToolCalls(content jsonpath.Result) []ConversationToolCall {
 	if !content.IsArray() {
 		return nil
 	}
 	calls := make([]ConversationToolCall, 0)
-	content.ForEach(func(_, block gjson.Result) bool {
+	content.ForEach(func(_, block jsonpath.Result) bool {
 		if block.Get("type").String() != "tool_use" {
 			return true
 		}
@@ -177,12 +181,12 @@ func anthropicToolCalls(content gjson.Result) []ConversationToolCall {
 	return calls
 }
 
-func anthropicToolResults(content gjson.Result) []ConversationToolResult {
+func anthropicToolResults(content jsonpath.Result) []ConversationToolResult {
 	if !content.IsArray() {
 		return nil
 	}
 	results := make([]ConversationToolResult, 0)
-	content.ForEach(func(_, block gjson.Result) bool {
+	content.ForEach(func(_, block jsonpath.Result) bool {
 		if block.Get("type").String() != "tool_result" {
 			return true
 		}
@@ -196,12 +200,12 @@ func anthropicToolResults(content gjson.Result) []ConversationToolResult {
 	return results
 }
 
-func openAIToolCalls(value gjson.Result) []ConversationToolCall {
+func openAIToolCalls(value jsonpath.Result) []ConversationToolCall {
 	if !value.IsArray() {
 		return nil
 	}
 	calls := make([]ConversationToolCall, 0)
-	value.ForEach(func(_, toolCall gjson.Result) bool {
+	value.ForEach(func(_, toolCall jsonpath.Result) bool {
 		function := toolCall.Get("function")
 		if !function.Exists() {
 			return true
@@ -221,7 +225,7 @@ func openAIToolCalls(value gjson.Result) []ConversationToolCall {
 	return calls
 }
 
-func openAIToolResults(msg gjson.Result) []ConversationToolResult {
+func openAIToolResults(msg jsonpath.Result) []ConversationToolResult {
 	result := ConversationToolResult{
 		ToolUseID: strings.TrimSpace(msg.Get("tool_call_id").String()),
 		IsError:   msg.Get("is_error").Bool() || strings.EqualFold(strings.TrimSpace(msg.Get("status").String()), "error"),
@@ -230,12 +234,12 @@ func openAIToolResults(msg gjson.Result) []ConversationToolResult {
 	return []ConversationToolResult{result}
 }
 
-func geminiToolCalls(parts gjson.Result) []ConversationToolCall {
+func geminiToolCalls(parts jsonpath.Result) []ConversationToolCall {
 	if !parts.IsArray() {
 		return nil
 	}
 	calls := make([]ConversationToolCall, 0)
-	parts.ForEach(func(_, part gjson.Result) bool {
+	parts.ForEach(func(_, part jsonpath.Result) bool {
 		call := part.Get("functionCall")
 		if !call.Exists() {
 			call = part.Get("function_call")
@@ -262,12 +266,12 @@ func geminiToolCalls(parts gjson.Result) []ConversationToolCall {
 	return calls
 }
 
-func geminiToolResults(parts gjson.Result) []ConversationToolResult {
+func geminiToolResults(parts jsonpath.Result) []ConversationToolResult {
 	if !parts.IsArray() {
 		return nil
 	}
 	results := make([]ConversationToolResult, 0)
-	parts.ForEach(func(_, part gjson.Result) bool {
+	parts.ForEach(func(_, part jsonpath.Result) bool {
 		resp := part.Get("functionResponse")
 		if !resp.Exists() {
 			resp = part.Get("function_response")
@@ -284,19 +288,19 @@ func geminiToolResults(parts gjson.Result) []ConversationToolResult {
 	return results
 }
 
-func geminiFunctionResponseText(resp gjson.Result) string {
+func geminiFunctionResponseText(resp jsonpath.Result) string {
 	response := resp.Get("response")
 	if !response.Exists() {
 		return ""
 	}
 	if result := response.Get("result"); result.Exists() {
-		if result.Type == gjson.String {
+		if result.Type == jsonpath.String {
 			return result.String()
 		}
 		return result.Raw
 	}
 	if output := response.Get("output"); output.Exists() {
-		if output.Type == gjson.String {
+		if output.Type == jsonpath.String {
 			return output.String()
 		}
 		return output.Raw
@@ -304,12 +308,12 @@ func geminiFunctionResponseText(resp gjson.Result) string {
 	return response.Raw
 }
 
-func objectKeys(value gjson.Result) []string {
+func objectKeys(value jsonpath.Result) []string {
 	if !value.IsObject() {
 		return nil
 	}
 	keys := make([]string, 0)
-	value.ForEach(func(key, _ gjson.Result) bool {
+	value.ForEach(func(key, _ jsonpath.Result) bool {
 		if key.String() != "" {
 			keys = append(keys, key.String())
 		}

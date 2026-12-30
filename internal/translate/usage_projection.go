@@ -3,9 +3,8 @@ package translate
 import (
 	"math"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/usage"
-
-	"github.com/tidwall/gjson"
 )
 
 func writeChatUsage(jw *jsonWriter, facts usage.Facts) {
@@ -105,7 +104,7 @@ func (s *providerUsageState) UsageFacts() usage.Facts {
 	return s.facts
 }
 
-func (s *providerUsageState) observeUsage(object gjson.Result, parse func(gjson.Result) usage.Facts, sink UsageSink) usage.Facts {
+func (s *providerUsageState) observeUsage(object jsonpath.Result, parse func(jsonpath.Result) usage.Facts, sink UsageSink) usage.Facts {
 	if s.source != nil {
 		s.facts = s.source()
 		return s.facts

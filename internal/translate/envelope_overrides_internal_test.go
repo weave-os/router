@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
+
+	"weave-os/router/internal/jsonpath"
 )
 
 func TestValidateJSONObjectRootFromFirstNonWhitespaceByte(t *testing.T) {
@@ -330,7 +332,7 @@ func referenceEffortEdits(out []byte, ov EmitOverrides) ([]byte, error) {
 }
 
 func referenceSanitizeAnthropicToolSchemas(body []byte) ([]byte, error) {
-	raw, changed, err := sanitizeAnthropicToolSchemasRaw(gjson.GetBytes(body, "tools"))
+	raw, changed, err := sanitizeAnthropicToolSchemasRaw(jsonpath.GetBytes(body, "tools"))
 	if err != nil || !changed {
 		return body, err
 	}

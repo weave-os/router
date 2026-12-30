@@ -1,12 +1,14 @@
 package auth_test
 
 import (
+	"sync"
 	"testing"
 	"time"
 
 	"weave-os/router/internal/auth"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestNoOpAPIKeyCache_DropsWritesAndAlwaysMisses(t *testing.T) {
@@ -94,6 +96,47 @@ func TestLRUAPIKeyCache_NaturalEvictionKeepsSecondaryIndexConsistent(t *testing.
 	_, ok := cache.Get("h-new")
 	assert.False(t, ok,
 		"after an LRU eviction-then-reinsert under the same installation, InvalidateInstallation must still drop the surviving entry")
+}
+
+func TestLRUAPIKeyCache_EntryRefilledDuringEvictionStaysIndexed(t *testing.T) {
+	const installationID = "inst-A"
+	cache := auth.NewLRUAPIKeyCache(1, 1, time.Hour, time.Hour)
+	fill := func(keyHash string) {
+		cache.SetIfFresh(keyHash, auth.CachedKey{
+			APIKey:       &auth.APIKey{ID: keyHash},
+			Installation: &auth.Installation{ID: installationID},
+		}, cache.Generation())
+	}
+	for range 5000 {
+		fill("refilled")
+		var fills sync.WaitGroup
+		fills.Go(func() { fill("refilled") })
+		fills.Go(func() { fill("evicting") })
+		fills.Wait()
+		cache.InvalidateInstallation(installationID)
+		for _, keyHash := range []string{"refilled", "evicting"} {
+			_, cached := cache.Get(keyHash)
+			require.False(t, cached, "%s was cached without an index entry", keyHash)
+		}
+	}
+}
+
+func TestLRUAPIKeyCache_InvalidationRemovesAnEntryAsSoonAsItIsVisible(t *testing.T) {
+	const installationID = "inst-A"
+	cache := auth.NewLRUAPIKeyCache(8, 8, time.Hour, time.Hour)
+	entry := auth.CachedKey{APIKey: &auth.APIKey{ID: "k1"}, Installation: &auth.Installation{ID: installationID}}
+	for range 5000 {
+		preReadSeq := cache.Generation()
+		var fill sync.WaitGroup
+		fill.Go(func() { cache.SetIfFresh("h1", entry, preReadSeq) })
+		for visible := false; !visible; {
+			_, visible = cache.Get("h1")
+		}
+		cache.InvalidateInstallation(installationID)
+		_, cached := cache.Get("h1")
+		fill.Wait()
+		require.False(t, cached, "the entry was visible before the invalidation could find it")
+	}
 }
 
 // TestLRUAPIKeyCache_InvalidationDuringSetEvictsOrphan covers the race where

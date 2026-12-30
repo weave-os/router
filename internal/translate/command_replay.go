@@ -6,8 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 var commandReferencePattern = regexp.MustCompile(`(?m)^\[weave-router-command-v[0-9]+\]: <weave-router:[A-Za-z0-9_-]+>\r?$`)
@@ -28,6 +27,9 @@ func stripCommandReference(text string) string {
 }
 
 func (e *RequestEnvelope) StripCommandOutcomes() error {
+	if !bodyMayContainCommandOutcome(e.body) {
+		return nil
+	}
 	body, err := stripCommandOutcomes(e.body, "messages")
 	if err != nil {
 		return err
@@ -37,17 +39,21 @@ func (e *RequestEnvelope) StripCommandOutcomes() error {
 }
 
 func StripCommandOutcomesFromResponsesInput(body []byte) ([]byte, error) {
+	if !bodyMayContainCommandOutcome(body) {
+		return body, nil
+	}
 	return stripCommandOutcomes(body, "input")
 }
 
 func stripCommandOutcomes(body []byte, collection string) ([]byte, error) {
-	items := gjson.GetBytes(body, collection)
+	items := jsonpath.BorrowBytes(body, collection)
 	if !items.IsArray() {
 		return body, nil
 	}
-	rebuilt := make([]string, 0, len(items.Array()))
+	itemList := items.Array()
+	rebuilt := make([]string, 0, len(itemList))
 	changed := false
-	for _, item := range items.Array() {
+	for _, item := range itemList {
 		if item.Get("role").String() != "assistant" {
 			rebuilt = append(rebuilt, item.Raw)
 			continue
@@ -56,26 +62,27 @@ func stripCommandOutcomes(body []byte, collection string) ([]byte, error) {
 		control := item.Get("router_command").Exists() && item.Get("model").String() == "weave-router"
 		var err error
 		if item.Get("router_command").Exists() {
-			raw, err = sjson.DeleteBytes(raw, "router_command")
+			raw, err = jsonpath.DeleteBytes(raw, "router_command")
 			if err != nil {
 				return nil, err
 			}
 		}
 		content := item.Get("content")
 		hasBody := content.Exists()
-		if content.Type == gjson.String {
+		if content.Type == jsonpath.String {
 			stripped := stripCommandReference(content.String())
 			if control {
 				stripped = ""
 			}
 			hasBody = stripped != ""
 			if stripped != content.String() {
-				raw, err = sjson.SetBytes(raw, "content", stripped)
+				raw, err = jsonpath.SetBytes(raw, "content", stripped)
 			}
 		} else if content.IsArray() {
-			blocks := make([]string, 0, len(content.Array()))
+			partList := content.Array()
+			blocks := make([]string, 0, len(partList))
 			blocksChanged := false
-			for _, part := range content.Array() {
+			for _, part := range partList {
 				switch part.Get("type").String() {
 				case "text", "output_text", "input_text":
 					text := part.Get("text").String()
@@ -88,7 +95,7 @@ func stripCommandOutcomes(body []byte, collection string) ([]byte, error) {
 						if stripped == "" {
 							continue
 						}
-						block, replaceErr := sjson.SetBytes([]byte(part.Raw), "text", stripped)
+						block, replaceErr := jsonpath.SetBytes([]byte(part.Raw), "text", stripped)
 						if replaceErr != nil {
 							return nil, replaceErr
 						}
@@ -100,7 +107,7 @@ func stripCommandOutcomes(body []byte, collection string) ([]byte, error) {
 			}
 			hasBody = len(blocks) > 0
 			if blocksChanged {
-				raw, err = sjson.SetRawBytes(raw, "content", []byte("["+strings.Join(blocks, ",")+"]"))
+				raw, err = jsonpath.SetRawBytes(raw, "content", []byte("["+strings.Join(blocks, ",")+"]"))
 			}
 		}
 		if err != nil {
@@ -117,5 +124,5 @@ func stripCommandOutcomes(body []byte, collection string) ([]byte, error) {
 	if !changed {
 		return body, nil
 	}
-	return sjson.SetRawBytes(body, collection, []byte("["+strings.Join(rebuilt, ",")+"]"))
+	return jsonpath.SetRawBytes(body, collection, []byte("["+strings.Join(rebuilt, ",")+"]"))
 }

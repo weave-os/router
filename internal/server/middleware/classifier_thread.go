@@ -1,18 +1,18 @@
 package middleware
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"slices"
 
+	"weave-os/router/internal/httpbody"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/timing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
 )
 
 const classifierThreadField = "weave_classifier_thread"
@@ -38,7 +38,7 @@ func WithClassifierThread(service ClassifierThreadAdmission, availability Strate
 			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": "invalid_classifier_thread"})
 			return
 		}
-		body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
+		body, err := httpbody.Read(c.Request.Context(), c.Request.Body)
 		if err != nil || len(body) > requestcontext.MaxRequestBodyBytes {
 			observability.FromGin(c).Debug("Classifier request body read rejected", "path", c.FullPath(), "size_bytes", len(body), "max_body_bytes", requestcontext.MaxRequestBodyBytes, "err", err)
 			status := http.StatusBadRequest
@@ -48,7 +48,9 @@ func WithClassifierThread(service ClassifierThreadAdmission, availability Strate
 			c.AbortWithStatusJSON(status, gin.H{"error": "invalid_request_body"})
 			return
 		}
-		if gjson.GetBytes(body, classifierThreadField).Exists() {
+		stage := timing.PathFrom(c.Request.Context()).Start(timing.Admission)
+		defer stage.End()
+		if jsonpath.GetBytes(body, classifierThreadField).Exists() {
 			var fields map[string]json.RawMessage
 			var bodyToken string
 			if json.Unmarshal(body, &fields) != nil || json.Unmarshal(fields[classifierThreadField], &bodyToken) != nil || bodyToken == "" || (threadToken != "" && threadToken != bodyToken) {
@@ -65,7 +67,7 @@ func WithClassifierThread(service ClassifierThreadAdmission, availability Strate
 				return
 			}
 		}
-		c.Request.Body = io.NopCloser(bytes.NewReader(body))
+		c.Request.Body = httpbody.Buffered(body)
 		c.Request.ContentLength = int64(len(body))
 		if threadToken != "" && slices.Contains(classifierThreadDecisionOnlyPaths, c.FullPath()) {
 			observability.FromGin(c).Debug("Classifier thread requires an inference endpoint", "path", c.FullPath())
@@ -82,6 +84,7 @@ func WithClassifierThread(service ClassifierThreadAdmission, availability Strate
 		if !applyRoutingModel(c, body, availability) {
 			return
 		}
+		stage.End()
 		c.Next()
 	}
 }

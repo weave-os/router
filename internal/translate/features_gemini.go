@@ -3,11 +3,11 @@ package translate
 import (
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func (e *RequestEnvelope) geminiRoutingFeatures() RoutingFeatures {
-	contents := gjson.GetBytes(e.body, "contents")
+	contents := jsonpath.GetBytes(e.body, "contents")
 
 	var b strings.Builder
 	appendText(&b, geminiSystemText(e.body))
@@ -15,10 +15,10 @@ func (e *RequestEnvelope) geminiRoutingFeatures() RoutingFeatures {
 	var (
 		msgCount               int
 		assistantToolCallCount int
-		lastMsg                gjson.Result
+		lastMsg                jsonpath.Result
 		onlyUserB              strings.Builder
 	)
-	contents.ForEach(func(_, msg gjson.Result) bool {
+	contents.ForEach(func(_, msg jsonpath.Result) bool {
 		msgCount++
 		parts := msg.Get("parts")
 		appendText(&b, geminiPartsText(parts))
@@ -45,7 +45,7 @@ func (e *RequestEnvelope) geminiRoutingFeatures() RoutingFeatures {
 		PromptText:             text,
 		MessageCount:           msgCount,
 		AssistantToolCallCount: assistantToolCallCount,
-		MaxTokens:              intGJSON(gjson.GetBytes(e.body, "generationConfig.maxOutputTokens")),
+		MaxTokens:              intGJSON(jsonpath.GetBytes(e.body, "generationConfig.maxOutputTokens")),
 	}
 
 	if msgCount > 0 {
@@ -60,7 +60,7 @@ func (e *RequestEnvelope) geminiRoutingFeatures() RoutingFeatures {
 	return feats
 }
 
-func classifyLastMessageGemini(msg gjson.Result) string {
+func classifyLastMessageGemini(msg jsonpath.Result) string {
 	parts := msg.Get("parts")
 	role := msg.Get("role").String()
 	if !parts.IsArray() {
@@ -82,17 +82,17 @@ func classifyLastMessageGemini(msg gjson.Result) string {
 }
 
 func geminiSystemText(body []byte) string {
-	parts := gjson.GetBytes(body, "systemInstruction.parts")
+	parts := jsonpath.GetBytes(body, "systemInstruction.parts")
 	if !parts.IsArray() {
 
-		text := gjson.GetBytes(body, "systemInstruction.text")
+		text := jsonpath.GetBytes(body, "systemInstruction.text")
 		if text.Exists() {
 			return text.String()
 		}
 		return ""
 	}
 	var b strings.Builder
-	parts.ForEach(func(_, part gjson.Result) bool {
+	parts.ForEach(func(_, part jsonpath.Result) bool {
 		text := part.Get("text").String()
 		if text == "" {
 			return true
@@ -106,12 +106,12 @@ func geminiSystemText(body []byte) string {
 	return b.String()
 }
 
-func geminiPartsText(parts gjson.Result) string {
+func geminiPartsText(parts jsonpath.Result) string {
 	if !parts.IsArray() {
 		return ""
 	}
 	var b strings.Builder
-	parts.ForEach(func(_, part gjson.Result) bool {
+	parts.ForEach(func(_, part jsonpath.Result) bool {
 		text := part.Get("text").String()
 		if text == "" {
 			return true
@@ -127,8 +127,8 @@ func geminiPartsText(parts gjson.Result) string {
 
 func geminiImageCount(body []byte) int {
 	count := 0
-	gjson.GetBytes(body, "contents").ForEach(func(_, content gjson.Result) bool {
-		content.Get("parts").ForEach(func(_, part gjson.Result) bool {
+	jsonpath.GetBytes(body, "contents").ForEach(func(_, content jsonpath.Result) bool {
+		content.Get("parts").ForEach(func(_, part jsonpath.Result) bool {
 			if part.Get("inlineData").Exists() || part.Get("inline_data").Exists() ||
 				part.Get("fileData").Exists() || part.Get("file_data").Exists() {
 				count++
@@ -141,13 +141,13 @@ func geminiImageCount(body []byte) int {
 }
 
 func geminiLastUserMessage(body []byte) LastUserMessageInfo {
-	contents := gjson.GetBytes(body, "contents")
+	contents := jsonpath.GetBytes(body, "contents")
 	if !contents.IsArray() {
 		return LastUserMessageInfo{}
 	}
-	var lastUser gjson.Result
+	var lastUser jsonpath.Result
 	lastUserIsToolResult := false
-	contents.ForEach(func(_, msg gjson.Result) bool {
+	contents.ForEach(func(_, msg jsonpath.Result) bool {
 		switch {
 		case msg.Get("role").String() == "user":
 			lastUser = msg
@@ -167,7 +167,7 @@ func geminiLastUserMessage(body []byte) LastUserMessageInfo {
 	}
 	info := LastUserMessageInfo{}
 	var b strings.Builder
-	parts.ForEach(func(_, part gjson.Result) bool {
+	parts.ForEach(func(_, part jsonpath.Result) bool {
 		if response, ok := geminiResponsePart(part); ok {
 			info.HasToolResult = true
 			info.ToolResultCount++
@@ -195,12 +195,12 @@ func geminiLastUserMessage(body []byte) LastUserMessageInfo {
 }
 
 func geminiFirstUserMessageText(body []byte) string {
-	contents := gjson.GetBytes(body, "contents")
+	contents := jsonpath.GetBytes(body, "contents")
 	if !contents.IsArray() {
 		return ""
 	}
-	var firstUser gjson.Result
-	contents.ForEach(func(_, msg gjson.Result) bool {
+	var firstUser jsonpath.Result
+	contents.ForEach(func(_, msg jsonpath.Result) bool {
 		if msg.Get("role").String() == "user" {
 			firstUser = msg
 			return false

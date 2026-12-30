@@ -5,7 +5,8 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
+
+	"weave-os/router/internal/jsonpath"
 )
 
 var sseDataPrefix = []byte("data: ")
@@ -48,7 +49,7 @@ func wrapDataLines(chunk []byte) []byte {
 	for _, line := range bytes.SplitAfter(chunk, []byte("\n")) {
 		payload, ok := bytes.CutPrefix(line, sseDataPrefix)
 		trimmed := bytes.TrimRight(payload, "\r\n")
-		if !ok || !gjson.ValidBytes(trimmed) || !gjson.ParseBytes(trimmed).IsObject() || gjson.GetBytes(trimmed, "error").Exists() {
+		if !ok || !jsonpath.ValidBytes(trimmed) || !jsonpath.ParseBytes(trimmed).IsObject() || jsonpath.GetBytes(trimmed, "error").Exists() {
 			out.Write(line)
 			continue
 		}
