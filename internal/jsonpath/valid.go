@@ -1,17 +1,29 @@
 package jsonpath
 
-import "math/bits"
+import (
+	"math"
+	"math/bits"
+)
 
 func Valid(json string) bool {
-	i, ok := validValue(json, skipSpace(json, 0))
-	return ok && skipSpace(json, i) == len(json)
+	valid, _ := validWithin(json, math.MaxInt)
+	return valid
+}
+
+func validWithin(json string, maxDepth int) (valid bool, bracketTooDeep byte) {
+	i, ok := validValue(json, skipSpace(json, 0), maxDepth, &bracketTooDeep)
+	return ok && skipSpace(json, i) == len(json), bracketTooDeep
 }
 
 func ValidBytes(json []byte) bool {
 	return Valid(readOnlyString(json))
 }
 
-func validValue(json string, i int) (next int, ok bool) {
+func ValidBytesWithin(json []byte, maxDepth int) (valid bool, bracketTooDeep byte) {
+	return validWithin(readOnlyString(json), maxDepth)
+}
+
+func validValue(json string, i, maxDepth int, bracketTooDeep *byte) (next int, ok bool) {
 	var containers nesting
 	for {
 		i = skipSpace(json, i)
@@ -20,6 +32,10 @@ func validValue(json string, i int) (next int, ok bool) {
 		}
 		switch json[i] {
 		case '{', '[':
+			if containers.depth == maxDepth {
+				*bracketTooDeep = json[i]
+				return i, false
+			}
 			isObject := json[i] == '{'
 			i = skipSpace(json, i+1)
 			if i < len(json) && json[i] == closer(isObject) {
