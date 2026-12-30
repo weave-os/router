@@ -186,9 +186,11 @@ func TestCodexImageRequest_RejectsUnknownOperation(t *testing.T) {
 type linkedCodexSeat struct {
 	cooled      []string
 	cooledUntil time.Time
+	leases      int
 }
 
 func (l *linkedCodexSeat) Lease(context.Context, auth.SubscriptionOwner, subscriptions.Provider, string) (subscriptions.Lease, bool, error) {
+	l.leases++
 	return subscriptions.Lease{AccountID: "seat-1", OwnerID: "owner-1", AccessToken: "linked-token", ProviderAccount: "linked-account", State: auth.SubscriptionAccountStateActive}, true, nil
 }
 
@@ -291,4 +293,67 @@ func TestCodexImageRequest_FallsBackToSavedKeyWhenLinkedCodexQuotaIsSpent(t *tes
 		t.Fatalf("a seat that never reached upstream must not record usage, got status %d", row.UpstreamStatusCode)
 	case <-time.After(200 * time.Millisecond):
 	}
+}
+
+func TestCodexImageRequest_RefusesWhenOpenAIIsExcluded(t *testing.T) {
+	excluded := context.WithValue(context.Background(), requestcontext.InstallationExcludedProvidersContextKey{}, []string{providers.ProviderOpenAI})
+	savedKey := []*auth.ExternalAPIKey{{Provider: providers.ProviderOpenAI, Plaintext: []byte("sk-synthetic-byok")}}
+	linkedSeat := context.WithValue(excluded, requestcontext.InstallationIDContextKey{}, "00000000-0000-0000-0000-000000000001")
+	linkedSeat = credentials.WithManagedSubscriptionCandidates(credentials.WithManagedSubscriptionUsage(linkedSeat), []*auth.SubscriptionAccount{{ID: "seat-1", Provider: auth.SubscriptionProvider(subscriptions.ProviderCodex), Enabled: true}})
+	cases := map[string]struct {
+		ctx      context.Context
+		headers  http.Header
+		override []string
+	}{
+		"client API key":      {ctx: excluded, headers: http.Header{"Authorization": {"Bearer sk-synthetic-client"}}},
+		"caller Codex login":  {ctx: excluded, headers: http.Header{"Authorization": {"Bearer subscription-token"}, "Chatgpt-Account-Id": {"account-123"}}},
+		"saved BYOK key":      {ctx: context.WithValue(excluded, credentials.ExternalAPIKeysContextKey{}, savedKey), headers: http.Header{}},
+		"linked Codex seat":   {ctx: linkedSeat, headers: http.Header{"X-Weave-Router-Key": {"rk-synthetic"}}},
+		"deployment override": {ctx: context.WithValue(context.Background(), credentials.ExternalAPIKeysContextKey{}, savedKey), headers: http.Header{}, override: []string{providers.ProviderOpenAI}},
+	}
+	for name, tc := range cases {
+		for _, operation := range []string{ingress.CodexImageGenerations, ingress.CodexImageEdits} {
+			t.Run(name+"/"+operation, func(t *testing.T) {
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					t.Errorf("an excluded provider must not receive image requests, got %s", r.URL.Path)
+					if r.URL.Path == "/wham/usage" {
+						_, _ = w.Write([]byte(allowedCodexQuota))
+					}
+				}))
+				defer upstream.Close()
+				client := openai.NewClient("deployment-key", upstream.URL)
+				client.SetCodexBaseURL(upstream.URL + "/codex")
+				seat := &linkedCodexSeat{}
+				svc := proxy.WithStrategyPorts(proxy.NewService(&fakeRouter{}, dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: client}), nil, nil, false, providers.ProviderOpenAI, "gpt-5.6-sol", nil), hmm.ServingPorts()).WithManagedSubscriptions(seat).WithExcludedProvidersOverride(tc.override)
+
+				err := proxy.NewCodexImages(svc).ForwardWithCallerCredential(tc.ctx, tc.headers, operation, []byte(`{"model":"gpt-image-2","prompt":"a red square"}`), httptest.NewRecorder())
+
+				require.ErrorIs(t, err, ingress.ErrCodexImagesProviderExcluded)
+				assert.Zero(t, seat.leases, "an excluded provider must not lease a linked seat")
+			})
+		}
+	}
+}
+
+func TestCodexImageRequest_ForwardsWhenAnotherProviderIsExcluded(t *testing.T) {
+	var gotKey string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/images/generations", func(w http.ResponseWriter, r *http.Request) {
+		gotKey = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"created":1,"data":[]}`))
+	})
+	upstream := httptest.NewServer(mux)
+	defer upstream.Close()
+	client := openai.NewClient("deployment-key", upstream.URL)
+	client.SetCodexBaseURL(upstream.URL + "/codex")
+	svc := proxy.WithStrategyPorts(proxy.NewService(&fakeRouter{}, dispatch.NewClients(map[string]providers.Client{providers.ProviderOpenAI: client}), nil, nil, false, providers.ProviderOpenAI, "gpt-5.6-sol", nil), hmm.ServingPorts())
+	ctx := context.WithValue(context.Background(), requestcontext.InstallationExcludedProvidersContextKey{}, []string{providers.ProviderAnthropic})
+	ctx = context.WithValue(ctx, credentials.ExternalAPIKeysContextKey{}, []*auth.ExternalAPIKey{{Provider: providers.ProviderOpenAI, Plaintext: []byte("sk-synthetic-byok")}})
+	rec := httptest.NewRecorder()
+
+	err := proxy.NewCodexImages(svc).ForwardWithCallerCredential(ctx, http.Header{}, ingress.CodexImageGenerations, []byte(`{"model":"gpt-image-2","prompt":"a red square"}`), rec)
+
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "Bearer sk-synthetic-byok", gotKey)
 }
