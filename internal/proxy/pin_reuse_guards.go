@@ -70,6 +70,15 @@ func dropPinRuledOutLastTurn(ctx context.Context, s *Service, env *translate.Req
 func screenPinContextWindow(ctx context.Context, s *Service, env *translate.RequestEnvelope, feats translate.RoutingFeatures, res *routingpolicy.TurnRoute, req *router.Request, tp *turnPin) {
 	log := observability.FromContext(ctx)
 	if tp.found {
+		if maxInput := catalog.MaxInputTokensFor(tp.pin.Model); maxInput > 0 && env.ContextOverflowTokenEstimate() > maxInput {
+			log.Info("Session pin dropped: estimated input exceeds the pinned model's input cap; falling through to scorer",
+				"pin_model", tp.pin.Model,
+				"token_estimate", env.ContextOverflowTokenEstimate(),
+				"model_input_cap", maxInput,
+			)
+			tp.drop()
+			return
+		}
 		if _, overCapacity := req.Candidates.ExcludedModels[tp.pin.Model]; overCapacity {
 			outputReserveForPin := contextWindowOutputReserve
 			if feats.MaxTokens > outputReserveForPin {

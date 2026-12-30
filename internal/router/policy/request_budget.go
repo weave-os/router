@@ -22,6 +22,20 @@ func exceedsContextWindow(req router.Request, catalogID string, contextWindow in
 	return requiredContextTokens(req) > contextWindow
 }
 
+func exceedsInputCap(req router.Request, maxInputTokens int) bool {
+	return maxInputTokens > 0 && req.EstimatedInputTokens > maxInputTokens
+}
+
+func modelLimitExclusion(req router.Request, catalogID string, contextWindow int) (ExclusionReason, bool) {
+	if exceedsContextWindow(req, catalogID, contextWindow) {
+		return ExclusionContextWindow, true
+	}
+	if exceedsInputCap(req, catalog.MaxInputTokensFor(catalogID)) {
+		return ExclusionInputCap, true
+	}
+	return "", false
+}
+
 func expectedOutputTokens(req router.Request) int {
 	if req.RoutingKnobs == nil || req.RoutingKnobs.ExpectedOutputTokens == nil {
 		return 0

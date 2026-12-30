@@ -338,6 +338,14 @@ func (m Model) ContextWindowOrDefault() int {
 	return m.ContextWindow
 }
 
+var maxInputTokensByModel = map[string]int{
+	"gpt-5-mini": 272_000,
+}
+
+func MaxInputTokensFor(id string) int {
+	return maxInputTokensByModel[id]
+}
+
 func ContextWindowForBinding(modelID, provider string) int {
 	m, ok := ByID(modelID)
 	if !ok {
