@@ -225,6 +225,30 @@ func withRequestAllowedModels(ctx context.Context, models ...string) context.Con
 	return context.WithValue(ctx, requestcontext.RequestAllowedModelsContextKey{}, proxy.RequestAllowedModels{Requested: models, Effective: models, Caller: models})
 }
 
+func TestCompactRouteHeaderOnlyModelRequiresOptInOnEveryTurn(t *testing.T) {
+	const base, optional = "claude-sonnet-5-5", "claude-opus-5-6"
+	svc, _ := routeForceModelSetup()
+	ctx := routeForceModelContractCtx(base + ",header:" + optional)
+	subset, err := proxy.ParseAllowedModelsHeader(optional, []string{base, optional}, nil, nil)
+	require.NoError(t, err)
+	optedIn := context.WithValue(ctx, requestcontext.RequestAllowedModelsContextKey{}, subset)
+	forced := routeForceHeaders()
+	forced.Set(requestcontext.ForceModelHeader, optional)
+
+	first, err := svc.RouteAnthropicRequest(optedIn, []byte(routeForceFollowUp), forced)
+	require.NoError(t, err)
+	require.Equal(t, optional, first.Model)
+
+	for _, restricted := range []context.Context{withRequestAllowedModels(ctx, base), ctx} {
+		next, err := svc.RouteAnthropicRequest(restricted, []byte(routeForceFollowUp), routeForceHeaders())
+		require.NoError(t, err)
+		require.Equal(t, base, next.Model)
+		require.Equal(t, []string{base}, next.DecisionModels)
+	}
+	_, err = svc.RouteAnthropicRequest(ctx, []byte(routeForceFollowUp), forced)
+	require.ErrorIs(t, err, proxy.ErrForcedModelExcluded)
+}
+
 func TestRouteDecision_RequestAllowedModelsOverrideStoredForcePinForTheTurn(t *testing.T) {
 	svc, ctx := routeForceModelSetup()
 

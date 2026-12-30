@@ -221,10 +221,11 @@ func routeUsageReportedBinding(ctx context.Context, roster, enabled, planProvide
 	decided, _ := armid.SplitEffort(routeDecision.DecidedModel)
 	aliases := requestcontext.RouteDecisionModelAliasesFromContext(ctx)
 	model := router.StripDateSuffix(returnedModelNameResolver(aliases, credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(ctx)))(strings.TrimSpace(reported)))
-	fallbacks := router.RouteDecisionModelsAllowedBy(routeDecisionModels(ctx, roster), allowedModelsForRequest(ctx))
 	if model == decided {
 		return routeDecision.DecidedModel, routeDecision.DecidedProvider, true
 	}
+	models, _ := routeDecisionModels(ctx, roster, nil, true)
+	fallbacks := router.RouteDecisionModelsAllowedBy(models, allowedModelsForRequest(ctx))
 	if !slices.Contains(fallbacks, model) {
 		return routeDecision.DecidedModel, routeDecision.DecidedProvider, false
 	}
