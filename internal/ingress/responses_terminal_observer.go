@@ -4,10 +4,9 @@ import (
 	"bytes"
 	"net/http"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/translate"
-
-	"github.com/tidwall/gjson"
 )
 
 const (
@@ -79,7 +78,7 @@ func (o *ResponsesTerminalObserver) Finalize() {
 }
 
 func (o *ResponsesTerminalObserver) observeEvent(event []byte) {
-	eventType, payload := sse.ParseEvent(event)
+	eventType, payload := sse.ParseJSONEvent(event)
 	o.state.NoteFrame(event, eventType, payload)
 	if len(payload) == 0 {
 		payload = event
@@ -87,7 +86,7 @@ func (o *ResponsesTerminalObserver) observeEvent(event []byte) {
 	if !CompleteTailPayload(payload) {
 		return
 	}
-	kind := gjson.GetBytes(payload, "type").String()
+	kind := jsonpath.GetBytes(payload, "type").String()
 	if kind == "" {
 		kind = string(eventType)
 	}

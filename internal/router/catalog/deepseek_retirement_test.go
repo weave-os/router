@@ -10,16 +10,16 @@ import (
 
 const deepSeekV4_1Flash = "deepseek/deepseek-v4.1-flash"
 
-func TestDeepSeekV4_1FlashMakoraBinding(t *testing.T) {
+func TestDeepSeekV4_1FlashFireworksBinding(t *testing.T) {
 	binding, ok := ResolveBinding(deepSeekV4_1Flash, map[string]struct{}{
 		providers.ProviderMakora: {}, providers.ProviderFireworks: {}, providers.ProviderOpenRouter: {},
 	})
 	require.True(t, ok)
-	require.Equal(t, providers.ProviderMakora, binding.Provider)
-	require.Equal(t, "deepseek-ai/DeepSeek-V4.1-Flash", binding.UpstreamID)
-	require.InDelta(t, 0.20, binding.Price.InputUSDPer1M, 1e-9)
-	require.InDelta(t, 0.99, binding.Price.OutputUSDPer1M, 1e-9)
-	require.InDelta(t, 0.006, binding.Price.InputUSDPer1M*binding.Price.CacheReadMultiplier, 1e-12)
+	require.Equal(t, providers.ProviderFireworks, binding.Provider)
+	require.Equal(t, "accounts/fireworks/models/deepseek-v4p1-flash", binding.UpstreamID)
+	require.InDelta(t, 0.22, binding.Price.InputUSDPer1M, 1e-9)
+	require.InDelta(t, 0.66, binding.Price.OutputUSDPer1M, 1e-9)
+	require.InDelta(t, 0.007, binding.Price.InputUSDPer1M*binding.Price.CacheReadMultiplier, 1e-12)
 	require.Equal(t, 1_048_576, ContextWindowFor(deepSeekV4_1Flash))
 }
 

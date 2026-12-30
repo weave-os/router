@@ -17,6 +17,7 @@ import (
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/routingpolicy"
+	"weave-os/router/internal/timing"
 )
 
 const compactionSessionPinTier = "compaction_session_pin"
@@ -53,7 +54,8 @@ func (s *Service) routeCompaction(
 	}
 	decision, strikes, ok := session.decision(ctx, target.SessionKey, res.PinRole, req)
 	req = strikes.apply(req)
-	if ok {
+	req.EnabledProviders = automaticFundedProviders(ctx, s, req, reqHeaders, forceModelFound)
+	if _, funded := req.EnabledProviders[decision.Provider]; ok && (req.EnabledProviders == nil || funded) {
 		scoreReq := req
 		scoreReq.Session.PolicyTurnContext = buildPolicyTurnContext(req, res, sessionpin.Pin{}, sessionpin.Pin{}, s.clock.Now())
 		if fresh, err := s.routeFor(ctx, target.Strategy, scoreReq); err == nil {
@@ -107,6 +109,8 @@ func (st sessionStrikes) apply(req router.Request) router.Request {
 }
 
 func (c compactionSession) decision(ctx context.Context, sessionKey [sessionpin.SessionKeyLen]byte, role string, req router.Request) (router.Decision, sessionStrikes, bool) {
+	stage := timing.PathFrom(ctx).Start(timing.Bookkeeping)
+	defer stage.End()
 	var served sessionpin.Pin
 	var strikes sessionStrikes
 	for _, pinRole := range []string{role, c.history.HistoryRole(role)} {

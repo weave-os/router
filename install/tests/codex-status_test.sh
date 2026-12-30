@@ -146,6 +146,11 @@ command_turn "$(command_message "$new_applied")" turn-current
 [ "$(cat "$title_file")" = "$before_stale" ] || { echo 'a delayed Stop overwrote the active turn' >&2; exit 1; }
 command_turn "$(command_message "$new_applied")" turn-new
 assert_command_title 'last pin: claude-opus-4-7:high'
+subagents_on="$(jq '.id="00000000-0000-4000-8000-000000000007" | .command="weave_subagents"' <<<"$cleared")"
+command_turn "$(command_message "$subagents_on")" turn-new
+[[ "$(cat "$title_file")" != *'last pin:'* ]] || { echo 'weave-subagents retained last pin' >&2; exit 1; }
+command_turn "$(command_message "$(jq '.id="00000000-0000-4000-8000-000000000008"' <<<"$applied")")" turn-new
+assert_command_title 'last pin: claude-opus-4-7:high'
 # Older Stop payloads can omit turn_id even when prompt hooks provide one.
 missing_turn_clear="$(jq '.id="00000000-0000-4000-8000-000000000005"' <<<"$cleared")"
 jq -nc --arg text "$(command_message "$missing_turn_clear")" '{hook_event_name:"Stop",session_id:"commands",model:"gpt-5.6-terra",last_assistant_message:$text}' |
@@ -571,6 +576,23 @@ sleep 0.5
   exit 1
 }
 
+# Default invocation (env vars unset) must not replace the helper.
+default_helper="$work/refresh-default/weave-status.sh"
+mkdir -p "$(dirname "$default_helper")"
+cp "$helper" "$default_helper"
+chmod 700 "$default_helper"
+default_before="$(cat "$default_helper")"
+printf '%s\n' '{"session_id":"session-refresh-default","model":"gpt-5.6-terra","last_assistant_message":"✦ **Weave Router** → claude-sonnet-5 · best pick"}' \
+  | env -u WEAVE_CODEX_STATUS_UPDATE -u WEAVE_STATUSLINE_UPDATE \
+    HOME="$refresh_home" XDG_CACHE_HOME="$work/cache-refresh-default" \
+    WEAVE_CODEX_STATUS_URL="file://$newer_helper" \
+    WEAVE_CODEX_STATUS_TITLE_FILE="$title_file" "$default_helper" >/dev/null
+sleep 0.5
+[ "$(cat "$default_helper")" = "$default_before" ] || {
+  echo "default invocation replaced the helper without opt-in" >&2
+  exit 1
+}
+
 # Opting out must suppress the download even when the interval has elapsed.
 optout_helper="$work/refresh-optout/weave-status.sh"
 mkdir -p "$(dirname "$optout_helper")"
@@ -584,6 +606,52 @@ printf '%s\n' '{"session_id":"session-refresh-off","model":"gpt-5.6-terra","last
 sleep 0.5
 [ "$(cat "$optout_helper")" = "$optout_before" ] || {
   echo "WEAVE_CODEX_STATUS_UPDATE=0 still replaced the helper" >&2
+  exit 1
+}
+
+# Opt-in refresh must reject a syntactically invalid payload via bash -n.
+invalid_helper="$work/invalid-codex-status.sh"
+{
+  printf '%s\n' '#!/usr/bin/env bash'
+  awk 'BEGIN { while (i++ < 40) print "# padding padding padding padding padding padding" }'
+  printf '%s\n' 'if then fi ('
+} >"$invalid_helper"
+syntax_helper="$work/refresh-syntax/weave-status.sh"
+mkdir -p "$(dirname "$syntax_helper")"
+cp "$helper" "$syntax_helper"
+chmod 700 "$syntax_helper"
+syntax_before="$(cat "$syntax_helper")"
+syntax_curl_bin="$work/syntax-curl-bin"
+syntax_curl_done="$work/syntax-curl.done"
+mkdir -p "$syntax_curl_bin"
+real_curl="$(command -v curl)"
+cat >"$syntax_curl_bin/curl" <<EOF
+#!/usr/bin/env bash
+"$real_curl" "\$@"
+rc=\$?
+touch "$syntax_curl_done"
+exit "\$rc"
+EOF
+chmod +x "$syntax_curl_bin/curl"
+printf '%s\n' '{"session_id":"session-refresh-syntax","model":"gpt-5.6-terra","last_assistant_message":"✦ **Weave Router** → claude-sonnet-5 · best pick"}' \
+  | PATH="$syntax_curl_bin:$PATH" HOME="$refresh_home" XDG_CACHE_HOME="$work/cache-refresh-syntax" \
+    WEAVE_CODEX_STATUS_UPDATE=1 WEAVE_CODEX_STATUS_URL="file://$invalid_helper" \
+    WEAVE_CODEX_STATUS_TITLE_FILE="$title_file" "$syntax_helper" >/dev/null
+for _ in $(seq 1 50); do
+  [ -f "$syntax_curl_done" ] && break
+  sleep 0.05
+done
+[ -f "$syntax_curl_done" ] || {
+  echo "opt-in refresh never fetched the invalid Codex helper payload" >&2
+  exit 1
+}
+# Allow the detached worker to finish bash -n validation and cleanup.
+for _ in $(seq 1 50); do
+  [ -z "$(find "$(dirname "$syntax_helper")" -name '*.tmp.*' 2>/dev/null)" ] && break
+  sleep 0.05
+done
+[ "$(cat "$syntax_helper")" = "$syntax_before" ] || {
+  echo "opt-in refresh installed a syntactically invalid Codex helper" >&2
   exit 1
 }
 

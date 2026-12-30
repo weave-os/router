@@ -5,6 +5,8 @@ import (
 	"net/http"
 
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/telemetry/spans"
+	"weave-os/router/internal/timing"
 
 	"github.com/gin-gonic/gin"
 	"go.opentelemetry.io/otel"
@@ -27,9 +29,10 @@ type billingSpanContextKey struct{}
 
 func startAuthSpan(ctx context.Context, clientSessionID string) (context.Context, trace.Span) {
 	ctx = observability.WithClientSessionID(ctx, clientSessionID)
-	return middlewareFlowTracer.Start(ctx, "router.auth",
+	spanCtx, span := middlewareFlowTracer.Start(ctx, "router.auth",
 		trace.WithAttributes(attribute.String("client.session_id", clientSessionID)),
 	)
+	return spanCtx, spans.Measured(ctx, span, timing.Authentication)
 }
 
 func finishAuthSpan(span trace.Span, err error) {
@@ -47,7 +50,7 @@ func startBillingSpan(ctx context.Context) (context.Context, *billingSpanState) 
 	spanCtx, span := middlewareFlowTracer.Start(ctx, "router.billing",
 		trace.WithAttributes(attribute.String("client.session_id", clientSessionID)),
 	)
-	state := &billingSpanState{span: span, parent: ctx}
+	state := &billingSpanState{span: spans.Measured(ctx, span, timing.Billing), parent: ctx}
 	return context.WithValue(spanCtx, billingSpanContextKey{}, state), state
 }
 

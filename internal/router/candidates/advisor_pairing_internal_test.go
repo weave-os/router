@@ -37,13 +37,13 @@ func TestExcludeAdvisorOutrankingModels_NoAdvisorIsNoop(t *testing.T) {
 	assert.Nil(t, out)
 }
 
-func TestSafetyExcludedModelsIncludesAdvisorOutranking(t *testing.T) {
+func TestPrefilterSafetyIncludesAdvisorOutranking(t *testing.T) {
 	available := map[string]struct{}{"claude-fable-5-2": {}, "claude-opus-5-5": {}}
 	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-opus-5-5","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"advisor_20260301","name":"advisor","model":"claude-opus-5-5"}]}`))
 	require.NoError(t, err)
 
-	_, advisorOutranking := ExcludeAdvisorOutrankingModels(env, nil, available)
-	assert.Equal(t, map[string]struct{}{"claude-fable-5-2": {}}, SafetyExcludedModels(env, 0, nil, nil, available, advisorOutranking))
+	pre := Prefilter(PrefilterRequest{Envelope: env, Available: available, AdvisorExclusions: AdvisorExclusions(env, available)})
+	assert.Equal(t, map[string]struct{}{"claude-fable-5-2": {}}, pre.Safety)
 }
 
 func TestAdvisorRejectsModel(t *testing.T) {
@@ -53,4 +53,21 @@ func TestAdvisorRejectsModel(t *testing.T) {
 	assert.True(t, AdvisorRejectsModel(env, "claude-sonnet-4-5"), "unranked Claude models take no advisor")
 	assert.False(t, AdvisorRejectsModel(env, "claude-opus-5"))
 	assert.False(t, AdvisorRejectsModel(env, "gpt-5.5"))
+}
+
+func TestSonnet56AdvisorPairings(t *testing.T) {
+	for _, tc := range []struct {
+		advisor string
+		reject  bool
+	}{
+		{"claude-sonnet-5-5", true},
+		{"claude-sonnet-5-6", false},
+		{"claude-opus-5-5", false},
+	} {
+		env, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-5-6","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"advisor_20260301","name":"advisor","model":"` + tc.advisor + `"}]}`))
+		require.NoError(t, err)
+		assert.Equal(t, tc.reject, AdvisorRejectsModel(env, "claude-sonnet-5-6"), tc.advisor)
+		assert.False(t, AdvisorRejectsModel(env, "claude-sonnet-5-5"), tc.advisor)
+		assert.Equal(t, tc.advisor != "claude-opus-5-5", AdvisorRejectsModel(env, "claude-opus-5-6"), tc.advisor)
+	}
 }

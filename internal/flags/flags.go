@@ -32,6 +32,8 @@ func ParseRouteDecisionFormat(raw string) (RouteDecisionFormat, error) {
 	}
 }
 
+const RouteDecisionHeaderPrefix = "header:"
+
 func ParseRouteDecisionModels(raw string) ([]string, error) {
 	var models []string
 	seen := map[string]struct{}{}
@@ -253,11 +255,28 @@ func validateFeatureOverrides(o Overrides) error {
 		return err
 	}
 	if value, ok := o.Strings[KeyRouteDecisionModels]; ok {
-		if _, err := ParseRouteDecisionModels(value); err != nil {
+		models, err := ParseRouteDecisionModels(value)
+		if err != nil {
 			return fmt.Errorf("%w: %q: %w", ErrInvalidValue, KeyRouteDecisionModels, err)
+		}
+		if err := validateHeaderOnlyModels(models); err != nil {
+			return err
 		}
 	}
 	return validateEscalationOverrides(o)
+}
+
+func validateHeaderOnlyModels(models []string) error {
+	for _, entry := range models {
+		model, headerOnly := strings.CutPrefix(entry, RouteDecisionHeaderPrefix)
+		if !headerOnly {
+			continue
+		}
+		if model == "" || strings.TrimSpace(model) != model || strings.HasPrefix(model, RouteDecisionHeaderPrefix) || slices.Contains(models, model) {
+			return fmt.Errorf("%w: %q: invalid or conflicting model %q", ErrInvalidValue, KeyRouteDecisionModels, entry)
+		}
+	}
+	return nil
 }
 
 func validateRouteDecisionFormatOverride(o Overrides) error {

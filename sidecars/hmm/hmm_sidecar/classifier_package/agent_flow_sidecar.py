@@ -7,6 +7,7 @@ import inspect
 import json
 import logging
 import time
+from array import array
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -333,12 +334,17 @@ class AgentFlowHMMSidecar:
         )
         return [vectors[text] for text in texts]
 
-    def _uncached_embedding_call_kwargs(self, model: str) -> dict[str, Any]:
+    def _uncached_embedding_call_kwargs(
+        self, model: str, rolling_concurrency: int | None = None
+    ) -> dict[str, Any]:
         """The exact kwargs the live ``embed_texts_uncached`` call uses."""
         kwargs = self._embedding_call_base_kwargs(model)
         # Only the uncached path: the replay-cache callers are offline and their
         # batches are paced on purpose.
-        kwargs["vertex_request_concurrency"] = self.embedding_request_concurrency
+        kwargs["vertex_request_concurrency"] = (
+            rolling_concurrency or self.embedding_request_concurrency
+        )
+        kwargs["vertex_fixed_batches"] = rolling_concurrency is None
         if self.embedding_request_timeout_seconds is not None:
             kwargs["vertex_request_timeout"] = self.embedding_request_timeout_seconds
         return kwargs
@@ -417,7 +423,7 @@ class AgentFlowHMMSidecar:
         return readout
 
     async def ainfer_turns_with_timings(
-        self, turns: list[LiveFlowTurn]
+        self, turns: list[LiveFlowTurn], *, rolling_concurrency: int | None = None
     ) -> tuple[AgentFlowHMMReadout, InferTimings | None]:
         """Same as :meth:`ainfer_turns`, plus the per-stage cost of producing it.
 
@@ -523,7 +529,9 @@ class AgentFlowHMMSidecar:
                     )
                 return await self._embed_uncached(
                     documents_to_fetch,
-                    **self._uncached_embedding_call_kwargs(embedding_model),
+                    **self._uncached_embedding_call_kwargs(
+                        embedding_model, rolling_concurrency
+                    ),
                 )
 
             single_flight = await self._embedding_single_flight.resolve(
@@ -540,7 +548,10 @@ class AgentFlowHMMSidecar:
             # so a failed provider call still counts there.
             embed_cache_misses = single_flight.fetched
             embeddings.update(new_embeddings)
-            self._embedding_cache.update(new_embeddings)
+            self._embedding_cache.update(
+                (document, array("d", vector))
+                for document, vector in new_embeddings.items()
+            )
             while len(self._embedding_cache) > EMBEDDING_CACHE_MAX_TEXTS:
                 eviction_candidate = next(
                     (
@@ -993,7 +1004,7 @@ class AgentFlowHMMSidecar:
                     "state encoder vector width does not match active sidecar "
                     f"contract: got {len(embedding)}, expected {expected_state_dim}"
                 )
-            if not all(np.isfinite(value) for value in embedding):
+            if not np.isfinite(state_vector).all():
                 raise AgentFlowSidecarError(
                     "state encoder returned a non-finite vector"
                 )

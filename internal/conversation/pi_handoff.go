@@ -7,10 +7,9 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 
 	"weave-os/router/internal/inference"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/policy"
@@ -95,14 +94,14 @@ func (p PiHandoff) Parse(ctx context.Context, body []byte, installationID uuid.U
 	if err != nil {
 		return ctx, body, err
 	}
-	encoded := gjson.GetBytes(body, PiHandoffField)
+	encoded := jsonpath.GetBytes(body, PiHandoffField)
 	if PreparingHandoff(ctx) && len(p.Secret) == 0 {
 		return ctx, body, ErrHandoffUnavailable
 	}
 	if !encoded.Exists() {
 		return ctx, body, nil
 	}
-	if len(p.Secret) == 0 || PreparingHandoff(ctx) || encoded.Type != gjson.String {
+	if len(p.Secret) == 0 || PreparingHandoff(ctx) || encoded.Type != jsonpath.String {
 		return ctx, body, ErrHandoffInvalid
 	}
 	claims := &HandoffClaims{}
@@ -115,7 +114,7 @@ func (p PiHandoff) Parse(ctx context.Context, body []byte, installationID uuid.U
 		(claims.Purpose != HandoffContinuation && claims.Purpose != HandoffSummary) {
 		return ctx, body, ErrHandoffInvalid
 	}
-	clean, err := sjson.DeleteBytes(body, PiHandoffField)
+	clean, err := jsonpath.DeleteBytes(body, PiHandoffField)
 	return context.WithValue(ctx, handoffClaimsKey{}, claims), clean, err
 }
 
@@ -140,11 +139,11 @@ func SummaryHandoff(claims HandoffClaims, previous sessionpin.Pin) HandoffClaims
 }
 
 func (p PiHandoff) parseSession(ctx context.Context, body []byte, installationID uuid.UUID) (context.Context, []byte, error) {
-	encoded := gjson.GetBytes(body, PiSessionField)
+	encoded := jsonpath.GetBytes(body, PiSessionField)
 	if !encoded.Exists() {
 		return ctx, body, nil
 	}
-	if len(p.Secret) == 0 || encoded.Type != gjson.String {
+	if len(p.Secret) == 0 || encoded.Type != jsonpath.String {
 		return ctx, body, ErrHandoffInvalid
 	}
 	claims := &PiSessionClaims{}
@@ -157,7 +156,7 @@ func (p PiHandoff) parseSession(ctx context.Context, body []byte, installationID
 		claims.SessionKey == ([sessionpin.SessionKeyLen]byte{}) {
 		return ctx, body, ErrHandoffInvalid
 	}
-	clean, err := sjson.DeleteBytes(body, PiSessionField)
+	clean, err := jsonpath.DeleteBytes(body, PiSessionField)
 	return context.WithValue(ctx, piSessionClaimsKey{}, claims), clean, err
 }
 

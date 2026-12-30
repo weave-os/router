@@ -150,7 +150,7 @@ func TestAddSubscriptionAccountReportsOnlyNewConnections(t *testing.T) {
 			params := auth.CreateSubscriptionAccountParams{
 				Owner:    auth.SubscriptionOwner{SubscriberID: "subscriber", APIKeyID: "key"},
 				Provider: auth.SubscriptionProviderClaude, ExternalAccountID: "external-account",
-				RefreshToken: []byte("refresh"), InstallationExternalID: "org-test",
+				RefreshToken: []byte("refresh"), InstallationExternalID: "org-test", VerifiedSignIn: true,
 			}
 			_, err := svc.AddSubscriptionAccount(context.Background(), params)
 			require.ErrorIs(t, err, tc.err)
@@ -179,7 +179,7 @@ func TestOnboardingObserverIsOptional(t *testing.T) {
 		WithSubscriptionAccounts(&onboardingSubscriptionRepo{})
 	_, err := svc.AddSubscriptionAccount(context.Background(), auth.CreateSubscriptionAccountParams{
 		Owner: auth.SubscriptionOwner{SubscriberID: "subscriber", APIKeyID: "key"}, Provider: auth.SubscriptionProviderClaude,
-		ExternalAccountID: "external-account", RefreshToken: []byte("refresh"),
+		ExternalAccountID: "external-account", RefreshToken: []byte("refresh"), VerifiedSignIn: true,
 	})
 	require.NoError(t, err)
 }

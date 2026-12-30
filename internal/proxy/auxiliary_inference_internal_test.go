@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -125,6 +126,26 @@ func (r *auxBillingRepo) snapshot() []billing.DebitParams {
 	out := make([]billing.DebitParams, len(r.debits))
 	copy(out, r.debits)
 	return out
+}
+
+func TestBillAuxiliaryInferenceMarksUnbilledWhenDebitFails(t *testing.T) {
+	s, _, telemetryRepo := auxTestService(t)
+	s.billing = billing.NewService(&failingAuxBillingRepo{auxBillingRepo: &auxBillingRepo{}})
+
+	s.billAuxiliaryInference(auxTestContext(uuid.New()), auxTestRequestID, auxSuffixHandoverSummary, auxTestOrgID, auxTestUsage())
+
+	rows := telemetryRepo.waitForRows(1)
+	require.Len(t, rows, 1)
+	assert.Equal(t, inference.AccountingOutcomeUnbilled, rows[0].AccountingOutcome,
+		"an auxiliary debit that never lands must be queryable on its own row")
+}
+
+type failingAuxBillingRepo struct {
+	*auxBillingRepo
+}
+
+func (r *failingAuxBillingRepo) DebitInference(context.Context, billing.DebitParams) (int64, error) {
+	return 0, fmt.Errorf("%w: %w", billing.ErrPrepaidDebitFailed, billing.ErrBalanceRowMissing)
 }
 
 func (r *auxBillingRepo) GetAPIKeySpend(context.Context, string) (int64, *int64, bool, error) {

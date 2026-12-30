@@ -11,6 +11,7 @@ import (
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/subscriptionlane"
 	"weave-os/router/internal/subscriptions"
+	"weave-os/router/internal/timing"
 )
 
 const shortSeatThrottleWait = 30 * time.Second
@@ -66,6 +67,8 @@ func releaseCooledSeats(ctx context.Context, at time.Time) {
 }
 
 func sleepFor(ctx context.Context, sleep func(context.Context, time.Duration) error, d time.Duration) error {
+	stage := timing.PathFrom(ctx).Start(timing.RetryWait)
+	defer stage.End()
 	if sleep != nil {
 		return sleep(ctx, d)
 	}

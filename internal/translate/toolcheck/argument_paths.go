@@ -4,8 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func (document *argumentDocument) lookup(path []string) *argumentNode {
@@ -13,7 +12,7 @@ func (document *argumentDocument) lookup(path []string) *argumentNode {
 		return document.root
 	}
 	if document.firstSmallEdit() || document.libraryEdits || argumentLibraryPath(path) {
-		value := gjson.Get(document.materialize(), argumentMutationPath(path))
+		value := jsonpath.Get(document.materialize(), argumentMutationPath(path))
 		if !value.Exists() {
 			return nil
 		}
@@ -75,6 +74,16 @@ func argumentLibraryPath(path []string) bool {
 	return false
 }
 
+func (document *argumentDocument) editsThroughLibrary(path []string) bool {
+	if document.libraryEdits {
+		return true
+	}
+	if argumentLibraryPath(path) {
+		return document.resolve(path) == nil
+	}
+	return document.firstSmallEdit()
+}
+
 func argumentMutationPath(path []string) string {
 	var encoded strings.Builder
 	for i, token := range path {
@@ -83,7 +92,7 @@ func argumentMutationPath(path []string) string {
 		}
 		for _, r := range token {
 			switch r {
-			case '.', '*', '?', '\\', '|', '#', '@':
+			case '.', '*', '?', '\\', '|', '#', '@', '!', '[', '{':
 				encoded.WriteByte('\\')
 			}
 			encoded.WriteRune(r)
@@ -92,33 +101,105 @@ func argumentMutationPath(path []string) string {
 	return encoded.String()
 }
 
-func (document *argumentDocument) mutationParent(path []string) (*argumentNode, string) {
-	current := document.root
-	for _, token := range path[:len(path)-1] {
+func (document *argumentDocument) editPath(location []string) []string {
+	if len(location) == 1 && location[0] == "" {
+		return nil
+	}
+	node := document.root
+	path := make([]string, len(location))
+	for i, name := range location {
+		path[i] = name
+		if node.kind == argumentObject {
+			path[i] = memberToken(name)
+		}
+		if node = document.child(node, path[i]); node == nil {
+			return nil
+		}
+	}
+	return path
+}
+
+func (document *argumentDocument) nodeAt(path []string) *argumentNode {
+	if path == nil || document.libraryEdits {
+		return nil
+	}
+	node := document.root
+	for _, token := range path {
+		if node = document.child(node, token); node == nil {
+			return nil
+		}
+	}
+	return node
+}
+
+func (document *argumentDocument) child(node *argumentNode, token string) *argumentNode {
+	if !document.expandChildren(node) {
+		return nil
+	}
+	switch node.kind {
+	case argumentObject:
+		name := strings.TrimPrefix(token, ":")
+		if strings.HasPrefix(token, ":") != needsNamePrefix(name) {
+			return nil
+		}
+		if index := node.firstMember(name); index >= 0 && node.nextMember(index, name) < 0 {
+			return node.memberNode(index)
+		}
+	case argumentArray:
+		if index, ok := argumentArrayIndex(token); ok && index < len(node.arrayElements) {
+			return node.arrayElements[index].value
+		}
+	default:
+	}
+	return nil
+}
+
+func needsNamePrefix(name string) bool {
+	return name != "" && name[0] <= ':'
+}
+
+func memberToken(name string) string {
+	if needsNamePrefix(name) {
+		return ":" + name
+	}
+	return name
+}
+
+func (document *argumentDocument) resolve(path []string) *argumentNode {
+	return document.resolveFrom(document.root, path)
+}
+
+func (document *argumentDocument) resolveFrom(current *argumentNode, path []string) *argumentNode {
+	for _, token := range path {
 		if !document.expandChildren(current) {
-			return nil, ""
+			return nil
 		}
 		switch current.kind {
 		case argumentObject:
 			index := current.firstMember(mutationKey(token))
 			if index < 0 {
-				return nil, ""
+				return nil
 			}
 			current = current.memberNode(index)
 		case argumentArray:
 			index, ok := argumentArrayIndex(mutationKey(token))
 			if !ok || index >= len(current.arrayElements) {
-				return nil, ""
+				return nil
 			}
 			current = current.arrayElements[index].value
 		default:
-			return nil, ""
+			return nil
 		}
 	}
-	if !document.expandChildren(current) {
+	return current
+}
+
+func (document *argumentDocument) mutationParent(path []string) (*argumentNode, string) {
+	parent := document.resolve(path[:len(path)-1])
+	if parent == nil || !document.expandChildren(parent) {
 		return nil, ""
 	}
-	return current, path[len(path)-1]
+	return parent, path[len(path)-1]
 }
 
 func mutationKey(token string) string {
@@ -137,6 +218,6 @@ func invalidArgumentPath(path []string) bool {
 }
 
 func quoteArgumentString(raw string) string {
-	encoded, _ := sjson.Set(`[]`, "0", raw)
+	encoded, _ := jsonpath.Set(`[]`, "0", raw)
 	return encoded[1 : len(encoded)-1]
 }

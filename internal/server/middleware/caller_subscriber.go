@@ -4,18 +4,23 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/timing"
 
 	"github.com/gin-gonic/gin"
 )
 
 func WithCallerSubscriber(svc *auth.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		stage := timing.PathFrom(c.Request.Context()).Start(timing.Billing)
+		defer stage.End()
 		apiKey := APIKeyFrom(c)
 		if apiKey == nil {
+			stage.End()
 			c.Next()
 			return
 		}
 		if _, internalTest := requestcontext.InternalTestIdentityFrom(c.Request.Context()); internalTest {
+			stage.End()
 			c.Next()
 			return
 		}
@@ -26,6 +31,7 @@ func WithCallerSubscriber(svc *auth.Service) gin.HandlerFunc {
 			return
 		}
 		c.Set(ctxKeyCallerSubscriber, subscriberID)
+		stage.End()
 		c.Next()
 	}
 }

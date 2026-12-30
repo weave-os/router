@@ -83,7 +83,7 @@ func TestExcludeContextOverflowModels_SignatureSavingsOnlyForStrippingTargets(t 
 // gap: the routing-path filter skips models already in excluded_models, so a
 // both-policy-and-overflow model never lands on the routing denylist. The
 // safety set re-runs against an empty base to close that gap.
-func TestSafetyExcludedModels_CatchesPolicyExcludedOverflow(t *testing.T) {
+func TestPrefilter_SafetyCatchesPolicyExcludedOverflow(t *testing.T) {
 	// A body large enough that ContextOverflowTokenEstimate (len/6) plus the
 	// output reserve exceeds haiku's 200K window. ~1.3MB / 6 ≈ 217K > 200K.
 	big := strings.Repeat("x", 1_300_000)
@@ -101,13 +101,14 @@ func TestSafetyExcludedModels_CatchesPolicyExcludedOverflow(t *testing.T) {
 		nil, map[string]struct{}{"claude-haiku-4-5": {}}, available,
 	)
 	assert.NotContains(t, routingOverflowed, "claude-haiku-4-5",
-		"the routing filter skips a policy-excluded model — this is the gap SafetyExcludedModels must close")
+		"the routing filter skips a policy-excluded model — this is the gap the safety set must close")
 
-	// SafetyExcludedModels re-runs against an empty base, so it DOES catch the
-	// overflow regardless of policy exclusion.
-	safety := candidates.SafetyExcludedModels(env, 8_000, nil, nil, available, nil)
-	_, blocked := safety["claude-haiku-4-5"]
-	assert.True(t, blocked, "a policy-excluded model that also overflows must land in the safety set so bypass blocks it")
+	pre := candidates.Prefilter(candidates.PrefilterRequest{
+		Envelope: env, OutputReserve: 8_000, Excluded: map[string]struct{}{"claude-haiku-4-5": {}}, Available: available,
+		AdvisorExclusions: candidates.AdvisorExclusions(env, available),
+	})
+	assert.Empty(t, pre.ContextOverflowed)
+	assert.Contains(t, pre.Safety, "claude-haiku-4-5", "a policy-excluded model that also overflows must land in the safety set so bypass blocks it")
 }
 
 // TestExcludeContextOverflowModels_UsesRoutableBinding verifies the first
@@ -304,20 +305,6 @@ func TestExcludeImageLimitModels(t *testing.T) {
 	})
 }
 
-func TestSafetyExcludedModelsIncludesImageLimits(t *testing.T) {
-	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":[
-		{"type":"image","source":{"type":"base64","media_type":"image/png","data":"one"}},
-		{"type":"image","source":{"type":"base64","media_type":"image/png","data":"two"}},
-		{"type":"image","source":{"type":"base64","media_type":"image/png","data":"three"}},
-		{"type":"image","source":{"type":"base64","media_type":"image/png","data":"four"}},
-		{"type":"image","source":{"type":"base64","media_type":"image/png","data":"five"}}
-	]}]}`))
-	require.NoError(t, err)
-	available := map[string]struct{}{"xiaomi/mimo-v2.6-pro": {}}
-	excluded := candidates.SafetyExcludedModels(env, 0, map[string]struct{}{providers.ProviderDeepInfra: {}}, nil, available, nil)
-	assert.Equal(t, map[string]struct{}{"xiaomi/mimo-v2.6-pro": {}}, excluded)
-}
-
 func TestPrefilter_UnsignedHistoryExcludesGeminiFromRoutingAndSafety(t *testing.T) {
 	available := map[string]struct{}{"gemini-3.1-pro-preview": {}, "claude-opus-4-8": {}}
 	env, err := translate.ParseAnthropic([]byte(`{"model":"x","messages":[{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{}}]}]}`))
@@ -359,6 +346,69 @@ func TestPrefilter_UnsignedHistoryExcludesRequestedModelOutsideRoster(t *testing
 	assert.Equal(t, []string{router.ModelGemini4Carbon}, pre.UnsignedHistory)
 	assert.Contains(t, pre.Excluded, router.ModelGemini4Carbon, "a client-selected model outside the roster still cannot replay unsigned tool history")
 	assert.NotContains(t, pre.Excluded, "claude-opus-4-8")
+	assert.NotContains(t, pre.Safety, router.ModelGemini4Carbon, "the safety set covers only the available roster")
+}
+
+func TestPrefilter_SafetyCountsEnvelopeImagesNotRoutingImages(t *testing.T) {
+	const imageLimited = "xiaomi/mimo-v2.6-pro"
+	image := `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"one"}}`
+	fiveImages, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":[` + strings.Repeat(image+",", 4) + image + `]}]}`))
+	require.NoError(t, err)
+	noImages, err := translate.ParseAnthropic([]byte(`{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"hi"}]}`))
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name               string
+		env                *translate.RequestEnvelope
+		routingImages      int
+		wantRoutingLimited []string
+		wantSafety         map[string]struct{}
+	}{
+		{"counts agree", fiveImages, 5, []string{imageLimited}, map[string]struct{}{imageLimited: {}}},
+		{"only the envelope is over the limit", fiveImages, 0, nil, map[string]struct{}{imageLimited: {}}},
+		{"only the routing count is over the limit", noImages, 5, []string{imageLimited}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pre := candidates.Prefilter(candidates.PrefilterRequest{
+				Envelope:          tc.env,
+				ImageCount:        tc.routingImages,
+				Available:         map[string]struct{}{imageLimited: {}},
+				Eligibility:       credentials.Eligibility{EnabledProviders: map[string]struct{}{providers.ProviderDeepInfra: {}}},
+				AdvisorExclusions: func(excluded map[string]struct{}) (map[string]struct{}, []string) { return excluded, nil },
+			})
+			assert.Equal(t, tc.wantRoutingLimited, pre.ImageLimited)
+			assert.Equal(t, tc.wantSafety, pre.Safety)
+		})
+	}
+}
+
+func TestPrefilter_ReportsAdvisorOutrankingForAlreadyExcludedModels(t *testing.T) {
+	available := map[string]struct{}{"claude-fable-5": {}, "claude-fable-5-2": {}, "claude-opus-5-5": {}}
+	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-opus-5-5","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"advisor_20260301","name":"advisor","model":"claude-opus-5-5"}]}`))
+	require.NoError(t, err)
+	policyExcluded := map[string]struct{}{"claude-fable-5": {}}
+
+	pre := candidates.Prefilter(candidates.PrefilterRequest{
+		Envelope: env, Excluded: policyExcluded, Available: available, ExcludeAdvisorOutranking: true,
+		AdvisorExclusions: candidates.AdvisorExclusions(env, available),
+	})
+
+	assert.Equal(t, []string{"claude-fable-5", "claude-fable-5-2"}, pre.AdvisorOutranking)
+	assert.Equal(t, map[string]struct{}{"claude-fable-5": {}, "claude-fable-5-2": {}}, pre.Excluded)
+	assert.Equal(t, map[string]struct{}{"claude-fable-5": {}}, policyExcluded, "the caller's exclusions stay unmodified")
+}
+
+func TestPrefilter_SafetyKeepsRequestedModelTheAdvisorRejectsOutsideRoster(t *testing.T) {
+	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-fable-5-2","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"advisor_20260301","name":"advisor","model":"claude-opus-5-5"}]}`))
+	require.NoError(t, err)
+	routable := map[string]struct{}{"claude-opus-5-5": {}, "claude-fable-5-2": {}}
+
+	pre := candidates.Prefilter(candidates.PrefilterRequest{
+		Envelope: env, RequestedModel: "claude-fable-5-2", Available: map[string]struct{}{"claude-opus-5-5": {}},
+		AdvisorExclusions: candidates.AdvisorExclusions(env, routable),
+	})
+
+	assert.Contains(t, pre.Safety, "claude-fable-5-2")
+	assert.Empty(t, pre.Excluded)
 }
 
 func TestPrefilter_AdvisorOutrankingAppliesOnlyWhenRequested(t *testing.T) {

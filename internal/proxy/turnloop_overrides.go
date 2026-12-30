@@ -23,6 +23,16 @@ func forcePinBindsNonClassifierTurn(found bool, tt turntype.TurnType) bool {
 	return found && tt != turntype.Classifier
 }
 
+func forcedPinProvider(forcePin sessionpin.Pin, forceFound bool, pin sessionpin.Pin, found bool) string {
+	if forceFound {
+		return forcePin.Provider
+	}
+	if found && routingpolicy.IsUserForcedReason(pin.Reason) {
+		return pin.Provider
+	}
+	return ""
+}
+
 func utilityHardPinTarget(ctx context.Context, req router.Request, turnType turntype.TurnType, resolver HardPinResolver, provider, model string) (string, string, error) {
 	log := observability.FromContext(ctx)
 	hardPinReq := HardPinRequest{

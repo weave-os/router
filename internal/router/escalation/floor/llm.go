@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/tidwall/gjson"
 	"weave-os/router/internal/flags"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
@@ -89,7 +89,7 @@ func (h *Helper) beginLLM(ctx context.Context, facts Facts, req router.Request) 
 	original, isNativeResponses := facts.NativeResponsesBody, facts.NativeResponses
 	model := facts.Envelope.Model()
 	if isNativeResponses {
-		model = gjson.GetBytes(original, "model").String()
+		model = jsonpath.GetBytes(original, "model").String()
 	}
 	if turntype.IsSideRequest(model, facts.Envelope.LastUserMessage().Text) {
 		observability.FromContext(ctx).Info("LLM escalation skipped", "reason", "side_request")
@@ -126,8 +126,8 @@ func (h *Helper) beginLLM(ctx context.Context, facts Facts, req router.Request) 
 	}
 	observation.Messages = translate.WithoutEscalationDecorations(observation.Messages)
 	observation.CodexToolResults = isNativeResponses && facts.CodexClient
-	encoded, _ := json.Marshal(observation)
-	if len(encoded) > HistoryMaxBytes {
+	boundary, err := hashJSONWithinLimit(observation, HistoryMaxBytes)
+	if err != nil {
 		observability.FromContext(ctx).Info("LLM escalation skipped", "reason", "history_too_large")
 		return nil
 	}
@@ -136,7 +136,7 @@ func (h *Helper) beginLLM(ctx context.Context, facts Facts, req router.Request) 
 		observability.FromContext(ctx).Warn("LLM escalation state unavailable", "err", err)
 		return nil
 	}
-	return &llmTurn{active: active, activation: activation, boundary: sha256.Sum256(encoded), requestID: observability.RequestIDFromContext(ctx), observation: observation, session: session, retainReason: facts.RetainReason}
+	return &llmTurn{active: active, activation: activation, boundary: boundary, requestID: observability.RequestIDFromContext(ctx), observation: observation, session: session, retainReason: facts.RetainReason}
 }
 
 func mergeLLMEscalationHistory(prior, current []translate.EscalationMessage) []translate.EscalationMessage {

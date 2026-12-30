@@ -67,8 +67,8 @@ type RescueRouting interface {
 }
 
 type RescueFunding interface {
+	SiblingFundingAllowedAfterPrimary(ctx context.Context) bool
 	WithSiblingFunding(ctx context.Context, decision router.Decision) context.Context
-	PaidRescueDecisions(ctx context.Context, candidates []router.Decision) []router.Decision
 	PaidRescueContext(ctx context.Context, model string) context.Context
 	PaidFallbackForbidden(ctx context.Context, model string) bool
 	PaidFallbackForbiddenOnProvider(ctx context.Context, provider, model string) bool

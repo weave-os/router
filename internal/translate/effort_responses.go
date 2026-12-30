@@ -3,9 +3,8 @@ package translate
 import (
 	"fmt"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/router"
-
-	"github.com/tidwall/sjson"
 )
 
 func ApplyOpenAIResponsesEffort(body []byte, opts EmitOptions) ([]byte, error) {
@@ -13,7 +12,7 @@ func ApplyOpenAIResponsesEffort(body []byte, opts EmitOptions) ([]byte, error) {
 	if level == "" {
 		return body, nil
 	}
-	out, err := sjson.SetBytes(body, "reasoning.effort", level)
+	out, err := jsonpath.SetBytes(body, "reasoning.effort", level)
 	if err != nil {
 		return nil, fmt.Errorf("set reasoning.effort: %w", err)
 	}

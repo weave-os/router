@@ -76,7 +76,7 @@ func inboundClientCredentials(provider string, headers http.Header) *requestcont
 func KeyFirst(keys []*auth.ExternalAPIKey, provider string) bool {
 	keyFirst := false
 	for _, key := range keys {
-		if key.Provider == provider && (len(key.Plaintext) > 0 || key.CredentialError != nil) {
+		if key.Provider == provider && usableExternalKey(key) {
 			keyFirst = key.FundingPriority == auth.FundingPriorityKeyFirst
 		}
 	}

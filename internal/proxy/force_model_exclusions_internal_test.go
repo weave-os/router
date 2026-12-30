@@ -14,6 +14,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/router/turntype"
 	"weave-os/router/internal/routingpolicy"
@@ -82,7 +83,7 @@ func TestForceModelCommand_RejectsExcludedModel(t *testing.T) {
 		WithDeploymentKeyedProviders(keyed(providers.ProviderAnthropic))
 
 	ctx := context.WithValue(context.Background(),
-		requestcontext.InstallationExcludedModelsContextKey{}, []string{"claude-opus-5-5"})
+		requestcontext.InstallationExcludedModelsContextKey{}, []string{"claude-opus-5-6"})
 	env := forceCommandEnv(t)
 	rec := httptest.NewRecorder()
 	require.NoError(t, (forceModelCommands{s: svc}).handle(ctx, rec, env,
@@ -195,7 +196,7 @@ func TestForceModelHeader_UnfencedInstallationUnaffected(t *testing.T) {
 		context.Background(), "", req, uuid.New(), DeriveSessionKey(env, "key-1"))
 
 	require.NoError(t, forceErr)
-	assert.Equal(t, "claude-opus-5-5", model)
+	assert.Equal(t, "claude-opus-5-6", model)
 	require.Len(t, store.upserts, 1)
 }
 
@@ -216,7 +217,7 @@ func TestForceModelHeader_EffortSuffixLandsOnReturnedContext(t *testing.T) {
 		context.Background(), "", req, uuid.New(), DeriveSessionKey(env, "key-1"))
 
 	require.NoError(t, forceErr)
-	assert.Equal(t, "claude-opus-5-5:xhigh", model)
+	assert.Equal(t, "claude-opus-5-6:xhigh", model)
 	knobs := routingKnobsForRequest(ctx)
 	require.NotNil(t, knobs)
 	assert.Equal(t, "xhigh", knobs.ForceEffort)
@@ -311,7 +312,7 @@ func TestForceModelCommand_RejectsDeploymentExcludedModel(t *testing.T) {
 	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, store, false,
 		providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
 		WithDeploymentKeyedProviders(keyed(providers.ProviderAnthropic)).
-		WithExcludedModelsOverride([]string{"claude-opus-5-5"})
+		WithExcludedModelsOverride([]string{"claude-opus-5-6"})
 
 	env := forceCommandEnv(t)
 	rec := httptest.NewRecorder()
@@ -495,16 +496,26 @@ func TestForcedModelBinding_NoAllowlistLeavesPassthroughForcingUnchanged(t *test
 }
 
 func TestForcedModelBinding_RefreshesRetiredProviderOnSavedPin(t *testing.T) {
-	svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false,
-		providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
-		WithDeploymentKeyedProviders(keyed(providers.ProviderOpenRouter))
+	for _, tc := range []struct {
+		model    string
+		provider string
+	}{
+		{"deepseek/deepseek-v4-flash", providers.ProviderOpenRouter},
+		{"deepseek/deepseek-v4.1-flash", providers.ProviderFireworks},
+		{catalog.ModelMiMoV26Flash, providers.ProviderDeepInfra},
+		{"z-ai/glm-5.3-flash", providers.ProviderDeepInfra},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			svc := withHMMPorts(NewService(nil, dispatch.NewClients(nil), nil, nil, false,
+				providers.ProviderAnthropic, "claude-haiku-4-5", nil)).
+				WithDeploymentKeyedProviders(keyed(tc.provider))
 
-	binding, refusal := svc.forcedModelBinding(
-		context.Background(), "deepseek/deepseek-v4-flash", providers.ProviderMakora)
+			binding, refusal := svc.forcedModelBinding(context.Background(), tc.model, providers.ProviderMakora)
 
-	assert.Nil(t, refusal)
-	assert.Equal(t, providers.ProviderOpenRouter, binding,
-		"a saved force pin must move off Makora after its V4 binding is retired")
+			assert.Nil(t, refusal)
+			assert.Equal(t, tc.provider, binding)
+		})
+	}
 }
 
 func gatewayKeyCtx(model string) context.Context {

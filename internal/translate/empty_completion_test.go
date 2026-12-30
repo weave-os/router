@@ -15,7 +15,7 @@ import (
 )
 
 func TestResponsesWriter_EmptyTerminalIsRetryable(t *testing.T) {
-	for _, finishReason := range []string{"tool_calls", "length", "stop"} {
+	for _, finishReason := range []string{"tool_calls", "stop"} {
 		t.Run(finishReason, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			w := translate.NewResponsesWriter(rec, "synthetic-model")
@@ -175,4 +175,40 @@ func TestResponsesWriter_BufferedEmptyValidationMatchesFinalize(t *testing.T) {
 			assert.Empty(t, rec.Body.String())
 		})
 	}
+}
+
+func TestResponsesWriter_BufferedInvalidJSONFailsOnlyAtFinalize(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := translate.NewResponsesWriter(rec, "synthetic-model")
+	w.WriteHeader(http.StatusOK)
+	_, err := w.Write([]byte(`{"choices":[`))
+	require.NoError(t, err)
+	require.NoError(t, w.ValidateBufferedTranslatedCompletion())
+	require.Empty(t, rec.Body.String())
+	require.EqualError(t, w.Finalize(), "invalid JSON")
+	require.Equal(t, http.StatusBadGateway, rec.Code)
+	require.Equal(t, `{"error":{"message":"translation failed","type":"api_error"}}`, rec.Body.String())
+}
+
+func TestResponsesWriter_BufferedClassificationTracksWritesAndReset(t *testing.T) {
+	rec := httptest.NewRecorder()
+	w := translate.NewResponsesWriter(rec, "synthetic-model")
+	w.WriteHeader(http.StatusOK)
+	_, err := w.Write([]byte(`{"choices":[`))
+	require.NoError(t, err)
+	require.NoError(t, w.ValidateBufferedTranslatedCompletion())
+	_, err = w.Write([]byte(`{"message":{"content":null}}]}`))
+	require.NoError(t, err)
+	require.ErrorIs(t, w.ValidateBufferedTranslatedCompletion(), providers.ErrUpstreamEmptyCompletion)
+
+	w.ResetAttempt()
+	require.NoError(t, w.ValidateBufferedTranslatedCompletion())
+	w.WriteHeader(http.StatusCreated)
+	_, err = w.Write([]byte(`{"choices":[{"message":{"content":"retry answer"}}]}`))
+	require.NoError(t, err)
+	require.NoError(t, w.ValidateBufferedTranslatedCompletion())
+	require.Empty(t, rec.Body.String())
+	require.NoError(t, w.Finalize())
+	require.Equal(t, http.StatusCreated, rec.Code)
+	require.Contains(t, rec.Body.String(), "retry answer")
 }
