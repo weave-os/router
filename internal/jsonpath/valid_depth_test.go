@@ -16,12 +16,26 @@ func TestValidBytesWithinMatchesTheStandardDepthLimit(t *testing.T) {
 		for _, nesting := range [][2]string{{"[", "]"}, {`{"a":`, "}"}} {
 			for _, innermost := range []string{"[]", "{}", "[1]", `{"a":1}`} {
 				document := []byte(strings.Repeat(nesting[0], levels-1) + innermost + strings.Repeat(nesting[1], levels-1))
-				require.Equal(t, json.Valid(document), jsonpath.ValidBytesWithin(document, standardLimit), "%d levels of %s around %s", levels, nesting[0], innermost)
+				valid, bracketTooDeep := jsonpath.ValidBytesWithin(document, standardLimit)
+				require.Equal(t, json.Valid(document), valid, "%d levels of %s around %s", levels, nesting[0], innermost)
+				require.Equal(t, !valid, bracketTooDeep != 0, "%d levels of %s around %s", levels, nesting[0], innermost)
 				require.True(t, jsonpath.ValidBytes(document))
 			}
 		}
 	}
-	require.False(t, jsonpath.ValidBytesWithin([]byte(`[1,[2],[[3]]]`), 2))
-	require.True(t, jsonpath.ValidBytesWithin([]byte(`[1,[2],[3]]`), 2))
-	require.False(t, jsonpath.ValidBytesWithin([]byte(`[1,`), 2))
+	for document, want := range map[string]struct {
+		valid          bool
+		bracketTooDeep byte
+	}{
+		`[1,[2],[[3]]]`:     {bracketTooDeep: '['},
+		`[1,[2],[{"a":3}]]`: {bracketTooDeep: '{'},
+		`[1,[2],[3]]`:       {valid: true},
+		`[1,`:               {},
+		`{[`:                {},
+		`[1,[2] [[3]]]`:     {},
+	} {
+		valid, bracketTooDeep := jsonpath.ValidBytesWithin([]byte(document), 2)
+		require.Equal(t, want.valid, valid, document)
+		require.Equal(t, want.bracketTooDeep, bracketTooDeep, document)
+	}
 }

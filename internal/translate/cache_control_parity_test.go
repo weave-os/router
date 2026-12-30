@@ -103,6 +103,16 @@ func TestCacheRequestWritingDoesNotAllocatePerNestingLevel(t *testing.T) {
 	require.Less(t, allocated(300), 2*allocated(1), "nested objects must not copy what they contain")
 }
 
+func TestCanonicalSizeHintCoversEscapedText(t *testing.T) {
+	body := []byte(`{"messages":[{"role":"user","content":"` + strings.Repeat("if (a < b && c > d) { return x; } ", 1000) + `"}]}`)
+	shape, err := decodeAnthropicCacheShape(body)
+	require.NoError(t, err)
+	_, placed := addCacheControlToLastMessageBlock(shape)
+	require.True(t, placed)
+	hint := canonicalSizeHint(body)
+	require.Equal(t, hint, cap(marshalCanonicalJSON(shape, hint)), "escaped text must not make the output buffer grow")
+}
+
 func TestCacheShapeMatchesFullDecodeOnGeneratedRequests(t *testing.T) {
 	choices := &seededChoices{state: 20261229}
 	for range 20_000 {

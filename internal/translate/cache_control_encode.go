@@ -12,6 +12,13 @@ import (
 type canonicalRequestWriter struct {
 	containers []jsonContainer
 	open       []int
+	members    []canonicalObjectMember
+}
+
+func canonicalSizeHint(body []byte) int {
+	const addedBreakpoints = 256
+	escaped := bytes.Count(body, []byte{'<'}) + bytes.Count(body, []byte{'>'}) + bytes.Count(body, []byte{'&'})
+	return len(body) + escaped*len(`u003c`) + addedBreakpoints
 }
 
 func marshalCanonicalJSON(value any, sizeHint int) []byte {
@@ -21,7 +28,7 @@ func marshalCanonicalJSON(value any, sizeHint int) []byte {
 func (w *canonicalRequestWriter) appendValue(dst []byte, value any) []byte {
 	switch value := value.(type) {
 	case rawJSON:
-		return appendCanonicalJSON(dst, &jsonCursor{json: value, containers: w.index(value)})
+		return w.appendJSON(dst, &jsonCursor{json: value, containers: w.index(value)})
 	case map[string]any:
 		if value == nil {
 			return append(dst, "null"...)
@@ -71,10 +78,10 @@ func (w *canonicalRequestWriter) index(raw rawJSON) []jsonContainer {
 	return w.containers
 }
 
-func appendCanonicalJSON(dst []byte, cursor *jsonCursor) []byte {
+func (w *canonicalRequestWriter) appendJSON(dst []byte, cursor *jsonCursor) []byte {
 	switch cursor.json[cursor.pos] {
 	case '{':
-		return appendCanonicalObject(dst, cursor)
+		return w.appendObject(dst, cursor)
 	case '[':
 		start := len(dst)
 		dst = append(dst, '[')
@@ -82,7 +89,7 @@ func appendCanonicalJSON(dst []byte, cursor *jsonCursor) []byte {
 			if len(dst) > start+1 {
 				dst = append(dst, ',')
 			}
-			dst = appendCanonicalJSON(dst, cursor)
+			dst = w.appendJSON(dst, cursor)
 		})
 		return append(dst, ']')
 	default:
@@ -103,21 +110,22 @@ type canonicalObjectMember struct {
 	container            int
 }
 
-func appendCanonicalObject(dst []byte, cursor *jsonCursor) []byte {
-	var storage [8]canonicalObjectMember
-	members := storage[:0]
+func (w *canonicalRequestWriter) appendObject(dst []byte, cursor *jsonCursor) []byte {
+	first := len(w.members)
 	cursor.object(func(keyStart, keyEnd int) {
 		member := canonicalObjectMember{name: decodeJSONString(cursor.json[keyStart:keyEnd]), key: keyStart, value: cursor.pos, container: cursor.container}
 		cursor.raw()
 		member.valueEnd = cursor.pos
-		members = append(members, member)
+		w.members = append(w.members, member)
 	})
 	end, next := cursor.pos, cursor.container
-	slices.SortStableFunc(members, func(a, b canonicalObjectMember) int { return strings.Compare(a.name, b.name) })
+	last := len(w.members)
+	slices.SortStableFunc(w.members[first:], func(a, b canonicalObjectMember) int { return strings.Compare(a.name, b.name) })
 	start := len(dst)
 	dst = append(dst, '{')
-	for i, member := range members {
-		if i+1 < len(members) && members[i+1].name == member.name {
+	for i := first; i < last; i++ {
+		member := w.members[i]
+		if i+1 < last && w.members[i+1].name == member.name {
 			continue
 		}
 		if len(dst) > start+1 {
@@ -127,11 +135,12 @@ func appendCanonicalObject(dst []byte, cursor *jsonCursor) []byte {
 		dst = append(appendCanonicalString(dst, cursor.json[member.key:keyEnd]), ':')
 		if value := cursor.json[member.value:member.valueEnd]; isJSONContainer(value) {
 			cursor.pos, cursor.container = member.value, member.container
-			dst = appendCanonicalJSON(dst, cursor)
+			dst = w.appendJSON(dst, cursor)
 		} else {
 			dst = appendCanonicalScalar(dst, value)
 		}
 	}
+	w.members = w.members[:first]
 	cursor.pos, cursor.container = end, next
 	return append(dst, '}')
 }

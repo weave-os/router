@@ -62,7 +62,7 @@ func applyAnthropicCachePolicy(body []byte, injectRouterBreakpoints bool) ([]byt
 	if count > anthropicCacheControlCapacity {
 		return nil, fmt.Errorf("%w: got %d, maximum is %d", ErrAnthropicCacheControlOverflow, count, anthropicCacheControlCapacity)
 	}
-	return marshalCanonicalJSON(request, len(body)+len(body)/8), nil
+	return marshalCanonicalJSON(request, canonicalSizeHint(body)), nil
 }
 
 type anthropicCacheControlTTL int
@@ -167,7 +167,7 @@ func dropUnsupportedCacheControlFields(body []byte, firstParty bool, beta string
 	if !dropped {
 		return body, nil
 	}
-	return marshalCanonicalJSON(request, len(body)+len(body)/8), nil
+	return marshalCanonicalJSON(request, canonicalSizeHint(body)), nil
 }
 
 func validateAnthropicCacheControl(v any) (anthropicCacheControlTTL, error) {

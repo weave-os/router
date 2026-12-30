@@ -1,6 +1,8 @@
 package translate
 
 import (
+	"bytes"
+
 	"weave-os/router/internal/jsonpath"
 )
 
@@ -10,7 +12,14 @@ type cacheShapeReader struct{ jsonCursor }
 
 func decodeAnthropicCacheShape(body []byte) (map[string]any, error) {
 	start := skipJSONSpace(body, 0)
-	if start == len(body) || body[start] != '{' || !jsonpath.ValidBytesWithin(body, maxDecodedJSONDepth) {
+	if start == len(body) || body[start] != '{' {
+		return decodeJSONObjectWithNumbers(body)
+	}
+	valid, bracketTooDeep := jsonpath.ValidBytesWithin(body, maxDecodedJSONDepth)
+	if bracketTooDeep != 0 {
+		return decodeJSONObjectWithNumbers(append(bytes.Repeat([]byte{'['}, maxDecodedJSONDepth), bracketTooDeep))
+	}
+	if !valid {
 		return decodeJSONObjectWithNumbers(body)
 	}
 	reader := &cacheShapeReader{jsonCursor{json: body, pos: start}}
