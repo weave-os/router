@@ -1,7 +1,11 @@
 package floor
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
 	"time"
 
 	"weave-os/router/internal/flags"
@@ -23,6 +27,28 @@ const (
 	qwenPinTier           = "escalation_llm_escalation"
 	xgbPinTier            = "escalation_xgb"
 )
+
+var errHistoryTooLarge = errors.New("escalation history exceeds max bytes")
+
+type boundedHashWriter struct {
+	limit int
+	sum   [32]byte
+}
+
+func (w *boundedHashWriter) Write(encoded []byte) (int, error) {
+	body := bytes.TrimSuffix(encoded, []byte("\n"))
+	if len(body) > w.limit {
+		return 0, errHistoryTooLarge
+	}
+	w.sum = sha256.Sum256(body)
+	return len(encoded), nil
+}
+
+func hashJSONWithinLimit(v any, limit int) ([32]byte, error) {
+	hashed := &boundedHashWriter{limit: limit}
+	err := json.NewEncoder(hashed).Encode(v)
+	return hashed.sum, err
+}
 
 type JudgeRecorder func(ctx context.Context, installationID, requestID string, mode llmescalation.Mode, job llmescalation.Job, judgment llmescalation.Judgment, failure llmescalation.FailureCode)
 
