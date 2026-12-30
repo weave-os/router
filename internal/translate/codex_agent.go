@@ -9,11 +9,11 @@ import (
 const codexRootAgentPath = "/root"
 
 func CodexSubagentPath(body []byte) string {
-	recipient := codexCurrentAgentPath(jsonpath.GetBytes(body, "input"))
+	recipient := codexCurrentAgentPath(jsonpath.BorrowBytes(body, "input"))
 	if recipient == codexRootAgentPath {
 		return ""
 	}
-	return recipient
+	return strings.Clone(recipient)
 }
 
 func codexCurrentAgentPath(input jsonpath.Result) string {

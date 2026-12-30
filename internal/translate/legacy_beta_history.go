@@ -13,7 +13,7 @@ func (e *RequestEnvelope) StripRetiredBetaHistory() int {
 	default:
 		return 0
 	}
-	msgs := jsonpath.GetBytes(e.structuralBody(), "messages")
+	msgs := jsonpath.BorrowBytes(e.structuralBody(), "messages")
 	if !msgs.IsArray() {
 		return 0
 	}
@@ -130,7 +130,7 @@ func (e *RequestEnvelope) StripRetiredBetaNotices() int {
 	default:
 		return 0
 	}
-	messages := jsonpath.GetBytes(e.structuralBody(), "messages").Array()
+	messages := jsonpath.BorrowBytes(e.structuralBody(), "messages").Array()
 	removed := 0
 	rebuilt := make([]string, 0, len(messages))
 	for idx := 0; idx < len(messages); idx++ {

@@ -11,10 +11,14 @@ func Get(json, path string) Result {
 }
 
 func GetBytes(json []byte, path string) Result {
+	return detach(BorrowBytes(json, path))
+}
+
+func BorrowBytes(json []byte, path string) Result {
 	if json == nil {
 		return Result{}
 	}
-	return detach(Get(readOnlyString(json), path))
+	return Get(readOnlyString(json), path)
 }
 
 func (r Result) Get(path string) Result {

@@ -15,7 +15,7 @@ func (e *RequestEnvelope) EndsWithUserPrompt() bool {
 	default:
 		return false
 	}
-	msgs := jsonpath.GetBytes(e.structuralBody(), "messages")
+	msgs := jsonpath.BorrowBytes(e.structuralBody(), "messages")
 	if !msgs.IsArray() {
 		return false
 	}

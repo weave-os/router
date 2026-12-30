@@ -24,7 +24,7 @@ func (e *RequestEnvelope) withUnambiguousReadPrefixes() (*RequestEnvelope, error
 		return e, nil
 	}
 	readIDs := map[string]struct{}{}
-	jsonpath.GetBytes(e.body, "messages").ForEach(func(_, message jsonpath.Result) bool {
+	jsonpath.BorrowBytes(e.body, "messages").ForEach(func(_, message jsonpath.Result) bool {
 		message.Get("content").ForEach(func(_, block jsonpath.Result) bool {
 			if block.Get("type").String() == "tool_use" && block.Get("name").String() == claudeCodeReadToolName {
 				readIDs[block.Get("id").String()] = struct{}{}

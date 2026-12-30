@@ -113,7 +113,7 @@ type toolHistoryReader struct {
 
 func readAnthropicToolHistory(body []byte) *toolHistory {
 	history := &toolHistory{}
-	msgs := jsonpath.GetBytes(body, "messages")
+	msgs := jsonpath.BorrowBytes(body, "messages")
 	if !msgs.IsArray() {
 		return history
 	}

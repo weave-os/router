@@ -7,7 +7,7 @@ import (
 )
 
 func ClampResponsesInputCallIDs(body []byte) ([]byte, error) {
-	input := jsonpath.GetBytes(body, "input")
+	input := jsonpath.BorrowBytes(body, "input")
 	if !input.IsArray() {
 		return body, nil
 	}

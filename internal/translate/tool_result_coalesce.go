@@ -26,7 +26,7 @@ type toolResultKey struct {
 }
 
 func (e *RequestEnvelope) coalesceOpenAIToolResults() int {
-	msgs := jsonpath.GetBytes(e.body, "messages")
+	msgs := jsonpath.BorrowBytes(e.body, "messages")
 	if !msgs.IsArray() {
 		return 0
 	}
@@ -101,7 +101,7 @@ type anthropicCacheMarker struct {
 }
 
 func (e *RequestEnvelope) coalesceAnthropicToolResults() int {
-	msgs := jsonpath.GetBytes(e.body, "messages")
+	msgs := jsonpath.BorrowBytes(e.body, "messages")
 	if !msgs.IsArray() {
 		return 0
 	}

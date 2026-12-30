@@ -6,7 +6,7 @@ func FeedbackFooterInHistory(body []byte) bool {
 	if FeedbackFooterInResponsesHistory(body) {
 		return true
 	}
-	msgs := jsonpath.GetBytes(body, "messages")
+	msgs := jsonpath.BorrowBytes(body, "messages")
 	if !msgs.IsArray() {
 		return false
 	}
@@ -19,7 +19,7 @@ func FeedbackFooterInHistory(body []byte) bool {
 }
 
 func FeedbackFooterInResponsesHistory(body []byte) bool {
-	input := jsonpath.GetBytes(body, "input")
+	input := jsonpath.BorrowBytes(body, "input")
 	if !input.IsArray() {
 		return false
 	}

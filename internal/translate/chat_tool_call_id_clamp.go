@@ -29,7 +29,7 @@ func needsChatToolCallIDClamp(id string) bool {
 }
 
 func clampChatToolCallIDs(body []byte) ([]byte, error) {
-	messages := jsonpath.GetBytes(body, "messages")
+	messages := jsonpath.BorrowBytes(body, "messages")
 	if !messages.IsArray() {
 		return body, nil
 	}

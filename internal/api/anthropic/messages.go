@@ -47,7 +47,7 @@ func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.Err
 		stage := timing.PathFrom(c.Request.Context()).Start(timing.RequestParsing)
 		log.Debug("inbound anthropic request",
 			"body_bytes", len(body),
-			"message_count", int(jsonpath.GetBytes(body, "messages").Get("#").Int()),
+			"message_count", int(jsonpath.BorrowBytes(body, "messages").Get("#").Int()),
 			"system_chars", len(jsonpath.GetBytes(body, "system").String()),
 			"model", jsonpath.GetBytes(body, "model").String(),
 			"max_tokens", jsonpath.GetBytes(body, "max_tokens").Int(),

@@ -63,7 +63,7 @@ func containsAnyKey(body []byte, keys ...string) bool {
 }
 
 func anthropicMediaRequirements(body []byte) (audio, files bool) {
-	jsonpath.GetBytes(body, "messages").ForEach(func(_, message jsonpath.Result) bool {
+	jsonpath.BorrowBytes(body, "messages").ForEach(func(_, message jsonpath.Result) bool {
 		message.Get("content").ForEach(func(_, block jsonpath.Result) bool {
 			switch block.Get("type").String() {
 			case "audio", "input_audio":
