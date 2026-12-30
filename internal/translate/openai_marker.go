@@ -75,7 +75,7 @@ func (w *OpenAIRoutingMarkerWriter) scanOutputProgress(data []byte) {
 }
 
 func chunkCarriesOutput(payload []byte) bool {
-	choice := jsonpath.GetBytes(payload, "choices.0")
+	choice := jsonpath.BorrowBytes(payload, "choices.0")
 	if !choice.Exists() {
 		return false
 	}

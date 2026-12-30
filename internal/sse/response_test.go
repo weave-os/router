@@ -101,3 +101,30 @@ func TestWriteJSONChunkDoesNotDoubleEscape(t *testing.T) {
 	require.True(t, json.Valid(sink.Body.Bytes()))
 	require.JSONEq(t, payload, sink.Body.String())
 }
+
+type discardResponseWriter struct {
+	header http.Header
+}
+
+func (w *discardResponseWriter) Header() http.Header         { return w.header }
+func (w *discardResponseWriter) Write(p []byte) (int, error) { return len(p), nil }
+func (w *discardResponseWriter) WriteHeader(int)             {}
+
+func TestWriteJSONChunkStreamingSteadyStateZeroAllocs(t *testing.T) {
+	w := &discardResponseWriter{header: make(http.Header)}
+	w.header.Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.header.Set("Content-Length", "123")
+	chunk := []byte("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n")
+
+	n, err := sse.WriteJSONChunk(w, chunk)
+	require.NoError(t, err)
+	require.Equal(t, len(chunk), n)
+	require.Equal(t, "text/event-stream", w.header.Get("Content-Type"))
+	require.Equal(t, "nosniff", w.header.Get("X-Content-Type-Options"))
+	require.Empty(t, w.header.Get("Content-Length"))
+
+	allocs := testing.AllocsPerRun(200, func() {
+		_, _ = sse.WriteJSONChunk(w, chunk)
+	})
+	require.Zero(t, allocs)
+}

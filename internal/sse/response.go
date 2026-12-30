@@ -24,19 +24,24 @@ func StartsJSONBody(body []byte) bool {
 }
 
 func PrepareJSONResponse(w http.ResponseWriter) {
-	if strings.Contains(w.Header().Get("Content-Type"), "text/event-stream") {
-		w.Header().Set("Content-Type", "text/event-stream")
-	} else {
-		w.Header().Set("Content-Type", "application/json")
+	h := w.Header()
+	ct := h["Content-Type"]
+	if len(ct) > 0 && strings.Contains(ct[0], "text/event-stream") {
+		if len(ct) != 1 || ct[0] != "text/event-stream" {
+			h["Content-Type"] = []string{"text/event-stream"}
+		}
+	} else if len(ct) != 1 || ct[0] != "application/json" {
+		h["Content-Type"] = []string{"application/json"}
 	}
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Del("Content-Length")
+	if xcto := h["X-Content-Type-Options"]; len(xcto) != 1 || xcto[0] != "nosniff" {
+		h["X-Content-Type-Options"] = []string{"nosniff"}
+	}
+	delete(h, "Content-Length")
 }
 
 func WriteJSONChunk(w http.ResponseWriter, chunk []byte) (int, error) {
 	PrepareJSONResponse(w)
-	if w.Header().Get("Content-Type") == "text/event-stream" {
-		w.Header().Set("Content-Type", "text/event-stream")
+	if ct := w.Header()["Content-Type"]; len(ct) > 0 && ct[0] == "text/event-stream" {
 		return w.Write(chunk)
 	}
 	escaped := htmlToJSONEscapes.Replace(html.EscapeString(string(chunk)))
