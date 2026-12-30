@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 import hmm_sidecar.api as api_module
 from hmm_sidecar.api import app, configure_logging
 from hmm_sidecar.artifacts import ArtifactRegistry, FrozenArtifacts
+from hmm_sidecar.embeddings import EmbeddingError
 from hmm_sidecar.schemas import EmbeddingContract
 from hmm_sidecar.policy import RouteTimings
 from hmm_sidecar.schemas import ClassificationResult
@@ -504,11 +505,11 @@ def test_boot_fails_when_a_package_cannot_embed(
 
         async def verify_embedding_config(self) -> None:
             probed.append(self.artifacts.package_sha256)
-            raise api_module.EmbeddingError("embedding probe failed")
+            raise EmbeddingError("embedding probe failed")
 
     monkeypatch.setattr(api_module, "PackagePolicy", FakePackagePolicy)
 
-    with pytest.raises(api_module.EmbeddingError, match="embedding probe failed"):
+    with pytest.raises(EmbeddingError, match="embedding probe failed"):
         asyncio.run(api_module.load_policies(registry))
     assert probed == [default.package_sha256]
 
@@ -527,7 +528,7 @@ def test_readiness_fails_closed_when_the_embedding_probe_fails(
             self.runtime = self
 
         async def verify_embedding_config(self) -> None:
-            raise api_module.EmbeddingError(
+            raise EmbeddingError(
                 "Vertex embeddings need HMM_VERTEX_PROJECT or GOOGLE_CLOUD_PROJECT"
             )
 

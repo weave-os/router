@@ -8,6 +8,7 @@ same document always produces the same vector.
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import random
 from array import array
@@ -35,6 +36,19 @@ _worker_slots: WeakValueDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]
 
 class EmbeddingError(RuntimeError):
     pass
+
+
+def has_finite_numeric_values(values: list[float]) -> bool:
+    try:
+        return all(
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+            for value in values
+        )
+    except OverflowError:
+        # A JSON integer can be too large to convert to a float.
+        return False
 
 
 class GeminiTransport(StrEnum):
@@ -165,7 +179,12 @@ async def _embed_one(
             embeddings = response.embeddings or []
             if len(embeddings) != 1 or not embeddings[0].values:
                 raise EmbeddingError("Gemini embedding response lacks one vector")
-            return [float(value) for value in embeddings[0].values]
+            values = embeddings[0].values
+            if not has_finite_numeric_values(values):
+                raise EmbeddingError(
+                    "Gemini embedding contains non-numeric or non-finite values"
+                )
+            return [float(value) for value in values]
         except EmbeddingError:
             raise
         except Exception as exc:

@@ -133,7 +133,10 @@ def validate_vectors(
         )
     result = []
     for index, vector in enumerate(vectors):
-        values = np.asarray(vector, dtype=np.float64)
+        try:
+            values = np.asarray(vector, dtype=np.float64)
+        except (ValueError, TypeError, OverflowError) as error:
+            raise EmbeddingError(f"embedding {index} has invalid values") from error
         if values.shape != (dimensions,):
             raise EmbeddingError(
                 f"embedding {index} has shape {values.shape}; expected ({dimensions},)"
