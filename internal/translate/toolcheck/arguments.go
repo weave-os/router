@@ -3,7 +3,7 @@ package toolcheck
 import (
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 type argumentNodeKind uint8
@@ -92,7 +92,7 @@ func (document *argumentDocument) reset(raw string) {
 	prefixLength := len(raw) - len(strings.TrimLeftFunc(raw, isArgumentWhitespace))
 	suffixLength := len(raw) - len(strings.TrimRightFunc(raw, isArgumentWhitespace))
 	trimmed := raw[prefixLength : len(raw)-suffixLength]
-	parsed := gjson.Parse(trimmed)
+	parsed := jsonpath.Parse(trimmed)
 	*document = argumentDocument{
 		original:      raw,
 		prefix:        raw[:prefixLength],
@@ -113,7 +113,7 @@ func isArgumentWhitespace(r rune) bool {
 }
 
 func parseArgumentNode(raw string) *argumentNode {
-	parsed := gjson.Parse(raw)
+	parsed := jsonpath.Parse(raw)
 	node := newArgumentNode(argumentKind(parsed))
 	node.raw, node.stringValue = raw, parsed.Str
 	if node.kind == argumentObject || node.kind == argumentArray {
@@ -176,7 +176,7 @@ func (document *argumentDocument) expandChildren(node *argumentNode) bool {
 	} else {
 		node.arrayElements = make([]argumentElement, 0)
 	}
-	appendChild := func(key, value gjson.Result) bool {
+	appendChild := func(key, value jsonpath.Result) bool {
 		if node.kind == argumentObject {
 			index := len(node.objectMembers)
 			if node.lastLive >= 0 {
@@ -204,20 +204,20 @@ func (document *argumentDocument) expandChildren(node *argumentNode) bool {
 		return true
 	}
 	if node.source.spans == nil {
-		gjson.Parse(raw).ForEach(appendChild)
+		jsonpath.Parse(raw).ForEach(appendChild)
 	} else {
 		for offset := skipArgumentSeparators(raw, 1); offset < len(raw)-1; offset = skipArgumentSeparators(raw, cursor) {
-			var key gjson.Result
+			var key jsonpath.Result
 			if node.kind == argumentObject {
-				key = gjson.Parse(raw[offset:])
+				key = jsonpath.Parse(raw[offset:])
 				key.Index = offset
 				offset = skipArgumentSeparators(raw, offset+len(key.Raw))
 			}
-			var value gjson.Result
+			var value jsonpath.Result
 			if end, ok := node.source.spans[node.start+offset]; ok {
-				value = gjson.Parse(raw[offset : end-node.start])
+				value = jsonpath.Parse(raw[offset : end-node.start])
 			} else {
-				value = gjson.Parse(raw[offset:])
+				value = jsonpath.Parse(raw[offset:])
 			}
 			value.Index = offset
 			appendChild(key, value)
@@ -234,7 +234,7 @@ func (document *argumentDocument) expandChildren(node *argumentNode) bool {
 func (node *argumentNode) memberNode(index int) *argumentNode {
 	member := &node.objectMembers[index]
 	if member.value == nil {
-		parsed := gjson.Parse(member.raw)
+		parsed := jsonpath.Parse(member.raw)
 		member.value = newArgumentNode(argumentKind(parsed))
 		member.value.raw, member.value.stringValue = member.raw, parsed.Str
 		member.value.parent, member.value.source, member.value.start = node, node.source, member.start
@@ -293,18 +293,18 @@ func (node *argumentNode) markChanged() {
 	}
 }
 
-func argumentKind(parsed gjson.Result) argumentNodeKind {
+func argumentKind(parsed jsonpath.Result) argumentNodeKind {
 	switch parsed.Type {
-	case gjson.JSON:
+	case jsonpath.JSON:
 		if parsed.IsArray() {
 			return argumentArray
 		}
 		return argumentObject
-	case gjson.String:
+	case jsonpath.String:
 		return argumentString
-	case gjson.Number:
+	case jsonpath.Number:
 		return argumentNumber
-	case gjson.True, gjson.False:
+	case jsonpath.True, jsonpath.False:
 		return argumentBoolean
 	default:
 		return argumentNull

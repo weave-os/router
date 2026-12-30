@@ -4,8 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const claudeCodeIdentity = "You are Claude Code, Anthropic's official CLI for Claude."
@@ -16,7 +15,7 @@ func ensureClaudeCodeIdentity(body []byte) []byte {
 	if len(body) == 0 {
 		return body
 	}
-	system := gjson.GetBytes(body, "system")
+	system := jsonpath.GetBytes(body, "system")
 	switch {
 	case system.IsArray() && len(system.Array()) > 0:
 		blocks := system.Array()
@@ -36,7 +35,7 @@ func ensureClaudeCodeIdentity(body []byte) []byte {
 			raws = append(raws, block.Raw)
 		}
 		return setSystem(body, "["+strings.Join(raws, ",")+"]")
-	case system.Type == gjson.String && system.String() != "":
+	case system.Type == jsonpath.String && system.String() != "":
 		if identifiesAsClaudeCode(system.String()) {
 			return body
 		}
@@ -59,7 +58,7 @@ func textBlock(text string) string {
 }
 
 func setSystem(body []byte, rawSystem string) []byte {
-	out, err := sjson.SetRawBytes(body, "system", []byte(rawSystem))
+	out, err := jsonpath.SetRawBytes(body, "system", []byte(rawSystem))
 	if err != nil {
 		return body
 	}

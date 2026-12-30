@@ -4,21 +4,20 @@ import (
 	"sort"
 	"strings"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/router"
-
-	"github.com/tidwall/gjson"
 )
 
 func (e *RequestEnvelope) ToolDescriptors() []router.ToolDescriptor {
 	if e == nil {
 		return nil
 	}
-	tools := gjson.GetBytes(e.body, "tools")
+	tools := jsonpath.GetBytes(e.body, "tools")
 	if !tools.IsArray() {
 		return nil
 	}
 	descriptors := make([]router.ToolDescriptor, 0)
-	tools.ForEach(func(_, tool gjson.Result) bool {
+	tools.ForEach(func(_, tool jsonpath.Result) bool {
 		name := strings.TrimSpace(tool.Get("name").String())
 		if name == "" {
 			name = strings.TrimSpace(tool.Get("function.name").String())
@@ -46,13 +45,13 @@ func (e *RequestEnvelope) AvailableToolNames() []string {
 	if e == nil {
 		return nil
 	}
-	tools := gjson.GetBytes(e.body, "tools")
+	tools := jsonpath.GetBytes(e.body, "tools")
 	if !tools.IsArray() {
 		return nil
 	}
 	seen := map[string]struct{}{}
 	names := make([]string, 0)
-	tools.ForEach(func(_, tool gjson.Result) bool {
+	tools.ForEach(func(_, tool jsonpath.Result) bool {
 		name := strings.TrimSpace(tool.Get("name").String())
 		if name == "" {
 			name = strings.TrimSpace(tool.Get("function.name").String())
@@ -74,7 +73,7 @@ func (e *RequestEnvelope) AvailableToolNames() []string {
 func (e *RequestEnvelope) SeedToolCallNames(wireAliases map[string]string) map[string]string {
 	kind, namedTool := anthropicToolChoice(e.body)
 	if e.format == FormatOpenAI {
-		if gjson.GetBytes(e.body, "n").Int() > 1 {
+		if jsonpath.GetBytes(e.body, "n").Int() > 1 {
 			return nil
 		}
 		kind, namedTool = openAIToolChoice(e.body)

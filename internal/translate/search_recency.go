@@ -3,9 +3,8 @@ package translate
 import (
 	"strings"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/websearch"
-
-	"github.com/tidwall/gjson"
 )
 
 func (e *RequestEnvelope) IsNativeWebSearchSubTurn() bool {
@@ -22,11 +21,11 @@ func (e *RequestEnvelope) SearchToolUseRecency() int {
 		if e.IsNativeWebSearchSubTurn() {
 			return 0
 		}
-		return searchUseRecency(gjson.GetBytes(e.body, "messages"), anthropicSearchUse)
+		return searchUseRecency(jsonpath.GetBytes(e.body, "messages"), anthropicSearchUse)
 	case FormatOpenAI:
-		items := gjson.GetBytes(e.body, "messages")
+		items := jsonpath.GetBytes(e.body, "messages")
 		if !items.Exists() {
-			items = gjson.GetBytes(e.body, "input")
+			items = jsonpath.GetBytes(e.body, "input")
 		}
 		return searchUseRecency(items, openAISearchUse)
 	default:
@@ -34,9 +33,9 @@ func (e *RequestEnvelope) SearchToolUseRecency() int {
 	}
 }
 
-func searchUseRecency(items gjson.Result, usedFn func(gjson.Result) bool) int {
+func searchUseRecency(items jsonpath.Result, usedFn func(jsonpath.Result) bool) int {
 	recency := -1
-	items.ForEach(func(_, item gjson.Result) bool {
+	items.ForEach(func(_, item jsonpath.Result) bool {
 		if usedFn(item) {
 			recency = 0
 			return true
@@ -49,9 +48,9 @@ func searchUseRecency(items gjson.Result, usedFn func(gjson.Result) bool) int {
 	return recency
 }
 
-func anthropicSearchUse(message gjson.Result) bool {
+func anthropicSearchUse(message jsonpath.Result) bool {
 	used := false
-	message.Get("content").ForEach(func(_, block gjson.Result) bool {
+	message.Get("content").ForEach(func(_, block jsonpath.Result) bool {
 		switch block.Get("type").String() {
 		case "server_tool_use", "web_search_tool_result", "web_fetch_tool_result":
 			used = true
@@ -64,6 +63,6 @@ func anthropicSearchUse(message gjson.Result) bool {
 	return used
 }
 
-func openAISearchUse(item gjson.Result) bool {
+func openAISearchUse(item jsonpath.Result) bool {
 	return strings.HasPrefix(item.Get("type").String(), "web_search_call")
 }

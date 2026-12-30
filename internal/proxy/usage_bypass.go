@@ -17,6 +17,7 @@ import (
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/candidates"
@@ -27,6 +28,7 @@ import (
 	"weave-os/router/internal/subscriptions/entitlement"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/telemetry/spans"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 
 	"github.com/google/uuid"
@@ -160,6 +162,8 @@ func reconnectNudgeEchoed(ctx context.Context, text string) bool {
 }
 
 func withSubscriptionOnlyWarningEcho(ctx context.Context, body []byte) context.Context {
+	stage := timing.PathFrom(ctx).Start(timing.RequestParsing)
+	defer stage.End()
 	texts := make([]string, 0, len(subscriptionFundingWarnings))
 	for _, warning := range subscriptionFundingWarnings {
 		texts = append(texts, warning.text())
@@ -224,7 +228,7 @@ func (s *Service) bypassToAnthropic(
 		StripThinkingHistory:     stripThinkingHistory,
 		FastMode:                 fastModeForAttempt(ctx, decision.Model, decision.Provider),
 	}
-	prep, emitErr := routingpolicy.PrepareAnthropicForTurn(env, r.Header, opts, turnType)
+	prep, emitErr := timedTurnTranslation(ctx, routingpolicy.PrepareAnthropicForTurn, env, r.Header, opts, turnType)
 	if emitErr != nil {
 		log.Error("Failed to emit Anthropic body on usage-bypass path", "err", emitErr)
 		return fmt.Errorf("emit bypass body: %w", emitErr)
@@ -369,8 +373,8 @@ func (s *Service) bypassToAnthropic(
 
 	servedCredentialSource, servedSubscriptionTier := s.servedCredentialLogValues(ctx)
 	log.Info("ProxyMessages usage-bypass complete",
-		"request_id", requestID,
-		"external_id", externalID,
+		requestIDLogAttr(requestID),
+		logsafe.Attr("external_id", externalID),
 		"requested_model", feats.Model,
 		"decision_model", decision.Model,
 		"proxy_ms", s.clock.Now().Sub(proxyStart).Milliseconds(),

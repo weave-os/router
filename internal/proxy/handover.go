@@ -13,6 +13,7 @@ import (
 
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/inference"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
@@ -22,9 +23,6 @@ import (
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/translate"
 	"weave-os/router/internal/usage"
-
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 const DefaultHandoverTimeout = 8 * time.Second
@@ -194,7 +192,7 @@ func summaryFromResponse(resp *http.Response, target inference.Target) (string, 
 	if text == "" {
 		return "", handover.Usage{}, ErrEmptySummary
 	}
-	switch reason := gjson.GetBytes(respBody, "stop_reason").Str; reason {
+	switch reason := jsonpath.GetBytes(respBody, "stop_reason").Str; reason {
 	case "max_tokens", "model_context_window_exceeded":
 		return "", handover.Usage{}, fmt.Errorf("handover: summary truncated by %s", reason)
 	}
@@ -205,10 +203,10 @@ func summaryFromResponse(resp *http.Response, target inference.Target) (string, 
 }
 
 func extractAnthropicUsage(body []byte) handover.Usage {
-	if !gjson.ValidBytes(body) {
+	if !jsonpath.ValidBytes(body) {
 		return handover.Usage{}
 	}
-	facts := usage.ParseAnthropic(gjson.GetBytes(body, "usage"))
+	facts := usage.ParseAnthropic(jsonpath.GetBytes(body, "usage"))
 	return handover.Usage{
 		InputTokens:     facts.Input.Value,
 		OutputTokens:    facts.Output.Value,
@@ -226,15 +224,15 @@ func buildSummaryRequestBody(env *translate.RequestEnvelope, model, instruction 
 	}
 	body := prep.Body
 
-	body, err = sjson.SetBytes(body, "model", model)
+	body, err = jsonpath.SetBytes(body, "model", model)
 	if err != nil {
 		return nil, fmt.Errorf("set model: %w", err)
 	}
-	body, err = sjson.SetBytes(body, "stream", false)
+	body, err = jsonpath.SetBytes(body, "stream", false)
 	if err != nil {
 		return nil, fmt.Errorf("set stream: %w", err)
 	}
-	body, err = sjson.SetBytes(body, "max_tokens", maxTokens)
+	body, err = jsonpath.SetBytes(body, "max_tokens", maxTokens)
 	if err != nil {
 		return nil, fmt.Errorf("set max_tokens: %w", err)
 	}
@@ -245,7 +243,7 @@ func buildSummaryRequestBody(env *translate.RequestEnvelope, model, instruction 
 	}
 
 	for _, key := range []string{"tools", "tool_choice", "thinking", "context_management", "effort", "output_config", "metadata"} {
-		body, _ = sjson.DeleteBytes(body, key)
+		body, _ = jsonpath.DeleteBytes(body, key)
 	}
 
 	return body, nil
@@ -262,19 +260,19 @@ func appendUserInstruction(body []byte, text string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return sjson.SetRawBytes(body, "messages.-1", raw)
+	return jsonpath.SetRawBytes(body, "messages.-1", raw)
 }
 
 func extractAnthropicAssistantText(body []byte) string {
-	if !gjson.ValidBytes(body) {
+	if !jsonpath.ValidBytes(body) {
 		return ""
 	}
-	content := gjson.GetBytes(body, "content")
+	content := jsonpath.GetBytes(body, "content")
 	if !content.IsArray() {
 		return ""
 	}
 	var out bytes.Buffer
-	content.ForEach(func(_, block gjson.Result) bool {
+	content.ForEach(func(_, block jsonpath.Result) bool {
 		if block.Get("type").String() != "text" {
 			return true
 		}

@@ -1,6 +1,8 @@
 package candidates
 
 import (
+	"maps"
+	"slices"
 	"sort"
 
 	"weave-os/router/internal/credentials"
@@ -92,18 +94,23 @@ func AdmitWidestOnTotalOverflow(ruledOut map[string]struct{}, overflowed []strin
 		}
 	}
 	widest := 0
-	var servable []string
+	type servableEntry struct {
+		model  string
+		window int
+	}
+	var servable []servableEntry
 	for _, model := range overflowed {
 		if !servableUnder(model, enabledProviders, bindings) {
 			continue
 		}
-		servable = append(servable, model)
-		widest = max(widest, MinContextWindow(model, enabledProviders))
+		window := MinContextWindow(model, enabledProviders)
+		servable = append(servable, servableEntry{model: model, window: window})
+		widest = max(widest, window)
 	}
 	var admitted []string
-	for _, model := range servable {
-		if MinContextWindow(model, enabledProviders) == widest {
-			admitted = append(admitted, model)
+	for _, entry := range servable {
+		if entry.window == widest {
+			admitted = append(admitted, entry.model)
 		}
 	}
 	return admitted
@@ -196,22 +203,6 @@ func ExcludeGemini3xOnUnsignedHistory(env *translate.RequestEnvelope, excluded, 
 	}
 	sort.Strings(added)
 	return out, added
-}
-
-func SafetyExcludedModels(env *translate.RequestEnvelope, outputReserve int, enabledProviders map[string]struct{}, customBindings map[string][]string, available map[string]struct{}, advisorOutranking []string) map[string]struct{} {
-	_, overflowed := ExcludeContextOverflowModels(env.ContextOverflowTokenEstimate(), env.SignatureTokenSavings(), outputReserve, enabledProviders, nil, available)
-	_, imageLimited := ExcludeImageLimitModels(env.ImageCount(), enabledProviders, customBindings, nil, available)
-	_, geminiUnsigned := ExcludeGemini3xOnUnsignedHistory(env, nil, available)
-	if len(overflowed) == 0 && len(imageLimited) == 0 && len(geminiUnsigned) == 0 && len(advisorOutranking) == 0 {
-		return nil
-	}
-	out := make(map[string]struct{}, len(overflowed)+len(imageLimited)+len(geminiUnsigned)+len(advisorOutranking))
-	for _, models := range [][]string{overflowed, imageLimited, geminiUnsigned, advisorOutranking} {
-		for _, m := range models {
-			out[m] = struct{}{}
-		}
-	}
-	return out
 }
 
 func ExcludeImageLimitModels(
@@ -308,20 +299,53 @@ func WithModel(models map[string]struct{}, model string) map[string]struct{} {
 func Prefilter(req PrefilterRequest) Prefiltered {
 	env, available := req.Envelope, req.Available
 	enabled, customBindings := req.Eligibility.EnabledProviders, req.Eligibility.CustomBindings
-	var out Prefiltered
-	excluded, unsigned := ExcludeGemini3xOnUnsignedHistory(env, req.Excluded, WithModel(available, req.RequestedModel))
-	out.UnsignedHistory = unsigned
+	out := Prefiltered{OverflowEstimate: env.ContextOverflowTokenEstimate()}
+
+	_, unsigned := ExcludeGemini3xOnUnsignedHistory(env, nil, WithModel(available, req.RequestedModel))
+	_, advisorOutranking := req.AdvisorExclusions(nil)
+	_, imageLimited := ExcludeImageLimitModels(req.ImageCount, enabled, customBindings, nil, available)
+	_, overflowed := ExcludeContextOverflowModels(out.OverflowEstimate, env.SignatureTokenSavings(), req.OutputReserve, enabled, nil, available)
+
+	excluded, unsignedHistory := excludeNew(req.Excluded, unsigned)
+	out.UnsignedHistory = unsignedHistory
 	if req.ExcludeAdvisorOutranking {
-		excluded, out.AdvisorOutranking = req.AdvisorExclusions(excluded)
+		excluded, _ = excludeNew(excluded, advisorOutranking)
+		out.AdvisorOutranking = advisorOutranking
 	}
-	excluded, out.ImageLimited = ExcludeImageLimitModels(req.ImageCount, enabled, customBindings, excluded, available)
-	out.OverflowEstimate = env.ContextOverflowTokenEstimate()
-	excluded, out.ContextOverflowed = ExcludeContextOverflowModels(out.OverflowEstimate, env.SignatureTokenSavings(), req.OutputReserve, enabled, excluded, available)
+	excluded, out.ImageLimited = excludeNew(excluded, imageLimited)
+	excluded, out.ContextOverflowed = excludeNew(excluded, overflowed)
 	out.OverflowAdmitted = AdmitWidestOnTotalOverflow(excluded, out.ContextOverflowed, available, enabled, router.RequestBindings{Custom: customBindings, Gateways: req.Eligibility.GatewayProviders})
 	out.Excluded = WithoutModels(excluded, out.OverflowAdmitted)
-	hardExcluded := append(append(append([]string(nil), out.UnsignedHistory...), out.AdvisorOutranking...), out.ImageLimited...)
-	_, safetyAdvisor := req.AdvisorExclusions(nil)
-	out.Safety = WithoutModelsKeep(SafetyExcludedModels(env, req.OutputReserve, enabled, customBindings, available, safetyAdvisor), out.OverflowAdmitted, hardExcluded)
+	hardExcluded := slices.Concat(out.UnsignedHistory, out.AdvisorOutranking, out.ImageLimited)
+
+	safetyImageLimited := imageLimited
+	if envelopeImages := env.ImageCount(); envelopeImages != req.ImageCount {
+		_, safetyImageLimited = ExcludeImageLimitModels(envelopeImages, enabled, customBindings, nil, available)
+	}
+	rosterUnsigned := slices.DeleteFunc(unsigned, func(model string) bool {
+		_, inRoster := available[model]
+		return !inRoster
+	})
+	safety := ModelSet(slices.Concat(overflowed, safetyImageLimited, rosterUnsigned, advisorOutranking))
+	out.Safety = WithoutModelsKeep(safety, out.OverflowAdmitted, hardExcluded)
 	out.ContextWindowOnly = ContextWindowOnlyExclusions(out.ContextOverflowed, out.OverflowAdmitted, hardExcluded)
 	return out
+}
+
+func excludeNew(excluded map[string]struct{}, models []string) (map[string]struct{}, []string) {
+	var added []string
+	for _, model := range models {
+		if _, already := excluded[model]; !already {
+			added = append(added, model)
+		}
+	}
+	if len(added) == 0 {
+		return excluded, nil
+	}
+	updated := make(map[string]struct{}, len(excluded)+len(added))
+	maps.Copy(updated, excluded)
+	for _, model := range added {
+		updated[model] = struct{}{}
+	}
+	return updated, added
 }

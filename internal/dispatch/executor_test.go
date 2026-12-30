@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/providers"
+	"weave-os/router/internal/providers/httputil"
 	"weave-os/router/internal/router"
 )
 
@@ -137,6 +139,29 @@ func TestRunFailsOverToAlternativeAndRecordsOrderedAttempts(t *testing.T) {
 		assert.Equal(t, inference.PolicyRevision("reg-1"), e.RegistryRevision)
 		assert.False(t, e.Usage.Known)
 	}
+}
+
+func TestRunRecordsConnectTimeoutAsTransportFailure(t *testing.T) {
+	_, dialErr := httputil.NewTransport(-time.Second, time.Second).DialContext(t.Context(), "tcp", "127.0.0.1:1")
+	var timeout *net.OpError
+	require.ErrorAs(t, dialErr, &timeout)
+	require.True(t, timeout.Timeout(), "a timeout, not a refused connection")
+	rec := &recorder{}
+	exec := newExecutor(t, map[string]providers.Client{
+		primary.Provider: &fakeUpstream{errs: []error{dialErr}},
+		backup.Provider:  &fakeUpstream{},
+	}, rec)
+
+	result, err := exec.Run(t.Context(), inference.InvocationRequest{},
+		fakePlan{selected: primary, alternatives: []inference.Target{backup}},
+		dispatch.Transport{Attempt: attemptWith([]byte(`{"model":"` + primary.CatalogID + `"}`))},
+	)
+
+	require.NoError(t, err)
+	assert.Equal(t, backup, result.Outcome.ServedTarget)
+	assert.Equal(t, dispatch.FailureReasonTransport, result.Summary.FallbackReason)
+	require.Len(t, rec.events, 2)
+	assert.Equal(t, dispatch.FailureReasonTransport, rec.events[0].FailureReason)
 }
 
 func TestRunRejectsWireTargetMismatchBeforeIO(t *testing.T) {

@@ -7,16 +7,16 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/tidwall/sjson"
-
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/inference"
 	"weave-os/router/internal/ingress"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router/candidates"
 	"weave-os/router/internal/telemetry/turnrecord"
+	"weave-os/router/internal/timing"
 )
 
 type attemptTraceContextKey struct{}
@@ -29,6 +29,8 @@ func withAttemptTrace(ctx context.Context, inbound []byte, h http.Header) contex
 	if attemptTraceFromContext(ctx) != nil {
 		return ctx
 	}
+	stage := timing.PathFrom(ctx).Start(timing.RequestParsing)
+	defer stage.End()
 	return context.WithValue(ctx, attemptTraceContextKey{}, dispatch.NewAttemptTrace(inbound, routingMarkerOptedOut(ctx, h)))
 }
 
@@ -118,7 +120,7 @@ func bodyRewritten(inbound, sent []byte) bool {
 }
 
 func withoutTopLevelModel(body []byte) []byte {
-	out, err := sjson.DeleteBytes(body, "model")
+	out, err := jsonpath.DeleteBytes(body, "model")
 	if err != nil {
 		return body
 	}

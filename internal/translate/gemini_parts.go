@@ -3,22 +3,22 @@ package translate
 import (
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
-func geminiResponsePart(part gjson.Result) (gjson.Result, bool) {
+func geminiResponsePart(part jsonpath.Result) (jsonpath.Result, bool) {
 	response := geminiPartField(part, "functionResponse", "function_response")
 	return response, response.Exists()
 }
 
-func geminiCallPart(part gjson.Result) (gjson.Result, bool) {
+func geminiCallPart(part jsonpath.Result) (jsonpath.Result, bool) {
 	call := geminiPartField(part, "functionCall", "function_call")
 	return call, call.Exists()
 }
 
-func geminiPartsHaveToolResult(parts gjson.Result) bool {
+func geminiPartsHaveToolResult(parts jsonpath.Result) bool {
 	found := false
-	parts.ForEach(func(_, part gjson.Result) bool {
+	parts.ForEach(func(_, part jsonpath.Result) bool {
 		if _, ok := geminiResponsePart(part); ok {
 			found = true
 			return false
@@ -28,9 +28,9 @@ func geminiPartsHaveToolResult(parts gjson.Result) bool {
 	return found
 }
 
-func geminiPartsHaveToolCall(parts gjson.Result) bool {
+func geminiPartsHaveToolCall(parts jsonpath.Result) bool {
 	found := false
-	parts.ForEach(func(_, part gjson.Result) bool {
+	parts.ForEach(func(_, part jsonpath.Result) bool {
 		if _, ok := geminiCallPart(part); ok {
 			found = true
 			return false
@@ -40,9 +40,9 @@ func geminiPartsHaveToolCall(parts gjson.Result) bool {
 	return found
 }
 
-func geminiPartsHaveSpokenText(parts gjson.Result) bool {
+func geminiPartsHaveSpokenText(parts jsonpath.Result) bool {
 	found := false
-	parts.ForEach(func(_, part gjson.Result) bool {
+	parts.ForEach(func(_, part jsonpath.Result) bool {
 		if part.Get("thought").Bool() {
 			return true
 		}
@@ -55,12 +55,12 @@ func geminiPartsHaveSpokenText(parts gjson.Result) bool {
 	return found
 }
 
-func geminiPartsTextWithoutThoughts(parts gjson.Result) string {
+func geminiPartsTextWithoutThoughts(parts jsonpath.Result) string {
 	if !parts.IsArray() {
 		return ""
 	}
 	var b strings.Builder
-	parts.ForEach(func(_, part gjson.Result) bool {
+	parts.ForEach(func(_, part jsonpath.Result) bool {
 		if part.Get("thought").Bool() {
 			return true
 		}
@@ -77,7 +77,7 @@ func geminiPartsTextWithoutThoughts(parts gjson.Result) string {
 	return b.String()
 }
 
-func geminiToolResultTurn(parts gjson.Result) bool {
+func geminiToolResultTurn(parts jsonpath.Result) bool {
 	if !geminiPartsHaveToolResult(parts) {
 		return false
 	}

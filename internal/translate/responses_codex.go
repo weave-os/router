@@ -8,9 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/router"
-
-	"github.com/tidwall/gjson"
 )
 
 const (
@@ -51,7 +50,7 @@ type portableCodexResponsesConverter struct {
 	hostedWebSearch         bool
 }
 
-func codexFeedbackSkillInvocation(input gjson.Result) bool {
+func codexFeedbackSkillInvocation(input jsonpath.Result) bool {
 	if !input.IsArray() {
 		return false
 	}
@@ -81,8 +80,8 @@ func codexFeedbackSkillInvocation(input gjson.Result) bool {
 	return matched
 }
 
-func codexFeedbackToolOutput(output gjson.Result) bool {
-	if output.Type == gjson.String {
+func codexFeedbackToolOutput(output jsonpath.Result) bool {
+	if output.Type == jsonpath.String {
 		return routerFeedbackCommandFound(output.Str)
 	}
 	if !output.IsArray() {
@@ -97,19 +96,19 @@ func codexFeedbackToolOutput(output gjson.Result) bool {
 	return routerFeedbackCommandFound(text.String())
 }
 
-func codexFeedbackSkillInstructions(content gjson.Result) bool {
+func codexFeedbackSkillInstructions(content jsonpath.Result) bool {
 	return codexDeveloperMarkerContent(content, "<skill>", "</skill>")
 }
 
-func codexModelSwitchPresent(input gjson.Result) bool {
+func codexModelSwitchPresent(input jsonpath.Result) bool {
 	return codexDeveloperMarkerPresent(input, "<model_switch>", "</model_switch>")
 }
 
-func codexModelInstructionsPresent(input gjson.Result) bool {
+func codexModelInstructionsPresent(input jsonpath.Result) bool {
 	return codexDeveloperMarkerPresent(input, "<model_instructions>", "</model_instructions>")
 }
 
-func codexDeveloperMarkerPresent(input gjson.Result, open, close string) bool {
+func codexDeveloperMarkerPresent(input jsonpath.Result, open, close string) bool {
 	if !input.IsArray() {
 		return false
 	}
@@ -128,8 +127,8 @@ func codexDeveloperMarkerPresent(input gjson.Result, open, close string) bool {
 	return false
 }
 
-func codexDeveloperMarkerContent(content gjson.Result, open, close string) bool {
-	if content.Type == gjson.String {
+func codexDeveloperMarkerContent(content jsonpath.Result, open, close string) bool {
+	if content.Type == jsonpath.String {
 		return strings.Contains(content.Str, open) && strings.Contains(content.Str, close)
 	}
 	if !content.IsArray() {
@@ -143,8 +142,8 @@ func codexDeveloperMarkerContent(content gjson.Result, open, close string) bool 
 	return false
 }
 
-func codexFeedbackCommandContent(content gjson.Result) bool {
-	if content.Type == gjson.String {
+func codexFeedbackCommandContent(content jsonpath.Result) bool {
+	if content.Type == jsonpath.String {
 		return codexFeedbackCommandText(content.Str)
 	}
 	if !content.IsArray() {
@@ -251,7 +250,7 @@ func convertPortableCodexResponses(original []byte, lossy bool) (ResponsesConver
 	return converter.result, nil
 }
 
-func (c *portableCodexResponsesConverter) collectDeclaredTools(root gjson.Result) {
+func (c *portableCodexResponsesConverter) collectDeclaredTools(root jsonpath.Result) {
 	if tools := root.Get("tools"); tools.IsArray() {
 		c.collectToolArray(tools, "", "tools")
 	}
@@ -273,7 +272,7 @@ func (c *portableCodexResponsesConverter) collectDeclaredTools(root gjson.Result
 	}
 }
 
-func (c *portableCodexResponsesConverter) collectToolArray(tools gjson.Result, namespace, path string) {
+func (c *portableCodexResponsesConverter) collectToolArray(tools jsonpath.Result, namespace, path string) {
 	for index, tool := range tools.Array() {
 		toolPath := path + "." + strconv.Itoa(index)
 		switch tool.Get("type").Str {
@@ -303,7 +302,7 @@ func (c *portableCodexResponsesConverter) collectToolArray(tools gjson.Result, n
 	}
 }
 
-func (c *portableCodexResponsesConverter) collectFunctionTool(tool gjson.Result, namespace, path string) {
+func (c *portableCodexResponsesConverter) collectFunctionTool(tool jsonpath.Result, namespace, path string) {
 	name := firstNonEmpty(tool.Get("name").Str, tool.Get("function.name").Str)
 	if name == "" {
 		c.markNativeOnly("responses_function_tool_native_only", path)
@@ -346,7 +345,7 @@ func (c *portableCodexResponsesConverter) collectFunctionTool(tool gjson.Result,
 	}
 }
 
-func (c *portableCodexResponsesConverter) collectCustomTool(tool gjson.Result, namespace, path string) {
+func (c *portableCodexResponsesConverter) collectCustomTool(tool jsonpath.Result, namespace, path string) {
 	name := tool.Get("name").Str
 	if name == "" {
 		c.markNativeOnly("responses_custom_tool_native_only", path)
@@ -384,10 +383,10 @@ func (c *portableCodexResponsesConverter) collectCustomTool(tool gjson.Result, n
 	c.report("responses_custom_tool_projected", "projected", path)
 }
 
-func (c *portableCodexResponsesConverter) convertInput(input gjson.Result) []map[string]any {
+func (c *portableCodexResponsesConverter) convertInput(input jsonpath.Result) []map[string]any {
 	messages := make([]map[string]any, 0, 8)
 	switch {
-	case input.Type == gjson.String:
+	case input.Type == jsonpath.String:
 		return append(messages, map[string]any{"role": "user", "content": input.Str})
 	case !input.IsArray():
 		return messages
@@ -455,13 +454,13 @@ func (c *portableCodexResponsesConverter) convertInput(input gjson.Result) []map
 	return messages
 }
 
-func (c *portableCodexResponsesConverter) convertMessage(item gjson.Result, path string) (map[string]any, bool) {
+func (c *portableCodexResponsesConverter) convertMessage(item jsonpath.Result, path string) (map[string]any, bool) {
 	role := item.Get("role").Str
 	if role == "" {
 		role = "user"
 	}
 	if phase := item.Get("phase"); phase.Exists() {
-		if role != "assistant" || phase.Type != gjson.String || (phase.Str != "commentary" && phase.Str != "final_answer") {
+		if role != "assistant" || phase.Type != jsonpath.String || (phase.Str != "commentary" && phase.Str != "final_answer") {
 			c.markNativeOnly("responses_message_phase_native_only", path+".phase")
 		} else {
 			c.report("responses_message_phase_dropped", "dropped", path+".phase")
@@ -482,8 +481,8 @@ func (c *portableCodexResponsesConverter) convertMessage(item gjson.Result, path
 	return map[string]any{"role": role, "content": content}, true
 }
 
-func (c *portableCodexResponsesConverter) convertMessageContent(content gjson.Result, role, path string) (any, bool) {
-	if content.Type == gjson.String {
+func (c *portableCodexResponsesConverter) convertMessageContent(content jsonpath.Result, role, path string) (any, bool) {
+	if content.Type == jsonpath.String {
 		text := content.Str
 		if role == "assistant" {
 			text = stripResponsesTerminalBadges(text)
@@ -540,7 +539,7 @@ func (c *portableCodexResponsesConverter) convertMessageContent(content gjson.Re
 	return parts, true
 }
 
-func (c *portableCodexResponsesConverter) appendToolCall(messages *[]map[string]any, item gjson.Result, path string, custom bool) {
+func (c *portableCodexResponsesConverter) appendToolCall(messages *[]map[string]any, item jsonpath.Result, path string, custom bool) {
 	name := item.Get("name").Str
 	callID := firstNonEmpty(item.Get("call_id").Str, item.Get("id").Str)
 	if name == "" || callID == "" {
@@ -554,7 +553,7 @@ func (c *portableCodexResponsesConverter) appendToolCall(messages *[]map[string]
 	if custom {
 		arguments = item.Get("input")
 	}
-	if arguments.Type != gjson.String {
+	if arguments.Type != jsonpath.String {
 		c.markNativeOnly("responses_tool_call_native_only", path)
 		return
 	}
@@ -590,7 +589,7 @@ func (c *portableCodexResponsesConverter) appendToolCall(messages *[]map[string]
 	})
 }
 
-func (c *portableCodexResponsesConverter) convertToolOutput(item gjson.Result, path string) (map[string]any, []map[string]any, bool) {
+func (c *portableCodexResponsesConverter) convertToolOutput(item jsonpath.Result, path string) (map[string]any, []map[string]any, bool) {
 	callID := item.Get("call_id").Str
 	if callID == "" {
 		return c.orphanToolOutput(item, path)
@@ -605,8 +604,8 @@ func (c *portableCodexResponsesConverter) convertToolOutput(item gjson.Result, p
 	return map[string]any{"role": "tool", "tool_call_id": callID, "content": content}, images, true
 }
 
-func (c *portableCodexResponsesConverter) convertToolOutputContent(output gjson.Result, path string) (string, []map[string]any, bool, bool) {
-	if output.Type == gjson.String {
+func (c *portableCodexResponsesConverter) convertToolOutputContent(output jsonpath.Result, path string) (string, []map[string]any, bool, bool) {
+	if output.Type == jsonpath.String {
 		return output.Str, nil, false, true
 	}
 	if !output.IsArray() {
@@ -636,9 +635,9 @@ func (c *portableCodexResponsesConverter) convertToolOutputContent(output gjson.
 	return strings.Join(parts, "\n"), images, true, true
 }
 
-func portableResponsesImage(part gjson.Result) (map[string]any, bool) {
+func portableResponsesImage(part jsonpath.Result) (map[string]any, bool) {
 	url := part.Get("image_url")
-	if url.Type != gjson.String || url.Str == "" {
+	if url.Type != jsonpath.String || url.Str == "" {
 		return nil, false
 	}
 	image := map[string]any{"url": url.Str}
@@ -648,7 +647,7 @@ func portableResponsesImage(part gjson.Result) (map[string]any, bool) {
 	return map[string]any{"type": "image_url", "image_url": image}, true
 }
 
-func (c *portableCodexResponsesConverter) copyRequestControls(root gjson.Result, out map[string]any) {
+func (c *portableCodexResponsesConverter) copyRequestControls(root jsonpath.Result, out map[string]any) {
 	if choice := root.Get("tool_choice"); choice.Exists() && len(c.tools) > 0 {
 		if converted, ok := c.convertToolChoice(choice); ok {
 			out["tool_choice"] = converted
@@ -686,8 +685,8 @@ func (c *portableCodexResponsesConverter) copyRequestControls(root gjson.Result,
 	}
 }
 
-func (c *portableCodexResponsesConverter) convertTextVerbosity(verbosity gjson.Result) (string, bool) {
-	if verbosity.Type != gjson.String {
+func (c *portableCodexResponsesConverter) convertTextVerbosity(verbosity jsonpath.Result) (string, bool) {
+	if verbosity.Type != jsonpath.String {
 		c.markNativeOnly("responses_text_verbosity_native_only", "text.verbosity")
 		return "", false
 	}
@@ -707,8 +706,8 @@ func (c *portableCodexResponsesConverter) convertTextVerbosity(verbosity gjson.R
 	return instruction, true
 }
 
-func (c *portableCodexResponsesConverter) convertToolChoice(choice gjson.Result) (any, bool) {
-	if choice.Type == gjson.String {
+func (c *portableCodexResponsesConverter) convertToolChoice(choice jsonpath.Result) (any, bool) {
+	if choice.Type == jsonpath.String {
 		switch choice.Str {
 		case "auto", "none", "required":
 			return choice.Str, true
@@ -737,7 +736,7 @@ func (c *portableCodexResponsesConverter) convertToolChoice(choice gjson.Result)
 	return map[string]any{"type": "function", "function": map[string]any{"name": alias}}, true
 }
 
-func (c *portableCodexResponsesConverter) convertTextFormat(format gjson.Result) (any, bool) {
+func (c *portableCodexResponsesConverter) convertTextFormat(format jsonpath.Result) (any, bool) {
 	switch format.Get("type").Str {
 	case "json_schema":
 		schema := format.Get("schema")
@@ -835,7 +834,7 @@ func responsesToolAliasWithHash(base string, identity responsesToolIdentity, att
 	return base + suffix
 }
 
-func portableCustomToolFormatDescription(format gjson.Result) string {
+func portableCustomToolFormatDescription(format jsonpath.Result) string {
 	if !format.IsObject() {
 		return ""
 	}
@@ -853,13 +852,13 @@ func portableCustomToolFormatDescription(format gjson.Result) string {
 	return "Custom tool input format (" + syntax + "):\n" + definition
 }
 
-func firstExisting(values ...gjson.Result) gjson.Result {
+func firstExisting(values ...jsonpath.Result) jsonpath.Result {
 	for _, value := range values {
 		if value.Exists() {
 			return value
 		}
 	}
-	return gjson.Result{}
+	return jsonpath.Result{}
 }
 
 func firstNonEmpty(values ...string) string {

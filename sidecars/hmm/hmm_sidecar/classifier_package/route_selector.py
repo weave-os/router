@@ -16,7 +16,10 @@ from typing import Any
 
 import numpy as np
 
-from hmm_sidecar.classifier_package.complexity_classifier import ComplexityClassifier
+from hmm_sidecar.classifier_package.complexity_classifier import (
+    ComplexityClassifier,
+    ComplexityPrediction,
+)
 from hmm_sidecar.classifier_package.conversation_sequence import (
     AGENT_ELEMENT,
     CONVERSATION_SEQUENCE_STATE_DEFINITION,
@@ -441,7 +444,9 @@ class ComplexityRouteSelector:
     # Selection
     # ------------------------------------------------------------------
 
-    def classify(self, features: np.ndarray | None) -> ComplexityClassification:
+    def classify(
+        self, features: np.ndarray | None, *, include_attribution: bool = True
+    ) -> ComplexityClassification:
         """Return classifier facts without consulting the serving roster."""
         if features is None:
             raise RouteSelectionError(
@@ -454,17 +459,6 @@ class ComplexityRouteSelector:
             raise RouteSelectionError(
                 f"classifier prediction failed: {type(exc).__name__}: {exc}"
             ) from exc
-        attribution = None
-        try:
-            contributions = self.classifier.contributions(features)
-            attribution_index = tuple(prediction.probs).index(prediction.label)
-            attribution = attribution_summary(
-                contributions[attribution_index],
-                self.classifier.metadata.get("feature_layout") or [],
-                chosen_label=prediction.label,
-            )
-        except Exception:  # noqa: BLE001 - explanation must never break classification
-            log.exception("route attribution failed")
         return ComplexityClassification(
             label=prediction.label,
             probs={
@@ -473,8 +467,25 @@ class ComplexityRouteSelector:
             },
             confidence=float(prediction.confidence),
             margin=float(prediction.margin),
-            attribution=attribution,
+            attribution=(
+                self._attribution(features, prediction) if include_attribution else None
+            ),
         )
+
+    def _attribution(
+        self, features: np.ndarray, prediction: ComplexityPrediction
+    ) -> dict[str, Any] | None:
+        try:
+            contributions = self.classifier.contributions(features)
+            attribution_index = tuple(prediction.probs).index(prediction.label)
+            return attribution_summary(
+                contributions[attribution_index],
+                self.classifier.metadata.get("feature_layout") or [],
+                chosen_label=prediction.label,
+            )
+        except Exception:  # noqa: BLE001 - explanation must never break classification
+            log.exception("route attribution failed")
+            return None
 
 
 def _classifier_uses_feature_block(

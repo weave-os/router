@@ -9,6 +9,7 @@ import (
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/inference"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
@@ -18,6 +19,7 @@ import (
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/telemetry/capture"
 	"weave-os/router/internal/telemetry/spans"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 	"weave-os/router/internal/translate/toolcheck"
 
@@ -133,7 +135,7 @@ func (t *chatTurnDispatch) bindAndGate(ctx context.Context) (context.Context, er
 			released, ok := releaseUnservableLinkedFirst(ctx, t.decision)
 			if !ok {
 				t.log.Info("Subscription-only request cannot be served on the subscription; refusing",
-					"requested_model", t.feats.Model, "external_id", t.facts.ExternalID, "decision_provider", t.decision.Provider)
+					"requested_model", t.feats.Model, logsafe.Attr("external_id", t.facts.ExternalID), "decision_provider", t.decision.Provider)
 				return ctx, credentials.SubscriptionOnlyUnavailable(ctx)
 			}
 			ctx = released
@@ -145,7 +147,7 @@ func (t *chatTurnDispatch) bindAndGate(ctx context.Context) (context.Context, er
 }
 
 func (t *chatTurnDispatch) prepareSinks(ctx, credentialCtx context.Context) (context.Context, error) {
-	t.firstRouted = claimFirstRoutedPrompt(ctx, t.s, t.log, t.facts.APIKeyID, t.routeRes.TurnType, t.env.StructuredJSONOutput())
+	t.firstRouted = claimFirstRoutedPrompt(ctx, t.s, t.log, t.facts.APIKeyID, t.routeRes.TurnType, timing.Measure(ctx, timing.RequestAnalysis, t.env.StructuredJSONOutput))
 	clientSink := t.w
 	_, isResponses := t.w.(*translate.ResponsesWriter)
 	if !isResponses {
@@ -180,6 +182,7 @@ func (t *chatTurnDispatch) prepareSinks(ctx, credentialCtx context.Context) (con
 	t.responsesBody, t.responsesWriter, t.isResponses, t.responseSwitch = prelude.responsesBody, prelude.responsesWriter, prelude.isResponses, prelude.responseSwitch
 	t.responsesNotices, t.responsesPreludeBuf, t.preludeBuf, t.sink, t.makeMarkerSink = prelude.responsesNotices, prelude.responsesPreludeBuf, prelude.preludeBuf, prelude.sink, prelude.makeMarkerSink
 	t.openAINotices = prelude.openAINotices
+	t.preludeBuf.OnSuccessHeaders = switchHeaders(t.routeRes, nil)
 
 	t.toolValidator = t.env.ToolValidator()
 	return fundingCtx, nil

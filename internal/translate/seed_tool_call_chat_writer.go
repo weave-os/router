@@ -5,8 +5,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/sse"
 )
@@ -141,7 +140,7 @@ func (w *SeedToolCallChatWriter) Finalize() error {
 		return nil
 	}
 	return w.writeChunk(chatChunkWith(w.lastChunk, func(c []byte) []byte {
-		c, _ = sjson.SetBytes(c, "choices.0.delta.content", text)
+		c, _ = jsonpath.SetBytes(c, "choices.0.delta.content", text)
 		return c
 	}))
 }
@@ -156,11 +155,11 @@ func (w *SeedToolCallChatWriter) writeRecord(record []byte) error {
 		_, err := w.inner.Write(record)
 		return err
 	}
-	if w.resolved || len(trimmed) == 0 || !gjson.ValidBytes(trimmed) {
+	if w.resolved || len(trimmed) == 0 || !jsonpath.ValidBytes(trimmed) {
 		_, err := w.inner.Write(record)
 		return err
 	}
-	choice := gjson.GetBytes(trimmed, "choices.0")
+	choice := jsonpath.GetBytes(trimmed, "choices.0")
 	if !choice.Exists() {
 		_, err := w.inner.Write(record)
 		return err
@@ -170,7 +169,7 @@ func (w *SeedToolCallChatWriter) writeRecord(record []byte) error {
 		w.sawToolCalls = true
 	}
 	rewritten := trimmed
-	if content := choice.Get("delta.content"); content.Type == gjson.String && content.Str != "" {
+	if content := choice.Get("delta.content"); content.Type == jsonpath.String && content.Str != "" {
 		out := w.gate.Feed(content.Str)
 		if out != content.Str {
 			rewritten = setChatDeltaContent(rewritten, out)
@@ -203,9 +202,9 @@ func (w *SeedToolCallChatWriter) resolveStream(finish []byte) error {
 		w.convertedCount = len(calls)
 		if err := w.writeChunk(chatChunkWith(template, func(c []byte) []byte {
 			delta := []byte(`{"role":"assistant"}`)
-			delta, _ = sjson.SetRawBytes(delta, "tool_calls", seedChatToolCalls(calls, true))
-			c, _ = sjson.SetRawBytes(c, "choices.0.delta", delta)
-			c, _ = sjson.SetRawBytes(c, "choices.0.finish_reason", []byte("null"))
+			delta, _ = jsonpath.SetRawBytes(delta, "tool_calls", seedChatToolCalls(calls, true))
+			c, _ = jsonpath.SetRawBytes(c, "choices.0.delta", delta)
+			c, _ = jsonpath.SetRawBytes(c, "choices.0.finish_reason", []byte("null"))
 			return c
 		})); err != nil {
 			return err
@@ -213,16 +212,16 @@ func (w *SeedToolCallChatWriter) resolveStream(finish []byte) error {
 		if finish == nil {
 			finish = chatChunkWith(template, func(c []byte) []byte { return c })
 		}
-		finish, _ = sjson.SetBytes(finish, "choices.0.finish_reason", "tool_calls")
+		finish, _ = jsonpath.SetBytes(finish, "choices.0.finish_reason", "tool_calls")
 		return w.writeChunk(finish)
 	}
 	if text != "" {
 		if finish != nil {
-			return w.writeChunk(setChatDeltaContent(finish, text+gjson.GetBytes(finish, "choices.0.delta.content").Str))
+			return w.writeChunk(setChatDeltaContent(finish, text+jsonpath.GetBytes(finish, "choices.0.delta.content").Str))
 		}
 		if err := w.writeChunk(chatChunkWith(template, func(c []byte) []byte {
-			c, _ = sjson.SetBytes(c, "choices.0.delta.content", text)
-			c, _ = sjson.SetRawBytes(c, "choices.0.finish_reason", []byte("null"))
+			c, _ = jsonpath.SetBytes(c, "choices.0.delta.content", text)
+			c, _ = jsonpath.SetRawBytes(c, "choices.0.finish_reason", []byte("null"))
 			return c
 		})); err != nil {
 			return err
@@ -245,21 +244,21 @@ func (w *SeedToolCallChatWriter) writeChunk(payload []byte) error {
 }
 
 func (w *SeedToolCallChatWriter) rewriteResponse(body []byte) []byte {
-	message := gjson.GetBytes(body, "choices.0.message")
+	message := jsonpath.GetBytes(body, "choices.0.message")
 	content := message.Get("content")
-	if content.Type != gjson.String || !leadsWithSeedToolCall(content.Str) || message.Get("tool_calls.0").Exists() {
+	if content.Type != jsonpath.String || !leadsWithSeedToolCall(content.Str) || message.Get("tool_calls.0").Exists() {
 		return body
 	}
 	calls, ok := parseSeedToolCalls(content.Str, w.names)
 	if !ok {
 		return body
 	}
-	rewritten, err := sjson.SetRawBytes(body, "choices.0.message.content", []byte("null"))
+	rewritten, err := jsonpath.SetRawBytes(body, "choices.0.message.content", []byte("null"))
 	if err == nil {
-		rewritten, err = sjson.SetRawBytes(rewritten, "choices.0.message.tool_calls", seedChatToolCalls(calls, false))
+		rewritten, err = jsonpath.SetRawBytes(rewritten, "choices.0.message.tool_calls", seedChatToolCalls(calls, false))
 	}
 	if err == nil {
-		rewritten, err = sjson.SetBytes(rewritten, "choices.0.finish_reason", "tool_calls")
+		rewritten, err = jsonpath.SetBytes(rewritten, "choices.0.finish_reason", "tool_calls")
 	}
 	if err != nil {
 		return body
@@ -271,11 +270,11 @@ func (w *SeedToolCallChatWriter) rewriteResponse(body []byte) []byte {
 func chatChunkWith(template []byte, edit func([]byte) []byte) []byte {
 	chunk := []byte(`{}`)
 	for _, field := range []string{"id", "object", "created", "model", "system_fingerprint"} {
-		if v := gjson.GetBytes(template, field); v.Exists() {
-			chunk, _ = sjson.SetRawBytes(chunk, field, []byte(v.Raw))
+		if v := jsonpath.GetBytes(template, field); v.Exists() {
+			chunk, _ = jsonpath.SetRawBytes(chunk, field, []byte(v.Raw))
 		}
 	}
-	chunk, _ = sjson.SetRawBytes(chunk, "choices", []byte(`[{"index":0,"delta":{},"finish_reason":null}]`))
+	chunk, _ = jsonpath.SetRawBytes(chunk, "choices", []byte(`[{"index":0,"delta":{},"finish_reason":null}]`))
 	return edit(chunk)
 }
 
@@ -283,9 +282,9 @@ func setChatDeltaContent(chunk []byte, content string) []byte {
 	var out []byte
 	var err error
 	if content == "" {
-		out, err = sjson.DeleteBytes(chunk, "choices.0.delta.content")
+		out, err = jsonpath.DeleteBytes(chunk, "choices.0.delta.content")
 	} else {
-		out, err = sjson.SetBytes(chunk, "choices.0.delta.content", content)
+		out, err = jsonpath.SetBytes(chunk, "choices.0.delta.content", content)
 	}
 	if err != nil {
 		return chunk
@@ -298,13 +297,13 @@ func seedChatToolCalls(calls []seedToolCall, streaming bool) []byte {
 	for i, call := range calls {
 		item := []byte(`{}`)
 		if streaming {
-			item, _ = sjson.SetBytes(item, "index", i)
+			item, _ = jsonpath.SetBytes(item, "index", i)
 		}
-		item, _ = sjson.SetBytes(item, "id", "call_"+randomHex(12))
-		item, _ = sjson.SetBytes(item, "type", "function")
-		item, _ = sjson.SetBytes(item, "function.name", call.Name)
-		item, _ = sjson.SetBytes(item, "function.arguments", call.Arguments)
-		out, _ = sjson.SetRawBytes(out, "-1", item)
+		item, _ = jsonpath.SetBytes(item, "id", "call_"+randomHex(12))
+		item, _ = jsonpath.SetBytes(item, "type", "function")
+		item, _ = jsonpath.SetBytes(item, "function.name", call.Name)
+		item, _ = jsonpath.SetBytes(item, "function.arguments", call.Arguments)
+		out, _ = jsonpath.SetRawBytes(out, "-1", item)
 	}
 	return out
 }

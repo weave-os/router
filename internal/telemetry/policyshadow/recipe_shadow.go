@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/telemetry"
@@ -39,7 +40,7 @@ func (r RecipeRecorder) Fire(ctx context.Context, turn RecipeTurn) {
 	if !scored {
 		return
 	}
-	log := observability.FromContext(ctx).With("installation_id", turn.InstallationID, "shadow_routing_model", r.ShadowModel)
+	log := observability.FromContext(ctx).With(logsafe.Attr("installation_id", turn.InstallationID), "shadow_routing_model", r.ShadowModel)
 	observability.SafeGoContext(requestcontext.WithoutValues(ctx), log, decisionTimeout, "recipeShadowDecision", func(shadowCtx context.Context) {
 		profileKey, assigned, err := r.Profiles.ProfileKey(shadowCtx, turn.InstallationID, r.ShadowModel)
 		if err != nil {

@@ -13,6 +13,7 @@ import (
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/telemetry/capture"
 	"weave-os/router/internal/telemetry/iolog"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 
 	"github.com/google/uuid"
@@ -60,16 +61,16 @@ func assembleMessagesPreRoute(ctx context.Context, s *Service, in messagesPreRou
 	sessionKey, forceModelSessionKey := in.sessionKey, in.forceModelSessionKey
 	feats, promptText, embedInput := in.feats, in.promptText, in.embedInput
 
-	if coalesced := env.CoalesceDuplicateToolResults(); coalesced > 0 {
+	if coalesced := timing.Measure(ctx, timing.RequestParsing, env.CoalesceDuplicateToolResults); coalesced > 0 {
 		log.Info("Coalesced duplicate tool results before dispatch", "coalesced", coalesced)
 		requestBodyChanged = true
 	}
-	if sanitized := env.SanitizeOrphanedToolCalls(); sanitized > 0 {
+	if sanitized := timing.Measure(ctx, timing.RequestParsing, env.SanitizeOrphanedToolCalls); sanitized > 0 {
 		log.Info("Sanitized orphaned tool calls before dispatch", "sanitized", sanitized)
 		requestBodyChanged = true
 	}
 	if requestBodyChanged {
-		feats = env.RoutingFeatures()
+		feats = timing.Measure(ctx, timing.RequestAnalysis, env.RoutingFeatures)
 		ctx = requestcontext.WithRequestImageCount(ctx, feats.ImageCount)
 		promptText, embedInput = conversation.TurnPromptText(feats)
 	}
@@ -96,7 +97,7 @@ func assembleMessagesPreRoute(ctx context.Context, s *Service, in messagesPreRou
 	var inboundSpiralReasons []conversation.SpiralReason
 	inboundSpiralComputed := s.turnTelemetry.flags.resolveTurnSignalCapture(ctx)
 	if inboundSpiralComputed {
-		inboundSpiralSignals = conversation.ComputeSpiralSignals(env, feats.MessageCount)
+		inboundSpiralSignals = timing.Measure(ctx, timing.RequestAnalysis, func() conversation.SpiralSignals { return conversation.ComputeSpiralSignals(env, feats.MessageCount) })
 		inboundSpiralReasons = conversation.SpiralReasons(inboundSpiralSignals)
 	}
 
@@ -123,7 +124,7 @@ func assembleMessagesPreRoute(ctx context.Context, s *Service, in messagesPreRou
 	outputReserve, prefiltered := prefilterTurn(ctx, s, turnPrefilterInput{
 		env: env, feats: feats, eligibility: eligibility, header: r.Header, excludeAdvisorOutranking: true, log: log,
 	})
-	inboundLastUser := env.LastUserMessage()
+	inboundLastUser := timing.Measure(ctx, timing.RequestAnalysis, env.LastUserMessage)
 	inboundUserPrompt := routingEndsWithUserPrompt(ctx, env)
 	inboundLatestToolCalls := latestToolCallCountsJSON(env)
 	overflowEstimate := prefiltered.OverflowEstimate
@@ -132,7 +133,7 @@ func assembleMessagesPreRoute(ctx context.Context, s *Service, in messagesPreRou
 	routingPromptText, routingMessages := routingInputForRequest(ctx, env, promptText)
 	req := preRouteRequest(ctx, s, preRouteRequestInput{
 		env: env, feats: feats, forceModel: forceModel, forceCluster: forceCluster,
-		endpoint: router.EndpointAnthropicMessages, reasoningConfigHash: env.ReasoningConfigurationSHA256(), toolConfigHash: env.ToolConfigurationSHA256(),
+		endpoint: router.EndpointAnthropicMessages, reasoningConfigHash: timing.Measure(ctx, timing.RequestAnalysis, env.ReasoningConfigurationSHA256), toolConfigHash: timing.Measure(ctx, timing.RequestAnalysis, env.ToolConfigurationSHA256),
 		promptText: routingPromptText, messages: routingMessages, feedbackKey: hex.EncodeToString(sessionKey[:]),
 		eligibility: eligibility, gatewayProviders: eligibility.GatewayProviders, header: r.Header, prefiltered: prefiltered,
 	})

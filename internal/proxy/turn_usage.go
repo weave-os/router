@@ -7,6 +7,7 @@ import (
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 )
 
@@ -23,6 +24,8 @@ func (s *Service) recordTurnUsage(ctx context.Context, res routingpolicy.TurnRou
 	if s.pinStore == nil || res.HardPinned || res.CallerModelPassthrough {
 		return
 	}
+	stage := timing.PathFrom(ctx).Start(timing.Bookkeeping)
+	defer stage.End()
 	if isHMMTurn(s.strategyPorts, res) {
 		s.recordSwitchHistory(ctx, res, switchHistoryRecord(res, sessionpin.Usage{InputTokens: in, CachedReadTokens: cacheRead, CachedWriteTokens: cacheCreation, OutputTokens: out, OutputLimitReached: outputLimitReached, ServedModel: servedModel, ServedProvider: servedProvider}))
 		return

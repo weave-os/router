@@ -8,10 +8,9 @@ import (
 	"sort"
 	"strings"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/usage"
-
-	"github.com/tidwall/gjson"
 )
 
 type OpenAIChatToGeminiWriter struct {
@@ -148,7 +147,7 @@ func (t *OpenAIChatToGeminiWriter) translateEvent(raw []byte) error {
 		}
 		return t.emitFinal()
 	}
-	chunk := gjson.ParseBytes(data)
+	chunk := jsonpath.ParseBytes(data)
 	if upstreamErr := chunk.Get("error"); upstreamErr.Exists() {
 		t.finished = true
 		t.upstreamFailed = true
@@ -173,7 +172,7 @@ func (t *OpenAIChatToGeminiWriter) translateEvent(raw []byte) error {
 			return err
 		}
 	}
-	delta.Get("tool_calls").ForEach(func(_, call gjson.Result) bool {
+	delta.Get("tool_calls").ForEach(func(_, call jsonpath.Result) bool {
 		idx := int(call.Get("index").Int())
 		pending, ok := t.toolCalls[idx]
 		if !ok {
@@ -268,7 +267,7 @@ func geminiFinishReasonFromOpenAI(reason string) string {
 	}
 }
 
-func geminiUsageFromOpenAI(u gjson.Result, basis usage.OutputBasis) map[string]any {
+func geminiUsageFromOpenAI(u jsonpath.Result, basis usage.OutputBasis) map[string]any {
 	candidates := u.Get("completion_tokens").Int()
 	thoughts := u.Get("completion_tokens_details.reasoning_tokens").Int()
 	if thoughts > 0 && basis != usage.OutputExcludesReasoning {
@@ -289,10 +288,10 @@ func geminiUsageFromOpenAI(u gjson.Result, basis usage.OutputBasis) map[string]a
 }
 
 func geminiResponseFromOpenAIChat(body []byte, model string, basis usage.OutputBasis) ([]byte, error) {
-	if !gjson.ValidBytes(body) {
+	if !jsonpath.ValidBytes(body) {
 		return nil, ErrNotJSONObject
 	}
-	message := gjson.GetBytes(body, "choices.0.message")
+	message := jsonpath.GetBytes(body, "choices.0.message")
 	var parts []any
 	if reasoning := message.Get("reasoning_content").String(); reasoning != "" {
 		parts = append(parts, map[string]any{"text": reasoning, "thought": true})
@@ -300,7 +299,7 @@ func geminiResponseFromOpenAIChat(body []byte, model string, basis usage.OutputB
 	if text := message.Get("content").String(); text != "" {
 		parts = append(parts, map[string]any{"text": text})
 	}
-	message.Get("tool_calls").ForEach(func(_, call gjson.Result) bool {
+	message.Get("tool_calls").ForEach(func(_, call jsonpath.Result) bool {
 		parts = append(parts, geminiFunctionCallPart(call.Get("id").String(), call.Get("function.name").String(), call.Get("function.arguments").String()))
 		return true
 	})
@@ -310,19 +309,19 @@ func geminiResponseFromOpenAIChat(body []byte, model string, basis usage.OutputB
 	response := map[string]any{
 		"candidates": []any{map[string]any{
 			"content":      map[string]any{"role": "model", "parts": parts},
-			"finishReason": geminiFinishReasonFromOpenAI(gjson.GetBytes(body, "choices.0.finish_reason").String()),
+			"finishReason": geminiFinishReasonFromOpenAI(jsonpath.GetBytes(body, "choices.0.finish_reason").String()),
 			"index":        0,
 		}},
 		"modelVersion": model,
 	}
-	if u := gjson.GetBytes(body, "usage"); u.IsObject() {
+	if u := jsonpath.GetBytes(body, "usage"); u.IsObject() {
 		response["usageMetadata"] = geminiUsageFromOpenAI(u, basis)
 	}
 	return json.Marshal(response)
 }
 
 func geminiErrorFromOpenAI(status int, body []byte) []byte {
-	message := gjson.GetBytes(body, "error.message").String()
+	message := jsonpath.GetBytes(body, "error.message").String()
 	if message == "" {
 		message = http.StatusText(status)
 	}

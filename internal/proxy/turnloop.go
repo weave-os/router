@@ -148,6 +148,7 @@ func (s *Service) routeWithoutPin(
 		res.Origin = policy.OverrideSourceDeployment
 		return res, nil
 	}
+	req.EnabledProviders = automaticFundedProviders(ctx, s, req, reqHeaders, forceModelFound)
 	decision, err := s.routeFor(ctx, strategy, req)
 	if err != nil {
 		return res, err
@@ -224,7 +225,7 @@ func (s *Service) runTurnLoop(
 	var threadSessionKey [sessionpin.SessionKeyLen]byte
 	if !isolatedSearch {
 		threadSessionKey = deriveSessionKeyForRequest(ctx, env, apiKeyID)
-		req.TranslationRequirements = s.scopeSearchRequirement(threadSessionKey, searchUseEnvelope(ctx, env), req.TranslationRequirements)
+		req.TranslationRequirements = scopeTurnSearchRequirement(ctx, s, threadSessionKey, env, req.TranslationRequirements)
 	}
 	req, compatibilityErr := s.applyTranslationPlan(ctx, req)
 	if compatibilityErr != nil {
@@ -267,9 +268,6 @@ func (s *Service) runTurnLoop(
 	res = newTurnRoute(ctx, env, feats, req.EnabledProviders, installationID, strategy, subAgentHint)
 	res.AuthoritativePerTurn = authoritativePolicyTurn(res.TurnType) &&
 		s.authoritativePerTurnSelection(ctx, strategy)
-	if !isolatedSearch {
-		req.TaskDomain = taskDomainInput(ctx, env, apiKeyID, res.TurnType)
-	}
 	res.PinRole = roleForTier(res.RequestedTier)
 
 	if isolatedSearch {
@@ -337,6 +335,7 @@ func (s *Service) runTurnLoop(
 			return res, nil
 		}
 	}
+	req.TaskDomain = taskDomainInput(ctx, env, apiKeyID, res.TurnType)
 	if router.ClassifiesThreads(res.Strategy) {
 		return s.runClassifierTurn(ctx, strategy, req, res, threadSessionKey)
 	}
@@ -487,12 +486,7 @@ func (s *Service) runTurnLoop(
 		}
 		pin.Provider = binding
 	}
-	forcedProvider := ""
-	if forceModelFound {
-		forcedProvider = forceModelPin.Provider
-	} else if pinFound && routingpolicy.IsUserForcedReason(pin.Reason) {
-		forcedProvider = pin.Provider
-	}
+	forcedProvider := forcedPinProvider(forceModelPin, forceModelFound, pin, pinFound)
 	if disabledProviders := candidates.SessionDisabledProviders(pin.DisabledProviders, switchHistory.DisabledProviders, forcedProvider); len(disabledProviders) > 0 {
 		res.SessionDisabledProviders = disabledProviders
 		req.EnabledProviders = candidates.WithoutProviders(req.EnabledProviders, disabledProviders)
@@ -510,6 +504,7 @@ func (s *Service) runTurnLoop(
 	}
 	applySwitchHistory(&res, pin, switchHistory, forceHistory)
 	req, res.ObservedOverflowModels = s.excludeObservedOverflowModels(ctx, req, res, max(contextWindowOutputReserve, feats.MaxTokens))
+	req.EnabledProviders = automaticFundedProviders(ctx, s, req, reqHeaders, forcedProvider != "")
 	req.Session.PolicyTurnContext = buildPolicyTurnContext(req, res, pin, switchHistory, s.clock.Now())
 	res.EscalateEffort = pinFound && !pin.LastTurnEndedAt.IsZero() &&
 		(pin.LastOutputTokens == 0 || pin.ConsecutiveUpstreamErrors > 0)

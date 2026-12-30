@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func (e *RequestEnvelope) openAIChatEnvelopeFromGemini() (*RequestEnvelope, error) {
@@ -23,7 +23,7 @@ type geminiCallIDs struct {
 	byName map[string][]string
 }
 
-func (c *geminiCallIDs) open(call gjson.Result) string {
+func (c *geminiCallIDs) open(call jsonpath.Result) string {
 	id := call.Get("id").String()
 	if id == "" {
 		id = fmt.Sprintf("call_gemini_%d", c.next)
@@ -34,7 +34,7 @@ func (c *geminiCallIDs) open(call gjson.Result) string {
 	return id
 }
 
-func (c *geminiCallIDs) close(response gjson.Result) string {
+func (c *geminiCallIDs) close(response jsonpath.Result) string {
 	name := response.Get("name").String()
 	pending := c.byName[name]
 	if id := response.Get("id").String(); id != "" {
@@ -58,7 +58,7 @@ func (c *geminiCallIDs) close(response gjson.Result) string {
 var ErrGeminiCachedContentRequiresNative = errors.New("cachedContent requires a native Gemini provider")
 
 func geminiToOpenAIChatBody(body []byte) ([]byte, error) {
-	root := gjson.ParseBytes(body)
+	root := jsonpath.ParseBytes(body)
 	if geminiReferencesCachedContent(root) {
 		return nil, ErrGeminiCachedContentRequiresNative
 	}
@@ -72,7 +72,7 @@ func geminiToOpenAIChatBody(body []byte) ([]byte, error) {
 		messages = append(messages, map[string]any{"role": "system", "content": system})
 	}
 	calls := &geminiCallIDs{byName: make(map[string][]string)}
-	root.Get("contents").ForEach(func(_, content gjson.Result) bool {
+	root.Get("contents").ForEach(func(_, content jsonpath.Result) bool {
 		if content.Get("role").String() == "model" {
 			messages = append(messages, geminiModelTurnToOpenAI(content, calls)...)
 			return true
@@ -97,12 +97,12 @@ type geminiToolResult struct {
 	content string
 }
 
-func geminiModelTurnToOpenAI(content gjson.Result, calls *geminiCallIDs) []any {
+func geminiModelTurnToOpenAI(content jsonpath.Result, calls *geminiCallIDs) []any {
 	var text strings.Builder
 	var toolCalls []any
 	var results []geminiToolResult
 	issuedHere := map[string]bool{}
-	content.Get("parts").ForEach(func(_, part gjson.Result) bool {
+	content.Get("parts").ForEach(func(_, part jsonpath.Result) bool {
 		if call, ok := geminiCallPart(part); ok {
 			args := call.Get("args").Raw
 			if args == "" || args == "null" {
@@ -151,10 +151,10 @@ func geminiModelTurnToOpenAI(content gjson.Result, calls *geminiCallIDs) []any {
 	return append(out, here...)
 }
 
-func geminiUserTurnToOpenAI(content gjson.Result, calls *geminiCallIDs) []any {
+func geminiUserTurnToOpenAI(content jsonpath.Result, calls *geminiCallIDs) []any {
 	var out []any
 	var parts []any
-	content.Get("parts").ForEach(func(_, part gjson.Result) bool {
+	content.Get("parts").ForEach(func(_, part jsonpath.Result) bool {
 		if response, ok := geminiResponsePart(part); ok {
 			out = append(out, map[string]any{
 				"role":         "tool",
@@ -178,7 +178,7 @@ func geminiUserTurnToOpenAI(content gjson.Result, calls *geminiCallIDs) []any {
 	return append(out, map[string]any{"role": "user", "content": parts})
 }
 
-func geminiAllowedFunctionNames(config gjson.Result) map[string]bool {
+func geminiAllowedFunctionNames(config jsonpath.Result) map[string]bool {
 	names := geminiPartField(config, "allowedFunctionNames", "allowed_function_names").Array()
 	if len(names) == 0 {
 		return nil
@@ -190,10 +190,10 @@ func geminiAllowedFunctionNames(config gjson.Result) map[string]bool {
 	return allowed
 }
 
-func geminiToolsToOpenAI(tools gjson.Result, allowed map[string]bool) []any {
+func geminiToolsToOpenAI(tools jsonpath.Result, allowed map[string]bool) []any {
 	var out []any
-	tools.ForEach(func(_, tool gjson.Result) bool {
-		geminiPartField(tool, "functionDeclarations", "function_declarations").ForEach(func(_, decl gjson.Result) bool {
+	tools.ForEach(func(_, tool jsonpath.Result) bool {
+		geminiPartField(tool, "functionDeclarations", "function_declarations").ForEach(func(_, decl jsonpath.Result) bool {
 			if allowed != nil && !allowed[decl.Get("name").String()] {
 				return true
 			}
@@ -263,7 +263,7 @@ func geminiProtoInt64(value any) any {
 	return value
 }
 
-func geminiToolChoiceToOpenAI(config gjson.Result) (any, bool) {
+func geminiToolChoiceToOpenAI(config jsonpath.Result) (any, bool) {
 	switch strings.ToUpper(config.Get("mode").String()) {
 	case "ANY":
 		if names := geminiPartField(config, "allowedFunctionNames", "allowed_function_names").Array(); len(names) == 1 {
@@ -281,7 +281,7 @@ func geminiToolChoiceToOpenAI(config gjson.Result) (any, bool) {
 	}
 }
 
-func geminiGenerationConfigToOpenAI(config gjson.Result, out map[string]any) {
+func geminiGenerationConfigToOpenAI(config jsonpath.Result, out map[string]any) {
 	if v := config.Get("maxOutputTokens"); v.Exists() {
 		out["max_tokens"] = v.Int()
 	}
@@ -303,7 +303,7 @@ func geminiGenerationConfigToOpenAI(config gjson.Result, out map[string]any) {
 	}
 }
 
-func geminiThinkingEffort(thinking gjson.Result) string {
+func geminiThinkingEffort(thinking jsonpath.Result) string {
 	if level := thinking.Get("thinkingLevel").String(); level != "" {
 		return strings.ToLower(level)
 	}
@@ -322,14 +322,14 @@ func geminiThinkingEffort(thinking gjson.Result) string {
 	}
 }
 
-func geminiImageURL(part gjson.Result) string {
+func geminiImageURL(part jsonpath.Result) string {
 	if inline := geminiPartField(part, "inlineData", "inline_data"); inline.Exists() {
 		return "data:" + geminiPartField(inline, "mimeType", "mime_type").String() + ";base64," + inline.Get("data").String()
 	}
 	return geminiPartField(geminiPartField(part, "fileData", "file_data"), "fileUri", "file_uri").String()
 }
 
-func geminiPartField(part gjson.Result, camel, snake string) gjson.Result {
+func geminiPartField(part jsonpath.Result, camel, snake string) jsonpath.Result {
 	if field := part.Get(camel); field.Exists() {
 		return field
 	}

@@ -177,7 +177,9 @@ mode.
   write as a served turn, so a session stays on its model while the pin
   holds. Under the HMM strategy the returned model is recorded as the turn's
   served model on the session's switch history, with no token usage and no
-  telemetry row, so the next turn can stay on it. A model switch never runs
+  telemetry row, so the next turn can stay on it. A Claude Code prompt
+  suggestion gets a decision but is not recorded on that history, so it
+  cannot move the conversation to another model. A model switch never runs
   the history summarizer, so the route makes no inference call. Until the
   gateway reports the turn's usage on `/v1/route/usage`, usage-based pin
   decisions see no cache reads. `full`
@@ -253,8 +255,9 @@ mode.
   so a repeat writes nothing. The switch-history write applies atomically
   only while the row still holds this decision. The response is
   `202 {"applied": true|false}` with an `X-Request-Id`; `applied` is `false`
-  when the session has a newer decision, the callback is a repeat, or the
-  stored decision has expired. Errors
+  when the session has a newer decision, the callback is a repeat, the
+  stored decision has expired, or the decision was for a prompt suggestion
+  on a turn that was not forced. Errors
   use the envelope below: `400 invalid_request` (missing token header,
   malformed body, missing `model` or `usage`, a negative or non-integer
   count), `401` and `403` as on `/v1/route`, `404 route_not_found` (token

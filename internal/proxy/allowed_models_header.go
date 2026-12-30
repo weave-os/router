@@ -20,9 +20,10 @@ import (
 const AllowlistOverrideReasonPrefix = "allowlist_override:"
 
 type RequestAllowedModels struct {
-	Requested []string
-	Effective []string
-	Caller    []string
+	Requested          []string
+	Effective          []string
+	Caller             []string
+	explicitCatalogIDs []string
 }
 
 type AllowedModelsHeaderError struct {
@@ -35,6 +36,7 @@ func (e *AllowedModelsHeaderError) Error() string {
 
 func ParseAllowedModelsHeader(raw string, installationAllowed []string, routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string) (RequestAllowedModels, error) {
 	requested := make([]string, 0, 4)
+	var explicitCatalogIDs []string
 	seen := make(map[string]struct{}, 4)
 	fromAlias := returnedModelNameResolver(routeDecisionAliases, gatewayModelAliases)
 	for _, part := range strings.Split(raw, ",") {
@@ -45,6 +47,9 @@ func ParseAllowedModelsHeader(raw string, installationAllowed []string, routeDec
 		canonical, _, known := resolveForceModel(fromAlias(part))
 		if !known {
 			return RequestAllowedModels{}, &AllowedModelsHeaderError{Reason: fmt.Sprintf("%q is not a known model", part)}
+		}
+		if part == canonical {
+			explicitCatalogIDs = append(explicitCatalogIDs, part)
 		}
 		if _, dup := seen[canonical]; dup {
 			continue
@@ -73,7 +78,7 @@ func ParseAllowedModelsHeader(raw string, installationAllowed []string, routeDec
 			}
 		}
 	}
-	return RequestAllowedModels{Requested: requested, Effective: effective, Caller: requested}, nil
+	return RequestAllowedModels{Requested: requested, Effective: effective, Caller: requested, explicitCatalogIDs: explicitCatalogIDs}, nil
 }
 
 type returnedModelNameIndex struct {

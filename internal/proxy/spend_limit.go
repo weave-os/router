@@ -9,6 +9,7 @@ import (
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/subscriptions/entitlement"
+	"weave-os/router/internal/timing"
 )
 
 func (s *Service) checkUserMonthlySpendLimit(ctx context.Context, headers http.Header, routePath string) (context.Context, error) {
@@ -29,6 +30,8 @@ func (s *Service) checkUserMonthlySpendLimit(ctx context.Context, headers http.H
 	if orgID == "" {
 		return ctx, nil
 	}
+	stage := timing.PathFrom(ctx).Start(timing.Billing)
+	defer stage.End()
 	return billing.CheckUserMonthlySpendLimit(ctx, s.billing, orgID, userID, func() bool {
 		return credentials.RequestPresentsCoveringSubscription(ctx, headers, routePath)
 	})

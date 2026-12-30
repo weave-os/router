@@ -3,20 +3,22 @@ package toolcheck
 import (
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func (document *argumentDocument) delete(path []string) (changed, ok bool) {
-	if document.firstSmallEdit() || document.libraryEdits || argumentLibraryPath(path) {
+	if !document.libraryEdits && argumentLibraryPath(path) && document.resolve(path) == nil {
+		return false, !document.failed
+	}
+	if document.editsThroughLibrary(path) {
 		current := document.materialize()
-		raw, err := sjson.Delete(current, argumentMutationPath(path))
+		raw, err := jsonpath.Delete(current, argumentMutationPath(path))
 		if err != nil {
 			return false, false
 		}
 		document.reset(raw)
 		document.firstEditApplied = true
-		document.libraryEdits = !gjson.Valid(raw)
+		document.libraryEdits = !jsonpath.Valid(raw)
 		return current != raw, true
 	}
 	if invalidArgumentPath(path) {
@@ -123,16 +125,16 @@ func (document *argumentDocument) replace(path []string, raw string) bool {
 }
 
 func (document *argumentDocument) install(path []string, value *argumentNode) bool {
-	if document.firstSmallEdit() || document.libraryEdits || argumentLibraryPath(path) {
+	if document.editsThroughLibrary(path) {
 		var replacement strings.Builder
 		value.writeTo(&replacement)
-		raw, err := sjson.SetRaw(document.materialize(), argumentMutationPath(path), replacement.String())
+		raw, err := jsonpath.SetRaw(document.materialize(), argumentMutationPath(path), replacement.String())
 		if err != nil {
 			return false
 		}
 		document.reset(raw)
 		document.firstEditApplied = true
-		document.libraryEdits = !gjson.Valid(raw)
+		document.libraryEdits = !jsonpath.Valid(raw)
 		return true
 	}
 	if invalidArgumentPath(path) {
@@ -142,7 +144,7 @@ func (document *argumentDocument) install(path []string, value *argumentNode) bo
 }
 
 func (document *argumentDocument) installNode(node *argumentNode, path []string, value *argumentNode) bool {
-	if len(path) == 2 && path[1] == "" {
+	if len(path) == 2 && path[1] == "" && document.resolveFrom(node, path) == nil {
 		return node.installMissingPath(path, value)
 	}
 	if !document.expandChildren(node) {
@@ -194,7 +196,7 @@ func (node *argumentNode) installMissingPath(path []string, value *argumentNode)
 	var current, replacement strings.Builder
 	node.writeTo(&current)
 	value.writeTo(&replacement)
-	raw, err := sjson.SetRaw(current.String(), argumentMutationPath(path), replacement.String())
+	raw, err := jsonpath.SetRaw(current.String(), argumentMutationPath(path), replacement.String())
 	if err != nil {
 		return false
 	}
@@ -238,7 +240,7 @@ func (node *argumentNode) addMember(key string, value *argumentNode) {
 }
 
 func (document *argumentDocument) wrap(path []string, value *argumentNode) bool {
-	if document.firstSmallEdit() || document.libraryEdits || argumentLibraryPath(path) {
+	if document.editsThroughLibrary(path) {
 		return document.install(path, newArgumentArray(value))
 	}
 	if invalidArgumentPath(path) {
