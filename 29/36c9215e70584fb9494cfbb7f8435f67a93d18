@@ -1,0 +1,16 @@
+internal/api/cloudcode/response_envelope_writer.go
+  h_16c9377d4ebc00 8-9,52
+internal/api/cloudcode/stream_generate.go
+  h_16c9377d4ebc00 9,29,39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2936c9215e70584fb9494cfbb7f8435f67a93d18",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

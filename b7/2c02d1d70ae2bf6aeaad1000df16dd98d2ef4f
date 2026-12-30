@@ -1,0 +1,14 @@
+internal/api/gemini/generate_content.go
+  h_16c9377d4ebc00 13,126,130
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b72c02d1d70ae2bf6aeaad1000df16dd98d2ef4f",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
