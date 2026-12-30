@@ -1,0 +1,16 @@
+smoke/mitmproxy/Dockerfile
+  h_16c9377d4ebc00 7
+smoke/mitmproxy/store.go
+  h_16c9377d4ebc00 14,66,69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7fe2897fcb2d3288569cb5a9fc619314059ec44b",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

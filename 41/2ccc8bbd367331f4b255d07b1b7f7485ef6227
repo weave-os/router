@@ -1,0 +1,27 @@
+install/install.sh
+  s_49a0bd506ace1d::t_adef2acbcc04c6 203-244,1886-1893,1903,1924-1926,1928-1956,1960-1972,7055-7135,7144-7146,7148-7154,7158-7160,7202-7203,7205-7248,7822-7823,8948-9028,9104-9106,9116-9121,9131-9133,9179,9185-9186,9188-9231,9242-9245,9253-9254,9271-9291,9300-9308,9345-9348,9400-9403,9405-9409,9414-9419,9432-9440,9442,9446,9451-9474,9495-9496
+install/uninstall.sh
+  s_49a0bd506ace1d::t_adef2acbcc04c6 393-396
+install/README.md
+  s_49a0bd506ace1d::t_adef2acbcc04c6 633,655-673
+install/codex-status.sh
+  s_49a0bd506ace1d::t_adef2acbcc04c6 112-153,207-209,262,266,283-287,292-302,879-880
+install/cc-statusline.sh
+  s_49a0bd506ace1d::t_adef2acbcc04c6 111-152,282-284,351,355,372-376,381-391,416-417,468-471,568-572,578-582,601-602
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "412ccc8bbd367331f4b255d07b1b7f7485ef6227",
+  "prompts": {},
+  "sessions": {
+    "s_49a0bd506ace1d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25c9b-0b41-7501-815a-c8572ec7612a",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Drew Bailey <drew@workweave.ai>"
+    }
+  }
+}

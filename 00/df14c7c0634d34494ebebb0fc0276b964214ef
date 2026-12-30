@@ -1,0 +1,75 @@
+internal/proxy/zz_reqbench_test.go
+  s_a017f32a97701d::t_2081625a5e6837 1-172
+internal/proxy/zz_reqfixture_test.go
+  s_a017f32a97701d::t_720b4db051cc73 1-196
+internal/translate/available_tools.go
+  s_a017f32a97701d::t_a8ee6eedf1066b 16,49,77
+internal/translate/claude_route.go
+  s_a017f32a97701d::t_d2ab1abf8fe0ce 3-7,18
+internal/translate/client_compaction.go
+  s_a017f32a97701d::t_e14be3543aeda3 11,31
+internal/translate/command_history.go
+  s_a017f32a97701d::t_e4558d3a1cefbc 36
+internal/translate/configuration_hashes.go
+  s_a017f32a97701d::t_64585125e599b2 14
+internal/translate/conversation_messages.go
+  s_a017f32a97701d::t_9c9fddb8dad4eb 66,69,101,128
+internal/translate/emit_anthropic.go
+  s_a017f32a97701d::t_41e86cd667f6be 225
+internal/translate/emit_openai_responses.go
+  s_a017f32a97701d::t_691dff6cabbe44 153
+internal/translate/envelope.go
+  s_a017f32a97701d::t_aab1b898b51788 39-40,55,105,113,117,136,148,182,216,221
+internal/translate/envelope_layout.go
+  s_a017f32a97701d::t_3c11e7693e1afb 1-71
+internal/translate/features.go
+  s_a017f32a97701d::t_298775f1f3b034 72,125,127,161,213
+internal/translate/features_gemini.go
+  s_a017f32a97701d::t_eb6f048822d713 10,48
+internal/translate/features_openai.go
+  s_a017f32a97701d::t_b746c31082ef71 10
+internal/translate/first_routed_prompt.go
+  s_a017f32a97701d::t_490738ec388028 128,130,133,137
+internal/translate/force_model.go
+  s_a017f32a97701d::t_7bc45de055bd88 118
+internal/translate/handover.go
+  s_a017f32a97701d::t_38abed036d9147 49,107,127,194,233,277,534,627
+internal/translate/legacy_beta_history.go
+  s_a017f32a97701d::t_37d5b19a70fbcb 16,133
+internal/translate/native_server_tools.go
+  s_a017f32a97701d::t_8cc3dc6883077c 38
+internal/translate/passthrough.go
+  s_a017f32a97701d::t_171ea87064b7e9 82,141,144
+internal/translate/read_prefix.go
+  s_a017f32a97701d::t_5bda219b709467 28
+internal/translate/requirements.go
+  s_a017f32a97701d::t_df1e4d6939207b 31-33
+internal/translate/router_feedback.go
+  s_a017f32a97701d::t_c474ca3a450669 49
+internal/translate/routing_history.go
+  s_a017f32a97701d::t_889d8353dd6e65 66
+internal/translate/search_recency.go
+  s_a017f32a97701d::t_0f3eeb4c423a3f 25,27,29
+internal/translate/spiral_signals.go
+  s_a017f32a97701d::t_ada1f4b71ae251 29,101,167,207
+internal/translate/tool_result_coalesce.go
+  s_a017f32a97701d::t_30d89e6e283b1f 30,105
+internal/translate/user_prompt.go
+  s_a017f32a97701d::t_6a9db3ac77f117 18,106
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "00df14c7c0634d34494ebebb0fc0276b964214ef",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

@@ -1,0 +1,41 @@
+internal/proxy/telemetry.go
+  s_8bacc5d6a8a114::t_0324ca2368101a 18,164-165
+internal/routingpolicy/force_model_pins.go
+  s_8bacc5d6a8a114::t_4d02e00c7e5af1 13,61-62,90-91,122-123,136-137,156-157
+internal/timing/critical_path.go
+  s_8bacc5d6a8a114::t_0324ca2368101a 28,38
+internal/proxy/force_model.go
+  s_8bacc5d6a8a114::t_4d02e00c7e5af1 20,313-314
+internal/proxy/compaction.go
+  s_8bacc5d6a8a114::t_4d02e00c7e5af1 20,112-113
+internal/server/critical_path_route_test.go
+  s_8bacc5d6a8a114::t_639d76c530fdbc 14,22,24,43,91-106,112-138,179-180,189-190,192,195-196,248,270-277,280,284,300-301
+  s_8bacc5d6a8a114::t_1dfc923a9d1751 107-111,278-279
+  s_8bacc5d6a8a114::t_928bf098aad315 281
+internal/proxy/first_routed_prompt.go
+  s_8bacc5d6a8a114::t_0324ca2368101a 10,31,33,49-50
+internal/proxy/turn_usage.go
+  s_8bacc5d6a8a114::t_0324ca2368101a 10,27-28
+internal/routingpolicy/session_pins.go
+  s_8bacc5d6a8a114::t_0324ca2368101a 17,82,84,224-225
+docs/REQUEST_CRITICAL_PATH.md
+  s_8bacc5d6a8a114::t_43f8bee8f42808 45
+internal/proxy/openai_cyber_refusal.go
+  s_8bacc5d6a8a114::t_4d02e00c7e5af1 16,280-283
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "40bd67e65474f1851cbcc414a7641cc28b6dd7c4",
+  "prompts": {},
+  "sessions": {
+    "s_8bacc5d6a8a114": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "702309cc-18b9-462c-bc5b-b1c1b2f2b082",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

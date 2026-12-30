@@ -1,0 +1,25 @@
+internal/policyregistry/serving_release_reuse.go
+  s_a017f32a97701d::t_007a4c1f90990e 10,16,20,45,53
+internal/policyregistry/serving_selection_set_reuse_test.go
+  s_a017f32a97701d::t_f9c38473812a15 69,94,104,106
+internal/policyregistry/serving_snapshot.go
+  s_a017f32a97701d::t_689100648293cb 96-99,119,123
+internal/server/middleware/serving_admission_release_reuse_test.go
+  s_a017f32a97701d::t_479dba7f9a894a 300,310,337,462
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9d3a9ca6f34692e90bb71974be7eb273af7836f2",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

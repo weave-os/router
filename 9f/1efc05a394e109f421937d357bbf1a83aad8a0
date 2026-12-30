@@ -1,0 +1,14 @@
+internal/providers/httputil/errors.go
+  h_16c9377d4ebc00 8,65,69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9f1efc05a394e109f421937d357bbf1a83aad8a0",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

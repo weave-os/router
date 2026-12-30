@@ -1,0 +1,32 @@
+internal/translate/cache_control_parity_test.go
+  s_8bacc5d6a8a114::t_257a65e1c0c854 106-115
+internal/jsonpath/valid.go
+  s_8bacc5d6a8a114::t_9a3b4a14f04fd3 13-15,22,26,36
+  s_8bacc5d6a8a114::t_257a65e1c0c854 8-11
+internal/jsonpath/valid_depth_test.go
+  s_8bacc5d6a8a114::t_9a3b4a14f04fd3 19,21,27-28,30-31,37,39
+  s_8bacc5d6a8a114::t_257a65e1c0c854 20,26,29,32-36,38,40
+internal/translate/cache_control.go
+  s_8bacc5d6a8a114::t_257a65e1c0c854 65,170
+internal/translate/cache_control_shape.go
+  s_8bacc5d6a8a114::t_9a3b4a14f04fd3 18-20
+  s_8bacc5d6a8a114::t_257a65e1c0c854 4-5,15-17,21-22
+internal/translate/cache_control_encode.go
+  s_8bacc5d6a8a114::t_257a65e1c0c854 15-21,31,81,84,92,113-114,119,122-123,126-128,138,143
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c0ec3b879145ad6c73cbb8d599e7c86bfa54890b",
+  "prompts": {},
+  "sessions": {
+    "s_8bacc5d6a8a114": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "702309cc-18b9-462c-bc5b-b1c1b2f2b082",
+        "model": "unknown"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

@@ -1,0 +1,42 @@
+third_party/vendor/gjson/gjson_test.go
+  s_a017f32a97701d::t_ba883cf1017add 1-2729
+third_party/vendor/gjson/gjson.go
+  s_a017f32a97701d::t_5e47a8ebbcc624 1-3552
+  s_a017f32a97701d::t_9f8a4a242dd663 3553-3603
+Makefile
+  s_a017f32a97701d::t_37d88c4ecc1d27 77
+Dockerfile
+  s_a017f32a97701d::t_0ccad6ae8712f6 31,53
+third_party/vendor/gjson/go.mod
+  s_a017f32a97701d::t_aa3da1f0638e45 1-8
+scripts/agent_checks.py
+  s_a017f32a97701d::t_dbc89cb4180251 127,200
+internal/architecture/local_module_replacements_test.go
+  s_a017f32a97701d::t_7d3a7a07216fde 1-42
+.github/workflows/test.yml
+  s_a017f32a97701d::t_2e863b1a569ea9 234-237
+third_party/vendor/gjson/LICENSE
+  s_a017f32a97701d::t_2a929bbaabf5f8 1-20
+.gitignore
+  s_a017f32a97701d::t_9af1019860b8b7 18-19
+third_party/vendor/gjson/go.sum
+  s_a017f32a97701d::t_d394e73b6137a9 1-4
+go.mod
+  s_a017f32a97701d::t_728be596c48942 113-114
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "12d52333761c9915508c960fdf89769564b455e6",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

@@ -1,0 +1,20 @@
+internal/dispatch/early_stop_gate.go
+  h_16c9377d4ebc00 12,107,109,113
+internal/dispatch/stream_cut.go
+  h_16c9377d4ebc00 13,208
+internal/dispatch/stream_terminal_observer.go
+  h_16c9377d4ebc00 10,149,155,158,172,175,187,193,203,206,224-225
+internal/dispatch/target.go
+  h_16c9377d4ebc00 10,20,22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b4f03daf9e78d17704a7007f6a463b3ee7f33df8",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

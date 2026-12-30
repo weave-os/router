@@ -1,0 +1,21 @@
+internal/policyclient/classifier_v5_test.go
+  s_75e55063468394::t_81675296099f9a 48-90
+internal/policyclient/classifier_v5_request.go
+  s_75e55063468394::t_91436249090bbb 45-51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cfd7e09f1799899ce0672fda4e6403755dae9445",
+  "prompts": {},
+  "sessions": {
+    "s_75e55063468394": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1c13e0a1-c8af-4a42-98b8-9188faf1ab87",
+        "model": "unknown"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

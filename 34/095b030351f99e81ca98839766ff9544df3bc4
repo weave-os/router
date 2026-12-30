@@ -1,0 +1,45 @@
+.github/workflows/test.yml
+  s_a017f32a97701d::t_ecdcaa9f8858a0 234-237
+.gitignore
+  s_a017f32a97701d::t_2d582f37a26eba 18-19
+Dockerfile
+  s_a017f32a97701d::t_16b440bd60161a 31,53
+Makefile
+  s_a017f32a97701d::t_7ef4f0b62b9bea 77
+go.mod
+  s_a017f32a97701d::t_f4c0918b09de58 113-114
+internal/architecture/local_module_replacements_test.go
+  s_a017f32a97701d::t_59aeb56dd7637e 1-42
+scripts/agent_checks.py
+  s_a017f32a97701d::t_68fd108e127a2e 127,200
+smoke/hmmstub/Dockerfile
+  s_a017f32a97701d::t_badd19adacd162 5
+smoke/mitmproxy/Dockerfile
+  s_a017f32a97701d::t_5d3a5debd95e40 6
+third_party/vendor/gjson/LICENSE
+  s_a017f32a97701d::t_ef3ad61d8affc6 1-20
+third_party/vendor/gjson/gjson.go
+  s_a017f32a97701d::t_5118e42b5f8ce1 1-3603
+third_party/vendor/gjson/gjson_test.go
+  s_a017f32a97701d::t_f1bebfb7515e07 1-2729
+third_party/vendor/gjson/go.mod
+  s_a017f32a97701d::t_015cc164cdc8de 1-8
+third_party/vendor/gjson/go.sum
+  s_a017f32a97701d::t_966c849c8daa37 1-4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "34095b030351f99e81ca98839766ff9544df3bc4",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
