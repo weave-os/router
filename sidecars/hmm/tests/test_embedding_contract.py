@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 import httpx
 import numpy as np
@@ -127,6 +128,34 @@ async def test_openai_compatible_provider_failure_raises_the_frozen_embedding_er
 
     with pytest.raises(EmbeddingError, match="status 503"):
         await OpenAICompatibleEmbedder(contract()).embed(["a"])
+
+
+@pytest.mark.parametrize(
+    "bad_vector",
+    [
+        [True, 0.5],
+        [False, 0.5],
+        ["1.5", 0.5],
+        [[1], 0.5],
+        [float("nan"), 0.5],
+        [float("inf"), 0.5],
+        pytest.param([10**400, 0.5], id="overflow"),
+        None,
+        1.5,
+    ],
+)
+async def test_cache_rejects_malformed_provider_vectors(bad_vector: Any) -> None:
+    inner = FakeEmbedder(bad_vector)
+    embedder = CachedEmbedder(inner, dimensions=2)
+
+    with pytest.raises(EmbeddingError):
+        await embedder.embed(["text"])
+    assert "text" not in embedder.cache
+
+    inner.vector = [1, 0.5]
+    vectors, stats = await embedder.embed_with_stats(["text"])
+    assert stats.fetched == 1
+    np.testing.assert_array_equal(vectors[0], [1.0, 0.5])
 
 
 async def test_cache_returns_hits_that_are_evicted_during_a_concurrent_fetch(

@@ -133,6 +133,13 @@ def validate_vectors(
         )
     result = []
     for index, vector in enumerate(vectors):
+        # NumPy silently converts booleans and numeric strings to floats.
+        if not isinstance(vector, list):
+            raise EmbeddingError(f"embedding {index} must be a list")
+        if not gemini_embeddings.has_finite_numeric_values(vector):
+            raise EmbeddingError(
+                f"embedding {index} contains non-numeric or non-finite values"
+            )
         try:
             values = np.asarray(vector, dtype=np.float64)
         except (ValueError, TypeError, OverflowError) as error:
@@ -141,8 +148,6 @@ def validate_vectors(
             raise EmbeddingError(
                 f"embedding {index} has shape {values.shape}; expected ({dimensions},)"
             )
-        if not np.all(np.isfinite(values)):
-            raise EmbeddingError(f"embedding {index} contains non-finite values")
         if math.isclose(float(np.linalg.norm(values)), 0.0):
             raise EmbeddingError(f"embedding {index} has zero norm")
         result.append(values)

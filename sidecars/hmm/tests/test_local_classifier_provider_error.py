@@ -350,14 +350,15 @@ def test_legacy_route_maps_embedding_error_to_503_and_value_error_to_422(
 
 @pytest.mark.parametrize("operation", ["route", "preview"])
 @pytest.mark.parametrize(
-    "bad_value", ["invalid", {}, pytest.param(10**400, id="overflow")]
+    "bad_value",
+    [True, False, "1.5", "invalid", {}, pytest.param(10**400, id="overflow")],
 )
 def test_legacy_vector_conversion_failures_are_retryable(
     monkeypatch: pytest.MonkeyPatch, operation: str, bad_value: Any
 ) -> None:
     class MalformedResponsePolicy:
         async def classify_with_timings(self, payload: dict[str, Any]) -> Any:
-            return validate_vectors([[bad_value]], expected_count=1, dimensions=1)
+            return validate_vectors([[bad_value, 0.5]], expected_count=1, dimensions=2)
 
     monkeypatch.setattr(api_module, "_policy_for", lambda _: MalformedResponsePolicy())
     payload = {"schema_version": api_module.SCHEMA_VERSION, "prompt_text": "hello"}
