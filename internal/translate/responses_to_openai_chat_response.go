@@ -4,22 +4,21 @@ import (
 	"fmt"
 	"strings"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/translate/toolcheck"
 	"weave-os/router/internal/usage"
-
-	"github.com/tidwall/gjson"
 )
 
 func ResponsesToOpenAIChatResponse(body []byte, requestModel string) ([]byte, error) {
-	out, _, err := responsesToOpenAIChatResponse(body, requestModel, nil, usage.ParseOpenAI(gjson.GetBytes(body, "usage")))
+	out, _, err := responsesToOpenAIChatResponse(body, requestModel, nil, usage.ParseOpenAI(jsonpath.GetBytes(body, "usage")))
 	return out, err
 }
 
 func responsesToOpenAIChatResponse(body []byte, requestModel string, toolValidator *toolcheck.Validator, facts usage.Facts) ([]byte, []toolcheck.Issue, error) {
-	if !gjson.ValidBytes(body) {
+	if !jsonpath.ValidBytes(body) {
 		return nil, nil, fmt.Errorf("unmarshal responses response: invalid JSON")
 	}
-	root := gjson.ParseBytes(body)
+	root := jsonpath.ParseBytes(body)
 	if root.Get("status").String() == "incomplete" && root.Get("incomplete_details.reason").String() != "max_output_tokens" {
 		return nil, nil, fmt.Errorf("responses response incomplete: %s", root.Get("incomplete_details.reason").String())
 	}
@@ -34,7 +33,7 @@ func responsesToOpenAIChatResponse(body []byte, requestModel string, toolValidat
 	var issues []toolcheck.Issue
 	ledger := NewToolCallLedger()
 	outputIndex := 0
-	root.Get("output").ForEach(func(_, item gjson.Result) bool {
+	root.Get("output").ForEach(func(_, item jsonpath.Result) bool {
 		index := outputIndex
 		outputIndex++
 		switch item.Get("type").String() {
@@ -46,7 +45,7 @@ func responsesToOpenAIChatResponse(body []byte, requestModel string, toolValidat
 				reasoning.WriteString(summary)
 			}
 		case "message":
-			item.Get("content").ForEach(func(_, part gjson.Result) bool {
+			item.Get("content").ForEach(func(_, part jsonpath.Result) bool {
 				if part.Get("type").String() == "output_text" {
 					text.WriteString(part.Get("text").String())
 				}
@@ -146,9 +145,9 @@ func responsesToOpenAIChatResponse(body []byte, requestModel string, toolValidat
 	return jw.Bytes(), issues, nil
 }
 
-func responsesToolCalls(resp gjson.Result) int {
+func responsesToolCalls(resp jsonpath.Result) int {
 	n := 0
-	resp.Get("output").ForEach(func(_, item gjson.Result) bool {
+	resp.Get("output").ForEach(func(_, item jsonpath.Result) bool {
 		switch item.Get("type").String() {
 		case "function_call", "custom_tool_call":
 			n++
@@ -158,7 +157,7 @@ func responsesToolCalls(resp gjson.Result) int {
 	return n
 }
 
-func responsesFinishReason(resp gjson.Result) string {
+func responsesFinishReason(resp jsonpath.Result) string {
 	switch {
 	case responsesToolCalls(resp) > 0:
 		return "tool_calls"
@@ -169,7 +168,7 @@ func responsesFinishReason(resp gjson.Result) string {
 	}
 }
 
-func responsesOutputLimitReached(resp gjson.Result) bool {
+func responsesOutputLimitReached(resp jsonpath.Result) bool {
 	return resp.Get("status").String() == "incomplete" &&
 		resp.Get("incomplete_details.reason").String() == "max_output_tokens"
 }
@@ -181,16 +180,16 @@ type ResponsesTerminalSignals struct {
 }
 
 func ResponsesTerminal(payload []byte) (signals ResponsesTerminalSignals, ok bool) {
-	resp := gjson.GetBytes(payload, "response")
-	switch gjson.GetBytes(payload, "type").String() {
+	resp := jsonpath.GetBytes(payload, "response")
+	switch jsonpath.GetBytes(payload, "type").String() {
 	case "response.completed", "response.incomplete":
 	default:
 		if resp.Exists() {
 			return ResponsesTerminalSignals{}, false
 		}
-		switch gjson.GetBytes(payload, "status").String() {
+		switch jsonpath.GetBytes(payload, "status").String() {
 		case "completed", "incomplete":
-			resp = gjson.ParseBytes(payload)
+			resp = jsonpath.ParseBytes(payload)
 		default:
 			return ResponsesTerminalSignals{}, false
 		}

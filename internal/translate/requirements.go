@@ -4,9 +4,8 @@ import (
 	"bytes"
 	"strings"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/router"
-
-	"github.com/tidwall/gjson"
 )
 
 func (e *RequestEnvelope) TranslationRequirements(endpoint router.TranslationEndpoint) router.TranslationRequirements {
@@ -17,24 +16,25 @@ func (e *RequestEnvelope) TranslationRequirements(endpoint router.TranslationEnd
 	}
 	switch e.format {
 	case FormatAnthropic:
+		body := e.structuralBody()
 		req.SourceFormat = router.WireFormatAnthropic
-		req.RestrictedToolCallers = anthropicRestrictedToolCallers(e.body)
-		req.ReasoningReplay = gjson.GetBytes(e.body, "thinking").Exists() || hasContentType(e.body, "thinking")
-		req.ReasoningSignature = gjson.GetBytes(e.body, "messages.#(content.#.signature!=\"\")").Exists()
+		req.RestrictedToolCallers = anthropicRestrictedToolCallers(body)
+		req.ReasoningReplay = jsonpath.GetBytes(body, "thinking").Exists() || hasContentType(body, "thinking")
+		req.ReasoningSignature = jsonpath.GetBytes(body, "messages.#(content.#.signature!=\"\")").Exists()
 		req.PromptCacheControl = containsKey(e.body, "cache_control")
-		req.StructuredOutput = gjson.GetBytes(e.body, "output_config.format").Exists()
-		req.Audio, req.Files = anthropicMediaRequirements(e.body)
+		req.StructuredOutput = jsonpath.GetBytes(body, "output_config.format").Exists()
+		req.Audio, req.Files = anthropicMediaRequirements(body)
 		req.CitationsOrSearch = len(e.NativeServerTools()) > 0
 	case FormatOpenAI:
 		req.SourceFormat = router.WireFormatOpenAI
-		req.ReasoningReplay = hasContentType(e.body, "reasoning") || gjson.GetBytes(e.body, "reasoning").Exists()
-		req.StructuredOutput = gjson.GetBytes(e.body, "response_format").Exists()
-		req.UsageDetail = gjson.GetBytes(e.body, "stream_options.include_usage").Bool()
+		req.ReasoningReplay = hasContentType(e.body, "reasoning") || jsonpath.GetBytes(e.body, "reasoning").Exists()
+		req.StructuredOutput = jsonpath.GetBytes(e.body, "response_format").Exists()
+		req.UsageDetail = jsonpath.GetBytes(e.body, "stream_options.include_usage").Bool()
 		req.Audio, req.Files = openAIMediaRequirements(e.body)
 		req.CitationsOrSearch = len(e.NativeServerTools()) > 0
 	case FormatGemini:
 		req.SourceFormat = router.WireFormatGemini
-		req.NativeOnly = geminiReferencesCachedContent(gjson.ParseBytes(e.body))
+		req.NativeOnly = geminiReferencesCachedContent(jsonpath.ParseBytes(e.body))
 		req.ReasoningSignature = containsKey(e.body, "thoughtSignature") || containsKey(e.body, "thought_signature")
 		req.StructuredOutput = geminiStructuredOutput(e.body)
 		req.CitationsOrSearch = len(e.NativeServerTools()) > 0
@@ -45,8 +45,8 @@ func (e *RequestEnvelope) TranslationRequirements(endpoint router.TranslationEnd
 }
 
 func hasContentType(body []byte, typ string) bool {
-	return gjson.GetBytes(body, "messages.#(content.#.type==\""+typ+"\")").Exists() ||
-		gjson.GetBytes(body, "input.#(type==\""+typ+"\")").Exists()
+	return jsonpath.GetBytes(body, "messages.#(content.#.type==\""+typ+"\")").Exists() ||
+		jsonpath.GetBytes(body, "input.#(type==\""+typ+"\")").Exists()
 }
 
 func containsKey(body []byte, key string) bool {
@@ -63,8 +63,8 @@ func containsAnyKey(body []byte, keys ...string) bool {
 }
 
 func anthropicMediaRequirements(body []byte) (audio, files bool) {
-	gjson.GetBytes(body, "messages").ForEach(func(_, message gjson.Result) bool {
-		message.Get("content").ForEach(func(_, block gjson.Result) bool {
+	jsonpath.GetBytes(body, "messages").ForEach(func(_, message jsonpath.Result) bool {
+		message.Get("content").ForEach(func(_, block jsonpath.Result) bool {
 			switch block.Get("type").String() {
 			case "audio", "input_audio":
 				audio = true
@@ -81,11 +81,11 @@ func anthropicMediaRequirements(body []byte) (audio, files bool) {
 const maxOpenAIMediaDepth = 8
 
 func openAIMediaRequirements(body []byte) (audio, files bool) {
-	visitOpenAIMedia(gjson.ParseBytes(body), 0, &audio, &files)
+	visitOpenAIMedia(jsonpath.ParseBytes(body), 0, &audio, &files)
 	return audio, files
 }
 
-func visitOpenAIMedia(value gjson.Result, depth int, audio, files *bool) {
+func visitOpenAIMedia(value jsonpath.Result, depth int, audio, files *bool) {
 	if depth > maxOpenAIMediaDepth {
 		return
 	}
@@ -97,14 +97,14 @@ func visitOpenAIMedia(value gjson.Result, depth int, audio, files *bool) {
 		case "input_file", "file", "file_url":
 			*files = true
 		}
-		value.ForEach(func(_, nested gjson.Result) bool {
+		value.ForEach(func(_, nested jsonpath.Result) bool {
 			visitOpenAIMedia(nested, depth+1, audio, files)
 			return !*audio || !*files
 		})
 		return
 	}
 	if value.IsArray() {
-		value.ForEach(func(_, nested gjson.Result) bool {
+		value.ForEach(func(_, nested jsonpath.Result) bool {
 			visitOpenAIMedia(nested, depth+1, audio, files)
 			return !*audio || !*files
 		})
@@ -112,8 +112,8 @@ func visitOpenAIMedia(value gjson.Result, depth int, audio, files *bool) {
 }
 
 func geminiMediaRequirements(body []byte) (audio, files bool) {
-	gjson.GetBytes(body, "contents").ForEach(func(_, content gjson.Result) bool {
-		content.Get("parts").ForEach(func(_, part gjson.Result) bool {
+	jsonpath.GetBytes(body, "contents").ForEach(func(_, content jsonpath.Result) bool {
+		content.Get("parts").ForEach(func(_, part jsonpath.Result) bool {
 			media := part.Get("inlineData")
 			if !media.Exists() {
 				media = part.Get("inline_data")
@@ -144,10 +144,10 @@ func geminiMediaRequirements(body []byte) (audio, files bool) {
 	return audio, files
 }
 
-func geminiReferencesCachedContent(root gjson.Result) bool {
+func geminiReferencesCachedContent(root jsonpath.Result) bool {
 	for _, field := range [...]string{"cachedContent", "cached_content"} {
 		value := root.Get(field)
-		if value.Type != gjson.Null && (value.Type != gjson.String || value.Str != "") {
+		if value.Type != jsonpath.Null && (value.Type != jsonpath.String || value.Str != "") {
 			return true
 		}
 	}
@@ -155,13 +155,13 @@ func geminiReferencesCachedContent(root gjson.Result) bool {
 }
 
 func geminiStructuredOutput(body []byte) bool {
-	config := geminiPartField(gjson.ParseBytes(body), "generationConfig", "generation_config")
+	config := geminiPartField(jsonpath.ParseBytes(body), "generationConfig", "generation_config")
 	return geminiPartField(config, "responseSchema", "response_schema").Exists() ||
 		geminiPartField(config, "responseJsonSchema", "response_json_schema").Exists() ||
 		strings.EqualFold(geminiPartField(config, "responseMimeType", "response_mime_type").String(), "application/json")
 }
 
-func geminiMediaFetchable(media gjson.Result) bool {
+func geminiMediaFetchable(media jsonpath.Result) bool {
 	uri := media.Get("fileUri").String()
 	if uri == "" {
 		uri = media.Get("file_uri").String()

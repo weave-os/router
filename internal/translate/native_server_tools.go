@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 var anthropicServerToolType = regexp.MustCompile(`^(web_search|web_fetch|code_execution)_\d{8}$`)
@@ -27,7 +27,7 @@ func (e *RequestEnvelope) NativeServerTools() []NativeServerTool {
 	if e == nil {
 		return nil
 	}
-	return nativeServerToolsFromBody(e.body, e.format)
+	return nativeServerToolsFromBody(e.structuralBody(), e.format)
 }
 
 func (e *RequestEnvelope) AdvisorToolModel() string {
@@ -35,7 +35,7 @@ func (e *RequestEnvelope) AdvisorToolModel() string {
 		return ""
 	}
 	model := ""
-	gjson.GetBytes(e.body, "tools").ForEach(func(_, tool gjson.Result) bool {
+	jsonpath.GetBytes(e.body, "tools").ForEach(func(_, tool jsonpath.Result) bool {
 		if anthropicAdvisorToolType.MatchString(strings.TrimSpace(tool.Get("type").String())) {
 			model = strings.TrimSpace(tool.Get("model").String())
 			return false
@@ -46,12 +46,12 @@ func (e *RequestEnvelope) AdvisorToolModel() string {
 }
 
 func nativeServerToolsFromBody(body []byte, format Format) []NativeServerTool {
-	tools := gjson.GetBytes(body, "tools")
+	tools := jsonpath.GetBytes(body, "tools")
 	if !tools.IsArray() {
 		return nil
 	}
 	out := make([]NativeServerTool, 0)
-	tools.ForEach(func(_, tool gjson.Result) bool {
+	tools.ForEach(func(_, tool jsonpath.Result) bool {
 		name, typ, ok := nativeServerTool(tool, format)
 		if ok {
 			out = append(out, NativeServerTool{Name: name, Type: typ})
@@ -61,7 +61,7 @@ func nativeServerToolsFromBody(body []byte, format Format) []NativeServerTool {
 	return out
 }
 
-func nativeServerTool(tool gjson.Result, format Format) (name, typ string, ok bool) {
+func nativeServerTool(tool jsonpath.Result, format Format) (name, typ string, ok bool) {
 	switch format {
 	case FormatAnthropic:
 		typ = strings.TrimSpace(tool.Get("type").String())
@@ -94,6 +94,6 @@ func nativeServerTool(tool gjson.Result, format Format) (name, typ string, ok bo
 	return "", "", false
 }
 
-func jsonFieldExists(value gjson.Result, path string) bool {
+func jsonFieldExists(value jsonpath.Result, path string) bool {
 	return value.Get(path).Raw != ""
 }

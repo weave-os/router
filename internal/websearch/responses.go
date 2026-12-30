@@ -8,9 +8,9 @@ import (
 	"sort"
 	"strings"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/sse"
 
-	"github.com/tidwall/gjson"
 	"golang.org/x/net/idna"
 )
 
@@ -23,7 +23,7 @@ func ResponsesRequest(body []byte, model string) ([]byte, error) {
 	if !ok || !IsClaudeCodeWebSearchHelper(body) {
 		return nil, errors.New("not an isolated Claude Code web search")
 	}
-	tool := gjson.GetBytes(body, "tools.0")
+	tool := jsonpath.GetBytes(body, "tools.0")
 	search := map[string]any{"type": "web_search"}
 	filters := map[string]any{}
 	for _, name := range []string{"allowed_domains", "blocked_domains"} {
@@ -37,7 +37,7 @@ func ResponsesRequest(body []byte, model string) ([]byte, error) {
 			normalized := make([]string, 0, len(value.Array()))
 			for _, domain := range value.Array() {
 				raw := domain.String()
-				if domain.Type != gjson.String || raw == "" || strings.TrimSpace(raw) != raw || strings.ContainsAny(raw, "/*:?#@[]\\ \t\r\n") {
+				if domain.Type != jsonpath.String || raw == "" || strings.TrimSpace(raw) != raw || strings.ContainsAny(raw, "/*:?#@[]\\ \t\r\n") {
 					return nil, ErrDomainFilterNotHostname
 				}
 				ascii, err := idna.Lookup.ToASCII(strings.TrimSuffix(raw, "."))
@@ -66,7 +66,7 @@ func ResponsesRequest(body []byte, model string) ([]byte, error) {
 		"reasoning": map[string]any{"effort": "low"},
 	}
 	if limit := tool.Get("max_uses"); limit.Exists() {
-		if limit.Type != gjson.Number || limit.Int() <= 0 || float64(limit.Int()) != limit.Num || limit.Int() > MaxNativeSearchOperations {
+		if limit.Type != jsonpath.Number || limit.Int() <= 0 || float64(limit.Int()) != limit.Num || limit.Int() > MaxNativeSearchOperations {
 			return nil, errors.New("web search max_uses must be an integer between 1 and 10")
 		}
 
@@ -75,8 +75,8 @@ func ResponsesRequest(body []byte, model string) ([]byte, error) {
 }
 
 func ParseResponses(body, request []byte) (Response, error) {
-	items := map[int]gjson.Result{}
-	var terminal gjson.Result
+	items := map[int]jsonpath.Result{}
+	var terminal jsonpath.Result
 	for len(body) > 0 {
 		event, n := sse.SplitNext(body)
 		if n == 0 {
@@ -87,7 +87,7 @@ func ParseResponses(body, request []byte) (Response, error) {
 		if len(data) == 0 {
 			continue
 		}
-		value := gjson.ParseBytes(data)
+		value := jsonpath.ParseBytes(data)
 		switch value.Get("type").String() {
 		case "response.output_item.done":
 			items[int(value.Get("output_index").Int())] = value.Get("item")
@@ -112,7 +112,7 @@ func ParseResponses(body, request []byte) (Response, error) {
 		return Response{}, errors.New("web search response has no successful terminal event")
 	}
 	if output := terminal.Get("output").Array(); len(output) > 0 {
-		items = make(map[int]gjson.Result, len(output))
+		items = make(map[int]jsonpath.Result, len(output))
 		for i, item := range output {
 			items[i] = item
 		}
@@ -123,7 +123,7 @@ func ParseResponses(body, request []byte) (Response, error) {
 	}
 	sort.Ints(indexes)
 	response := Response{Model: terminal.Get("model").String()}
-	tool := gjson.GetBytes(request, "tools.0")
+	tool := jsonpath.GetBytes(request, "tools.0")
 	allowed, blocked := tool.Get("allowed_domains").Array(), tool.Get("blocked_domains").Array()
 	violated := false
 	seen := map[string]int{}
@@ -142,7 +142,7 @@ func ParseResponses(body, request []byte) (Response, error) {
 			}
 			return false
 		}
-		matches := func(domains []gjson.Result) bool {
+		matches := func(domains []jsonpath.Result) bool {
 			for _, domain := range domains {
 				d, normalizeErr := idna.Lookup.ToASCII(strings.TrimSuffix(strings.ToLower(domain.String()), "."))
 				if normalizeErr != nil {

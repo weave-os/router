@@ -11,9 +11,12 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/subscriptions"
+	"weave-os/router/internal/timing"
 )
 
 func (b *Brokerage) AuthorizeFunding(ctx, admissionCtx context.Context, attemptCreds *requestcontext.Credentials, target inference.Target, codexToken, claudeToken string) error {
+	stage := timing.PathFrom(ctx).Start(timing.Credentials)
+	defer stage.End()
 	pool, compatible := SubscriptionPoolForModel(target)
 	provider, model := target.Provider, target.CatalogID
 	if billing.WeaveCreditsDeniedFromContext(ctx) && !CustomerFunded(attemptCreds) {

@@ -6,8 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 var commandReferencePattern = regexp.MustCompile(`(?m)^\[weave-router-command-v[0-9]+\]: <weave-router:[A-Za-z0-9_-]+>\r?$`)
@@ -47,7 +46,7 @@ func StripCommandOutcomesFromResponsesInput(body []byte) ([]byte, error) {
 }
 
 func stripCommandOutcomes(body []byte, collection string) ([]byte, error) {
-	items := gjson.GetBytes(body, collection)
+	items := jsonpath.GetBytes(body, collection)
 	if !items.IsArray() {
 		return body, nil
 	}
@@ -63,21 +62,21 @@ func stripCommandOutcomes(body []byte, collection string) ([]byte, error) {
 		control := item.Get("router_command").Exists() && item.Get("model").String() == "weave-router"
 		var err error
 		if item.Get("router_command").Exists() {
-			raw, err = sjson.DeleteBytes(raw, "router_command")
+			raw, err = jsonpath.DeleteBytes(raw, "router_command")
 			if err != nil {
 				return nil, err
 			}
 		}
 		content := item.Get("content")
 		hasBody := content.Exists()
-		if content.Type == gjson.String {
+		if content.Type == jsonpath.String {
 			stripped := stripCommandReference(content.String())
 			if control {
 				stripped = ""
 			}
 			hasBody = stripped != ""
 			if stripped != content.String() {
-				raw, err = sjson.SetBytes(raw, "content", stripped)
+				raw, err = jsonpath.SetBytes(raw, "content", stripped)
 			}
 		} else if content.IsArray() {
 			partList := content.Array()
@@ -96,7 +95,7 @@ func stripCommandOutcomes(body []byte, collection string) ([]byte, error) {
 						if stripped == "" {
 							continue
 						}
-						block, replaceErr := sjson.SetBytes([]byte(part.Raw), "text", stripped)
+						block, replaceErr := jsonpath.SetBytes([]byte(part.Raw), "text", stripped)
 						if replaceErr != nil {
 							return nil, replaceErr
 						}
@@ -108,7 +107,7 @@ func stripCommandOutcomes(body []byte, collection string) ([]byte, error) {
 			}
 			hasBody = len(blocks) > 0
 			if blocksChanged {
-				raw, err = sjson.SetRawBytes(raw, "content", []byte("["+strings.Join(blocks, ",")+"]"))
+				raw, err = jsonpath.SetRawBytes(raw, "content", []byte("["+strings.Join(blocks, ",")+"]"))
 			}
 		}
 		if err != nil {
@@ -125,5 +124,5 @@ func stripCommandOutcomes(body []byte, collection string) ([]byte, error) {
 	if !changed {
 		return body, nil
 	}
-	return sjson.SetRawBytes(body, collection, []byte("["+strings.Join(rebuilt, ",")+"]"))
+	return jsonpath.SetRawBytes(body, collection, []byte("["+strings.Join(rebuilt, ",")+"]"))
 }

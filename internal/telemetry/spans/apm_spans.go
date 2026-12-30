@@ -6,6 +6,7 @@ import (
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/timing"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -19,7 +20,7 @@ var FlowTracer = otel.Tracer(proxyTracerName)
 
 func StartRoutingSpan(ctx context.Context, strategy router.Strategy, req router.Request) (context.Context, trace.Span) {
 	ctx = observability.WithClientSessionID(ctx, req.ClientSessionID)
-	return FlowTracer.Start(ctx, "router.routing",
+	spanCtx, span := FlowTracer.Start(ctx, "router.routing",
 		trace.WithAttributes(
 			attribute.String("client.session_id", req.ClientSessionID),
 			attribute.String("requested.model", req.RequestedModel),
@@ -28,6 +29,7 @@ func StartRoutingSpan(ctx context.Context, strategy router.Strategy, req router.
 			attribute.String("router.strategy", string(strategy)),
 		),
 	)
+	return spanCtx, Measured(ctx, span, timing.Selection)
 }
 
 func FinishRoutingSpan(span trace.Span, decision router.Decision, err error) {

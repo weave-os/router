@@ -5,20 +5,24 @@ import (
 	"fmt"
 
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 )
 
 type Responses struct{}
 
-func (Responses) DispatchBodies(body []byte, terminalResponses bool) (nativeBody, conversionBody []byte, err error) {
+func (Responses) DispatchBodies(ctx context.Context, body []byte, clientApp string) (nativeBody, conversionBody []byte, err error) {
+	stage := timing.PathFrom(ctx).Start(timing.RequestParsing)
+	defer stage.End()
 	nativeBody, err = translate.StripRouterReasoningFromResponsesInput(body)
 	if err != nil {
 		return nil, nil, err
 	}
-	if !terminalResponses {
+	if !requestcontext.SupportsResponsesTerminalSurfaces(clientApp) {
 		return nativeBody, body, nil
 	}
-	preVisualNative, err := stripResponsesNonVisualTerminalArtifacts(nativeBody)
+	preVisualNative, err := translate.StripDirectivesFromResponsesInput(nativeBody, clientApp == requestcontext.ClientAppCodex)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -37,7 +41,12 @@ func (Responses) DispatchBodies(body []byte, terminalResponses bool) (nativeBody
 }
 
 func (Responses) ConvertCodexResponses(ctx context.Context, body []byte, portableCodex bool, shouldRescue func(conversion translate.ResponsesConversion) bool) (translate.ResponsesConversion, error) {
+	stage := timing.PathFrom(ctx).Start(timing.Translation)
+	defer stage.End()
 	conversion, err := translate.ConvertResponsesToChatCompletionsWithOptions(body, translate.ResponsesConversionOptions{PortableCodex: portableCodex})
+	if err == nil && requestcontext.ClientIdentityFrom(ctx).ClientApp == requestcontext.ClientAppDevinDesktop {
+		err = conversion.NormalizeDevinForceModelSkill()
+	}
 	if err != nil || !portableCodex || !conversion.Requirements.NativeOnly {
 		return conversion, err
 	}
@@ -77,14 +86,6 @@ func stripResponsesVisualArtifacts(body []byte) ([]byte, error) {
 		return nil, fmt.Errorf("strip native Responses feedback footer: %w", err)
 	}
 	return stripped, nil
-}
-
-func stripResponsesNonVisualTerminalArtifacts(body []byte) ([]byte, error) {
-	stripped, err := translate.StripRouterCommandsFromResponsesInput(body)
-	if err != nil {
-		return nil, fmt.Errorf("strip Responses router command: %w", err)
-	}
-	return translate.StripHistoricalCommandsFromResponsesInput(stripped)
 }
 
 func sameByteSlice(a, b []byte) bool {

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"weave-os/router/internal/ingress"
+	"weave-os/router/internal/requestcontext"
 )
 
 var dispatchBodiesBenchmarkSink []byte
@@ -16,27 +17,46 @@ func BenchmarkResponsesDispatchBodies(b *testing.B) {
 		itemsLabel := strconv.Itoa(turns * 4)
 		b.Run("clean-terminal/"+itemsLabel, func(b *testing.B) {
 			body := benchmarkResponsesConversation(turns, false, false)
-			runDispatchBodiesBenchmark(b, body, true, true)
+			runDispatchBodiesBenchmark(b, body, requestcontext.ClientAppCodex, true)
 		})
 		b.Run("badge-and-footer-terminal/"+itemsLabel, func(b *testing.B) {
 			body := benchmarkResponsesConversation(turns, true, false)
-			runDispatchBodiesBenchmark(b, body, true, false)
+			runDispatchBodiesBenchmark(b, body, requestcontext.ClientAppCodex, false)
 		})
 		b.Run("router-reasoning-terminal/"+strconv.Itoa(turns*5), func(b *testing.B) {
 			body := benchmarkResponsesConversation(turns, true, true)
-			runDispatchBodiesBenchmark(b, body, true, false)
+			runDispatchBodiesBenchmark(b, body, requestcontext.ClientAppCodex, false)
 		})
 		b.Run("clean-non-terminal/"+itemsLabel, func(b *testing.B) {
 			body := benchmarkResponsesConversation(turns, false, false)
-			runDispatchBodiesBenchmark(b, body, false, true)
+			runDispatchBodiesBenchmark(b, body, "", true)
 		})
 	}
 }
 
-func runDispatchBodiesBenchmark(b *testing.B, body []byte, terminalResponses, expectClean bool) {
+func BenchmarkResponsesDispatchBodiesLargeToolOutputs(b *testing.B) {
+	const turns, outputBytes = 64, 24_000
+	for _, workload := range []struct{ name, filler string }{
+		{"plain-text", "func handler returns the request context "},
+		{"file-listing", "/workspace/router/internal/translate/format/models.go "},
+		{"command-near-misses", "/r/fm/$rfx/model/u "},
+		{"slashes", "//////// "},
+	} {
+		b.Run(workload.name, func(b *testing.B) {
+			output := strings.Repeat(workload.filler, outputBytes/len(workload.filler))
+			body := bytes.ReplaceAll(benchmarkResponsesConversation(turns, false, false), []byte(`package main\nfunc main() {}`), []byte(output))
+			if len(body) < turns*outputBytes*9/10 {
+				b.Fatal("tool outputs were not enlarged")
+			}
+			runDispatchBodiesBenchmark(b, body, requestcontext.ClientAppCodex, true)
+		})
+	}
+}
+
+func runDispatchBodiesBenchmark(b *testing.B, body []byte, clientApp string, expectClean bool) {
 	b.Helper()
 	var svc ingress.Responses
-	native, conversion, err := svc.DispatchBodies(body, terminalResponses)
+	native, conversion, err := svc.DispatchBodies(b.Context(), body, clientApp)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -50,7 +70,7 @@ func runDispatchBodiesBenchmark(b *testing.B, body []byte, terminalResponses, ex
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		native, conversion, err := svc.DispatchBodies(body, terminalResponses)
+		native, conversion, err := svc.DispatchBodies(b.Context(), body, clientApp)
 		if err != nil {
 			b.Fatal(err)
 		}

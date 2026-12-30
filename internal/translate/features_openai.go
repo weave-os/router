@@ -3,20 +3,20 @@ package translate
 import (
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func (e *RequestEnvelope) openAIRoutingFeatures() RoutingFeatures {
-	messages := gjson.GetBytes(e.body, "messages")
+	messages := jsonpath.GetBytes(e.body, "messages")
 
 	var promptBuilder strings.Builder
 	var (
 		messageCount           int
 		assistantToolCallCount int
-		lastMessage            gjson.Result
+		lastMessage            jsonpath.Result
 		onlyUserBuilder        strings.Builder
 	)
-	messages.ForEach(func(_, message gjson.Result) bool {
+	messages.ForEach(func(_, message jsonpath.Result) bool {
 		messageCount++
 		content := message.Get("content")
 		appendText(&promptBuilder, openAIContentTextGJSON(content))

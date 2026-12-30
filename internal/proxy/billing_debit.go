@@ -9,6 +9,7 @@ import (
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/timing"
 
 	"github.com/cenkalti/backoff/v5"
 )
@@ -29,6 +30,8 @@ func (s *Service) fireBilling(ctx context.Context, p billing.DebitInferenceParam
 	if p.IdempotencyKey == "" {
 		p.IdempotencyKey = p.RouterRequestID
 	}
+	stage := timing.PathFrom(ctx).Start(timing.Settlement)
+	defer stage.End()
 	p.ServedAt = s.clock.Now().UTC()
 	retrySafe := p.IdempotencyKey != ""
 	if _, internalTest := requestcontext.InternalTestIdentityFrom(ctx); internalTest {

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func TestInlineSchemaDefs_resolvesDefsRef(t *testing.T) {
@@ -311,7 +311,7 @@ func TestBuildOpenAIToolsFromAnthropic_refBombReturnsBudgetError(t *testing.T) {
 		t.Fatalf("marshal tools: %v", err)
 	}
 	start := time.Now()
-	_, err = buildOpenAIToolsFromAnthropic(gjson.ParseBytes(raw))
+	_, err = buildOpenAIToolsFromAnthropic(jsonpath.ParseBytes(raw))
 	elapsed := time.Since(start)
 	if !errors.Is(err, ErrSchemaInlineBudgetExceeded) {
 		t.Fatalf("expected ErrSchemaInlineBudgetExceeded, got %v", err)
@@ -330,7 +330,7 @@ func TestResponsesFunctionToolsFragment_refBombReturnsBudgetError(t *testing.T) 
 	_, err = responsesFunctionToolsFragment([]responsesFunctionTool{
 		{
 			name:   "bomb",
-			schema: gjson.ParseBytes(bombRaw),
+			schema: jsonpath.ParseBytes(bombRaw),
 		},
 	})
 	elapsed := time.Since(start)
@@ -404,7 +404,7 @@ func TestInlineSchemaDefs_largeStringRefExpansionStopsAtByteBudget(t *testing.T)
 func TestGeminiBuildersRejectOverBudgetInsteadOfDroppingParameters(t *testing.T) {
 	schema := `{"type":"object","description":"` + strings.Repeat("<", 1500000) + `"}`
 	tools := `[{"name":"first","input_schema":` + schema + `},{"name":"later","input_schema":{"type":"object"}}]`
-	fragment, err := buildGeminiToolsFragmentFromAnthropic(gjson.Parse(tools))
+	fragment, err := buildGeminiToolsFragmentFromAnthropic(jsonpath.Parse(tools))
 	if fragment != nil || !IsIntrinsicallyIncompatible(err) || !errors.Is(err, ErrSchemaInlineBudgetExceeded) {
 		t.Fatalf("unexpected Anthropic result: %d bytes, %v", len(fragment), err)
 	}

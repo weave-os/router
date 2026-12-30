@@ -93,6 +93,10 @@ var Models = withConcentrateBindings(append([]Model{
 		{Provider: providers.ProviderAnthropicGateway, Price: Pricing{InputUSDPer1M: 2.00, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.05}},
 		{Provider: providers.ProviderOpenRouter, UpstreamID: "anthropic/claude-sonnet-5.5", SubscriptionOverflowOnly: true, Price: Pricing{InputUSDPer1M: 2.00, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.05}},
 	}},
+	{ID: "claude-sonnet-5-6", Source: SourceClosedSource, Tier: TierMid, AdvisorRank: 7, ContextWindow: 1_000_000, MaxOutputTokens: 128_000, Providers: []ProviderBinding{
+		{Provider: providers.ProviderAnthropic, AcceptsCrossModelThinkingSignatures: true, Price: Pricing{InputUSDPer1M: 2.00, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.05, USInferenceGeoMultiplier: USInferenceGeoMultiplier}},
+		{Provider: providers.ProviderAnthropicGateway, Price: Pricing{InputUSDPer1M: 2.00, OutputUSDPer1M: 10.00, CacheReadMultiplier: 0.05}},
+	}},
 	{ID: "claude-opus-4-0", Source: SourceClosedSource, ContextWindow: 200_000, Providers: []ProviderBinding{
 		{Provider: providers.ProviderAnthropic, AcceptsCrossModelThinkingSignatures: true, Price: Pricing{InputUSDPer1M: 15.00, OutputUSDPer1M: 75.00, CacheReadMultiplier: 0.10}},
 	}},
@@ -123,19 +127,23 @@ var Models = withConcentrateBindings(append([]Model{
 		{Provider: providers.ProviderAnthropicGateway, Price: Pricing{InputUSDPer1M: 5.00, OutputUSDPer1M: 25.00, CacheReadMultiplier: 0.10}},
 		{Provider: providers.ProviderOpenRouter, UpstreamID: "anthropic/claude-opus-4.8", SubscriptionOverflowOnly: true, Price: Pricing{InputUSDPer1M: 5.00, OutputUSDPer1M: 25.00, CacheReadMultiplier: 0.10}},
 	}},
-	{ID: "claude-opus-5", Source: SourceClosedSource, Tier: TierHigh, AdvisorRank: 7, ContextWindow: 1_000_000, Providers: []ProviderBinding{
+	{ID: "claude-opus-5", Source: SourceClosedSource, Tier: TierHigh, AdvisorRank: 8, ContextWindow: 1_000_000, Providers: []ProviderBinding{
 		{Provider: providers.ProviderAnthropic, AcceptsCrossModelThinkingSignatures: true, Price: Pricing{InputUSDPer1M: 5.00, OutputUSDPer1M: 25.00, CacheReadMultiplier: 0.10, USInferenceGeoMultiplier: USInferenceGeoMultiplier}, FastPrice: Pricing{InputUSDPer1M: 10.00, OutputUSDPer1M: 50.00}},
 		{Provider: providers.ProviderAnthropicGateway, Price: Pricing{InputUSDPer1M: 5.00, OutputUSDPer1M: 25.00, CacheReadMultiplier: 0.10}},
 		{Provider: providers.ProviderOpenAIGateway, Price: Pricing{InputUSDPer1M: 5.00, OutputUSDPer1M: 25.00}},
 		{Provider: providers.ProviderOpenRouter, UpstreamID: "anthropic/claude-opus-5", SubscriptionOverflowOnly: true, Price: Pricing{InputUSDPer1M: 5.00, OutputUSDPer1M: 25.00, CacheReadMultiplier: 0.10}},
 	}},
-	{ID: "claude-opus-5-5", Source: SourceClosedSource, Tier: TierHigh, AdvisorRank: 7, ContextWindow: 1_000_000, Providers: []ProviderBinding{
+	{ID: "claude-opus-5-5", Source: SourceClosedSource, Tier: TierHigh, AdvisorRank: 8, ContextWindow: 1_000_000, Providers: []ProviderBinding{
 		{Provider: providers.ProviderAnthropic, AcceptsCrossModelThinkingSignatures: true, Price: Pricing{InputUSDPer1M: 4.00, OutputUSDPer1M: 20.00, CacheReadMultiplier: 0.05, USInferenceGeoMultiplier: USInferenceGeoMultiplier}, FastPrice: Pricing{InputUSDPer1M: 8.00, OutputUSDPer1M: 40.00}},
-		{Provider: providers.ProviderAnthropicGateway, Price: Pricing{InputUSDPer1M: 4.00, OutputUSDPer1M: 20.00, CacheReadMultiplier: 0.05}},
+		{Provider: providers.ProviderAnthropicGateway, Price: opus55And56Price},
 		{Provider: providers.ProviderOpenAIGateway, Price: Pricing{InputUSDPer1M: 4.00, OutputUSDPer1M: 20.00}},
-		{Provider: providers.ProviderOpenRouter, UpstreamID: "anthropic/claude-opus-5.5", SubscriptionOverflowOnly: true, Price: Pricing{InputUSDPer1M: 4.00, OutputUSDPer1M: 20.00, CacheReadMultiplier: 0.05}},
+		{Provider: providers.ProviderOpenRouter, UpstreamID: "anthropic/claude-opus-5.5", SubscriptionOverflowOnly: true, Price: opus55And56Price},
 	}},
-	{ID: "claude-fable-5", Source: SourceClosedSource, AdvisorRank: 8, ContextWindow: 1_000_000, Providers: []ProviderBinding{
+	{ID: "claude-opus-5-6", Source: SourceClosedSource, Tier: TierHigh, AdvisorRank: 8, ContextWindow: 1_000_000, MaxOutputTokens: 128_000, Providers: []ProviderBinding{
+		{Provider: providers.ProviderAnthropic, AcceptsCrossModelThinkingSignatures: true, Price: Pricing{InputUSDPer1M: 4.00, OutputUSDPer1M: 20.00, CacheReadMultiplier: 0.05, USInferenceGeoMultiplier: USInferenceGeoMultiplier}},
+		{Provider: providers.ProviderAnthropicGateway, Price: opus55And56Price},
+	}},
+	{ID: "claude-fable-5", Source: SourceClosedSource, AdvisorRank: 9, ContextWindow: 1_000_000, Providers: []ProviderBinding{
 		{Provider: providers.ProviderAnthropic, AcceptsCrossModelThinkingSignatures: true, Price: Pricing{InputUSDPer1M: 10.00, OutputUSDPer1M: 50.00, CacheReadMultiplier: 0.10, USInferenceGeoMultiplier: USInferenceGeoMultiplier}},
 		{Provider: providers.ProviderOpenRouter, UpstreamID: "anthropic/claude-fable-5", SubscriptionOverflowOnly: true, Price: Pricing{InputUSDPer1M: 10.00, OutputUSDPer1M: 50.00, CacheReadMultiplier: 0.10}},
 	}},
@@ -367,8 +375,6 @@ var Models = withConcentrateBindings(append([]Model{
 			Price: Pricing{InputUSDPer1M: 0.280, OutputUSDPer1M: 0.560, CacheReadMultiplier: 0.07 / 0.280}},
 	}},
 	{ID: "deepseek/deepseek-v4.1-flash", Source: SourceOpenSource, Tier: TierLow, ContextWindow: 1_048_576, Providers: []ProviderBinding{
-		{Provider: providers.ProviderMakora, UpstreamID: "deepseek-ai/DeepSeek-V4.1-Flash",
-			Price: Pricing{InputUSDPer1M: 0.200, OutputUSDPer1M: 0.990, CacheReadMultiplier: 0.006 / 0.200}},
 		{Provider: providers.ProviderFireworks, UpstreamID: "accounts/fireworks/models/deepseek-v4p1-flash",
 			Price: Pricing{InputUSDPer1M: 0.220, OutputUSDPer1M: 0.660, CacheReadMultiplier: 0.007 / 0.220}},
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.100, OutputUSDPer1M: 0.500, CacheReadMultiplier: 0.10}},
@@ -395,8 +401,6 @@ var Models = withConcentrateBindings(append([]Model{
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.300, OutputUSDPer1M: 0.900, CacheReadMultiplier: 0.20}},
 	}},
 	{ID: ModelMiMoV26Flash, Source: SourceOpenSource, Tier: TierMid, ContextWindow: 1_048_576, MaxOutputTokens: 131_072, Providers: []ProviderBinding{
-		{Provider: providers.ProviderMakora, UpstreamID: "XiaomiMiMo/MiMo-V2.6-Flash-RL",
-			Price: Pricing{InputUSDPer1M: 0.130, OutputUSDPer1M: 0.280, CacheReadMultiplier: 0.002 / 0.130}},
 		{Provider: providers.ProviderDeepInfra, UpstreamID: "XiaomiMiMo/MiMo-V2.6-Flash",
 			Price: Pricing{InputUSDPer1M: 0.140, OutputUSDPer1M: 0.280, CacheReadMultiplier: 0.02}},
 		{Provider: providers.ProviderOpenRouter, Price: Pricing{InputUSDPer1M: 0.140, OutputUSDPer1M: 0.280, CacheReadMultiplier: 0.10}},
@@ -502,8 +506,6 @@ var Models = withConcentrateBindings(append([]Model{
 	{ID: "z-ai/glm-5.3-flash", Source: SourceOpenSource, Tier: TierLow, ContextWindow: 1_048_576, Providers: []ProviderBinding{
 		{Provider: providers.ProviderDeepInfra, UpstreamID: "zai-org/GLM-5.3-Flash",
 			Price: Pricing{InputUSDPer1M: 0.150, OutputUSDPer1M: 0.500, CacheReadMultiplier: 0.20}},
-		{Provider: providers.ProviderMakora, UpstreamID: "zai-org/GLM-5.3-Flash",
-			Price: Pricing{InputUSDPer1M: 0.150, OutputUSDPer1M: 0.500, CacheReadMultiplier: 0.03 / 0.150}},
 		{Provider: providers.ProviderTogether, UpstreamID: "zai-org/GLM-5.3-Flash",
 			Price: Pricing{InputUSDPer1M: 0.150, OutputUSDPer1M: 0.500, CacheReadMultiplier: 0.03 / 0.150}},
 		{Provider: providers.ProviderWafer, UpstreamID: "GLM-5.3-Flash",

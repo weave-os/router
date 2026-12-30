@@ -16,7 +16,7 @@ import (
 )
 
 func (s *Service) recordSwitchHistory(ctx context.Context, res routingpolicy.TurnRoute, rec continuity.TurnHistoryRecord) {
-	if rec.Usage.ServedModel == "" || res.InstallationID == uuid.Nil || res.SessionKey == ([sessionpin.SessionKeyLen]byte{}) {
+	if res.CacheShape().PromptSuggestion || !identifiesSession(rec) {
 		return
 	}
 	strategy := routingpolicy.StrategyForTurnRoute(res)
@@ -32,7 +32,14 @@ func recordDecisionHistory(ctx context.Context, ports continuity.StrategyPorts, 
 	}
 	strategy := routingpolicy.StrategyForTurnRoute(res)
 	rec := switchHistoryRecord(res, sessionpin.Usage{ServedModel: decision.ServedIdentity(), ServedProvider: decision.Provider, EndedAt: now().Truncate(time.Microsecond)})
+	if res.CacheShape().PromptSuggestion {
+		return rec, identifiesSession(rec)
+	}
 	return rec, ports.History.RecordDecisionHistory(routingpolicy.StrategyContext(ctx, strategy), routingpolicy.NewSessionPins(store, now, strategy).HistoryRows(), rec)
+}
+
+func identifiesSession(rec continuity.TurnHistoryRecord) bool {
+	return rec.Usage.ServedModel != "" && rec.InstallationID != uuid.Nil && rec.SessionKey != ([sessionpin.SessionKeyLen]byte{})
 }
 
 func switchHistoryRecord(res routingpolicy.TurnRoute, served sessionpin.Usage) continuity.TurnHistoryRecord {

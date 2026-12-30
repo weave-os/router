@@ -12,13 +12,13 @@ import (
 func TestListModelsMessage_MarksRefusedRowsAndCountsForceable(t *testing.T) {
 	msg := ListModelsMessage([]ForceableModel{
 		{ID: "claude-opus-5-5", Provider: providers.ProviderAnthropic, Shorthands: []string{"opus", "claude"}},
-		{ID: "gpt-6.1-sol", Provider: providers.ProviderOpenAI, Refused: true, RefusalReason: "excluded", Shorthands: []string{"sol"}},
+		{ID: "gpt-6.1-sol", Provider: providers.ProviderOpenAI, Refused: true, RefusalCause: RefusedByInstallation, Shorthands: []string{"sol"}},
 	}, "$", translate.FormatOpenAI)
 
 	assert.Contains(t, msg, "[x] claude-opus-5-5 (opus, claude)")
 	assert.Contains(t, msg, "[ ] gpt-6.1-sol (sol)")
 	assert.Contains(t, msg, "1 of 2 can be forced here")
-	assert.Contains(t, msg, "refused by this installation")
+	assert.Contains(t, msg, "\n- 1 refused (excluded): excluded on this installation.")
 }
 
 func TestListModelsMessage_UsesTheClientsOwnSigil(t *testing.T) {
@@ -26,7 +26,7 @@ func TestListModelsMessage_UsesTheClientsOwnSigil(t *testing.T) {
 
 	codex := ListModelsMessage(models, "$", translate.FormatOpenAI)
 	assert.Contains(t, codex, "`$force-model <id or shorthand>`")
-	assert.NotContains(t, codex, "refused by this installation")
+	assert.NotContains(t, codex, "refused")
 
 	claude := ListModelsMessage(models, "/", translate.FormatAnthropic)
 	assert.Contains(t, claude, "`/force-model <id or shorthand>`")

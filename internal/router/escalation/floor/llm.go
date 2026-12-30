@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/tidwall/gjson"
 	"weave-os/router/internal/flags"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
@@ -89,7 +89,7 @@ func (h *Helper) beginLLM(ctx context.Context, facts Facts, req router.Request) 
 	original, isNativeResponses := facts.NativeResponsesBody, facts.NativeResponses
 	model := facts.Envelope.Model()
 	if isNativeResponses {
-		model = gjson.GetBytes(original, "model").String()
+		model = jsonpath.GetBytes(original, "model").String()
 	}
 	if turntype.IsSideRequest(model, facts.Envelope.LastUserMessage().Text) {
 		observability.FromContext(ctx).Info("LLM escalation skipped", "reason", "side_request")

@@ -67,14 +67,14 @@ func TestStripCommandOutcomes_EscapedKeyAndCleanFastPath(t *testing.T) {
 
 func TestStripHistoricalCommandsFromResponsesInput_EscapedSlashAndCleanFastPath(t *testing.T) {
 	clean := []byte(`{"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"inspect src/main.go"}]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`)
-	out, err := StripHistoricalCommandsFromResponsesInput(clean)
+	out, err := StripHistoricalCommandsFromResponsesInput(clean, true)
 	require.NoError(t, err)
 	assert.Same(t, &clean[0], &out[0])
 
 	escaped := []byte(`{"input":[` +
 		`{"type":"message","role":"user","content":[{"type":"input_text","text":"\/force-model gpt-5"}]},` +
 		`{"type":"message","role":"user","content":[{"type":"input_text","text":"follow-up"}]}]}`)
-	stripped, err := StripHistoricalCommandsFromResponsesInput(escaped)
+	stripped, err := StripHistoricalCommandsFromResponsesInput(escaped, true)
 	require.NoError(t, err)
 	assert.True(t, json.Valid(stripped))
 	items := gjson.GetBytes(stripped, "input").Array()
@@ -87,9 +87,9 @@ func TestHistoricalDirectiveFastPathCoversRegistry(t *testing.T) {
 		for _, name := range directive.names {
 			for _, prefix := range []string{"/", "$"} {
 				payload := []byte(`{"input":[{"type":"message","role":"user","content":"` + prefix + name + ` arg"}]}`)
-				assert.True(t, bodyMayContainHistoricalDirective(payload), "missing registry directive %s%s", prefix, name)
+				assert.True(t, bodyMayContainDirective(payload), "missing registry directive %s%s", prefix, name)
 			}
 		}
 	}
-	assert.True(t, bodyMayContainHistoricalDirective([]byte(`{"input":[{"type":"message","role":"user","content":"/model opus"}]}`)))
+	assert.True(t, bodyMayContainDirective([]byte(`{"input":[{"type":"message","role":"user","content":"/model opus"}]}`)))
 }

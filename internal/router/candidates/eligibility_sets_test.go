@@ -43,6 +43,70 @@ func TestExcludedModels(t *testing.T) {
 	assert.Equal(t, set("claude-sonnet-4-6", "claude-haiku-4-5", "gpt-5-mini"), got)
 
 	assert.Nil(t, candidates.ExcludedModels(candidates.ExclusionSources{}))
+	assert.NotNil(t, candidates.ExcludedModels(candidates.ExclusionSources{Override: set()}), "an explicit empty override stays distinct from no override")
+}
+
+// Each excluded model is attributed to one source: a product boundary first,
+// since nobody in the organization can lift it, then the operator override,
+// which shadows the per-request sources. Among those, an installation's own
+// exclusion outranks the allowlist and what a gateway has reported, because it
+// is the deliberate setting.
+func TestExcludedModelsByAttributesExactlyTheExcludedSet(t *testing.T) {
+	unserved := func() map[string]struct{} { return set("gpt-5-mini", "claude-sonnet-4-6") }
+	for name, tc := range map[string]struct {
+		src  candidates.ExclusionSources
+		want map[string]candidates.ExcludedBy
+	}{
+		"operator override": {
+			src: candidates.ExclusionSources{
+				Override:             set("claude-opus-5", "claude-haiku-4-5"),
+				ProductIneligible:    set("claude-haiku-4-5"),
+				InstallationExcluded: []string{"claude-sonnet-4-6"},
+				Allowed:              set("claude-opus-5"),
+				Available:            set("claude-opus-5", "deepseek/deepseek-v4-pro"),
+				GatewayUnserved:      unserved,
+			},
+			want: map[string]candidates.ExcludedBy{
+				"claude-opus-5":    candidates.ExcludedByOverride,
+				"claude-haiku-4-5": candidates.ExcludedByProduct,
+			},
+		},
+		"per-request sources": {
+			src: candidates.ExclusionSources{
+				ProductIneligible:    set("claude-haiku-4-5"),
+				InstallationExcluded: []string{"claude-sonnet-4-6", "claude-haiku-4-5"},
+				Allowed:              set("claude-opus-5"),
+				Available:            set("claude-opus-5", "deepseek/deepseek-v4-pro"),
+				GatewayUnserved:      unserved,
+			},
+			want: map[string]candidates.ExcludedBy{
+				"claude-haiku-4-5":         candidates.ExcludedByProduct,
+				"claude-sonnet-4-6":        candidates.ExcludedByInstallation,
+				"deepseek/deepseek-v4-pro": candidates.ExcludedByAllowlist,
+				"gpt-5-mini":               candidates.ExcludedByGateway,
+			},
+		},
+		"empty override still suppresses local exclusions": {
+			src:  candidates.ExclusionSources{Override: set(), InstallationExcluded: []string{"claude-opus-5"}},
+			want: map[string]candidates.ExcludedBy{},
+		},
+		"no sources": {want: map[string]candidates.ExcludedBy{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := candidates.ExcludedModelsBy(tc.src)
+			assert.Equal(t, tc.want, got)
+
+			excluded := map[string]struct{}{}
+			for model := range candidates.ExcludedModels(tc.src) {
+				excluded[model] = struct{}{}
+			}
+			attributed := map[string]struct{}{}
+			for model := range got {
+				attributed[model] = struct{}{}
+			}
+			assert.Equal(t, excluded, attributed, "attribution must cover exactly the excluded set")
+		})
+	}
 }
 
 func TestIntersectAllowed(t *testing.T) {

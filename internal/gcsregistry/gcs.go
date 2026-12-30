@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 
 	"cloud.google.com/go/storage"
 	"google.golang.org/api/googleapi"
@@ -21,6 +22,7 @@ type Registry struct {
 	bucketName string
 	prefix     string
 	rootURI    string
+	states     sync.Map
 }
 
 func NewRegistry(client *storage.Client, registryURI string) (*Registry, error) {

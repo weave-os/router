@@ -9,11 +9,10 @@ import (
 	"net/http"
 	"time"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/httputil"
 	"weave-os/router/internal/requestcontext"
-
-	"github.com/tidwall/gjson"
 )
 
 const codexImagesResponseHeaderTimeout = 300 * time.Second
@@ -52,7 +51,7 @@ func (c *Client) codexImageUpstream(ctx context.Context, operation string, body 
 	subscription := codexSubscriptionCreds(ctx) != nil
 	url := c.baseURL + "/v1/images/" + operation
 	if subscription {
-		if err := c.checkCodexIncludedQuota(ctx, gjson.GetBytes(body, "model").String(), c.allowCodexExtraCredits); err != nil {
+		if err := c.checkCodexIncludedQuota(ctx, jsonpath.GetBytes(body, "model").String(), c.allowCodexExtraCredits); err != nil {
 			return nil, err
 		}
 		url = c.codexBaseURL + "/images/" + operation

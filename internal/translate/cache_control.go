@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 var (
@@ -293,7 +293,7 @@ func isImmutableLatestAssistantBlock(block map[string]any) bool {
 
 func AnthropicRequestCacheTTL1h(body []byte) bool {
 	declared, all1h := 0, true
-	observe := func(policy gjson.Result) {
+	observe := func(policy jsonpath.Result) {
 		if !policy.Exists() {
 			return
 		}
@@ -302,17 +302,17 @@ func AnthropicRequestCacheTTL1h(body []byte) bool {
 			all1h = false
 		}
 	}
-	observeBlocks := func(blocks gjson.Result) {
-		blocks.ForEach(func(_, block gjson.Result) bool {
+	observeBlocks := func(blocks jsonpath.Result) {
+		blocks.ForEach(func(_, block jsonpath.Result) bool {
 			observe(block.Get("cache_control"))
 			return true
 		})
 	}
-	request := gjson.ParseBytes(body)
+	request := jsonpath.ParseBytes(body)
 	observe(request.Get("cache_control"))
 	observeBlocks(request.Get("tools"))
 	observeBlocks(request.Get("system"))
-	request.Get("messages").ForEach(func(_, message gjson.Result) bool {
+	request.Get("messages").ForEach(func(_, message jsonpath.Result) bool {
 		observeBlocks(message.Get("content"))
 		return true
 	})

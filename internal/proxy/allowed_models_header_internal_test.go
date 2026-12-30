@@ -137,7 +137,7 @@ func TestExcludedModelsForRequest_SubsetExcludesComplementButPolicySetDoesNot(t 
 	assert.Contains(t, got, "a")
 	assert.Contains(t, got, "c")
 
-	policy := s.policyExcludedModels(ctx)
+	policy := s.forcePolicyExcludedModels(ctx)
 	assert.NotContains(t, policy, "a")
 	assert.NotContains(t, policy, "b")
 	assert.Contains(t, policy, "c")

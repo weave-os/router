@@ -34,8 +34,12 @@ type taskArmTurn struct {
 	cappedModel    string
 }
 
+func taskArmTreatmentPct(ctx context.Context) int {
+	return flags.IntOr(ctx, flags.KeyTaskArmExperimentTreatmentPct, 0)
+}
+
 func assignTaskArm(ports continuity.StrategyPorts, ctx context.Context, strategy router.Strategy, env *translate.RequestEnvelope, installationID uuid.UUID, forceModel, forceCluster string) taskArmTurn {
-	treatmentPct := flags.IntOr(ctx, flags.KeyTaskArmExperimentTreatmentPct, 0)
+	treatmentPct := taskArmTreatmentPct(ctx)
 	cluster := flags.StringOr(ctx, flags.KeyTaskArmExperimentTreatmentCluster, "")
 	steps := taskarm.Steps(flags.StringOr(ctx, flags.KeyTaskArmExperimentSteps, ""))
 	if treatmentPct <= 0 || escalation.Rank(escalation.Group(cluster)) < 0 || len(steps) == 0 {
@@ -137,7 +141,7 @@ func applyTaskArmAttrs(b *telemetry.AttrBuilder, turn taskArmTurn, servedModel s
 
 func forceClusterForTurn(ports continuity.StrategyPorts, ctx context.Context, turnReq turnRequest, r *http.Request, env *translate.RequestEnvelope, feats translate.RoutingFeatures, forceModel string) (string, taskArmTurn, error) {
 	forceCluster, err := applyForceClusterHeader(ports, ctx, turnReq.Strategy, r)
-	if err != nil || conversation.HandoffFromContext(ctx) != nil {
+	if err != nil || conversation.HandoffFromContext(ctx) != nil || taskArmTreatmentPct(ctx) <= 0 {
 		return forceCluster, taskArmTurn{}, err
 	}
 	hint := subAgentHintForRequest(ctx, r.Header.Get("x-weave-subagent-type"))

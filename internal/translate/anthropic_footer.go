@@ -6,9 +6,8 @@ import (
 	"net/http"
 	"strings"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/sse"
-
-	"github.com/tidwall/gjson"
 )
 
 var naturalStopReasons = map[string]struct{}{
@@ -86,7 +85,7 @@ func (w *AnthropicRoutingFooterWriter) processUpstream(data []byte) (int, error)
 		switch string(eventType) {
 		case "content_block_start":
 			w.flushPendingStop()
-			w.curType = gjson.GetBytes(eventData, "content_block.type").String()
+			w.curType = jsonpath.GetBytes(eventData, "content_block.type").String()
 			w.bw.Write(event[:n])
 
 		case "content_block_delta":
@@ -96,7 +95,7 @@ func (w *AnthropicRoutingFooterWriter) processUpstream(data []byte) (int, error)
 		case "content_block_stop":
 			w.flushPendingStop()
 			w.pendingStop = append([]byte(nil), event[:n]...)
-			w.pendingIndex = int(gjson.GetBytes(eventData, "index").Int())
+			w.pendingIndex = int(jsonpath.GetBytes(eventData, "index").Int())
 			w.pendingIsText = w.curType == "text"
 
 		case "message_delta":
@@ -134,7 +133,7 @@ func (w *AnthropicRoutingFooterWriter) flushPendingStop() {
 }
 
 func (w *AnthropicRoutingFooterWriter) naturalStop(messageDelta []byte) bool {
-	_, ok := naturalStopReasons[gjson.GetBytes(messageDelta, "delta.stop_reason").String()]
+	_, ok := naturalStopReasons[jsonpath.GetBytes(messageDelta, "delta.stop_reason").String()]
 	return ok
 }
 

@@ -3,7 +3,7 @@ package translate
 import (
 	"regexp"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 type CodexSkillTurn int
@@ -14,7 +14,7 @@ const (
 	CodexSkillTurnForceModel
 )
 
-func codexSkillTurnFor(input gjson.Result) CodexSkillTurn {
+func codexSkillTurnFor(input jsonpath.Result) CodexSkillTurn {
 	switch {
 	case codexForceModelSkillToolOutput(input):
 		return CodexSkillTurnForceModel
@@ -27,7 +27,7 @@ func codexSkillTurnFor(input gjson.Result) CodexSkillTurn {
 
 var codexForceModelSkillScript = regexp.MustCompile(`/skills/(force-model|fm|force-parent|unforce-model|ufm)/scripts/emit\.sh`)
 
-func codexForceModelSkillToolOutput(input gjson.Result) bool {
+func codexForceModelSkillToolOutput(input jsonpath.Result) bool {
 	if !input.IsArray() {
 		return false
 	}

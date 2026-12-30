@@ -134,6 +134,9 @@ func (l *accountLoop) writeAttemptHeaders() {
 	decision, header := l.decision, l.in.Writer.Header()
 	header.Set(requestcontext.HeaderRouterProvider, decision.Provider)
 	header.Set(requestcontext.HeaderRouterModel, decision.Model)
+	if p := l.in.Prelude; p != nil {
+		p.AttemptModel = decision.Model
+	}
 	header.Set(requestcontext.HeaderRouterContextWindow, strconv.Itoa(candidates.ContextWindow(decision.Model, decision.Provider)))
 	if l.attempt.Index > 0 {
 		header.Set(requestcontext.HeaderRouterFallbackFrom, l.in.Bindings[0].Provider)

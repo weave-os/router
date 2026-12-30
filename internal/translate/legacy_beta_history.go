@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func (e *RequestEnvelope) StripRetiredBetaHistory() int {
@@ -13,13 +13,13 @@ func (e *RequestEnvelope) StripRetiredBetaHistory() int {
 	default:
 		return 0
 	}
-	msgs := gjson.GetBytes(e.body, "messages")
+	msgs := jsonpath.GetBytes(e.structuralBody(), "messages")
 	if !msgs.IsArray() {
 		return 0
 	}
 
 	lastUserIdx := -1
-	msgs.ForEach(func(key, msg gjson.Result) bool {
+	msgs.ForEach(func(key, msg jsonpath.Result) bool {
 		if msg.Get("role").String() == "user" {
 			lastUserIdx = int(key.Int())
 		}
@@ -44,7 +44,7 @@ func (e *RequestEnvelope) StripRetiredBetaHistory() int {
 				continue
 			}
 		}
-		rebuilt = append(rebuilt, msg.Raw)
+		rebuilt = append(rebuilt, e.originalMessage(idx, msg).Raw)
 	}
 	if removed == 0 {
 		return 0
@@ -52,13 +52,13 @@ func (e *RequestEnvelope) StripRetiredBetaHistory() int {
 	return e.setMessages(rebuilt, removed)
 }
 
-func isEmptyTextContent(content gjson.Result) bool {
+func isEmptyTextContent(content jsonpath.Result) bool {
 	switch {
-	case content.Type == gjson.String:
+	case content.Type == jsonpath.String:
 		return strings.TrimSpace(content.String()) == ""
-	case content.Type == gjson.JSON && content.IsArray():
+	case content.Type == jsonpath.JSON && content.IsArray():
 		empty := true
-		content.ForEach(func(_, block gjson.Result) bool {
+		content.ForEach(func(_, block jsonpath.Result) bool {
 			if block.Get("type").String() != "text" || strings.TrimSpace(block.Get("text").String()) != "" {
 				empty = false
 				return false
@@ -89,11 +89,11 @@ func parseLegacyBetaCommand(text string) (struct{}, bool, string) {
 	return struct{}{}, false, text
 }
 
-func isBetaCommandOnlyContent(content gjson.Result) bool {
+func isBetaCommandOnlyContent(content jsonpath.Result) bool {
 	return commandOnlyContent(content, parseLegacyBetaCommand)
 }
 
-func betaReplyOnlyContent(msg gjson.Result, isReply func(string) bool) bool {
+func betaReplyOnlyContent(msg jsonpath.Result, isReply func(string) bool) bool {
 	return msg.Get("role").String() == "assistant" && syntheticTextOnlyContent(msg.Get("content"), isReply)
 }
 
@@ -130,12 +130,12 @@ func (e *RequestEnvelope) StripRetiredBetaNotices() int {
 	default:
 		return 0
 	}
-	messages := gjson.GetBytes(e.body, "messages").Array()
+	messages := jsonpath.GetBytes(e.structuralBody(), "messages").Array()
 	removed := 0
 	rebuilt := make([]string, 0, len(messages))
 	for idx := 0; idx < len(messages); idx++ {
 		msg := messages[idx]
-		rebuilt = append(rebuilt, msg.Raw)
+		rebuilt = append(rebuilt, e.originalMessage(idx, msg).Raw)
 		if idx+1 < len(messages) && isMixedBetaPrompt(msg) {
 			if reply := messages[idx+1]; !carriesToolCall(reply) && betaReplyOnlyContent(reply, isRetiredBetaReplyText) {
 				removed++
@@ -149,7 +149,7 @@ func (e *RequestEnvelope) StripRetiredBetaNotices() int {
 	return e.setMessages(rebuilt, removed)
 }
 
-func isMixedBetaPrompt(msg gjson.Result) bool {
+func isMixedBetaPrompt(msg jsonpath.Result) bool {
 	if msg.Get("role").String() != "user" {
 		return false
 	}
@@ -157,14 +157,14 @@ func isMixedBetaPrompt(msg gjson.Result) bool {
 	return !isBetaCommandOnlyContent(content) && hasLeadingBetaCommand(content)
 }
 
-func hasLeadingBetaCommand(content gjson.Result) bool {
+func hasLeadingBetaCommand(content jsonpath.Result) bool {
 	switch {
-	case content.Type == gjson.String:
+	case content.Type == jsonpath.String:
 		_, found, _ := parseInCursorQuery(content.String(), parseLegacyBetaCommand)
 		return found
-	case content.Type == gjson.JSON && content.IsArray():
+	case content.Type == jsonpath.JSON && content.IsArray():
 		found := false
-		content.ForEach(func(_, block gjson.Result) bool {
+		content.ForEach(func(_, block jsonpath.Result) bool {
 			if block.Get("type").String() == "text" {
 				_, found, _ = parseInCursorQuery(block.Get("text").String(), parseLegacyBetaCommand)
 			}

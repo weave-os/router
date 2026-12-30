@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"sort"
 
-	"github.com/tidwall/gjson"
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 )
@@ -91,8 +91,8 @@ func (c *Client) ListModels(ctx context.Context) ([]string, error) {
 			seen[id] = struct{}{}
 			ids = append(ids, id)
 		}
-		lastID := gjson.GetBytes(body, "last_id").String()
-		if !gjson.GetBytes(body, "has_more").Bool() || lastID == "" || lastID == afterID {
+		lastID := jsonpath.GetBytes(body, "last_id").String()
+		if !jsonpath.GetBytes(body, "has_more").Bool() || lastID == "" || lastID == afterID {
 			break
 		}
 		afterID = lastID

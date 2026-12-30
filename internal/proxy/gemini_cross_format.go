@@ -11,6 +11,7 @@ import (
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/telemetry"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 	providerusage "weave-os/router/internal/usage"
 )
@@ -31,7 +32,9 @@ type geminiAttempt struct {
 }
 
 func proxyGeminiAttempt(ctx context.Context, a geminiAttempt) error {
+	translation := timing.PathFrom(ctx).Start(timing.Translation)
 	target, err := geminiAttemptTargetFor(a.env, a.r.Header, a.opts, a.nativePrep, a.decision, a.sink)
+	translation.End()
 	if err != nil {
 		a.log.Error("Failed to translate Gemini request for the target provider", "err", err, "decision_provider", a.decision.Provider)
 		return err

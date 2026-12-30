@@ -3,8 +3,7 @@ package translate
 import (
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func (e *RequestEnvelope) CoalesceDuplicateToolResults() int {
@@ -27,19 +26,19 @@ type toolResultKey struct {
 }
 
 func (e *RequestEnvelope) coalesceOpenAIToolResults() int {
-	msgs := gjson.GetBytes(e.body, "messages")
+	msgs := jsonpath.GetBytes(e.body, "messages")
 	if !msgs.IsArray() {
 		return 0
 	}
 	all := msgs.Array()
 	keys := make([]toolResultKey, len(all))
-	groups := make(map[toolResultKey][]gjson.Result)
+	groups := make(map[toolResultKey][]jsonpath.Result)
 	calls := make(map[string]int)
 	duplicated := false
 	for i, m := range all {
 		switch m.Get("role").String() {
 		case "assistant":
-			m.Get("tool_calls").ForEach(func(_, tc gjson.Result) bool {
+			m.Get("tool_calls").ForEach(func(_, tc jsonpath.Result) bool {
 				if id := tc.Get("id").String(); id != "" {
 					calls[id]++
 				}
@@ -75,13 +74,13 @@ func (e *RequestEnvelope) coalesceOpenAIToolResults() int {
 			continue
 		}
 		seen[k] = struct{}{}
-		merged, err := sjson.SetRawBytes([]byte(m.Raw), "content", []byte(mergeToolResultContents(group)))
+		merged, err := jsonpath.SetRawBytes([]byte(m.Raw), "content", []byte(mergeToolResultContents(group)))
 		if err != nil {
 			return 0
 		}
 		out = append(out, string(merged))
 	}
-	body, err := sjson.SetRawBytes(e.body, "messages", []byte("["+strings.Join(out, ",")+"]"))
+	body, err := jsonpath.SetRawBytes(e.body, "messages", []byte("["+strings.Join(out, ",")+"]"))
 	if err != nil {
 		return 0
 	}
@@ -90,7 +89,7 @@ func (e *RequestEnvelope) coalesceOpenAIToolResults() int {
 }
 
 type anthropicToolResult struct {
-	content      gjson.Result
+	content      jsonpath.Result
 	isError      bool
 	cacheControl string
 	pos          int
@@ -102,7 +101,7 @@ type anthropicCacheMarker struct {
 }
 
 func (e *RequestEnvelope) coalesceAnthropicToolResults() int {
-	msgs := gjson.GetBytes(e.body, "messages")
+	msgs := jsonpath.GetBytes(e.body, "messages")
 	if !msgs.IsArray() {
 		return 0
 	}
@@ -120,7 +119,7 @@ func (e *RequestEnvelope) coalesceAnthropicToolResults() int {
 		if !content.IsArray() {
 			continue
 		}
-		content.ForEach(func(_, block gjson.Result) bool {
+		content.ForEach(func(_, block jsonpath.Result) bool {
 			blockPos := pos
 			pos++
 			var k toolResultKey
@@ -163,7 +162,7 @@ func (e *RequestEnvelope) coalesceAnthropicToolResults() int {
 		var kept []string
 		var mergeErr error
 		blockIdx := 0
-		content.ForEach(func(_, block gjson.Result) bool {
+		content.ForEach(func(_, block jsonpath.Result) bool {
 			k := blockKeys[i][blockIdx]
 			blockIdx++
 			group := groups[k]
@@ -195,13 +194,13 @@ func (e *RequestEnvelope) coalesceAnthropicToolResults() int {
 		if len(kept) == 0 {
 			continue
 		}
-		rebuilt, err := sjson.SetRawBytes([]byte(m.Raw), "content", []byte("["+strings.Join(kept, ",")+"]"))
+		rebuilt, err := jsonpath.SetRawBytes([]byte(m.Raw), "content", []byte("["+strings.Join(kept, ",")+"]"))
 		if err != nil {
 			return 0
 		}
 		out = append(out, string(rebuilt))
 	}
-	body, err := sjson.SetRawBytes(e.body, "messages", []byte("["+strings.Join(out, ",")+"]"))
+	body, err := jsonpath.SetRawBytes(e.body, "messages", []byte("["+strings.Join(out, ",")+"]"))
 	if err != nil {
 		return 0
 	}
@@ -209,19 +208,19 @@ func (e *RequestEnvelope) coalesceAnthropicToolResults() int {
 	return removed
 }
 
-func mergeAnthropicToolResultBlock(first gjson.Result, k toolResultKey, group []anthropicToolResult, markers []anthropicCacheMarker) (string, error) {
-	contents := make([]gjson.Result, 0, len(group))
+func mergeAnthropicToolResultBlock(first jsonpath.Result, k toolResultKey, group []anthropicToolResult, markers []anthropicCacheMarker) (string, error) {
+	contents := make([]jsonpath.Result, 0, len(group))
 	isError := false
 	for _, r := range group {
 		contents = append(contents, r.content)
 		isError = isError || r.isError
 	}
-	out, err := sjson.SetRawBytes([]byte(first.Raw), "content", []byte(mergeToolResultContents(contents)))
+	out, err := jsonpath.SetRawBytes([]byte(first.Raw), "content", []byte(mergeToolResultContents(contents)))
 	if err != nil {
 		return "", err
 	}
 	if isError {
-		if out, err = sjson.SetBytes(out, "is_error", true); err != nil {
+		if out, err = jsonpath.SetBytes(out, "is_error", true); err != nil {
 			return "", err
 		}
 	}
@@ -235,7 +234,7 @@ func mergeAnthropicToolResultBlock(first gjson.Result, k toolResultKey, group []
 		if cacheMarkerBetween(markers, k, group[0].pos, r.pos) {
 			break
 		}
-		if out, err = sjson.SetRawBytes(out, "cache_control", []byte(r.cacheControl)); err != nil {
+		if out, err = jsonpath.SetRawBytes(out, "cache_control", []byte(r.cacheControl)); err != nil {
 			return "", err
 		}
 		break
@@ -263,7 +262,7 @@ func textPart(text string) string {
 	return string(jw.Bytes())
 }
 
-func mergeToolResultContents(contents []gjson.Result) string {
+func mergeToolResultContents(contents []jsonpath.Result) string {
 	allStrings := true
 	for _, c := range contents {
 		if c.IsArray() {
@@ -274,7 +273,7 @@ func mergeToolResultContents(contents []gjson.Result) string {
 	if allStrings {
 		texts := make([]string, 0, len(contents))
 		for _, c := range contents {
-			if c.Type == gjson.String && c.Str != "" {
+			if c.Type == jsonpath.String && c.Str != "" {
 				texts = append(texts, c.Str)
 			}
 		}
@@ -285,10 +284,10 @@ func mergeToolResultContents(contents []gjson.Result) string {
 	var parts []string
 	for _, c := range contents {
 		switch {
-		case c.Type == gjson.String && c.Str != "":
+		case c.Type == jsonpath.String && c.Str != "":
 			parts = append(parts, textPart(c.Str))
 		case c.IsArray():
-			c.ForEach(func(_, p gjson.Result) bool {
+			c.ForEach(func(_, p jsonpath.Result) bool {
 				parts = append(parts, p.Raw)
 				return true
 			})

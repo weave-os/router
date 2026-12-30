@@ -58,6 +58,7 @@ const earlyStopToolResultBody = `{"model":"claude-opus-4-7","stream":true,"max_t
 
 type earlyStopFixture struct {
 	svc      *proxy.Service
+	store    *fakePinStore
 	mu       sync.Mutex
 	calls    map[string]int
 	low      func(w http.ResponseWriter)
@@ -99,10 +100,11 @@ func newEarlyStopFixture(t *testing.T, mode flags.EarlyStopRedoMode) *earlyStopF
 			},
 		},
 	}
+	f.store = newFakePinStore()
 	f.svc = proxy.WithStrategyPorts(proxy.NewService(
 		&fakeRouter{decision: decision},
 		dispatch.NewClients(map[string]providers.Client{providers.ProviderAnthropic: anthropic.NewClient("test-anthropic-key", f.upstream.URL)}),
-		nil, newFakePinStore(), false, providers.ProviderAnthropic, "claude-haiku-4-5", newCaptureTelemetry()), hmm.ServingPorts()).
+		nil, f.store, false, providers.ProviderAnthropic, "claude-haiku-4-5", newCaptureTelemetry()), hmm.ServingPorts()).
 		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderAnthropic: {}}).
 		WithRetrySleep(noRetrySleep).
 		WithEarlyStopRedo(mode)
@@ -171,6 +173,8 @@ func TestProxyMessages_EarlyStopRedo_ToolCallPassesThrough(t *testing.T) {
 
 func TestProxyMessages_EarlyStopRedo_FailedRedoServesStoppedResponse(t *testing.T) {
 	f := newEarlyStopFixture(t, flags.EarlyStopRedoOn)
+	f.store.hasPin = true
+	f.store.pin.LastServedModel = earlyStopHighModel
 	f.high = func(w http.ResponseWriter) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
@@ -186,6 +190,7 @@ func TestProxyMessages_EarlyStopRedo_FailedRedoServesStoppedResponse(t *testing.
 	assert.Contains(t, out, "event: message_stop")
 	assert.NotContains(t, out, "invalid_request_error")
 	assert.Equal(t, earlyStopLowModel, rec.Header().Get(requestcontext.HeaderRouterModel))
+	assert.Equal(t, "no_pin", rec.Result().Header.Get(requestcontext.HeaderRouterSwitchReason))
 }
 
 func TestProxyMessages_EarlyStopRedo_OnlyClaudeCode(t *testing.T) {

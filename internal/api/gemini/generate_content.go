@@ -4,19 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/httpbody"
 	"weave-os/router/internal/ingress"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
+	"weave-os/router/internal/timing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/sjson"
 )
 
 const (
@@ -30,6 +31,7 @@ type GenerateContent interface {
 
 func GenerateContentHandler(svc GenerateContent, authSvc *auth.Service, vocab ingress.ErrorVocabulary) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		timing.PathFrom(c.Request.Context()).PrepareUntilDispatch()
 		log := observability.FromGin(c)
 
 		modelAction := c.Param("modelAction")
@@ -40,7 +42,7 @@ func GenerateContentHandler(svc GenerateContent, authSvc *auth.Service, vocab in
 			return
 		}
 
-		body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
+		body, err := httpbody.Read(c.Request.Context(), c.Request.Body)
 		if err != nil {
 			log.Debug("Failed to read request body", "err", err)
 			writeGeminiError(c, http.StatusBadRequest, "INVALID_ARGUMENT", "Failed to read request body.")
@@ -123,11 +125,11 @@ func injectModelAndStream(body []byte, model string, stream bool) ([]byte, error
 	if err := ingress.ValidateJSONObject(body); err != nil {
 		return nil, err
 	}
-	out, err := sjson.SetBytes(body, "model", model)
+	out, err := jsonpath.SetBytes(body, "model", model)
 	if err != nil {
 		return nil, err
 	}
-	out, err = sjson.SetBytes(out, "stream", stream)
+	out, err = jsonpath.SetBytes(out, "stream", stream)
 	if err != nil {
 		return nil, err
 	}

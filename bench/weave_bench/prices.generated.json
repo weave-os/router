@@ -1,5 +1,5 @@
 {
-  "pricing_version": "catalog-sha256:145668fd14a08e20",
+  "pricing_version": "catalog-sha256:792aebc0014e6d6a",
   "models": {
     "claude-fable-5": {
       "input_usd_per_million": 10,
@@ -85,6 +85,12 @@
       "cache_read_multiplier": 0.05,
       "cache_write_multiplier": 1.25
     },
+    "claude-opus-5-6": {
+      "input_usd_per_million": 4,
+      "output_usd_per_million": 20,
+      "cache_read_multiplier": 0.05,
+      "cache_write_multiplier": 1.25
+    },
     "claude-sonnet-4-5": {
       "input_usd_per_million": 3,
       "output_usd_per_million": 15,
@@ -104,6 +110,12 @@
       "cache_write_multiplier": 1.25
     },
     "claude-sonnet-5-5": {
+      "input_usd_per_million": 2,
+      "output_usd_per_million": 10,
+      "cache_read_multiplier": 0.05,
+      "cache_write_multiplier": 1.25
+    },
+    "claude-sonnet-5-6": {
       "input_usd_per_million": 2,
       "output_usd_per_million": 10,
       "cache_read_multiplier": 0.05,
@@ -140,9 +152,9 @@
       "cache_write_multiplier": 1.25
     },
     "deepseek/deepseek-v4.1-flash": {
-      "input_usd_per_million": 0.2,
-      "output_usd_per_million": 0.99,
-      "cache_read_multiplier": 0.03,
+      "input_usd_per_million": 0.22,
+      "output_usd_per_million": 0.66,
+      "cache_read_multiplier": 0.031818181818181815,
       "cache_write_multiplier": 1.25
     },
     "deepseek/deepseek-v4.1-flash-1017": {
@@ -710,9 +722,9 @@
       "cache_write_multiplier": 1.25
     },
     "xiaomi/mimo-v2.6-flash": {
-      "input_usd_per_million": 0.13,
+      "input_usd_per_million": 0.14,
       "output_usd_per_million": 0.28,
-      "cache_read_multiplier": 0.015384615384615385,
+      "cache_read_multiplier": 0.02,
       "cache_write_multiplier": 1.25
     },
     "xiaomi/mimo-v2.6-pro": {

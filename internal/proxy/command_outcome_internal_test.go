@@ -81,7 +81,7 @@ func TestCommandOutcomesAcrossSurfaces(t *testing.T) {
 					req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 					requestContext := ctx
 					if command.excluded {
-						requestContext = context.WithValue(ctx, requestcontext.InstallationExcludedModelsContextKey{}, []string{"claude-opus-5-5"})
+						requestContext = context.WithValue(ctx, requestcontext.InstallationExcludedModelsContextKey{}, []string{"claude-opus-5-6"})
 					}
 					switch surface {
 					case translate.FormatAnthropic:
@@ -101,7 +101,7 @@ func TestCommandOutcomesAcrossSurfaces(t *testing.T) {
 					assert.False(t, seen[outcome.ID])
 					seen[outcome.ID] = true
 					if outcome.Pin.Transition == translate.PinApplied {
-						assert.Equal(t, "claude-opus-5-5", outcome.Pin.Model)
+						assert.Equal(t, "claude-opus-5-6", outcome.Pin.Model)
 						assert.Equal(t, providers.ProviderAnthropic, outcome.Pin.Provider)
 						assert.Equal(t, "high", outcome.Pin.Effort)
 					}
@@ -124,7 +124,7 @@ func TestCommandOutcomesAcrossSurfaces(t *testing.T) {
 						if command.transition == translate.PinCleared {
 							assert.Equal(t, routingpolicy.ReasonUserUnforced, pin.Reason)
 						} else {
-							assert.Equal(t, "claude-opus-5-5", pin.Model)
+							assert.Equal(t, "claude-opus-5-6", pin.Model)
 						}
 					}
 				}
@@ -174,7 +174,7 @@ func TestAcknowledgmentWriteFailureDoesNotUndoPin(t *testing.T) {
 	pin, found, err := store.Get(context.Background(), key, forceModelSessionRole)
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, "claude-opus-5-5", pin.Model)
+	assert.Equal(t, "claude-opus-5-6", pin.Model)
 }
 
 func TestHeaderPersistenceFailureRetainsSameActionForce(t *testing.T) {
@@ -185,6 +185,6 @@ func TestHeaderPersistenceFailureRetainsSameActionForce(t *testing.T) {
 	request.Header.Set(requestcontext.ForceModelHeader, "opus:high")
 	_, model, err := svc.applyForceModelHeader(context.Background(), "", request, uuid.New(), [sessionpin.SessionKeyLen]byte{1})
 	require.NoError(t, err)
-	assert.Equal(t, "claude-opus-5-5:high", model)
+	assert.Equal(t, "claude-opus-5-6:high", model)
 	assert.Empty(t, store.pins)
 }
