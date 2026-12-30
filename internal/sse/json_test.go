@@ -105,3 +105,34 @@ func TestWriteJSONInt_LargeValue(t *testing.T) {
 
 	assert.Equal(t, "9223372036854775807", buf.String())
 }
+
+func TestAppendJSONString_MatchesWriteJSONString(t *testing.T) {
+	cases := []string{
+		"",
+		"hello",
+		`say "hi"\now`,
+		"a\nb\rc\td\x00\x08\x0c\x1f",
+		"before\u2028middle\u2029after",
+		"café 中文 🚀",
+		"bad\xffutf8\xe2\x80tail",
+		"<script>&</script>",
+	}
+	for _, s := range cases {
+		var buf bytes.Buffer
+		w := bufio.NewWriter(&buf)
+		sse.WriteJSONString(w, s)
+		require.NoError(t, w.Flush())
+
+		got := sse.AppendJSONString([]byte("prefix:"), s)
+		assert.Equal(t, "prefix:"+buf.String(), string(got), "input=%q", s)
+	}
+}
+
+func TestAppendJSONString_ZeroAllocsWithCapacity(t *testing.T) {
+	dst := make([]byte, 0, 256)
+	input := "func main() {\n\tfmt.Println(\"hello\")\n}\n"
+	allocs := testing.AllocsPerRun(100, func() {
+		dst = sse.AppendJSONString(dst[:0], input)
+	})
+	assert.Zero(t, allocs)
+}

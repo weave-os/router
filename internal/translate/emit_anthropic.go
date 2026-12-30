@@ -215,7 +215,7 @@ func joinKept(beta string, keep func(string) bool) string {
 }
 
 func (e *RequestEnvelope) buildAnthropicFromOpenAI(opts EmitOptions) []byte {
-	jw := newJSONWriter()
+	jw := newJSONWriterCap(len(e.body) + len(e.body)/2 + 256)
 	jw.Obj()
 	jw.Key("model")
 	jw.Str(opts.TargetModel)
@@ -406,7 +406,7 @@ func sourceMessageCacheControl(msg jsonpath.Result) string {
 }
 
 func buildToolResultBlock(toolUseID string, content jsonpath.Result) string {
-	jw := newJSONWriter()
+	jw := newJSONWriterCap(len(content.Raw) + len(content.Raw)/2 + len(toolUseID) + 96)
 	jw.Obj()
 	jw.Key("type")
 	jw.Str("tool_result")

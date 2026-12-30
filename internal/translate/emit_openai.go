@@ -218,7 +218,7 @@ func (e *RequestEnvelope) buildOpenAIFromAnthropic(opts EmitOptions) ([]byte, pr
 	stats.CCOnlyToolsStripped = ccFilter.ToolsRemoved
 	stats.CCTaskRemindersStripped = ccFilter.TaskRemindersRemoved
 	body, stats.ServerToolsStripped = websearch.StripServerTools(body)
-	jw := newJSONWriter()
+	jw := newJSONWriterCap(len(body) + len(body)/2 + 256)
 	jw.Obj()
 	jw.Key("model")
 	jw.Str(opts.TargetModel)
@@ -582,7 +582,7 @@ func writeOpenAIUserFromAnthropic(jw *jsonWriter, msg jsonpath.Result) {
 }
 
 func buildOpenAIToolResultMessage(block jsonpath.Result) string {
-	inner := newJSONWriter()
+	inner := newJSONWriterCap(len(block.Raw) + len(block.Raw)/2 + 64)
 	inner.Obj()
 	inner.Key("role")
 	inner.Str("tool")

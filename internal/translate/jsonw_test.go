@@ -114,3 +114,38 @@ func TestJSONWriter_StringEscaping(t *testing.T) {
 	got := string(w.Bytes())
 	require.JSONEq(t, `{"q":"say \"hello\"","bs":"back\\slash","nl":"line1\nline2"}`, got)
 }
+
+func TestJSONWriter_DeepNestingExactSeparators(t *testing.T) {
+	w := newJSONWriter()
+	const depth = 70
+	for i := 0; i < depth; i++ {
+		w.Obj()
+		w.Key("a")
+		w.Int(int64(i))
+		w.Key("next")
+	}
+	w.Arr()
+	w.Int(1)
+	w.Int(2)
+	w.EndArr()
+	for i := 0; i < depth; i++ {
+		w.EndObj()
+	}
+	got := string(w.Bytes())
+	require.Contains(t, got, `"a":63,"next":{"a":64,"next":{"a":65,"next":`)
+	require.Contains(t, got, `[1,2]`)
+}
+
+func TestJSONWriter_SmallObjectLowAllocs(t *testing.T) {
+	allocs := testing.AllocsPerRun(100, func() {
+		w := newJSONWriter()
+		w.Obj()
+		w.Key("role")
+		w.Str("tool")
+		w.Key("content")
+		w.Str("ok")
+		w.EndObj()
+		_ = w.Bytes()
+	})
+	require.LessOrEqual(t, allocs, 2.0)
+}
