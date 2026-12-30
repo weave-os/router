@@ -4,10 +4,8 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
-
 	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
@@ -75,7 +73,7 @@ func newClassifierRefusalRescue(ctx context.Context, policy classifierRescuePoli
 }
 
 func (c classifierRefusalRescue) prepare(served providers.PreparedRequest, target classifierRescueTarget) (providers.PreparedRequest, bool) {
-	body, err := sjson.SetBytes(served.Body, "model", target.decision.Model)
+	body, err := jsonpath.SetBytes(served.Body, "model", target.decision.Model)
 	if err != nil {
 		return providers.PreparedRequest{}, false
 	}
@@ -83,12 +81,12 @@ func (c classifierRefusalRescue) prepare(served providers.PreparedRequest, targe
 		return providers.PreparedRequest{}, false
 	}
 	if !target.opts.Capabilities.Supports(router.CapServerSideFallback) {
-		if body, err = sjson.DeleteBytes(body, "fallbacks"); err != nil {
+		if body, err = jsonpath.DeleteBytes(body, "fallbacks"); err != nil {
 			return providers.PreparedRequest{}, false
 		}
 	}
-	if effort := gjson.GetBytes(body, "output_config.effort").String(); effort != "" {
-		if body, err = sjson.SetBytes(body, "output_config.effort", translate.ResolveForceEffort(target.opts.Capabilities, effort)); err != nil {
+	if effort := jsonpath.GetBytes(body, "output_config.effort").String(); effort != "" {
+		if body, err = jsonpath.SetBytes(body, "output_config.effort", translate.ResolveForceEffort(target.opts.Capabilities, effort)); err != nil {
 			return providers.PreparedRequest{}, false
 		}
 	}

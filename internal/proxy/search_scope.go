@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/translate"
@@ -45,14 +46,24 @@ func (t *searchUseTracker) observe(key string, recency, decayTurns int) bool {
 	return recency == 0 || remaining > 0
 }
 
+func scopesSearchRequirement(formats ingress.Formats, reqs router.TranslationRequirements) bool {
+	return formats.ScopedSearchRequirement && reqs.CitationsOrSearch && reqs.SourceFormat != router.WireFormatGemini
+}
+
 func (s *Service) scopeSearchRequirement(sessionKey [sessionpin.SessionKeyLen]byte, env *translate.RequestEnvelope, reqs router.TranslationRequirements) router.TranslationRequirements {
-	if !s.ingress.ScopedSearchRequirement || env == nil || !reqs.CitationsOrSearch ||
-		reqs.SourceFormat == router.WireFormatGemini {
+	if env == nil || !scopesSearchRequirement(s.ingress, reqs) {
 		return reqs
 	}
 	reqs.CitationsOrSearch = s.searchUse.observe(
 		string(sessionKey[:]), env.SearchToolUseRecency(), s.ingress.SearchRequirementDecayTurns)
 	return reqs
+}
+
+func scopeTurnSearchRequirement(ctx context.Context, s *Service, sessionKey [sessionpin.SessionKeyLen]byte, env *translate.RequestEnvelope, reqs router.TranslationRequirements) router.TranslationRequirements {
+	if !scopesSearchRequirement(s.ingress, reqs) {
+		return reqs
+	}
+	return s.scopeSearchRequirement(sessionKey, searchUseEnvelope(ctx, env), reqs)
 }
 
 func searchUseEnvelope(ctx context.Context, env *translate.RequestEnvelope) *translate.RequestEnvelope {

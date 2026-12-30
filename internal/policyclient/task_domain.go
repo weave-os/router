@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"weave-os/router/internal/router/taskdomain"
+	"weave-os/router/internal/timing"
 )
 
 var taskDomainOutput = regexp.MustCompile(`^[01](,[01]){4}$`)
@@ -39,6 +40,8 @@ func NewTaskDomainClassifier(endpoint, bearer, releaseSHA256 string, client *htt
 }
 
 func (c *TaskDomainClassifier) Classify(ctx context.Context, userText string) (taskdomain.Profile, error) {
+	stage := timing.PathFrom(ctx).Start(timing.ClassifierRPC)
+	defer stage.End()
 	if userText == "" || len(userText) > taskdomain.MaxInputBytes {
 		return nil, errors.New("invalid task classifier input size")
 	}

@@ -4,8 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func openRouterSystemReminder(model string) string {
@@ -30,7 +29,7 @@ func applySystemReminderToBody(body []byte, reminder string) ([]byte, error) {
 	if reminder == "" {
 		return body, nil
 	}
-	msgsResult := gjson.GetBytes(body, "messages")
+	msgsResult := jsonpath.GetBytes(body, "messages")
 	if !msgsResult.IsArray() {
 		jw := newJSONWriter()
 		jw.Arr()
@@ -41,11 +40,11 @@ func applySystemReminderToBody(body []byte, reminder string) ([]byte, error) {
 		jw.Str(reminder)
 		jw.EndObj()
 		jw.EndArr()
-		return sjson.SetRawBytes(body, "messages", jw.Bytes())
+		return jsonpath.SetRawBytes(body, "messages", jw.Bytes())
 	}
 
 	sysIdx := -1
-	msgsResult.ForEach(func(key, value gjson.Result) bool {
+	msgsResult.ForEach(func(key, value jsonpath.Result) bool {
 		if value.Get("role").String() == "system" {
 			sysIdx = int(key.Int())
 			return false
@@ -55,7 +54,7 @@ func applySystemReminderToBody(body []byte, reminder string) ([]byte, error) {
 
 	if sysIdx >= 0 {
 		contentPath := fmt.Sprintf("messages.%d.content", sysIdx)
-		contentResult := gjson.GetBytes(body, contentPath)
+		contentResult := jsonpath.GetBytes(body, contentPath)
 
 		if contentResult.IsArray() {
 			jw := newJSONWriter()
@@ -65,10 +64,10 @@ func applySystemReminderToBody(body []byte, reminder string) ([]byte, error) {
 			jw.Key("text")
 			jw.Str(reminder)
 			jw.EndObj()
-			return sjson.SetRawBytes(body, contentPath+".-1", jw.Bytes())
+			return jsonpath.SetRawBytes(body, contentPath+".-1", jw.Bytes())
 		}
 		newContent := contentResult.String() + "\n\n" + reminder
-		return sjson.SetBytes(body, contentPath, newContent)
+		return jsonpath.SetBytes(body, contentPath, newContent)
 	}
 
 	jw := newJSONWriter()
@@ -79,10 +78,10 @@ func applySystemReminderToBody(body []byte, reminder string) ([]byte, error) {
 	jw.Key("content")
 	jw.Str(reminder)
 	jw.EndObj()
-	msgsResult.ForEach(func(_, value gjson.Result) bool {
+	msgsResult.ForEach(func(_, value jsonpath.Result) bool {
 		jw.Raw(value.Raw)
 		return true
 	})
 	jw.EndArr()
-	return sjson.SetRawBytes(body, "messages", jw.Bytes())
+	return jsonpath.SetRawBytes(body, "messages", jw.Bytes())
 }

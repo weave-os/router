@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func TestResponsesTextProgress_ReconcilesEmittedPrefix(t *testing.T) {
@@ -38,7 +38,7 @@ func TestResponsesTextProgress_ReconcilesEmittedPrefix(t *testing.T) {
 			if tt.later {
 				require.NoError(t, progress.emit(second, "later", write))
 			}
-			snapshot := gjson.Parse(tt.snapshot)
+			snapshot := jsonpath.Parse(tt.snapshot)
 			require.ErrorIs(t, progress.reconcile(first, snapshot, write), tt.wantErr)
 			require.Equal(t, tt.want, emitted.String())
 			if tt.wantErr == nil {
@@ -65,7 +65,7 @@ func TestResponsesTextProgress_RejectsMissingEmittedPart(t *testing.T) {
 				return nil
 			}
 			require.NoError(t, progress.emit(responsesTextPosition{}, "original", write))
-			require.ErrorIs(t, progress.reconcileItem(0, gjson.Parse(tt.item), write), errResponsesTextConflict)
+			require.ErrorIs(t, progress.reconcileItem(0, jsonpath.Parse(tt.item), write), errResponsesTextConflict)
 			require.Equal(t, "original", emitted.String())
 		})
 	}

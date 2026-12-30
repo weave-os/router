@@ -17,6 +17,7 @@ import (
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/routingpolicy"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 
 	"github.com/google/uuid"
@@ -309,6 +310,8 @@ func (s *Service) clearLegacyForceModelPins(
 	if s.pinStore == nil || installationID == uuid.Nil {
 		return nil
 	}
+	stage := timing.PathFrom(ctx).Start(timing.Bookkeeping)
+	defer stage.End()
 	for _, role := range forceModelClearRoles() {
 		pin, found, err := s.pinStore.Get(ctx, sessionKey, role)
 		if err != nil {
@@ -468,12 +471,16 @@ func (forceModelResolver) Resolve(model string) (string, string, bool, string) {
 
 func (forceModelResolver) Suggest(input string) string { return suggestForceModel(input) }
 
-func (r forceModelResolver) Binding(ctx context.Context, model, provider string) (string, string, bool) {
+func (r forceModelResolver) Binding(ctx context.Context, model, provider string) (string, *conversation.ForceRefusal) {
 	binding, refusal := r.reachableForcedBinding(ctx, model, provider)
 	if refusal != nil {
-		return "", refusal.Reason, true
+		cause := refusal.Cause
+		if refusal.CreditsDisabled {
+			cause = conversation.RefusedUnfunded
+		}
+		return "", &conversation.ForceRefusal{Cause: cause, Reason: refusal.Reason}
 	}
-	return binding, "", false
+	return binding, nil
 }
 
 type forceModelControls struct {

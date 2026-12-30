@@ -123,6 +123,39 @@ install "$home" --codex >/dev/null
 uninstall "$home" --claude >/dev/null
 check "an explicit --claude uninstall leaves Codex alone" grep -q 'model_providers.weave' "$home/.codex/config.toml"
 
+echo "standalone --uninstall fallback"
+
+standalone_dir="$work/standalone-install"
+mkdir -p "$standalone_dir"
+cp "$installer" "$standalone_dir/install.sh"
+set +e
+out="$(env HOME="$work/standalone-home" XDG_CACHE_HOME="$work/standalone-home/.cache" \
+  WEAVE_UNINSTALL_URL= NO_COLOR=1 bash "$standalone_dir/install.sh" --uninstall </dev/null 2>&1)"
+rc=$?
+set -e
+check "standalone --uninstall without WEAVE_UNINSTALL_URL fails closed" test "$rc" -ne 0
+check "standalone --uninstall instructs npx @weave-os/router --uninstall" has "$out" "npx @weave-os/router --uninstall"
+
+set +e
+out="$(env HOME="$work/standalone-home" XDG_CACHE_HOME="$work/standalone-home/.cache" \
+  WEAVE_UNINSTALL_URL= NO_COLOR=1 bash "$standalone_dir/install.sh" --uninstall --claude --scope project --dir "$work/my repo" </dev/null 2>&1)"
+rc=$?
+set -e
+check "standalone --uninstall with flags fails closed" test "$rc" -ne 0
+expected_dir="$(printf '%q' "$work/my repo")"
+check "standalone --uninstall retry command preserves client, scope, and dir flags" has "$out" "npx @weave-os/router --uninstall --claude --scope project --dir $expected_dir"
+
+bad_uninstall="$work/bad-uninstall.sh"
+printf '#!/usr/bin/env bash\nif then fi (\n' >"$bad_uninstall"
+set +e
+out="$(env HOME="$work/standalone-home" XDG_CACHE_HOME="$work/standalone-home/.cache" \
+  WEAVE_UNINSTALL_URL="file://$bad_uninstall" NO_COLOR=1 \
+  bash "$standalone_dir/install.sh" --uninstall </dev/null 2>&1)"
+rc=$?
+set -e
+check "WEAVE_UNINSTALL_URL rejects syntactically invalid bash via bash -n" test "$rc" -ne 0
+check "WEAVE_UNINSTALL_URL invalid bash reports validation error" has "$out" "valid bash script"
+
 echo
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

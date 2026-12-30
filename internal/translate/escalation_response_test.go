@@ -13,7 +13,11 @@ import (
 
 func TestEscalationResponsesCompletionReconstructsContinuation(t *testing.T) {
 	terminal := `{"id":"resp-2","status":"completed","output":[{"type":"reasoning","encrypted_content":"hidden"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"checking"}]},{"type":"function_call","call_id":"call-2","name":"run","arguments":"{\"command\":\"go test\"}"}]}`
-	for _, body := range []string{terminal, "event: response.completed\r\ndata: {\"type\":\"response.completed\",\"response\":" + terminal + "}\r\n\r\n"} {
+	for _, body := range []string{
+		terminal,
+		"data: {\"type\":\"response.completed\",\ndata: \"response\":" + terminal + "}\n\n",
+		"event: response.completed\r\ndata: {\"type\":\"response.completed\",\"response\":" + terminal + "}\r\n\r\n",
+	} {
 		response, err := translate.ParseEscalationResponse([]byte(body), translate.EscalationResponseResponses)
 		require.NoError(t, err)
 		assert.Equal(t, "resp-2", response.ResponseID)

@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"slices"
@@ -165,7 +166,8 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 	if err != nil {
 		return applied, err
 	}
-	if params, ok := turnrecord.BuildRouteUsageParams(turnrecord.RouteUsageParamsInput{
+	now := s.clock.Now()
+	if params, warmPrefill, ok := turnrecord.BuildRouteUsageParams(turnrecord.RouteUsageParamsInput{
 		InstallationID:   routeDecision.InstallationID,
 		SessionKey:       routeDecision.SessionKey[:],
 		PinRole:          routeDecision.PinRole,
@@ -173,7 +175,7 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 		ServedProvider:   usage.ServedProvider,
 		PriorServedModel: routeDecision.PriorServedModel,
 		DecidedAt:        routeDecision.DecidedAt,
-		Now:              s.clock.Now(),
+		Now:              now,
 		FallbackAPIKeyID: caller.apiKeyID,
 		FallbackUserID:   caller.userID,
 		TelemetryPayload: routeDecision.Telemetry,
@@ -181,6 +183,11 @@ func (r RouteUsageRecorder) applyRouteUsage(ctx context.Context, routeDecision s
 		Report:           report,
 	}); ok {
 		s.fireTelemetry(ctx, params)
+		if recorder := s.newTelemetryRecorder(); recorder != nil {
+			externalID, _ := ctx.Value(requestcontext.ExternalIDContextKey{}).(string)
+			recorder.Record(routeUsageSpan(externalID, params, warmPrefill, now))
+			recorder.Flush()
+		}
 	}
 	return applied, nil
 }
@@ -215,10 +222,18 @@ func routeUsageReportedBinding(ctx context.Context, roster, enabled, planProvide
 	decided, _ := armid.SplitEffort(routeDecision.DecidedModel)
 	aliases := requestcontext.RouteDecisionModelAliasesFromContext(ctx)
 	model := router.StripDateSuffix(returnedModelNameResolver(aliases, credentials.GatewayModelAliasMaps(credentials.ExternalKeysFromContext(ctx)))(strings.TrimSpace(reported)))
-	fallbacks := router.RouteDecisionModelsAllowedBy(routeDecisionModels(ctx, roster), allowedModelsForRequest(ctx))
 	if model == decided {
 		return routeDecision.DecidedModel, routeDecision.DecidedProvider, true
 	}
+	var telemetry turnrecord.RouteUsageTelemetry
+	if len(routeDecision.Telemetry) > 0 {
+		if err := json.Unmarshal(routeDecision.Telemetry, &telemetry); err != nil {
+			observability.FromContext(ctx).Warn("Failed to decode route usage telemetry", "err", err)
+			telemetry.OptedInModels = nil
+		}
+	}
+	models, _, _ := routeDecisionModels(ctx, roster, telemetry.OptedInModels)
+	fallbacks := router.RouteDecisionModelsAllowedBy(models, allowedModelsForRequest(ctx))
 	if !slices.Contains(fallbacks, model) {
 		return routeDecision.DecidedModel, routeDecision.DecidedProvider, false
 	}

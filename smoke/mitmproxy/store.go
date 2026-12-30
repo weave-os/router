@@ -11,8 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 type cassette struct {
@@ -64,10 +63,10 @@ var volatileBodyFields = []string{"prompt_cache_key"}
 
 func normalizeRequestBody(body []byte) []byte {
 	for _, field := range volatileBodyFields {
-		if !gjson.GetBytes(body, field).Exists() {
+		if !jsonpath.GetBytes(body, field).Exists() {
 			continue
 		}
-		out, err := sjson.DeleteBytes(body, field)
+		out, err := jsonpath.DeleteBytes(body, field)
 		if err != nil {
 			continue
 		}

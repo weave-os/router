@@ -87,10 +87,8 @@ type RescueChain struct {
 func (c *RescueChain) ArmSiblings(ctx context.Context, rescueBlocked bool) context.Context {
 	env := c.Env
 	ctx = c.Funding.WithSiblingFunding(ctx, c.Decision)
-	c.SiblingDecisions = c.Funding.PaidRescueDecisions(ctx, c.Routing.SiblingFailoverDecisions(ctx, c.Routing.RescueBasis(c.Decision, c.RouteRes), c.OverflowEstimate, env.SignatureTokenSavings(), c.OutputReserve))
-	c.SiblingViable = len(c.SiblingDecisions) > 0 &&
-		!rescueBlocked &&
-		c.Routing.SiblingRescueAllowed(ctx, c.Routing.GatewaySiblingAllowed(ctx, c.SiblingDecisions[0]))
+	c.SiblingDecisions = c.Routing.SiblingFailoverDecisions(ctx, c.Routing.RescueBasis(c.Decision, c.RouteRes), c.OverflowEstimate, env.SignatureTokenSavings(), c.OutputReserve)
+	c.SiblingViable = len(c.SiblingDecisions) > 0 && !rescueBlocked
 	c.SubscriptionOnlySibling = c.SiblingViable && !c.Routing.ShouldFailover(ctx) &&
 		!c.Routing.GatewaySiblingAllowed(ctx, c.SiblingDecisions[0]) && c.Credentials.SubscriptionSiblingAllowed(ctx)
 	c.OverflowRescue = c.Routing.OverflowRescueDecisions(ctx, c.Decision, c.OverflowEstimate, env.SignatureTokenSavings(), c.OutputReserve)
@@ -174,6 +172,7 @@ func (c *RescueChain) SiblingRescue(ctx context.Context) {
 		rescueOrder = c.OverflowRescue
 	}
 	c.SiblingRescueOwed = (c.SiblingViable || overflowRescued) && !c.BaselineAttempted && !c.DeferredErrFlushed &&
+		c.Funding.SiblingFundingAllowedAfterPrimary(ctx) &&
 		(!c.ExplicitRequestedModel || !c.Credentials.IsSubscriptionPoolError(c.ProxyErr)) &&
 		(!c.SubscriptionOnlySibling || c.Credentials.SubscriptionPoolUnavailable(ctx, c.Decision.Provider, c.Decision.Model))
 	if c.SiblingRescueOwed && c.ProxyErr != nil && !preludeBuf.Committed() &&

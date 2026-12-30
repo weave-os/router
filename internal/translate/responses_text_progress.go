@@ -6,7 +6,7 @@ import (
 	"errors"
 	"hash"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 var (
@@ -98,9 +98,9 @@ func (s *responsesTextProgress) emittedPart(p responsesTextPosition) *responsesE
 	return nil
 }
 
-func (s *responsesTextProgress) reconcile(p responsesTextPosition, snapshot gjson.Result, write func(responsesTextPosition, string) error) error {
+func (s *responsesTextProgress) reconcile(p responsesTextPosition, snapshot jsonpath.Result, write func(responsesTextPosition, string) error) error {
 	part := s.emittedPart(p)
-	if snapshot.Type != gjson.String {
+	if snapshot.Type != jsonpath.String {
 		if part != nil {
 			return errResponsesTextConflict
 		}
@@ -116,7 +116,7 @@ func (s *responsesTextProgress) reconcile(p responsesTextPosition, snapshot gjso
 	return s.emit(p, text, write)
 }
 
-func (s *responsesTextProgress) reconcileItem(index int, item gjson.Result, write func(responsesTextPosition, string) error) error {
+func (s *responsesTextProgress) reconcileItem(index int, item jsonpath.Result, write func(responsesTextPosition, string) error) error {
 	content := item.Get("content")
 	if !content.IsArray() {
 		return nil
@@ -129,7 +129,7 @@ func (s *responsesTextProgress) reconcileItem(index int, item gjson.Result, writ
 	for partIndex, part := range parts {
 		p := responsesTextPosition{item: index, part: partIndex}
 		text := part.Get("text")
-		if responsesContentType(part.Get("type").String()) != responsesOutputText || text.Type != gjson.String {
+		if responsesContentType(part.Get("type").String()) != responsesOutputText || text.Type != jsonpath.String {
 			if tracked != nil && tracked.parts[partIndex] != nil {
 				return errResponsesTextConflict
 			}
@@ -153,18 +153,18 @@ func (s *responsesTextProgress) matchesPrefix(part *responsesEmittedText, text s
 }
 
 func responsesPositionFromEvent(data []byte) responsesTextPosition {
-	return responsesTextPosition{item: int(gjson.GetBytes(data, "output_index").Int()), part: int(gjson.GetBytes(data, "content_index").Int())}
+	return responsesTextPosition{item: int(jsonpath.GetBytes(data, "output_index").Int()), part: int(jsonpath.GetBytes(data, "content_index").Int())}
 }
 
-func responsesCheckpointText(data []byte) gjson.Result {
-	if responsesEventType(gjson.GetBytes(data, "type").String()) == responsesOutputTextDone {
-		return gjson.GetBytes(data, "text")
+func responsesCheckpointText(data []byte) jsonpath.Result {
+	if responsesEventType(jsonpath.GetBytes(data, "type").String()) == responsesOutputTextDone {
+		return jsonpath.GetBytes(data, "text")
 	}
-	part := gjson.GetBytes(data, "part")
+	part := jsonpath.GetBytes(data, "part")
 	if responsesContentType(part.Get("type").String()) == responsesOutputText {
 		return part.Get("text")
 	}
-	return gjson.Result{}
+	return jsonpath.Result{}
 }
 
 func isResponsesTextIntegrityError(err error) bool {

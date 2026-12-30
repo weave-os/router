@@ -30,7 +30,7 @@ func TestStripHistoricalCommands_ChatHistory(t *testing.T) {
 	require.NoError(t, err)
 	env, err := ParseOpenAI(body)
 	require.NoError(t, err)
-	removed, err := env.StripHistoricalCommands()
+	removed, err := env.StripHistoricalCommands(false)
 	require.NoError(t, err)
 	assert.Equal(t, 7, removed, "every directive before the first kept user turn goes with its ack")
 	msgs := gjson.GetBytes(env.body, "messages").Array()
@@ -63,7 +63,7 @@ func TestStripHistoricalCommands_AnthropicBlocks(t *testing.T) {
 	require.NoError(t, err)
 	env, err := ParseAnthropic(body)
 	require.NoError(t, err)
-	removed, err := env.StripHistoricalCommands()
+	removed, err := env.StripHistoricalCommands(false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, removed)
 	msgs := gjson.GetBytes(env.body, "messages").Array()
@@ -83,7 +83,7 @@ func TestStripHistoricalCommands_NoDirectivesIsByteIdentical(t *testing.T) {
 	require.NoError(t, err)
 	env, err := ParseOpenAI(body)
 	require.NoError(t, err)
-	removed, err := env.StripHistoricalCommands()
+	removed, err := env.StripHistoricalCommands(false)
 	require.NoError(t, err)
 	assert.Equal(t, 0, removed)
 	assert.Equal(t, body, env.body)
@@ -97,7 +97,7 @@ func TestStripHistoricalCommands_OpeningDirectiveKeepsThreadDiscriminator(t *tes
 	require.NoError(t, err)
 	require.Equal(t, "/fm astra", env.ThreadDiscriminatorText())
 
-	removed, err := env.StripHistoricalCommands()
+	removed, err := env.StripHistoricalCommands(false)
 	require.NoError(t, err)
 	assert.Equal(t, 2, removed)
 	assert.Equal(t, "now write the parser", env.FirstUserMessageText())
@@ -113,7 +113,7 @@ func TestStripHistoricalCommands_OpeningMixedMessageKeepsRemainder(t *testing.T)
 		`{"role":"assistant","content":"done"},` +
 		`{"role":"user","content":"thanks"}]}`))
 	require.NoError(t, err)
-	removed, err := env.StripHistoricalCommands()
+	removed, err := env.StripHistoricalCommands(false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, removed)
 	msgs := gjson.GetBytes(env.body, "messages").Array()
@@ -129,7 +129,7 @@ func TestStripHistoricalCommands_OpeningDirectiveKeepsAssistantToolCall(t *testi
 		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]},` +
 		`{"role":"user","content":"now write the parser"}]}`))
 	require.NoError(t, err)
-	_, err = env.StripHistoricalCommands()
+	_, err = env.StripHistoricalCommands(false)
 	require.NoError(t, err)
 	msgs := gjson.GetBytes(env.body, "messages").Array()
 	require.Len(t, msgs, 3)
@@ -186,7 +186,7 @@ func TestStripHistoricalCommands_SkillExecKeepsOtherContentAndTools(t *testing.T
 				env, err = ParseAnthropic(body)
 			}
 			require.NoError(t, err)
-			_, err = env.StripHistoricalCommands()
+			_, err = env.StripHistoricalCommands(false)
 			require.NoError(t, err)
 			assert.Equal(t, "read source", env.FirstUserMessageText())
 			assert.NotContains(t, string(env.body), "call_skill")
@@ -197,6 +197,31 @@ func TestStripHistoricalCommands_SkillExecKeepsOtherContentAndTools(t *testing.T
 			assert.Contains(t, string(env.body), "ordinary output")
 			assert.Contains(t, string(env.body), "source")
 			assert.Len(t, gjson.GetBytes(env.body, "messages").Array(), 6)
+		})
+	}
+}
+
+func TestWeaveSubagentsInjectedReminder(t *testing.T) {
+	const reminder = "<system-reminder>keep this context</system-reminder>"
+	for _, action := range []string{"on", "off"} {
+		t.Run(action, func(t *testing.T) {
+			text := reminder + "\n/weave-subagents " + action
+			body, err := json.Marshal(map[string]any{"messages": []any{
+				map[string]any{"role": "user", "content": []any{map[string]string{"type": "text", "text": text}}},
+			}})
+			require.NoError(t, err)
+			env, err := ParseAnthropic(body)
+			require.NoError(t, err)
+			got, found := env.ExtractWeaveSubagents()
+			assert.True(t, found)
+			assert.Equal(t, action, got)
+			assert.Equal(t, reminder, gjson.GetBytes(env.body, "messages.0.content.0.text").String())
+
+			history, err := ParseAnthropic([]byte(`{"messages":[{"role":"user","content":"` + reminder + `\n/weave-subagents ` + action + `"},{"role":"assistant","content":"ok"},{"role":"user","content":"next"}]}`))
+			require.NoError(t, err)
+			_, err = history.StripHistoricalCommands(true)
+			require.NoError(t, err)
+			assert.Equal(t, reminder, gjson.GetBytes(history.body, "messages.0.content").String())
 		})
 	}
 }

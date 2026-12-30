@@ -77,7 +77,7 @@ func sseDataContaining(body, needle string) (string, bool) {
 			return "", false
 		}
 		buf = buf[n:]
-		if _, data := sse.ParseEvent(event); strings.Contains(string(data), needle) {
+		if _, data := sse.ParseJSONEvent(event); strings.Contains(string(data), needle) {
 			return string(data), true
 		}
 	}

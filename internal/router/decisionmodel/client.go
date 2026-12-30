@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/timing"
 )
 
 const Model = "typesafe/jev-1.13"
@@ -120,6 +121,8 @@ type classifyResponse struct {
 }
 
 func (c *Client) Classify(ctx context.Context, state State, ids []QuestionID) (map[QuestionID]Answer, error) {
+	stage := timing.PathFrom(ctx).Start(timing.ClassifierRPC)
+	defer stage.End()
 	asked := make(map[QuestionID]question, len(ids))
 	for _, id := range ids {
 		asked[id] = questions[id]

@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/openai"
@@ -178,7 +178,7 @@ func checkpointTermination(body, surface string) (int, string, string) {
 		if !found {
 			continue
 		}
-		if providerError := gjson.Get(data, "error"); providerError.IsObject() {
+		if providerError := jsonpath.Get(data, "error"); providerError.IsObject() {
 			errors++
 			switch providerError.Get("message").String() {
 			case "upstream Responses text snapshot differs from emitted text":
@@ -191,7 +191,7 @@ func checkpointTermination(body, surface string) (int, string, string) {
 		if surface == "messages" {
 			path = "delta.stop_reason"
 		}
-		if reason := gjson.Get(data, path).String(); reason != "" {
+		if reason := jsonpath.Get(data, path).String(); reason != "" {
 			stop = reason
 		}
 	}

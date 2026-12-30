@@ -5,17 +5,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"weave-os/router/internal/httpbody"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/policyregistry"
 	"weave-os/router/internal/refusal"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/subscriptions/entitlement"
+	"weave-os/router/internal/timing"
 )
 
 type TestPlanAdmitter interface {
@@ -39,7 +40,11 @@ func WithServingAdmission(cfg *ServingAdmissionConfig) gin.HandlerFunc {
 		return func(c *gin.Context) { c.Next() }
 	}
 	return func(c *gin.Context) {
-		body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
+		started := time.Now()
+		body, err := httpbody.Read(c.Request.Context(), c.Request.Body)
+		bodyRead := time.Since(started)
+		stage := timing.PathFrom(c.Request.Context()).Start(timing.Admission)
+		defer stage.End()
 		if err != nil {
 			observability.FromGin(c).Debug("Worker admission body read failed", "method", c.Request.Method, "err", err)
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_request_body"})
@@ -50,13 +55,13 @@ func WithServingAdmission(cfg *ServingAdmissionConfig) gin.HandlerFunc {
 			return
 		}
 		if c.Request.Method == http.MethodPost {
-			var requestObject map[string]json.RawMessage
-			if len(bytes.TrimSpace(body)) == 0 || json.Unmarshal(body, &requestObject) != nil || requestObject == nil {
+			trimmed := bytes.TrimSpace(body)
+			if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(body) {
 				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "invalid_request_body"})
 				return
 			}
 		}
-		c.Request.Body = io.NopCloser(bytes.NewReader(body))
+		c.Request.Body = httpbody.Buffered(body)
 		if rejectMisdirectedChannelModel(c, cfg, body) {
 			return
 		}
@@ -66,13 +71,16 @@ func WithServingAdmission(cfg *ServingAdmissionConfig) gin.HandlerFunc {
 			abortRefusal(c, refusal.InvalidKey, nil)
 			return
 		}
-		assertion, err := directAssertion(c.Request.Context(), cfg, installation.ID, key.ID, c.Request, body)
+		release := cfg.Cache.ForRequest(c.Request.Context())
+		assertion, decisionTime, bindingTime, err := directAssertion(c.Request.Context(), cfg, release, installation.ID, key.ID, c.Request, body)
 		if err != nil {
-			observability.FromGin(c).Warn("Worker admission rejected", "err", err)
+			observability.FromGin(c).Warn("Worker admission rejected", "err", err, "decision_ms", decisionTime.Milliseconds(), "resolve_binding_ms", bindingTime.Milliseconds())
 			abortAdmissionRejected(c, cfg, err)
 			return
 		}
-		snapshot, err := cfg.Cache.Snapshot(c.Request.Context(), assertion.Admission)
+		snapshotStart := time.Now()
+		snapshot, err := release.Snapshot(c.Request.Context(), assertion.Admission)
+		snapshotTime := time.Since(snapshotStart)
 		if err != nil {
 			observability.FromGin(c).Error("Admitted worker snapshot unavailable", "target", assertion.Admission.Target, "activation_id", assertion.Admission.ActivationID, "release_sha256", assertion.Admission.Selection.Release.SHA256, "err", err)
 			abortRefusal(c, refusal.ServingSnapshotUnavailable, nil)
@@ -99,14 +107,24 @@ func WithServingAdmission(cfg *ServingAdmissionConfig) gin.HandlerFunc {
 			return
 		}
 		recordCtx, cancelRecord := context.WithTimeout(ctx, 5*time.Second)
+		recordStart := time.Now()
 		err = cfg.Attribution.RecordServingRequest(recordCtx, requestID, assertion)
 		cancelRecord()
+		log.Info("Worker admission timing",
+			"body_read_ms", bodyRead.Milliseconds(),
+			"decision_ms", decisionTime.Milliseconds(),
+			"resolve_binding_ms", bindingTime.Milliseconds(),
+			"snapshot_ms", snapshotTime.Milliseconds(),
+			"attribution_ms", time.Since(recordStart).Milliseconds(),
+			"total_ms", time.Since(started).Milliseconds(),
+		)
 		if err != nil {
 			log.Error("Managed worker request attribution failed", "err", err)
 			abortRefusal(c, refusal.ServingAttributionUnavailable, nil)
 			return
 		}
 		c.Request = c.Request.WithContext(ctx)
+		stage.End()
 		c.Next()
 	}
 }

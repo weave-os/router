@@ -36,10 +36,9 @@ func TestExtractClientCredentials_Google(t *testing.T) {
 	assert.Equal(t, []byte("goog-client-key"), creds.APIKey)
 }
 
-// Makora/Together were missing from the old literal Bearer-branch list, so a
-// client-supplied key was dropped; keying off the translation family fixes it.
+// Every OpenAI-compatible provider should accept client bearer credentials.
 func TestExtractClientCredentials_OpenAICompatBearer(t *testing.T) {
-	for _, provider := range []string{"makora", "together"} {
+	for _, provider := range []string{"deepinfra", "together"} {
 		t.Run(provider, func(t *testing.T) {
 			headers := http.Header{"Authorization": []string{"Bearer sk-oss-client"}}
 			creds := requestcontext.ExtractClientCredentials(provider, headers)

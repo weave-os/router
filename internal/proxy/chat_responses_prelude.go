@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
@@ -95,6 +96,9 @@ func (p *chatResponsesPrelude) selectProtocol(ctx context.Context, d chatRespons
 	if initialNativeResponses {
 		responsesPreludeWillEmit = d.stream && requestcontext.SupportsResponsesTerminalSurfaces(d.facts.Client.ClientApp) && d.marker != ""
 	}
+	if subscriptionStateModelsEnabled(ctx) && !requestcontext.SupportsResponsesTerminalSurfaces(d.facts.Client.ClientApp) {
+		responsesPreludeWillEmit = false
+	}
 	return initialNativeResponses, responsesPreludeWillEmit
 }
 
@@ -103,9 +107,20 @@ func (p *chatResponsesPrelude) wrapResponsesNotice(ctx context.Context, d chatRe
 	if !ok {
 		return nil
 	}
+	conversation := jsonpath.GetBytes(p.responsesBody, "conversation")
+	if conversation.Str != "" || conversation.Get("id").Str != "" {
+		rw.PreserveNativeConversationCompletion()
+		p.responsesNotices.preserveNativeConversationCompletion = true
+	}
 	var noticeErr error
 	rw.WrapInner(func(inner http.ResponseWriter) http.ResponseWriter {
 		p.responsesPreludeBuf = newPreludeBuffer(inner)
+		p.responsesPreludeBuf.OnDiscard = func() {
+			p.responsesNotices.discardUncommitted()
+			if !p.responsesPreludeBuf.PreludeSent() {
+				rw.ResetUncommitted()
+			}
+		}
 		preludeNotice := d.notice
 		if initialNativeResponses && !d.firstRouted && !requestcontext.SupportsResponsesTerminalSurfaces(d.facts.Client.ClientApp) {
 			preludeNotice.Text = ""

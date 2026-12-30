@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/httputil"
 	"weave-os/router/internal/requestcontext"
@@ -81,12 +81,12 @@ func rewriteModelField(body []byte, modelIDMap map[string]string) []byte {
 	if len(modelIDMap) == 0 || len(body) == 0 {
 		return body
 	}
-	model := gjson.GetBytes(body, "model").String()
+	model := jsonpath.GetBytes(body, "model").String()
 	upstream, ok := modelIDMap[model]
 	if !ok {
 		return body
 	}
-	out, err := sjson.SetBytes(body, "model", upstream)
+	out, err := jsonpath.SetBytes(body, "model", upstream)
 	if err != nil {
 		return body
 	}
@@ -322,23 +322,23 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 		upstream.Header.Set("accept", v)
 	}
 
-	t := timing.TimingFrom(ctx)
-	t.StampUpstreamRequest()
+	attempt := timing.BeginUpstream(ctx)
+	defer attempt.End()
 	resp, err := c.httpFor(body).Do(upstream)
 	if err != nil {
 		return fmt.Errorf("upstream call: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	t.StampUpstreamHeaders()
+	attempt.StampUpstreamHeaders()
 	providers.ObserveUpstreamHeaders(ctx, resp.Header)
 
 	if resp.StatusCode >= 400 {
 		bufBody, totalRead, drainErr := httputil.ReadCapped(resp.Body, providers.MaxBufferedErrorBytes)
 		if len(bufBody) > 0 {
-			t.StampUpstreamFirstByte()
+			attempt.StampUpstreamFirstByte()
 		}
 		if drainErr == nil {
-			t.StampUpstreamEOF()
+			attempt.StampUpstreamEOF()
 		}
 		httputil.LogUpstreamStatus(
 			ctx,
@@ -361,9 +361,9 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 		}
 	}
 
-	streamBody := io.Reader(resp.Body)
+	streamBody := httputil.ObserveOutput(resp.Body, attempt, resp.Header, providers.FamilyAnthropic, prep.Endpoint)
 	if strings.HasPrefix(strings.ToLower(resp.Header.Get("content-type")), "text/event-stream") {
-		streamBody, err = inspectSSEPrelude(ctx, cancel, c.idleTimeout(), resp.Body, t)
+		streamBody, err = inspectSSEPrelude(ctx, cancel, c.idleTimeout(), streamBody, attempt.Timing)
 		if err != nil {
 			var buffered *providers.UpstreamErrorResponse
 			if errors.As(err, &buffered) {
@@ -403,7 +403,7 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 		}
 	}
 
-	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), streamBody, resp.StatusCode, w, t)
+	return httputil.StreamBody(ctx, cancel, c.idleTimeout(), streamBody, resp.StatusCode, w, attempt.Timing)
 }
 
 func (c *Client) Passthrough(ctx context.Context, prep providers.PreparedRequest, w http.ResponseWriter, r *http.Request) error {
@@ -414,12 +414,12 @@ func (c *Client) Passthrough(ctx context.Context, prep providers.PreparedRequest
 		return errInboundSubscriptionRelay
 	}
 	passthroughBase := requestcontext.EffectiveBaseURL(ctx, c.baseURL)
-	url := passthroughBase + r.URL.Path
-	if r.URL.RawQuery != "" {
-		url += "?" + r.URL.RawQuery
+	upstreamURL, err := buildPassthroughURL(passthroughBase, r.URL)
+	if err != nil {
+		return fmt.Errorf("build upstream passthrough request: %w", err)
 	}
 
-	upstream, err := http.NewRequestWithContext(ctx, r.Method, url, bytes.NewReader(prep.Body))
+	upstream, err := http.NewRequestWithContext(ctx, r.Method, upstreamURL, bytes.NewReader(prep.Body))
 	if err != nil {
 		return fmt.Errorf("build upstream passthrough request: %w", err)
 	}
@@ -464,4 +464,59 @@ func upstreamErrorLogMessage(viaGateway bool, direct string) string {
 		return "Upstream gateway returned error status"
 	}
 	return direct
+}
+
+func buildPassthroughURL(baseURL string, reqURL *url.URL) (string, error) {
+	if reqURL == nil {
+		return "", errors.New("passthrough request URL is nil")
+	}
+	if err := validatePassthroughPath(reqURL.Path, reqURL.RawPath); err != nil {
+		return "", err
+	}
+	base, err := url.Parse(baseURL)
+	if err != nil {
+		return "", fmt.Errorf("parse passthrough base URL: %w", err)
+	}
+	if base.Scheme == "" || base.Host == "" {
+		return "", errors.New("passthrough base URL must include scheme and host")
+	}
+	if base.RawPath != "" {
+		trimmedRaw := strings.TrimRight(base.RawPath, "/")
+		strippedSlashes := len(base.RawPath) - len(trimmedRaw)
+		base.Path = base.Path[:len(base.Path)-strippedSlashes] + reqURL.Path
+		base.RawPath = trimmedRaw + (&url.URL{Path: reqURL.Path}).EscapedPath()
+	} else {
+		base.Path = strings.TrimRight(base.Path, "/") + reqURL.Path
+	}
+	base.RawQuery = reqURL.RawQuery
+	base.Fragment = ""
+	return base.String(), nil
+}
+
+func validatePassthroughPath(path, rawPath string) error {
+	if !strings.HasPrefix(path, "/") {
+		return errors.New("passthrough path must start with /")
+	}
+	if strings.ContainsAny(path, "\\?#") {
+		return errors.New("passthrough path contains disallowed characters")
+	}
+	for i := 0; i < len(path); i++ {
+		if path[i] < 0x20 || path[i] == 0x7f {
+			return errors.New("passthrough path contains control characters")
+		}
+	}
+	for _, seg := range strings.Split(path, "/") {
+		if seg == "." || seg == ".." {
+			return errors.New("passthrough path contains dot segment")
+		}
+	}
+	if rawPath != "" {
+		lowerRaw := strings.ToLower(rawPath)
+		for _, forbidden := range []string{"%2f", "%5c", "%3f", "%23"} {
+			if strings.Contains(lowerRaw, forbidden) {
+				return errors.New("passthrough raw path contains encoded delimiter")
+			}
+		}
+	}
+	return nil
 }

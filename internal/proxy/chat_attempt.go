@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/routingpolicy"
 
 	"weave-os/router/internal/dispatch"
@@ -18,8 +19,6 @@ import (
 	"weave-os/router/internal/translate"
 	"weave-os/router/internal/translate/toolcheck"
 	providerusage "weave-os/router/internal/usage"
-
-	"github.com/tidwall/sjson"
 )
 
 type chatAttemptDeps struct {
@@ -53,7 +52,16 @@ type chatAttemptDeps struct {
 }
 
 func prepareResponsesTargetNotice(ctx context.Context, deps chatAttemptDeps, target router.Decision, targetMarker string, targetNotice translate.RouterNotice, fundingCtx context.Context) error {
-	if !deps.isResponses || (targetMarker == "" && !deps.firstRouted) || deps.responseSwitch.passthrough() && !deps.firstRouted && !requestcontext.SupportsResponsesTerminalSurfaces(deps.facts.Client.ClientApp) {
+	if !deps.isResponses || deps.responseSwitch.passthrough() && !deps.firstRouted && !requestcontext.SupportsResponsesTerminalSurfaces(deps.facts.Client.ClientApp) {
+		return nil
+	}
+	if targetMarker == "" && !deps.firstRouted {
+		if deps.responsesPreludeBuf == nil || deps.responsesPreludeBuf.PreludeSent() {
+			return nil
+		}
+		if _, err := deps.responsesNotices.prepare(ctx, deps.responsesPreludeBuf, deps.responsesPreludeBuf, translate.FormatOpenAIResponses, deps.env.Stream(), translate.RouterNotice{}); err != nil {
+			return fmt.Errorf("reset Responses router notice: %w", err)
+		}
 		return nil
 	}
 	if fundingPending(fundingCtx, seatAdmissionOf(deps.svc), target.Provider, target.Model) {
@@ -78,7 +86,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 			var prep providers.PreparedRequest
 			switch surface {
 			case surfaceResponsesNative:
-				outBody, setErr := sjson.SetBytes(deps.responsesBody, "model", d.Model)
+				outBody, setErr := jsonpath.SetBytes(deps.responsesBody, "model", d.Model)
 				if setErr != nil {
 					deps.log.Error("Failed to set routed model on Codex Responses body", "err", setErr, "decision_model", d.Model)
 					return fmt.Errorf("set codex model: %w", setErr)
@@ -116,9 +124,9 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 				*deps.fastServed = attemptOpts.FastMode
 				var emitErr error
 				if surface == surfaceResponsesTranslated {
-					prep, emitErr = deps.env.PrepareOpenAIResponses(deps.request.Header, attemptOpts)
+					prep, emitErr = timedTranslation(actx, deps.env.PrepareOpenAIResponses, deps.request.Header, attemptOpts)
 				} else {
-					prep, emitErr = routingpolicy.PrepareOpenAIForTurn(deps.env, deps.request.Header, attemptOpts, deps.routeRes.TurnType)
+					prep, emitErr = timedTurnTranslation(actx, routingpolicy.PrepareOpenAIForTurn, deps.env, deps.request.Header, attemptOpts, deps.routeRes.TurnType)
 				}
 				if emitErr != nil {
 					deps.log.Error("Failed to emit OpenAI body", "err", emitErr,
@@ -192,18 +200,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 			if nativeTerminal != nil && nativeTerminal.Observed() && errors.Is(err, context.Canceled) {
 				err = nil
 			}
-			if seedToolCalls != nil {
-				err = finalizeAfterProxy(err, seedToolCalls.Finalize)
-				if n := seedToolCalls.ConvertedToolCalls(); n > 0 {
-					deps.log.Warn("Recovered tool calls from Seed text markup",
-						"model", d.Model,
-						"provider", d.Provider,
-						"tool_calls", n)
-				}
-			}
-			if err == nil && chatTerminal != nil {
-				err = chatTerminal.StreamErr()
-			}
+			err = finalizeChatStream(err, chatTerminal, seedToolCalls, deps.log, d)
 			if err != nil && surface != surfaceResponsesNative && deps.env.Stream() && deps.preludeBuf.Committed() {
 				_ = emitOpenAISSEErrorEvent(deps.sink, attributeStreamError(actx, d.Provider, err))
 			}
@@ -238,6 +235,9 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 			}
 			if releaseErr := refusalGate.finalizeAttempt(err); releaseErr != nil && (err == nil || providers.IsUpstreamCyberPolicyRefusal(releaseErr)) {
 				err = releaseErr
+			}
+			if delivery, ok := noticeSink.(*translate.NoticeDelivery); ok && err == nil && chatTerminal != nil {
+				err = finalizeNativeJSON(delivery, deps.preludeBuf, deps.responseWriter)
 			}
 			if err != nil && refusalGate.holdFailure && refusalGate.releaseEvent != "" {
 				deps.log.Warn("Held Responses stream released before upstream failure",
@@ -292,7 +292,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 		}, nil
 	case providers.FamilyGemini:
 		*deps.crossFormat = true
-		prep, emitErr := deps.env.PrepareGemini(deps.request.Header, targetOpts)
+		prep, emitErr := timedTranslation(ctx, deps.env.PrepareGemini, deps.request.Header, targetOpts)
 		if emitErr != nil {
 			deps.log.Error("Failed to translate OpenAI request to Gemini format", "err", emitErr)
 			return nil, fmt.Errorf("translate openai request to gemini: %w", emitErr)
@@ -332,7 +332,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 		}, nil
 	case providers.FamilyAnthropic:
 		*deps.crossFormat = true
-		prep, emitErr := deps.env.PrepareAnthropic(deps.request.Header, targetOpts)
+		prep, emitErr := timedTranslation(ctx, deps.env.PrepareAnthropic, deps.request.Header, targetOpts)
 		if emitErr != nil {
 			deps.log.Error("Failed to translate OpenAI request to Anthropic format", "err", emitErr)
 			return nil, fmt.Errorf("translate openai request: %w", emitErr)
@@ -377,7 +377,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 			attemptPrep := prep
 			if attemptOpts.FastMode != targetOpts.FastMode {
 				var emitErr error
-				attemptPrep, emitErr = deps.env.PrepareAnthropic(deps.request.Header, attemptOpts)
+				attemptPrep, emitErr = timedTranslation(actx, deps.env.PrepareAnthropic, deps.request.Header, attemptOpts)
 				if emitErr != nil {
 					deps.log.Error("Failed to re-translate OpenAI request to Anthropic format for fast-tier change", "err", emitErr)
 					return fmt.Errorf("translate openai request: %w", emitErr)
@@ -385,7 +385,7 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 			}
 			finalize, rawErr := dispatchAnthropic(actx, d, p, attemptPrep, attemptOpts.FastMode)
 			rawErr, _ = retryAnthropicStandardSpeed(deps.log, deps.preludeBuf, d, attemptOpts, rawErr, func(standardOpts translate.EmitOptions) (func() error, error) {
-				standardPrep, emitErr := deps.env.PrepareAnthropic(deps.request.Header, standardOpts)
+				standardPrep, emitErr := timedTranslation(actx, deps.env.PrepareAnthropic, deps.request.Header, standardOpts)
 				if emitErr != nil {
 					return nil, emitErr
 				}
@@ -400,4 +400,20 @@ func buildChatAttempt(ctx context.Context, deps chatAttemptDeps, target router.D
 	default:
 		return nil, fmt.Errorf("%w: %s (no translation path defined)", ErrProviderNotConfigured, target.Provider)
 	}
+}
+
+func finalizeChatStream(err error, chatTerminal *dispatch.StreamTerminalObserver, seedToolCalls *translate.SeedToolCallChatWriter, log *slog.Logger, d router.Decision) error {
+	if err == nil && chatTerminal != nil {
+		err = chatTerminal.Finalize()
+	}
+	if seedToolCalls != nil {
+		err = finalizeAfterProxy(err, seedToolCalls.Finalize)
+		if n := seedToolCalls.ConvertedToolCalls(); n > 0 {
+			log.Warn("Recovered tool calls from Seed text markup",
+				"model", d.Model,
+				"provider", d.Provider,
+				"tool_calls", n)
+		}
+	}
+	return err
 }

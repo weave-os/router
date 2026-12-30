@@ -8,11 +8,10 @@ import (
 	"strings"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/requestcontext"
+	"weave-os/router/internal/sse"
 	"weave-os/router/internal/translate"
-
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 const routerResponseHeaderPrefix = "X-Router-"
@@ -42,7 +41,7 @@ func WithBlindExperimentWriter(ctx context.Context, w http.ResponseWriter, body 
 		return w, func() {}
 	}
 	bw := &blindExperimentWriter{ResponseWriter: w}
-	if requested := gjson.GetBytes(body, "model").String(); blind && clientModelIDPattern.MatchString(requested) {
+	if requested := jsonpath.GetBytes(body, "model").String(); blind && clientModelIDPattern.MatchString(requested) {
 		bw.model = requested
 	}
 	return bw, bw.finish
@@ -144,41 +143,45 @@ func rewriteSSEModel(events []byte, model string) []byte {
 	if !bytes.Contains(events, []byte(`"model"`)) && !bytes.Contains(events, []byte(`"weave_cost"`)) {
 		return events
 	}
-	lines := bytes.Split(events, []byte("\n"))
-	for i, line := range lines {
-		payload, ok := bytes.CutPrefix(line, []byte("data:"))
-		if !ok {
+	out := make([]byte, 0, len(events))
+	eventBytes := 0
+	for line := range bytes.Lines(events) {
+		if !bytes.Equal(line, []byte("\n")) && !bytes.Equal(line, []byte("\r\n")) {
+			eventBytes += len(line)
 			continue
 		}
-		trimmed := bytes.TrimLeft(payload, " ")
-		hadCR := bytes.HasSuffix(trimmed, []byte("\r"))
-		trimmed = bytes.TrimSuffix(trimmed, []byte("\r"))
-		rewritten := rewriteJSONModel(trimmed, model)
-		if !bytes.Equal(rewritten, trimmed) {
-			lines[i] = append([]byte("data: "), rewritten...)
-			if hadCR {
-				lines[i] = append(lines[i], '\r')
-			}
-		}
+		out = append(out, rewriteBlindEvent(events[:eventBytes], model)...)
+		out = append(out, line...)
+		events = events[eventBytes+len(line):]
+		eventBytes = 0
 	}
-	return bytes.Join(lines, []byte("\n"))
+	return append(out, rewriteBlindEvent(events, model)...)
+}
+
+func rewriteBlindEvent(event []byte, model string) []byte {
+	_, payload := sse.ParseJSONEvent(event)
+	rewritten := rewriteJSONModel(payload, model)
+	if bytes.Equal(rewritten, payload) {
+		return event
+	}
+	return sse.ReplaceJSONData(event, rewritten)
 }
 
 func rewriteJSONModel(doc []byte, model string) []byte {
-	if !gjson.ValidBytes(doc) {
+	if !jsonpath.ValidBytes(doc) {
 		return doc
 	}
 	for _, path := range blindExperimentModelPaths {
-		current := gjson.GetBytes(doc, path)
-		if model == "" || current.Type != gjson.String || current.String() == model {
+		current := jsonpath.GetBytes(doc, path)
+		if model == "" || current.Type != jsonpath.String || current.String() == model {
 			continue
 		}
-		if out, err := sjson.SetBytes(doc, path, model); err == nil {
+		if out, err := jsonpath.SetBytes(doc, path, model); err == nil {
 			doc = out
 		}
 	}
 	for _, path := range blindExperimentCostPaths {
-		if out, err := sjson.DeleteBytes(doc, path); err == nil {
+		if out, err := jsonpath.DeleteBytes(doc, path); err == nil {
 			doc = out
 		}
 	}

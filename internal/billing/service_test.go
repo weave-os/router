@@ -59,6 +59,7 @@ type fakeRepo struct {
 	orgMonthSpent    int64
 	orgMonthLimit    *int64
 	orgMonthErr      error
+	replayDebit      bool
 }
 
 func (r *fakeRepo) GetBalance(_ context.Context, _ string) (int64, error) {
@@ -87,6 +88,9 @@ func (r *fakeRepo) DebitInference(_ context.Context, p billing.DebitParams) (int
 	defer r.mu.Unlock()
 	if !r.balanceRowExists {
 		return 0, billing.ErrBalanceRowMissing
+	}
+	if r.replayDebit {
+		return r.balanceMicros, billing.ErrDebitReplayed
 	}
 	// Mirrors the real repo: the balance moves by delta + fee, since the fee
 	// row is written in the same statement.
@@ -539,6 +543,43 @@ func TestDebitForInference_RepoErrorPropagates(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestDebitForInference_CarriesIdempotencyKeyToRepo(t *testing.T) {
+	repo := &fakeRepo{balanceRowExists: true, balanceMicros: 10_000_000}
+	svc := billing.NewService(repo)
+
+	_, err := svc.DebitForInference(context.Background(), billing.DebitInferenceParams{
+		OrganizationID:  "org_idem",
+		RouterRequestID: "req_idem",
+		Model:           "m",
+		Provider:        providers.ProviderAnthropic,
+		InputTokens:     1_000_000,
+		Pricing:         catalog.Pricing{InputUSDPer1M: 3.00},
+		IdempotencyKey:  "turn_idem",
+	})
+	require.NoError(t, err)
+	require.Len(t, repo.ledgerCalls, 1)
+	assert.Equal(t, "turn_idem", repo.ledgerCalls[0].IdempotencyKey,
+		"the turn identity must reach the ledger so a retry cannot double-charge")
+}
+
+func TestDebitForInference_NoIdempotencyKeyByDefault(t *testing.T) {
+	repo := &fakeRepo{balanceRowExists: true, balanceMicros: 10_000_000}
+	svc := billing.NewService(repo)
+
+	_, err := svc.DebitForInference(context.Background(), billing.DebitInferenceParams{
+		OrganizationID:  "org_plain",
+		RouterRequestID: "req_plain",
+		Model:           "m",
+		Provider:        providers.ProviderAnthropic,
+		InputTokens:     1_000_000,
+		Pricing:         catalog.Pricing{InputUSDPer1M: 3.00},
+	})
+	require.NoError(t, err)
+	require.Len(t, repo.ledgerCalls, 1)
+	assert.Empty(t, repo.ledgerCalls[0].IdempotencyKey,
+		"callers that need distinct debits under one request must stay non-idempotent")
+}
+
 func TestDebitForInference_AttributesAPIKey(t *testing.T) {
 	// api_key_id and delta flow to the repo's CTE, which bumps the key's
 	// lifetime spend by the debit magnitude (-delta).
@@ -606,6 +647,18 @@ func TestDebitForInference_AutopaySignalsOnDownwardCrossing(t *testing.T) {
 		svc := billing.NewService(repo).WithAutopayNotifier(notifier)
 		require.NoError(t, debit(svc))
 		assert.Equal(t, []billing.Owner{billing.OrganizationOwner("org_x")}, notifier.calls(), "the crossing debit signals exactly once")
+	})
+
+	t.Run("does not re-signal on an idempotent replay", func(t *testing.T) {
+		repo := &fakeRepo{balanceRowExists: true, balanceMicros: 10_000_000, autopayEnabled: true, autopayThreshold: 5_000_000}
+		notifier := &fakeAutopayNotifier{}
+		svc := billing.NewService(repo).WithAutopayNotifier(notifier)
+		require.NoError(t, debit(svc))
+		require.Len(t, notifier.calls(), 1)
+
+		repo.replayDebit = true
+		require.NoError(t, debit(svc))
+		assert.Len(t, notifier.calls(), 1, "a replayed debit must not signal the crossing twice")
 	})
 
 	t.Run("does not fire when already below the threshold (below to below)", func(t *testing.T) {

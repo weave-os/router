@@ -1,7 +1,10 @@
 package admin
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"time"
@@ -19,6 +22,8 @@ func remotePeerIP(c *gin.Context) string {
 	}
 	return addr
 }
+
+const maxAdminLoginBodyBytes = 4 << 10
 
 type loginRequest struct {
 	Password string `json:"password"`
@@ -43,8 +48,19 @@ func LoginHandler(authSvc *auth.Service, cfg Config) gin.HandlerFunc {
 			})
 			return
 		}
+		body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxAdminLoginBodyBytes))
+		if err != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(err, &maxBytesErr) {
+				c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request_too_large"})
+				return
+			}
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "missing_password"})
+			return
+		}
 		var req loginRequest
-		if err := c.ShouldBindJSON(&req); err != nil || req.Password == "" {
+		dec := json.NewDecoder(bytes.NewReader(body))
+		if err := dec.Decode(&req); err != nil || dec.Decode(new(any)) != io.EOF || req.Password == "" {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "missing_password"})
 			return
 		}

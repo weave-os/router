@@ -9,19 +9,21 @@ import (
 	"strings"
 	"time"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/translate"
-
-	"github.com/tidwall/gjson"
 )
 
 const countTokensUpstreamBudget = 5 * time.Second
 
 func (s *Service) countTokens(ctx context.Context, body []byte, w http.ResponseWriter, r *http.Request) error {
-	if _, isUpstreamGateway := requestcontext.UpstreamGatewayFrom(ctx); isUpstreamGateway || router.IsRoutingModel(gjson.GetBytes(body, "model").String()) {
+	if _, isUpstreamGateway := requestcontext.UpstreamGatewayFrom(ctx); isUpstreamGateway || router.IsRoutingModel(jsonpath.GetBytes(body, "model").String()) {
+		return writeLocalCountTokens(w, body)
+	}
+	if countTokensUpstreamRuledOut(s.gatewayProvidersForRequest(ctx), s.excludedProvidersForRequest(ctx)) {
 		return writeLocalCountTokens(w, body)
 	}
 	if !s.credentials.AnthropicCredentialReachable(ctx, r.Header, s.engine.Clients().Has) {
@@ -47,6 +49,14 @@ func (s *Service) countTokens(ctx context.Context, body []byte, w http.ResponseW
 		"upstream_err", upstreamErr,
 	)
 	return nil
+}
+
+func countTokensUpstreamRuledOut(gateways, excluded map[string]struct{}) bool {
+	if len(gateways) > 0 {
+		return true
+	}
+	_, anthropicExcluded := excluded[providers.ProviderAnthropic]
+	return anthropicExcluded
 }
 
 func countTokensShouldFallBack(err error, buf *bufferedResponse) bool {

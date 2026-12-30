@@ -2,6 +2,7 @@ package ingress
 
 import (
 	"log/slog"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/refusal"
 )
 
@@ -58,6 +59,7 @@ const (
 	DispatchErrorWeaveCreditsDisabled
 	DispatchErrorSubscriptionUnavailableForTurn
 	DispatchErrorNoEligibleArm
+	DispatchErrorToolSchemaTooLarge
 )
 
 type DispatchErrorClass struct {
@@ -75,7 +77,7 @@ func (k DispatchErrorKind) IsClientError() bool {
 	switch k {
 	case DispatchErrorClassifierHistory, DispatchErrorClassifierInputTooLong:
 		return true
-	case DispatchErrorRequestNotJSONObject, DispatchErrorResponsesChatCompletionsBody, DispatchErrorNoEligibleProvider, DispatchErrorAllowlistEmptiesPool, DispatchErrorContextWindowExceeded, DispatchErrorImageLimitExceeded, DispatchErrorInvalidRoutingKnobs, DispatchErrorTranslationIntrinsicallyIncompatible, DispatchErrorAnthropicCacheControlInvalid, DispatchErrorForcedModelExcluded, DispatchErrorForcedModelUnknown, DispatchErrorPassthroughModelUnknown, DispatchErrorForcedClusterUnsupportedStrategy, DispatchErrorForcedClusterUnservable, DispatchErrorGatewayServesNoModel, DispatchErrorNoRoutableModels, DispatchErrorPlanOverrideRejected, DispatchErrorProductIneligible, DispatchErrorSubscriptionClientAppRefused, DispatchErrorNoEligibleArm:
+	case DispatchErrorRequestNotJSONObject, DispatchErrorResponsesChatCompletionsBody, DispatchErrorNoEligibleProvider, DispatchErrorAllowlistEmptiesPool, DispatchErrorContextWindowExceeded, DispatchErrorImageLimitExceeded, DispatchErrorInvalidRoutingKnobs, DispatchErrorTranslationIntrinsicallyIncompatible, DispatchErrorAnthropicCacheControlInvalid, DispatchErrorForcedModelExcluded, DispatchErrorForcedModelUnknown, DispatchErrorPassthroughModelUnknown, DispatchErrorForcedClusterUnsupportedStrategy, DispatchErrorForcedClusterUnservable, DispatchErrorGatewayServesNoModel, DispatchErrorNoRoutableModels, DispatchErrorPlanOverrideRejected, DispatchErrorProductIneligible, DispatchErrorSubscriptionClientAppRefused, DispatchErrorNoEligibleArm, DispatchErrorToolSchemaTooLarge:
 		return true
 	default:
 		return false
@@ -85,9 +87,9 @@ func (k DispatchErrorKind) IsClientError() bool {
 func LogDispatchErrorClass(log *slog.Logger, cls DispatchErrorClass, err error) {
 	switch cls.LogLevel {
 	case "warn":
-		log.Warn(cls.LogMessage, "err", err)
+		log.Warn(cls.LogMessage, "err", logsafe.Error(err))
 	case "error":
-		log.Error(cls.LogMessage, "err", err)
+		log.Error(cls.LogMessage, "err", logsafe.Error(err))
 	}
 }
 

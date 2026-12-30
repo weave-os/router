@@ -7,6 +7,7 @@ import (
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/subscriptionlane"
 	"weave-os/router/internal/subscriptions/entitlement"
+	"weave-os/router/internal/timing"
 
 	"github.com/gin-gonic/gin"
 )
@@ -17,10 +18,13 @@ const SubscriptionPlanConflict SubscriptionErrorCode = "subscription_plan_confli
 
 func WithSubscriberAllowance(svc *entitlement.Service, coverage credentials.SubscriptionCoverage) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		stage := timing.PathFrom(c.Request.Context()).Start(timing.Billing)
+		defer stage.End()
 		log := observability.FromGin(c)
 		subscriberID := allowanceSubscriber(c)
 		if subscriberID == "" {
 			if withInstallationPlanScope(c, svc) {
+				stage.End()
 				c.Next()
 			}
 			return
@@ -38,6 +42,7 @@ func WithSubscriberAllowance(svc *entitlement.Service, coverage credentials.Subs
 		}
 		if admission.Outcome == entitlement.AdmissionNotSubscribed {
 			if withInstallationPlanScope(c, svc) {
+				stage.End()
 				c.Next()
 			}
 			return
@@ -51,6 +56,7 @@ func WithSubscriberAllowance(svc *entitlement.Service, coverage credentials.Subs
 		}
 
 		if _, shadow := requestcontext.AgentShadowEvalFromContext(c.Request.Context()); shadow {
+			stage.End()
 			c.Next()
 			return
 		}
@@ -63,10 +69,12 @@ func WithSubscriberAllowance(svc *entitlement.Service, coverage credentials.Subs
 			log.Info("Subscriber request prefers linked subscription funding", "reason", billing.SubscriptionOnlyLinkedFirst, "subscriber_id", subscriberID, "admission_outcome", admission.Outcome)
 			ctx, _ := billing.StepSubscriptionLane(c.Request.Context(), subscriptionlane.LinkedPlanPreferred)
 			c.Request = c.Request.WithContext(ctx)
+			stage.End()
 			c.Next()
 			return
 		}
 
+		stage.End()
 		c.Next()
 	}
 }

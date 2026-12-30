@@ -8,9 +8,11 @@ import (
 
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/sessionpin"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 )
 
@@ -34,17 +36,23 @@ func sessionAffinityHint(key [sessionpin.SessionKeyLen]byte) string {
 	return sessionKeyHex(key)
 }
 
+func requestIDLogAttr(id string) slog.Attr {
+	return logsafe.Attr("request_id", id)
+}
+
 func bindRequestLogger(
 	ctx context.Context,
 	env *translate.RequestEnvelope,
 	apiKeyID, requestID, ingress string,
 ) (context.Context, *slog.Logger, [sessionpin.SessionKeyLen]byte) {
+	stage := timing.PathFrom(ctx).Start(timing.RequestAnalysis)
+	defer stage.End()
 	clientSessionID := clientSessionIDForRequest(ctx, env)
 	ctx = observability.WithClientSessionID(ctx, clientSessionID)
 	key := deriveSessionKeyForRequest(ctx, env, apiKeyID)
 	log := observability.FromContext(ctx).With(
 		"session_key", shortKey(key),
-		"api_key_id", apiKeyID,
+		logsafe.Attr("api_key_id", apiKeyID),
 		"ingress", ingress,
 	)
 	if observability.RequestIDFromContext(ctx) == "" {
@@ -99,6 +107,8 @@ func deriveForceModelSessionKeyForRequest(
 	apiKeyID string,
 	threadSessionKey [sessionpin.SessionKeyLen]byte,
 ) [sessionpin.SessionKeyLen]byte {
+	stage := timing.PathFrom(ctx).Start(timing.RequestAnalysis)
+	defer stage.End()
 	return deriveConversationSessionKeyForRequest(ctx, env, apiKeyID, threadSessionKey, forceModelSessionKeyDomain)
 }
 
@@ -120,7 +130,7 @@ func clientSessionIDForRequest(ctx context.Context, env *translate.RequestEnvelo
 		return ""
 	}
 	if env != nil {
-		return env.ClientSessionID()
+		return timing.Measure(ctx, timing.RequestAnalysis, env.ClientSessionID)
 	}
 	return ""
 }

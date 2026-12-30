@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -265,6 +266,29 @@ func TestServingAdmissionPreservesBodyAndSnapshotWithAttributionBeforeDispatch(t
 	assert.Equal(t, http.StatusAccepted, response.Code)
 	assert.Equal(t, []string{"attribution", "dispatch"}, order)
 	assert.Equal(t, 1, *builds)
+}
+
+func TestServingAdmissionLogsStageTimingsBeforeDispatch(t *testing.T) {
+	cfg, admitted, _, _ := admissionMiddlewareFixture(t)
+	cfg.Attribution = admissionAttributionFunc(func(context.Context, string, policyregistry.ServingAssertion) error {
+		return nil
+	})
+	var logs strings.Builder
+	response := runAdmissionMiddlewareWithPrelude(t, cfg, admitted, func(c *gin.Context) {
+		logger := slog.New(slog.NewJSONHandler(&logs, nil))
+		c.Request = c.Request.WithContext(observability.WithLogger(c.Request.Context(), logger))
+	}, func(c *gin.Context) {
+		var record map[string]any
+		require.NoError(t, json.Unmarshal([]byte(logs.String()), &record))
+		require.Equal(t, "Worker admission timing", record["msg"])
+		for _, field := range []string{"body_read_ms", "decision_ms", "resolve_binding_ms", "snapshot_ms", "attribution_ms", "total_ms"} {
+			require.IsType(t, float64(0), record[field], field)
+		}
+		require.NotContains(t, logs.String(), admissionTestCredential)
+		require.NotContains(t, logs.String(), "hello")
+		c.Status(http.StatusAccepted)
+	})
+	require.Equal(t, http.StatusAccepted, response.Code)
 }
 
 func TestServingAdmissionAttributionFailurePreventsDispatch(t *testing.T) {

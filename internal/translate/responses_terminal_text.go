@@ -1,8 +1,8 @@
 package translate
 
-import "github.com/tidwall/gjson"
+import "weave-os/router/internal/jsonpath"
 
-func (t *ResponsesToOpenAIChatWriter) emitTerminalOutput(resp gjson.Result) error {
+func (t *ResponsesToOpenAIChatWriter) emitTerminalOutput(resp jsonpath.Result) error {
 	for index, item := range resp.Get("output").Array() {
 		switch responsesItemType(item.Get("type").String()) {
 		case responsesMessageItem:
@@ -22,7 +22,7 @@ func (t *ResponsesToOpenAIChatWriter) emitTerminalOutput(resp gjson.Result) erro
 }
 
 func (t *ResponsesToAnthropicWriter) handleTerminalEvent(data []byte) error {
-	resp := gjson.GetBytes(data, "response")
+	resp := jsonpath.GetBytes(data, "response")
 	if responsesTerminalIsFailure(resp) {
 		errType, msg := responsesFailureFromResponse(resp)
 		return t.emitStreamErrorEvent(errType, msg)
@@ -45,7 +45,7 @@ func (t *ResponsesToAnthropicWriter) handleTerminalEvent(data []byte) error {
 	return t.lifecycle.Terminal()
 }
 
-func (t *ResponsesToAnthropicWriter) reconcileTerminalText(resp gjson.Result) error {
+func (t *ResponsesToAnthropicWriter) reconcileTerminalText(resp jsonpath.Result) error {
 	items := resp.Get("output").Array()
 	for index := range t.itemBlocks {
 		if index >= 0 && index < len(items) && t.itemKind[index] == "thinking" {
@@ -65,7 +65,7 @@ func (t *ResponsesToAnthropicWriter) reconcileTerminalText(resp gjson.Result) er
 	return nil
 }
 
-func (t *ResponsesToAnthropicWriter) emitTerminalTextDelta(pos responsesTextPosition, text string, items []gjson.Result) error {
+func (t *ResponsesToAnthropicWriter) emitTerminalTextDelta(pos responsesTextPosition, text string, items []jsonpath.Result) error {
 	if _, exists := t.itemBlocks[pos.item]; !exists && len(t.itemBlocks) > 0 {
 		if err := t.settleOpenTools(items); err != nil {
 			return err
@@ -77,7 +77,7 @@ func (t *ResponsesToAnthropicWriter) emitTerminalTextDelta(pos responsesTextPosi
 	return t.emitMessageText(pos, text)
 }
 
-func (t *ResponsesToAnthropicWriter) settleOpenTools(items []gjson.Result) error {
+func (t *ResponsesToAnthropicWriter) settleOpenTools(items []jsonpath.Result) error {
 	for _, entry := range t.toolLedger.Entries() {
 		index := entry.SourceIndex
 		if t.itemKind[index] != "tool_use" {

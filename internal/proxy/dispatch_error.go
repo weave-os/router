@@ -28,7 +28,6 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 	var passthroughUnknown *PassthroughModelUnknownError
 	var forcedClusterStrategy *ForcedClusterUnsupportedStrategyError
 	var forcedClusterUnservable *policy.ForcedClusterUnservableError
-	var resolution *policy.ResolutionError
 	var compactionUnservable *CompactionUnservableError
 	switch {
 	case errors.Is(err, auth.ErrAnthropicFederationUnavailable):
@@ -184,6 +183,22 @@ func ClassifyDispatchError(err error) (ingress.DispatchErrorClass, bool) {
 			RetryAfter: true,
 			LogLevel:   "warn",
 			LogMessage: "Compatible translation provider unavailable",
+		}, true
+	default:
+		return classifyRoutingDispatchError(err)
+	}
+}
+
+func classifyRoutingDispatchError(err error) (ingress.DispatchErrorClass, bool) {
+	var resolution *policy.ResolutionError
+	switch {
+	case errors.Is(err, translate.ErrSchemaInlineBudgetExceeded):
+		return ingress.DispatchErrorClass{
+			Kind:       ingress.DispatchErrorToolSchemaTooLarge,
+			Status:     http.StatusBadRequest,
+			Message:    "Tool schema is too large after $ref expansion.",
+			LogLevel:   "warn",
+			LogMessage: "Rejected request: tool schema $ref expansion exceeded budget",
 		}, true
 	case translate.IsIntrinsicallyIncompatible(err):
 		return ingress.DispatchErrorClass{

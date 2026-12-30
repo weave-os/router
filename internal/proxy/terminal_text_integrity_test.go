@@ -11,7 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/openai"
@@ -73,7 +73,7 @@ func observeTerminalText(t *testing.T, surface, fixture string) {
 			if !flushResponsesFrame(w, frame) {
 				return
 			}
-			if gjson.Get(frame, "type").String() == "response.completed" {
+			if jsonpath.Get(frame, "type").String() == "response.completed" {
 				finalFrames.Add(1)
 			}
 		}
@@ -135,13 +135,13 @@ func messagesBlockSequence(stream string) ([]string, bool) {
 		if !ok {
 			continue
 		}
-		index := gjson.Get(data, "index").Int()
-		switch gjson.Get(data, "type").String() {
+		index := jsonpath.Get(data, "index").Int()
+		switch jsonpath.Get(data, "type").String() {
 		case "content_block_start":
 			if open != -1 || index != int64(len(blocks)) {
 				return nil, false
 			}
-			blocks = append(blocks, gjson.Get(data, "content_block.type").String())
+			blocks = append(blocks, jsonpath.Get(data, "content_block.type").String())
 			open = index
 		case "content_block_delta":
 			if open != index {
@@ -170,18 +170,18 @@ func readTranslatedText(stream, surface string) (string, bool, int64) {
 			if data == "[DONE]" {
 				done = true
 			}
-			text.WriteString(gjson.Get(data, "choices.0.delta.content").String())
-			if usage := gjson.Get(data, "usage.completion_tokens"); usage.Exists() {
+			text.WriteString(jsonpath.Get(data, "choices.0.delta.content").String())
+			if usage := jsonpath.Get(data, "usage.completion_tokens"); usage.Exists() {
 				tokens = usage.Int()
 			}
 		} else {
-			if gjson.Get(data, "type").String() == "message_stop" {
+			if jsonpath.Get(data, "type").String() == "message_stop" {
 				done = true
 			}
-			if gjson.Get(data, "delta.type").String() == "text_delta" {
-				text.WriteString(gjson.Get(data, "delta.text").String())
+			if jsonpath.Get(data, "delta.type").String() == "text_delta" {
+				text.WriteString(jsonpath.Get(data, "delta.text").String())
 			}
-			if usage := gjson.Get(data, "usage.output_tokens"); usage.Exists() {
+			if usage := jsonpath.Get(data, "usage.output_tokens"); usage.Exists() {
 				tokens = usage.Int()
 			}
 		}

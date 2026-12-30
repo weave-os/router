@@ -11,8 +11,11 @@ import (
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/flags"
+	"weave-os/router/internal/httpbody"
 	"weave-os/router/internal/ingress"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/refusal"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
@@ -21,7 +24,6 @@ import (
 	"weave-os/router/internal/server/middleware"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
 )
 
 type AnthropicRouter interface {
@@ -53,15 +55,15 @@ var (
 )
 
 func (shape routeInputShape) hasConversation(body []byte) bool {
-	conversation := gjson.GetBytes(body, shape.conversationPath)
-	if conversation.Type == gjson.String {
+	conversation := jsonpath.GetBytes(body, shape.conversationPath)
+	if conversation.Type == jsonpath.String {
 		return shape.conversationPath == "input" && conversation.Str != ""
 	}
 	return conversation.IsArray() && conversation.Get("0").Exists()
 }
 
 func (shape routeInputShape) reasoningDisabled(body []byte) bool {
-	return gjson.GetBytes(body, shape.reasoningOffPath).String() == shape.reasoningOff
+	return jsonpath.GetBytes(body, shape.reasoningOffPath).String() == shape.reasoningOff
 }
 
 type CompactModelNamer func(routeDecisionAliases map[string]string, gatewayModelAliases map[string]map[string]string, provider, model string) string
@@ -168,7 +170,7 @@ func writeOpenAIRouteError(c *gin.Context, status int, errType, message string) 
 }
 
 func readRouteBody(c *gin.Context, fail func(status int, errType string, code middleware.RouteErrorCode, message string)) ([]byte, bool) {
-	body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
+	body, err := httpbody.Read(c.Request.Context(), c.Request.Body)
 	if err != nil {
 		observability.FromGin(c).Debug("Failed to read request body", "err", err)
 		fail(http.StatusBadRequest, "invalid_request_error", middleware.RouteErrorInvalidRequest, "Failed to read request body.")
@@ -183,9 +185,9 @@ func readRouteBody(c *gin.Context, fail func(status int, errType string, code mi
 }
 
 func compactRouteInputValid(c *gin.Context, shape routeInputShape, body []byte) bool {
-	model := gjson.GetBytes(body, "model").String()
+	model := jsonpath.GetBytes(body, "model").String()
 	switch {
-	case !gjson.ValidBytes(body):
+	case !jsonpath.ValidBytes(body):
 		middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, "Request body must be a JSON object.")
 	case model == "":
 		middleware.AbortRouteError(c, http.StatusBadRequest, middleware.RouteErrorInvalidRequest, "Request body must include model.")
@@ -264,18 +266,18 @@ func PreviewRouteHandler(svc RoutePreviewer) gin.HandlerFunc {
 				return
 			}
 			if errors.Is(previewErr, credentials.ErrWeaveCreditsDisabled) {
-				log.Warn("Route preview refused: Weave credits disabled and no customer funding source", "err", previewErr)
+				log.Warn("Route preview refused: Weave credits disabled and no customer funding source", "err", logsafe.Error(previewErr))
 				contract := refusal.WeaveCreditsDisabled.Contract()
 				middleware.SetRefusalHeaders(c, contract)
 				writeAnthropicError(c, contract.Status, contract.AnthropicType(), contract.Message)
 				return
 			}
 			if errors.Is(previewErr, router.ErrPolicyPinUnavailable) {
-				log.Warn("Policy pin unavailable on route preview", "err", previewErr)
+				log.Warn("Policy pin unavailable on route preview", "err", logsafe.Error(previewErr))
 				writeAnthropicError(c, http.StatusServiceUnavailable, "api_error", router.PolicyPinUnavailableReason)
 				return
 			}
-			log.Error("Route preview failed", "err", previewErr)
+			log.Error("Route preview failed", "err", logsafe.Error(previewErr))
 			writeAnthropicError(c, http.StatusBadGateway, "api_error", "Route preview failed.")
 			return
 		}
