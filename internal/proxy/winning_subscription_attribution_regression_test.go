@@ -21,14 +21,14 @@ import (
 )
 
 type winningSubAttributionClient struct {
-	onServe func(ctx context.Context, decision router.Decision)
+	onServe func(ctx context.Context, decision router.Decision) error
 }
 
 func (*winningSubAttributionClient) SupportsSubscriptions() bool { return true }
 
 func (c *winningSubAttributionClient) Proxy(ctx context.Context, decision router.Decision, _ providers.PreparedRequest, w http.ResponseWriter, _ *http.Request) error {
-	if c.onServe != nil {
-		c.onServe(ctx, decision)
+	if err := c.onServe(ctx, decision); err != nil {
+		return err
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	for _, frame := range []string{
@@ -44,23 +44,30 @@ func (*winningSubAttributionClient) Passthrough(context.Context, providers.Prepa
 	return providers.ErrNotImplemented
 }
 
-// TestChatTurnFinishPreservesWinningCodexSubscriptionAttribution verifies that
-// once an upstream attempt succeeds on a Codex subscription, post-dispatch
-// credential settlement in chatTurnDispatch.finish preserves
-// usage.WinningCredentials even if the token is concurrently marked denied in
-// SubscriptionModels, and does not bill Weave credits for a subscription-served turn.
+// The second request receives a model rejection while the first request is
+// still in flight. The rejection affects future routing, but the subscription
+// already funded the first request.
 func TestChatTurnFinishPreservesWinningCodexSubscriptionAttribution(t *testing.T) {
-	now := time.Now()
 	repo := &auxBillingRepo{}
+	ctx := context.WithValue(t.Context(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppCodex})
+	ctx = outOfRosterBillingCtx(ctx)
+	body := `{"model":"gpt-5.6-sol","stream":true,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"synthetic"}]}]}`
 	var svc *Service
-	var servedOAuth bool
+	serve := func(turnCtx context.Context) error {
+		return svc.ProxyOpenAIResponses(turnCtx, []byte(body), httptest.NewRecorder(), codexSubHTTPRequest(turnCtx, "/v1/responses", body))
+	}
+	calls := 0
 	client := &winningSubAttributionClient{
-		onServe: func(ctx context.Context, decision router.Decision) {
-			creds := credentials.CredentialsFromContext(ctx)
-			if creds != nil && creds.OAuth && len(creds.AccountID) > 0 {
-				servedOAuth = true
-				svc.credentials.SubscriptionModels.DenyForProvider(creds.APIKey, providers.ProviderOpenAI, decision.Model, now.Add(time.Hour))
+		onServe: func(attemptCtx context.Context, decision router.Decision) error {
+			calls++
+			require.True(t, credentials.ServedOnCodexSubscription(attemptCtx))
+			if calls > 1 {
+				return credentials.CodexSubscriptionModelUnavailable(decision.Model)
 			}
+			require.Error(t, serve(billing.WithWeaveCreditsDenied(ctx)))
+			creds := credentials.CredentialsFromContext(attemptCtx)
+			require.True(t, svc.credentials.SubscriptionModels.DeniedForProvider(creds.APIKey, decision.Provider, decision.Model, svc.clock.Now()))
+			return nil
 		},
 	}
 
@@ -70,20 +77,13 @@ func TestChatTurnFinishPreservesWinningCodexSubscriptionAttribution(t *testing.T
 		nil, nil, false, providers.ProviderOpenAI, "gpt-5.6-sol", nil)).
 		WithDeploymentKeyedProviders(map[string]struct{}{providers.ProviderOpenAI: {}})
 	svc.billing = billing.NewService(repo)
-	svc.clock = func() time.Time { return now }
 	svc.engine.SetRetrySleep(noopSleep)
 
-	ctx := context.WithValue(context.Background(), ClientIdentityContextKey{}, ClientIdentity{ClientApp: requestcontext.ClientAppCodex})
-	ctx = outOfRosterBillingCtx(ctx)
-	body := `{"model":"gpt-5.6-sol","stream":true,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"synthetic"}]}]}`
-	rec := httptest.NewRecorder()
-
-	err := svc.ProxyOpenAIResponses(ctx, []byte(body), rec, codexSubHTTPRequest(t.Context(), "/v1/responses", body))
-	require.NoError(t, err)
-	require.True(t, servedOAuth, "turn must have been served by the Codex OAuth subscription")
-
-	require.Eventually(t, func() bool { return len(repo.snapshot()) == 1 }, 2*time.Second, 10*time.Millisecond)
-	debit := repo.snapshot()[0]
+	require.NoError(t, serve(ctx))
+	require.Equal(t, 2, calls)
+	debits := repo.snapshot()
+	require.Len(t, debits, 1)
+	debit := debits[0]
 	assert.Positive(t, debit.NotionalCostMicros, "served turn usage must still be accounted")
 	assert.Zero(t, debit.DeltaUsdMicros, "subscription-served turn must not bill Weave credits even if the token is denied before finish")
 }
