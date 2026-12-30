@@ -1,0 +1,21 @@
+internal/proxy/weave_credits_internal_test.go
+  s_5ac0bee823eeea::t_9969eed96c74a6 46-60,62-65
+  s_5ac0bee823eeea::t_9f0cda8bd720f6 61
+  s_5ac0bee823eeea::t_948b4bb4911d23 45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "fb8dc5910ce4924c868686dd56e65e1bca6d2996",
+  "prompts": {},
+  "sessions": {
+    "s_5ac0bee823eeea": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "solstice-nickel",
+        "model": "unknown"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

@@ -1,0 +1,28 @@
+internal/policyregistry/serving_lifecycle.go
+  s_16f759783bfbe4::t_01c1a05b8950ea 263-265
+docs/SERVING_CONTROL.md
+  s_16f759783bfbe4::t_01c1a05b8950ea 484
+internal/policyregistry/serving_state_read_test.go
+  s_16f759783bfbe4::t_7bb67886caa0cd 134,198-213
+  s_16f759783bfbe4::t_01c1a05b8950ea 12,17,113-133,135-146
+  s_16f759783bfbe4::t_256df825a530b5 147-148,214
+internal/gcsregistry/serving_gcs.go
+  s_16f759783bfbe4::t_81bf27cf1cd514 10
+  s_16f759783bfbe4::t_01c1a05b8950ea 126,128,132-138,140,144,147,152,154-158
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b4582791ab422e20aa1621748c219a5f03e96391",
+  "prompts": {},
+  "sessions": {
+    "s_16f759783bfbe4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b7c09ce4-ebb0-4686-bb1e-926d18dcbb02",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

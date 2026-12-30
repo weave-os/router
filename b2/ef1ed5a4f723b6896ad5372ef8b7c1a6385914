@@ -1,0 +1,20 @@
+internal/translate/toolcheck/argument_edits.go
+  h_16c9377d4ebc00 6,12,18,128,134,196
+internal/translate/toolcheck/argument_paths.go
+  h_16c9377d4ebc00 7,15,139
+internal/translate/toolcheck/arguments.go
+  h_16c9377d4ebc00 6,95,116,179,207,210,212,216,218,220,237,296,298,303,305,307
+internal/translate/toolcheck/toolcheck.go
+  h_16c9377d4ebc00 12,64,69,76,90,136,139,242,248,256,258,284,289,300
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b2ef1ed5a4f723b6896ad5372ef8b7c1a6385914",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

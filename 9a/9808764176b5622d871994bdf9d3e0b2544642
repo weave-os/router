@@ -1,0 +1,23 @@
+internal/translate/anthropic_system_only_blocks.go
+  s_a017f32a97701d::t_6016a05652c474 3-8,24-47
+internal/translate/anthropic_system_only_blocks_test.go
+  s_a017f32a97701d::t_cb472da6eda383 1-40
+internal/translate/emit_anthropic.go
+  s_a017f32a97701d::t_33c8654cbe3bdf 690,771
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9a9808764176b5622d871994bdf9d3e0b2544642",
+  "prompts": {},
+  "sessions": {
+    "s_a017f32a97701d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6483979c-b7da-4341-a0c3-6b8044637339",
+        "model": "unknown"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}

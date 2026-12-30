@@ -1,0 +1,20 @@
+internal/providers/openai/client.go
+  h_16c9377d4ebc00 14,44,50,152,157,225,250,356,377,401
+internal/providers/openai/codex_images.go
+  h_16c9377d4ebc00 12,54
+internal/providers/openai/codex_response_collector.go
+  h_16c9377d4ebc00 47,79,82,84,94
+internal/providers/openai/codex_wire_shape.go
+  h_16c9377d4ebc00 6,29,32,56,59,69-70,78,82,85,89,93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4424f0d334e8c85c8d83a134ecc266011fff72e7",
+  "prompts": {},
+  "humans": {
+    "h_16c9377d4ebc00": {
+      "author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
