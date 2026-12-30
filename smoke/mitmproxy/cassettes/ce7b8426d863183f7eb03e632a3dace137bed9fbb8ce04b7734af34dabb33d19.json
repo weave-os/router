@@ -4,7 +4,6 @@
   "status_code": 200,
   "headers": {
     "Accept-Encoding": "gzip, identity",
-    "Anthropic-Workspace-Id": "wrkspc_017WoV7PcYUfCTFn2dFE92A5",
     "Cache-Control": "no-cache",
     "Cf-Cache-Status": "DYNAMIC",
     "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",

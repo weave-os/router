@@ -1,13 +1,18 @@
 package conversation_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/feedback"
+	"weave-os/router/internal/observability"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/sessionpin"
@@ -128,6 +133,30 @@ func TestRouterFeedbackFallsBackToServedModelLookup(t *testing.T) {
 	assert.Equal(t, "pinned-model", store.events[0].ServedModel)
 	assert.Equal(t, "too slow", store.events[0].Feedback)
 	assert.Empty(t, requests.upserts, "request feedback needs a resolved request and a rating")
+}
+
+func TestRouterFeedbackLogLineOmitsFreeText(t *testing.T) {
+	var buf bytes.Buffer
+	ctx := observability.WithLogger(context.Background(), slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	store := &fakeRouterFeedbackStore{}
+
+	const text = "free-text-marker in the feedback"
+	_, err := recorder(store).Record(ctx, feedbackRequest(translate.RouterFeedbackResult{Rating: translate.RouterFeedbackRatingDown, Feedback: "  " + text + " "}))
+	require.NoError(t, err)
+	require.Len(t, store.events, 1)
+	assert.Contains(t, store.events[0].Feedback, text, "the stored event keeps the feedback text")
+
+	assert.NotContains(t, buf.String(), "free-text-marker", "feedback free text must not be written to logs")
+	var line map[string]any
+	for raw := range strings.SplitSeq(strings.TrimSpace(buf.String()), "\n") {
+		var rec map[string]any
+		if json.Unmarshal([]byte(raw), &rec) == nil && rec["msg"] == "router.feedback.command" {
+			line = rec
+		}
+	}
+	require.NotNil(t, line, "router.feedback.command must still be logged")
+	assert.Equal(t, string(translate.RouterFeedbackRatingDown), line["rating"])
+	assert.InDelta(t, float64(len(text)), line["feedback_len"], 0)
 }
 
 func TestRouterFeedbackStoreErrorIsReturned(t *testing.T) {

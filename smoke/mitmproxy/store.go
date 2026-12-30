@@ -130,6 +130,7 @@ func sanitizeHeaders(h http.Header) map[string]string {
 		"cookie":                                 {},
 		"set-cookie":                             {},
 		"anthropic-organization-id":              {},
+		"anthropic-workspace-id":                 {},
 		"request-id":                             {},
 		"cf-ray":                                 {},
 		"anthropic-ratelimit-input-tokens-limit": {},
