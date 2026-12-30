@@ -205,16 +205,7 @@ func (s *Service) ProxyOpenAIChatCompletion(ctx context.Context, body []byte, w 
 		reqPricing: reqPricing, actPricing: actPricing, start: requestStart,
 	})
 
-	opts := translate.EmitOptions{
-		TargetModel:              decision.Model,
-		TargetProvider:           decision.Provider,
-		Capabilities:             router.Lookup(decision.Model),
-		IncludeStreamUsage:       s.usageRequired(),
-		SessionAffinity:          sessionAffinityHint(routeRes.SessionKey),
-		EnableServerSideFallback: s.rescueConfig.AnthropicServerSideFallbackEnabled(ctx),
-		StripThinkingHistory:     routeRes.StripsAllThinkingHistory(),
-		EnableExtendedContext:    shouldEnableExtendedContext(timing.Measure(ctx, timing.RequestAnalysis, env.FullTokenEstimate), outputReserveOAI),
-	}
+	opts := chatEmitOptions(ctx, s, env, routeRes, outputReserveOAI)
 	effortServed := s.resolveEffort(ctx, decision, opts.Capabilities, routeRes.EscalateEffort)
 	effortServed.Apply(&opts)
 
