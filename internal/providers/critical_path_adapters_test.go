@@ -114,3 +114,31 @@ func TestAdaptersReportFailedAttemptsWithoutOutput(t *testing.T) {
 		})
 	}
 }
+
+type slowHeaderWriter struct {
+	*httptest.ResponseRecorder
+	delay time.Duration
+}
+
+func (w slowHeaderWriter) WriteHeader(status int) {
+	time.Sleep(w.delay)
+	w.ResponseRecorder.WriteHeader(status)
+}
+
+func TestAdaptersTimeOutputWhenReadNotWhenRelayed(t *testing.T) {
+	const relayDelay = 250 * time.Millisecond
+	tc := adapterCases()[0]
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(tc.stream))
+	}))
+	defer upstream.Close()
+	ctx, path := timing.WithCriticalPath(t.Context(), time.Now)
+	inbound := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/messages", strings.NewReader("{}"))
+	require.NoError(t, tc.client(upstream.URL).Proxy(ctx, tc.decision, tc.request, slowHeaderWriter{httptest.NewRecorder(), relayDelay}, inbound))
+
+	summary := path.Summary()
+	require.True(t, summary.HasOutput)
+	require.Less(t, summary.Request.Stages[timing.AwaitOutput], relayDelay, "output already read from the provider must not wait for the client side")
+	require.GreaterOrEqual(t, summary.Request.Stages[timing.Streaming], relayDelay)
+}
