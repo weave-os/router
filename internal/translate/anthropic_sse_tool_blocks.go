@@ -3,10 +3,10 @@ package translate
 import (
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
-func (t *AnthropicSSETranslator) emitToolCallDelta(tc gjson.Result) error {
+func (t *AnthropicSSETranslator) emitToolCallDelta(tc jsonpath.Result) error {
 	idx := int(tc.Get("index").Int())
 	entry := t.toolLedger.AppendArguments(idx, tc.Get("id").String(), tc.Get("function.name").String(), tc.Get("function.arguments").String())
 	if entry.Name == "" {

@@ -19,6 +19,7 @@ Available skills:
 - `$list-models` — list models you can pin
 - `$force-model` (`$fm`) — pin this session to a model (optional `:low`/`:medium`/`:high`/`:max` effort)
 - `$force-parent` — pin only this parent thread while subagents route automatically
+- `$weave-subagents on|off` — follow the picker in this chat and route subagents automatically
 - `$unforce-model` (`$ufm`) — clear an active pin and resume automatic routing
 - `$router-feedback` (`$rf`) — rate or report a routing decision
 - `$router-session` — show this session's ID

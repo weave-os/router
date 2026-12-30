@@ -3,8 +3,7 @@ package ingress
 import (
 	"cmp"
 
-	"github.com/tidwall/gjson"
-
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/armid"
 )
@@ -28,11 +27,11 @@ func CompactRouteDecision(endpoint router.TranslationEndpoint, body []byte, deci
 func reasoningDisabled(endpoint router.TranslationEndpoint, body []byte) bool {
 	switch endpoint {
 	case router.EndpointAnthropicMessages:
-		return gjson.GetBytes(body, "thinking.type").String() == string(router.RouteThinkingDisabled)
+		return jsonpath.GetBytes(body, "thinking.type").String() == string(router.RouteThinkingDisabled)
 	case router.EndpointOpenAIChat:
-		return gjson.GetBytes(body, "reasoning_effort").String() == "none"
+		return jsonpath.GetBytes(body, "reasoning_effort").String() == "none"
 	case router.EndpointOpenAIResponses:
-		return gjson.GetBytes(body, "reasoning.effort").String() == "none"
+		return jsonpath.GetBytes(body, "reasoning.effort").String() == "none"
 	default:
 		return false
 	}

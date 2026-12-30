@@ -225,7 +225,7 @@ func (s *Service) runTurnLoop(
 	var threadSessionKey [sessionpin.SessionKeyLen]byte
 	if !isolatedSearch {
 		threadSessionKey = deriveSessionKeyForRequest(ctx, env, apiKeyID)
-		req.TranslationRequirements = s.scopeSearchRequirement(threadSessionKey, searchUseEnvelope(ctx, env), req.TranslationRequirements)
+		req.TranslationRequirements = scopeTurnSearchRequirement(ctx, s, threadSessionKey, env, req.TranslationRequirements)
 	}
 	req, compatibilityErr := s.applyTranslationPlan(ctx, req)
 	if compatibilityErr != nil {
@@ -268,9 +268,6 @@ func (s *Service) runTurnLoop(
 	res = newTurnRoute(ctx, env, feats, req.EnabledProviders, installationID, strategy, subAgentHint)
 	res.AuthoritativePerTurn = authoritativePolicyTurn(res.TurnType) &&
 		s.authoritativePerTurnSelection(ctx, strategy)
-	if !isolatedSearch {
-		req.TaskDomain = taskDomainInput(ctx, env, apiKeyID, res.TurnType)
-	}
 	res.PinRole = roleForTier(res.RequestedTier)
 
 	if isolatedSearch {
@@ -338,6 +335,7 @@ func (s *Service) runTurnLoop(
 			return res, nil
 		}
 	}
+	req.TaskDomain = taskDomainInput(ctx, env, apiKeyID, res.TurnType)
 	if router.ClassifiesThreads(res.Strategy) {
 		return s.runClassifierTurn(ctx, strategy, req, res, threadSessionKey)
 	}

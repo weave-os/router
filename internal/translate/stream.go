@@ -8,13 +8,12 @@ import (
 	"strings"
 	"time"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/translate/toolcheck"
 	"weave-os/router/internal/usage"
-
-	"github.com/tidwall/gjson"
 )
 
 var _ providers.OutputProgressArmer = (*AnthropicSSETranslator)(nil)
@@ -123,9 +122,9 @@ func (t *SSETranslator) Finalize() error {
 		return err
 	}
 
-	t.observeUsage(gjson.GetBytes(body, "usage"), usage.ParseAnthropic, t.usageSink)
+	t.observeUsage(jsonpath.GetBytes(body, "usage"), usage.ParseAnthropic, t.usageSink)
 
-	recordOutputLimit(t.usageSink, gjson.GetBytes(body, "stop_reason").Str == "max_tokens")
+	recordOutputLimit(t.usageSink, jsonpath.GetBytes(body, "stop_reason").Str == "max_tokens")
 
 	translated, issues, err := anthropicToOpenAIResponse(body, t.model, t.UsageFacts(), t.toolLedger)
 	if err != nil {
@@ -135,8 +134,8 @@ func (t *SSETranslator) Finalize() error {
 		return err
 	}
 	t.toolCallIssues = issues
-	t.upstreamStopReason = gjson.GetBytes(body, "stop_reason").String()
-	choice := gjson.GetBytes(translated, "choices.0")
+	t.upstreamStopReason = jsonpath.GetBytes(body, "stop_reason").String()
+	choice := jsonpath.GetBytes(translated, "choices.0")
 	if t.upstreamStopReason != "" {
 		t.finishReason = choice.Get("finish_reason").String()
 	}
@@ -217,17 +216,17 @@ func (t *SSETranslator) handleMessageStart(data []byte) error {
 	if err := t.lifecycle.Output(0); err != nil {
 		return err
 	}
-	if id := gjson.GetBytes(data, "message.id").Str; id != "" {
+	if id := jsonpath.GetBytes(data, "message.id").Str; id != "" {
 		t.msgID = strings.Clone(id)
 	}
-	if m := gjson.GetBytes(data, "message.model").Str; m != "" && t.model == "" {
+	if m := jsonpath.GetBytes(data, "message.model").Str; m != "" && t.model == "" {
 		t.model = strings.Clone(m)
 	}
 
 	t.writeChunkHeader()
 	t.bw.WriteString(`"choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]`)
 
-	object := gjson.GetBytes(data, "message.usage")
+	object := jsonpath.GetBytes(data, "message.usage")
 	if object.IsObject() {
 		facts := t.observeUsage(object, usage.ParseAnthropic, t.usageSink)
 		t.bw.WriteString(`,"usage":`)
@@ -239,14 +238,14 @@ func (t *SSETranslator) handleMessageStart(data []byte) error {
 }
 
 func (t *SSETranslator) handleContentBlockStart(data []byte) error {
-	bType := gjson.GetBytes(data, "content_block.type").Str
+	bType := jsonpath.GetBytes(data, "content_block.type").Str
 	t.currentIsTool = bType == "tool_use"
 	if !t.currentIsTool {
 		return nil
 	}
-	t.currentToolSource = int(gjson.GetBytes(data, "index").Int())
-	entry := t.toolLedger.Upsert(t.currentToolSource, gjson.GetBytes(data, "content_block.id").String(), gjson.GetBytes(data, "content_block.name").String())
-	t.toolInitialArguments = gjson.GetBytes(data, "content_block.input").Raw
+	t.currentToolSource = int(jsonpath.GetBytes(data, "index").Int())
+	entry := t.toolLedger.Upsert(t.currentToolSource, jsonpath.GetBytes(data, "content_block.id").String(), jsonpath.GetBytes(data, "content_block.name").String())
+	t.toolInitialArguments = jsonpath.GetBytes(data, "content_block.input").Raw
 	if entry.Name == "" {
 		return nil
 	}
@@ -266,14 +265,14 @@ func (t *SSETranslator) handleContentBlockStart(data []byte) error {
 }
 
 func (t *SSETranslator) handleContentBlockDelta(data []byte) error {
-	deltaType := gjson.GetBytes(data, "delta.type").Str
+	deltaType := jsonpath.GetBytes(data, "delta.type").Str
 
 	switch deltaType {
 	case "text_delta":
 		if err := t.lifecycle.Output(0); err != nil {
 			return err
 		}
-		text := gjson.GetBytes(data, "delta.text").Str
+		text := jsonpath.GetBytes(data, "delta.text").Str
 		t.writeChunkHeader()
 		t.bw.WriteString(`"choices":[{"index":0,"delta":{"content":`)
 		sse.WriteJSONString(t.bw, text)
@@ -282,7 +281,7 @@ func (t *SSETranslator) handleContentBlockDelta(data []byte) error {
 		return t.flushEvent()
 
 	case "thinking_delta":
-		thinking := gjson.GetBytes(data, "delta.thinking").Str
+		thinking := jsonpath.GetBytes(data, "delta.thinking").Str
 		if thinking == "" {
 			return nil
 		}
@@ -298,7 +297,7 @@ func (t *SSETranslator) handleContentBlockDelta(data []byte) error {
 
 	case "input_json_delta":
 		if t.currentIsTool {
-			t.toolLedger.AppendArguments(t.currentToolSource, "", "", gjson.GetBytes(data, "delta.partial_json").String())
+			t.toolLedger.AppendArguments(t.currentToolSource, "", "", jsonpath.GetBytes(data, "delta.partial_json").String())
 		}
 		return nil
 
@@ -337,10 +336,10 @@ func (t *SSETranslator) handleContentBlockStop() error {
 
 func (t *SSETranslator) handleMessageDelta(data []byte) error {
 	if streamTerminal(t.lifecycle) {
-		t.observeLateAnthropicUsage(gjson.GetBytes(data, "usage"))
+		t.observeLateAnthropicUsage(jsonpath.GetBytes(data, "usage"))
 		return nil
 	}
-	delta := gjson.GetBytes(data, "delta")
+	delta := jsonpath.GetBytes(data, "delta")
 	if !delta.Exists() {
 		return nil
 	}
@@ -366,7 +365,7 @@ func (t *SSETranslator) handleMessageDelta(data []byte) error {
 	sse.WriteJSONString(t.bw, finishReason)
 	t.bw.WriteString(`}]`)
 
-	object := gjson.GetBytes(data, "usage")
+	object := jsonpath.GetBytes(data, "usage")
 	if object.IsObject() {
 		facts := t.observeUsage(object, usage.ParseAnthropic, t.usageSink)
 		t.bw.WriteString(`,"usage":`)
@@ -709,9 +708,9 @@ func (t *AnthropicSSETranslator) Finalize() error {
 		return err
 	}
 
-	t.observeUsage(gjson.GetBytes(body, "usage"), usage.ParseOpenAI, t.usageSink)
+	t.observeUsage(jsonpath.GetBytes(body, "usage"), usage.ParseOpenAI, t.usageSink)
 
-	recordOutputLimit(t.usageSink, gjson.GetBytes(body, "choices.0.finish_reason").Str == "length")
+	recordOutputLimit(t.usageSink, jsonpath.GetBytes(body, "choices.0.finish_reason").Str == "length")
 
 	translated, issues, err := openAIToAnthropicResponse(body, t.requestModel, t.toolValidator, t.thinkTagReasoning, t.escapeNormalize, t.seedToolNames, t.UsageFacts(), t.clientInputTokenScale())
 	t.toolCallIssues = append(t.toolCallIssues, issues...)
@@ -757,7 +756,7 @@ func (t *AnthropicSSETranslator) translateOpenAIEvent(raw []byte) error {
 		return nil
 	}
 	if t.closed {
-		if openAIChoiceHasOutput(gjson.GetBytes(data, "choices.0")) {
+		if openAIChoiceHasOutput(jsonpath.GetBytes(data, "choices.0")) {
 			return ErrStreamOrder
 		}
 		return nil
@@ -766,18 +765,18 @@ func (t *AnthropicSSETranslator) translateOpenAIEvent(raw []byte) error {
 		return t.handleOpenAIDone()
 	}
 
-	if id := gjson.GetBytes(data, "id"); id.Str != "" && t.messageID == "" {
+	if id := jsonpath.GetBytes(data, "id"); id.Str != "" && t.messageID == "" {
 		t.messageID = strings.Clone(id.Str)
 	}
-	if m := gjson.GetBytes(data, "model"); m.Str != "" && t.modelFromUpstream == "" {
+	if m := jsonpath.GetBytes(data, "model"); m.Str != "" && t.modelFromUpstream == "" {
 		t.modelFromUpstream = strings.Clone(m.Str)
 	}
 
 	if err := t.failOnOpenAIStreamError(data); err != nil {
 		return err
 	}
-	choices := gjson.GetBytes(data, "choices")
-	firstChoice := gjson.GetBytes(data, "choices.0")
+	choices := jsonpath.GetBytes(data, "choices")
+	firstChoice := jsonpath.GetBytes(data, "choices.0")
 	if !choices.IsArray() || !firstChoice.Exists() {
 		t.extractAndForwardUsage(data)
 		return nil
@@ -817,7 +816,7 @@ func (t *AnthropicSSETranslator) translateOpenAIEvent(raw []byte) error {
 }
 
 func (t *AnthropicSSETranslator) extractAndForwardUsage(data []byte) {
-	object := gjson.GetBytes(data, "usage")
+	object := jsonpath.GetBytes(data, "usage")
 	if !object.IsObject() {
 		return
 	}
@@ -867,7 +866,7 @@ func (t *AnthropicSSETranslator) appendText(content string) error {
 	return t.emitContentBlockDeltaText(t.blockIdx-1, content)
 }
 
-func (t *AnthropicSSETranslator) emitDelta(delta gjson.Result) error {
+func (t *AnthropicSSETranslator) emitDelta(delta jsonpath.Result) error {
 	reasoning := delta.Get("reasoning_content").Str
 	if reasoning == "" {
 		reasoning = delta.Get("reasoning").Str
@@ -912,7 +911,7 @@ func (t *AnthropicSSETranslator) emitDelta(delta gjson.Result) error {
 	t.markOutputProgress()
 
 	var emitErr error
-	toolCalls.ForEach(func(_, tc gjson.Result) bool {
+	toolCalls.ForEach(func(_, tc jsonpath.Result) bool {
 		emitErr = t.emitToolCallDelta(tc)
 		return emitErr == nil
 	})

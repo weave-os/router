@@ -25,6 +25,8 @@ Upstream failures reach the proxy as one of two types:
 
 `providers.IsRetryable` means "no bytes reached the client, a different provider may succeed". The stall sentinels (`ErrUpstreamIdleTimeout`, `ErrUpstreamOutputStall`, `ErrUpstreamSlowThroughput`, `ErrUpstreamEmptyCompletion`) are upstream-owned even though the watchdogs surface them by cancelling the request context, so they are classified before the caller-cancellation guard. They are defined here rather than in `httputil` (which owns the watchdogs and re-exports them) to avoid an import cycle. Retryable statuses are 5xx, 408 and 429; other 4xx are the client's fault.
 
+Go's dial timeout can match `context.DeadlineExceeded`, which every classifier reads as the caller's own deadline. The shared transport hides that match, so a provider that never answers a connection is an ordinary upstream timeout. A caller's deadline still matches.
+
 Other classifiers gate narrower decisions and are deliberately not `IsRetryable`:
 
 | Signal | Meaning | Licenses |

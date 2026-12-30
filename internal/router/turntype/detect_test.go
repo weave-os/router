@@ -789,6 +789,7 @@ func TestIsSideRequest(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, turntype.IsSideRequest(tc.model, tc.lastUserText))
+			require.Equal(t, tc.want && tc.model != "codex-auto-review", turntype.IsPromptSuggestion(tc.lastUserText))
 		})
 	}
 }

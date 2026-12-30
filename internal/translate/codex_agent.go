@@ -3,22 +3,22 @@ package translate
 import (
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const codexRootAgentPath = "/root"
 
 func CodexSubagentPath(body []byte) string {
-	recipient := codexCurrentAgentPath(gjson.GetBytes(body, "input"))
+	recipient := codexCurrentAgentPath(jsonpath.GetBytes(body, "input"))
 	if recipient == codexRootAgentPath {
 		return ""
 	}
 	return recipient
 }
 
-func codexCurrentAgentPath(input gjson.Result) string {
+func codexCurrentAgentPath(input jsonpath.Result) string {
 	recipient := codexRootAgentPath
-	input.ForEach(func(_, item gjson.Result) bool {
+	input.ForEach(func(_, item jsonpath.Result) bool {
 		if escalationWireType(item.Get("type").String()) != escalationWireAgentMessage {
 			return true
 		}
@@ -48,7 +48,7 @@ func validCodexAgentPath(path string) bool {
 	return true
 }
 
-func codexAgentMessageRoutingRole(currentPath string, item gjson.Result) EscalationRole {
+func codexAgentMessageRoutingRole(currentPath string, item jsonpath.Result) EscalationRole {
 	author, recipient := item.Get("author").String(), item.Get("recipient").String()
 	if !validCodexAgentPath(author) || !validCodexAgentPath(recipient) {
 		return EscalationRoleUser

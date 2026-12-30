@@ -8,11 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"weave-os/router/internal/usage"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
+	"weave-os/router/internal/usage"
 )
 
 func TestEffortForBudget_AnthropicTierBoundaries(t *testing.T) {
@@ -37,9 +36,9 @@ func TestProviderUsageState_BoundSourceOwnsFacts(t *testing.T) {
 }
 
 func TestCarriesToolCall_RecognizesBothWireShapes(t *testing.T) {
-	assert.True(t, carriesToolCall(gjson.Parse(`{"role":"assistant","tool_calls":[{"id":"c1"}]}`)))
-	assert.True(t, carriesToolCall(gjson.Parse(`{"role":"assistant","content":[{"type":"tool_use","id":"t1"}]}`)))
-	assert.False(t, carriesToolCall(gjson.Parse(`{"role":"assistant","tool_calls":[],"content":"ok"}`)))
+	assert.True(t, carriesToolCall(jsonpath.Parse(`{"role":"assistant","tool_calls":[{"id":"c1"}]}`)))
+	assert.True(t, carriesToolCall(jsonpath.Parse(`{"role":"assistant","content":[{"type":"tool_use","id":"t1"}]}`)))
+	assert.False(t, carriesToolCall(jsonpath.Parse(`{"role":"assistant","tool_calls":[],"content":"ok"}`)))
 }
 
 func TestSeedToolCallGate_CaptureCapReleasesHeldText(t *testing.T) {

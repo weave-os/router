@@ -3,7 +3,7 @@ package translate
 import (
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 type RouterFeedbackResult struct {
@@ -46,7 +46,7 @@ func (e *RequestEnvelope) StripRouterFeedbackArtifacts() int {
 	default:
 		return 0
 	}
-	msgs := gjson.GetBytes(e.structuralBody(), "messages")
+	msgs := jsonpath.GetBytes(e.structuralBody(), "messages")
 	if !msgs.IsArray() {
 		return 0
 	}
@@ -65,7 +65,7 @@ func (e *RequestEnvelope) StripRouterFeedbackArtifacts() int {
 
 	removed := 0
 	rebuilt := make([]string, 0, len(msgs.Array()))
-	msgs.ForEach(func(key, msg gjson.Result) bool {
+	msgs.ForEach(func(key, msg jsonpath.Result) bool {
 		idx := int(key.Int())
 		role := msg.Get("role").String()
 		content := msg.Get("content")
@@ -139,19 +139,19 @@ func parseRouterFeedbackCommand(text string) (res RouterFeedbackResult, found bo
 	return RouterFeedbackResult{Rating: rating, SuggestedLabel: label, Feedback: feedback, Sequence: seq}, true, strings.TrimSpace(prefix)
 }
 
-func isRouterFeedbackCommandOnlyContent(content gjson.Result) bool {
+func isRouterFeedbackCommandOnlyContent(content jsonpath.Result) bool {
 	return commandOnlyContent(content, parseRouterFeedbackCommand)
 }
 
-func commandOnlyContent[T any](content gjson.Result, parse func(string) (T, bool, string)) bool {
+func commandOnlyContent[T any](content jsonpath.Result, parse func(string) (T, bool, string)) bool {
 	switch {
-	case content.Type == gjson.String:
+	case content.Type == jsonpath.String:
 		_, found, stripped := parseInCursorQuery(content.String(), parse)
 		return found && isOnlyInjectedCommandText(stripped)
-	case content.Type == gjson.JSON && content.IsArray():
+	case content.Type == jsonpath.JSON && content.IsArray():
 		seenCommand := false
 		allSynthetic := true
-		content.ForEach(func(_, block gjson.Result) bool {
+		content.ForEach(func(_, block jsonpath.Result) bool {
 			if block.Get("type").String() != "text" {
 				allSynthetic = false
 				return false
@@ -178,18 +178,18 @@ func isOnlyInjectedCommandText(text string) bool {
 	return trimmed == "" || leadingInjectedPrefixEnd(trimmed) == len(trimmed)
 }
 
-func isRouterFeedbackAckOnlyContent(content gjson.Result) bool {
+func isRouterFeedbackAckOnlyContent(content jsonpath.Result) bool {
 	return syntheticTextOnlyContent(content, isRouterFeedbackAckText)
 }
 
-func syntheticTextOnlyContent(content gjson.Result, isSynthetic func(string) bool) bool {
+func syntheticTextOnlyContent(content jsonpath.Result, isSynthetic func(string) bool) bool {
 	switch {
-	case content.Type == gjson.String:
+	case content.Type == jsonpath.String:
 		return isSynthetic(content.String())
-	case content.Type == gjson.JSON && content.IsArray():
+	case content.Type == jsonpath.JSON && content.IsArray():
 		seenAck := false
 		allSynthetic := true
-		content.ForEach(func(_, block gjson.Result) bool {
+		content.ForEach(func(_, block jsonpath.Result) bool {
 			if block.Get("type").String() != "text" {
 				allSynthetic = false
 				return false

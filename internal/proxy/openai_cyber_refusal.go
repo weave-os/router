@@ -6,14 +6,14 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/tidwall/gjson"
-
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/sse"
+	"weave-os/router/internal/timing"
 )
 
 const ReasonCyberRefusalRetry = "cyber-refusal-retry"
@@ -52,7 +52,7 @@ func responsesReasoningEvent(eventType string, payload []byte) bool {
 	}
 	switch eventType {
 	case "response.output_item.added", "response.output_item.done":
-		return gjson.GetBytes(payload, "item.type").String() == "reasoning"
+		return jsonpath.GetBytes(payload, "item.type").String() == "reasoning"
 	}
 	return false
 }
@@ -133,7 +133,7 @@ func (g *cyberRefusalGate) scanHeld() (refusal, failure, release bool) {
 		if len(payload) == 0 {
 			continue
 		}
-		eventType := gjson.GetBytes(payload, "type").String()
+		eventType := jsonpath.GetBytes(payload, "type").String()
 		if _, failed := responsesPreOutputFailureEventTypes[eventType]; failed && g.holdFailure {
 			return false, true, false
 		}
@@ -144,7 +144,7 @@ func (g *cyberRefusalGate) scanHeld() (refusal, failure, release bool) {
 			continue
 		}
 		g.releaseEvent = eventType
-		g.releaseItemType = gjson.GetBytes(payload, "item.type").String()
+		g.releaseItemType = jsonpath.GetBytes(payload, "item.type").String()
 		return false, false, true
 	}
 }
@@ -277,7 +277,10 @@ func (s *Service) cyberRefusalFallback(
 ) (model, provider string, ok bool) {
 	model = s.rescueConfig.CyberRefusalFallbackModelFor(ctx)
 	if s.pinStore != nil && sessionKey != ([sessionpin.SessionKeyLen]byte{}) {
-		if existing, found, err := s.pinStore.Get(context.WithoutCancel(ctx), sessionKey, role); err == nil && found &&
+		stage := timing.PathFrom(ctx).Start(timing.Bookkeeping)
+		existing, found, err := s.pinStore.Get(context.WithoutCancel(ctx), sessionKey, role)
+		stage.End()
+		if err == nil && found &&
 			routingpolicy.PinMatchesEffectiveStrategy(strategy, existing) && existing.PairedModel != "" &&
 			!providerAvoided(providerForModel(existing.PairedProvider, existing.PairedModel), avoidProvider) {
 			model, provider = existing.PairedModel, existing.PairedProvider

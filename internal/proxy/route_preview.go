@@ -7,7 +7,6 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
-	"github.com/tidwall/gjson"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/conversation"
@@ -15,6 +14,7 @@ import (
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/flags"
 	"weave-os/router/internal/ingress"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
@@ -312,7 +312,7 @@ func routeClientIdentity(ctx context.Context, headers http.Header, body []byte) 
 		clientIdentity.UserAgent = headerIdentity.UserAgent
 	}
 	if clientIdentity.SessionID == "" {
-		clientIdentity.SessionID = requestcontext.AnthropicClientSessionID(headers, requestcontext.ParseClaudeCodeMetadata(gjson.GetBytes(body, "metadata.user_id").String()))
+		clientIdentity.SessionID = requestcontext.AnthropicClientSessionID(headers, requestcontext.ParseClaudeCodeMetadata(jsonpath.GetBytes(body, "metadata.user_id").String()))
 	}
 	return clientIdentity
 }

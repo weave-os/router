@@ -7,11 +7,10 @@ import (
 	"net/http"
 
 	"weave-os/router/internal/ingress"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/translate"
-
-	"github.com/tidwall/gjson"
 )
 
 type NativeStreamProtocol uint8
@@ -147,16 +146,16 @@ func (o *StreamTerminalObserver) observeEvent(event []byte) {
 	case NativeStreamAnthropic:
 		kind := string(eventType)
 		if kind == "" {
-			kind = gjson.GetBytes(payload, "type").String()
+			kind = jsonpath.GetBytes(payload, "type").String()
 		}
 		switch kind {
 		case anthropicMessageStartEvent:
 			o.state.MarkStarted()
 		case anthropicMessageStopEvent, ingress.StreamErrorEvent:
-			if !gjson.ValidBytes(payload) {
+			if !jsonpath.ValidBytes(payload) {
 				return
 			}
-			terminal := gjson.ParseBytes(payload)
+			terminal := jsonpath.ParseBytes(payload)
 			if terminal.IsObject() && terminal.Get("type").Str == kind {
 				o.state.MarkEnded()
 			}
@@ -170,10 +169,10 @@ func (o *StreamTerminalObserver) observeEvent(event []byte) {
 			return
 		}
 		o.state.MarkStarted()
-		if !gjson.ValidBytes(payload) {
+		if !jsonpath.ValidBytes(payload) {
 			return
 		}
-		frame := gjson.ParseBytes(payload)
+		frame := jsonpath.ParseBytes(payload)
 		if !frame.IsObject() {
 			return
 		}
@@ -185,13 +184,13 @@ func (o *StreamTerminalObserver) observeEvent(event []byte) {
 	}
 }
 
-func (o *StreamTerminalObserver) observeChatChoices(frame gjson.Result) {
+func (o *StreamTerminalObserver) observeChatChoices(frame jsonpath.Result) {
 	choices := frame.Get("choices")
 	if !choices.IsArray() {
 		return
 	}
 	malformed := false
-	choices.ForEach(func(_, choice gjson.Result) bool {
+	choices.ForEach(func(_, choice jsonpath.Result) bool {
 		if !choice.IsObject() {
 			malformed = true
 			return false
@@ -201,10 +200,10 @@ func (o *StreamTerminalObserver) observeChatChoices(frame gjson.Result) {
 	if malformed {
 		return
 	}
-	choices.ForEach(func(_, choice gjson.Result) bool {
+	choices.ForEach(func(_, choice jsonpath.Result) bool {
 		index := choice.Get("index").Int()
 		finishReason := choice.Get("finish_reason")
-		if finishReason.Type == gjson.String && finishReason.Str != "" {
+		if finishReason.Type == jsonpath.String && finishReason.Str != "" {
 			if o.finishedChoices == nil {
 				o.finishedChoices = make(map[int64]struct{})
 			}
@@ -222,8 +221,8 @@ func (o *StreamTerminalObserver) observeChatChoices(frame gjson.Result) {
 	})
 }
 
-func isOpenAIChatTerminalError(upstreamErr gjson.Result) bool {
-	return upstreamErr.Exists() && (upstreamErr.IsObject() || (upstreamErr.Type == gjson.String && upstreamErr.Str != ""))
+func isOpenAIChatTerminalError(upstreamErr jsonpath.Result) bool {
+	return upstreamErr.Exists() && (upstreamErr.IsObject() || (upstreamErr.Type == jsonpath.String && upstreamErr.Str != ""))
 }
 
 func IsStreamTerminalMissing(err error) bool {

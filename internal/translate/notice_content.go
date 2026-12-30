@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const routerNoticeSentinel = "\u2063\u2060\u2063\u2060"
@@ -27,7 +27,7 @@ var replayedNoticePattern = regexp.MustCompile(`(?s)(?:` + regexp.QuoteMeta(rout
 var replayedSlowStartPattern = regexp.MustCompile(`\A` + regexp.QuoteMeta(routerNoticeSentinel+SlowStartPrefix) + `[^\n]+ took [0-9]+s to first output \([^\n]+\)(?:\n\n|\z)`)
 
 func SlowStartInResponsesTurn(body []byte) bool {
-	items := gjson.GetBytes(body, "input").Array()
+	items := jsonpath.GetBytes(body, "input").Array()
 	for i := len(items) - 1; i >= 0; i-- {
 		item := items[i]
 		kind := escalationWireType(item.Get("type").Str)
@@ -82,14 +82,14 @@ func LastReplayedResponsesModel(body []byte) string {
 }
 
 func lastAnnouncedResponsesModel(body []byte, pattern *regexp.Regexp) string {
-	items := gjson.GetBytes(body, "input").Array()
+	items := jsonpath.GetBytes(body, "input").Array()
 	for i := len(items) - 1; i >= 0; i-- {
 		item := items[i]
 		if item.Get("role").Str != "assistant" || (item.Get("type").Str != "message" && item.Get("type").Str != "") {
 			continue
 		}
 		content := item.Get("content")
-		if content.Type == gjson.String {
+		if content.Type == jsonpath.String {
 			if model := announcedModel(content.Str, pattern); model != "" {
 				return model
 			}
@@ -112,7 +112,7 @@ func lastAnnouncedResponsesModel(body []byte, pattern *regexp.Regexp) string {
 var replayedAnnouncementPattern = regexp.MustCompile(`(?s)\A(?:` + regexp.QuoteMeta(routerNoticeSentinel) + `.*?\n\n|` + legacyRoutingMarkerExpression + `|` + trimmedRoutingMarkerExpression + `)` + rescueDetailExpression)
 
 func LastAnnouncedMessagesModel(body []byte) string {
-	messages := gjson.GetBytes(body, "messages").Array()
+	messages := jsonpath.GetBytes(body, "messages").Array()
 	for i := len(messages) - 1; i >= 0; i-- {
 		if messages[i].Get("role").Str != "assistant" {
 			continue
@@ -124,8 +124,8 @@ func LastAnnouncedMessagesModel(body []byte) string {
 	return ""
 }
 
-func firstAssistantText(content gjson.Result) string {
-	if content.Type == gjson.String {
+func firstAssistantText(content jsonpath.Result) string {
+	if content.Type == jsonpath.String {
 		return content.Str
 	}
 	for _, block := range content.Array() {

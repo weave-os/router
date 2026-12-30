@@ -8,12 +8,10 @@ import (
 	"strings"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/translate"
-
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 const routerResponseHeaderPrefix = "X-Router-"
@@ -43,7 +41,7 @@ func WithBlindExperimentWriter(ctx context.Context, w http.ResponseWriter, body 
 		return w, func() {}
 	}
 	bw := &blindExperimentWriter{ResponseWriter: w}
-	if requested := gjson.GetBytes(body, "model").String(); blind && clientModelIDPattern.MatchString(requested) {
+	if requested := jsonpath.GetBytes(body, "model").String(); blind && clientModelIDPattern.MatchString(requested) {
 		bw.model = requested
 	}
 	return bw, bw.finish
@@ -170,20 +168,20 @@ func rewriteBlindEvent(event []byte, model string) []byte {
 }
 
 func rewriteJSONModel(doc []byte, model string) []byte {
-	if !gjson.ValidBytes(doc) {
+	if !jsonpath.ValidBytes(doc) {
 		return doc
 	}
 	for _, path := range blindExperimentModelPaths {
-		current := gjson.GetBytes(doc, path)
-		if model == "" || current.Type != gjson.String || current.String() == model {
+		current := jsonpath.GetBytes(doc, path)
+		if model == "" || current.Type != jsonpath.String || current.String() == model {
 			continue
 		}
-		if out, err := sjson.SetBytes(doc, path, model); err == nil {
+		if out, err := jsonpath.SetBytes(doc, path, model); err == nil {
 			doc = out
 		}
 	}
 	for _, path := range blindExperimentCostPaths {
-		if out, err := sjson.DeleteBytes(doc, path); err == nil {
+		if out, err := jsonpath.DeleteBytes(doc, path); err == nil {
 			doc = out
 		}
 	}

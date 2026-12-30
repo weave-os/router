@@ -6,12 +6,10 @@ import (
 	"fmt"
 	"net/http"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/websearch"
-
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 func (e *RequestEnvelope) PrepareOpenAIResponses(in http.Header, opts EmitOptions) (providers.PreparedRequest, error) {
@@ -57,7 +55,7 @@ func applyResponsesSessionAffinity(body []byte, opts EmitOptions) ([]byte, error
 		return body, nil
 	}
 	if opts.StripPromptCacheKey {
-		out, err := sjson.DeleteBytes(body, "prompt_cache_key")
+		out, err := jsonpath.DeleteBytes(body, "prompt_cache_key")
 		if err != nil {
 			return nil, fmt.Errorf("delete prompt_cache_key: %w", err)
 		}
@@ -65,7 +63,7 @@ func applyResponsesSessionAffinity(body []byte, opts EmitOptions) ([]byte, error
 	}
 	cacheKey := opts.SessionAffinity
 	if cacheKey == "" {
-		if gjson.GetBytes(body, "prompt_cache_key").Exists() {
+		if jsonpath.GetBytes(body, "prompt_cache_key").Exists() {
 			return body, nil
 		}
 		cacheKey = stableResponsesPromptCacheKey(body)
@@ -73,7 +71,7 @@ func applyResponsesSessionAffinity(body []byte, opts EmitOptions) ([]byte, error
 			return body, nil
 		}
 	}
-	out, err := sjson.SetBytes(body, "prompt_cache_key", cacheKey)
+	out, err := jsonpath.SetBytes(body, "prompt_cache_key", cacheKey)
 	if err != nil {
 		return nil, fmt.Errorf("set prompt_cache_key: %w", err)
 	}
@@ -83,12 +81,12 @@ func applyResponsesSessionAffinity(body []byte, opts EmitOptions) ([]byte, error
 func stableResponsesPromptCacheKey(body []byte) string {
 	h := sha256.New()
 	var hasPrefix bool
-	if instructions := gjson.GetBytes(body, "instructions"); instructions.Raw != "" && instructions.Type != gjson.Null {
+	if instructions := jsonpath.GetBytes(body, "instructions"); instructions.Raw != "" && instructions.Type != jsonpath.Null {
 		h.Write([]byte(instructions.Raw))
 		hasPrefix = true
 	}
 	h.Write([]byte{0x00})
-	if tools := gjson.GetBytes(body, "tools"); tools.IsArray() && len(tools.Array()) > 0 {
+	if tools := jsonpath.GetBytes(body, "tools"); tools.IsArray() && len(tools.Array()) > 0 {
 		h.Write([]byte(tools.Raw))
 		hasPrefix = true
 	}
@@ -150,9 +148,9 @@ func (e *RequestEnvelope) RequiresChatCompletionsParams(caps router.ModelSpec) b
 	if e.format == FormatAnthropic {
 		key = "stop_sequences"
 	}
-	stop := gjson.GetBytes(e.body, key)
+	stop := jsonpath.GetBytes(e.body, key)
 	switch {
-	case stop.Type == gjson.String:
+	case stop.Type == jsonpath.String:
 		if stop.String() != "" {
 			return true
 		}
@@ -163,29 +161,29 @@ func (e *RequestEnvelope) RequiresChatCompletionsParams(caps router.ModelSpec) b
 }
 
 func openAIParamsNeedChatCompletions(body []byte) bool {
-	if n := gjson.GetBytes(body, "n"); n.Type == gjson.Number && n.Int() > 1 {
+	if n := jsonpath.GetBytes(body, "n"); n.Type == jsonpath.Number && n.Int() > 1 {
 		return true
 	}
 	for _, key := range []string{"frequency_penalty", "presence_penalty"} {
-		if p := gjson.GetBytes(body, key); p.Type == gjson.Number && p.Float() != 0 {
+		if p := jsonpath.GetBytes(body, key); p.Type == jsonpath.Number && p.Float() != 0 {
 			return true
 		}
 	}
-	if gjson.GetBytes(body, "logprobs").Type == gjson.True {
+	if jsonpath.GetBytes(body, "logprobs").Type == jsonpath.True {
 		return true
 	}
-	if bias := gjson.GetBytes(body, "logit_bias"); bias.IsObject() && len(bias.Map()) > 0 {
+	if bias := jsonpath.GetBytes(body, "logit_bias"); bias.IsObject() && len(bias.Map()) > 0 {
 		return true
 	}
-	return gjson.GetBytes(body, "seed").Type == gjson.Number
+	return jsonpath.GetBytes(body, "seed").Type == jsonpath.Number
 }
 
 func openAIContentNeedsChatCompletions(body []byte) bool {
 	unsupported := false
-	gjson.GetBytes(body, "messages").ForEach(func(_, msg gjson.Result) bool {
+	jsonpath.GetBytes(body, "messages").ForEach(func(_, msg jsonpath.Result) bool {
 		content := msg.Get("content")
 		if content.IsArray() {
-			content.ForEach(func(_, part gjson.Result) bool {
+			content.ForEach(func(_, part jsonpath.Result) bool {
 				switch part.Get("type").String() {
 				case "text", "image_url", "file", "":
 					return true
@@ -219,7 +217,7 @@ func (e *RequestEnvelope) buildResponsesFromAnthropic(opts EmitOptions) ([]byte,
 	jw.Key("store")
 	jw.Bool(false)
 
-	if sys := flattenAnthropicSystemGJSON(gjson.GetBytes(body, "system")); sys != "" {
+	if sys := flattenAnthropicSystemGJSON(jsonpath.GetBytes(body, "system")); sys != "" {
 		jw.Key("instructions")
 		jw.Str(sys)
 	}
@@ -263,14 +261,14 @@ func (e *RequestEnvelope) buildResponsesFromAnthropic(opts EmitOptions) ([]byte,
 	writeResponsesToolChoiceFromAnthropic(jw, body)
 	writeOpenAIParallelToolCallsFromAnthropic(jw, body)
 
-	if mt := gjson.GetBytes(body, "max_tokens"); mt.Exists() && mt.Type == gjson.Number {
+	if mt := jsonpath.GetBytes(body, "max_tokens"); mt.Exists() && mt.Type == jsonpath.Number {
 		want := reasoningOutputFloor(mt.Int(), opts.Capabilities.Supports(router.CapReasoning))
 		jw.Key("max_output_tokens")
 		jw.Int(clampToModelOutputCap(want, opts.TargetModel))
 	}
 	if samplersAccepted(opts) {
 		for _, key := range []string{"temperature", "top_p"} {
-			if r := gjson.GetBytes(body, key); r.Exists() {
+			if r := jsonpath.GetBytes(body, key); r.Exists() {
 				jw.Key(key)
 				jw.Raw(r.Raw)
 			}
@@ -289,16 +287,16 @@ func writeResponsesInputFromAnthropic(jw *jsonWriter, body []byte, scope string)
 	jw.Key("input")
 	jw.Arr()
 	msgIdx := -1
-	messages.ForEach(func(_, msg gjson.Result) bool {
+	messages.ForEach(func(_, msg jsonpath.Result) bool {
 		msgIdx++
 		replayReasoning := msgIdx >= replayFrom
 		role := msg.Get("role").String()
 		content := msg.Get("content")
-		if content.Type == gjson.String {
+		if content.Type == jsonpath.String {
 			writeResponsesTextMessage(jw, role, content.String())
 			return true
 		}
-		if content.Type != gjson.JSON || !content.IsArray() {
+		if content.Type != jsonpath.JSON || !content.IsArray() {
 			return true
 		}
 		var textParts []string
@@ -311,7 +309,7 @@ func writeResponsesInputFromAnthropic(jw *jsonWriter, body []byte, scope string)
 			textParts, imagePartRaws = nil, nil
 		}
 		emittedReasoningSignatures := map[string]struct{}{}
-		content.ForEach(func(_, block gjson.Result) bool {
+		content.ForEach(func(_, block jsonpath.Result) bool {
 			switch block.Get("type").String() {
 			case "text":
 				if t := block.Get("text").String(); t != "" {
@@ -353,7 +351,7 @@ func writeResponsesInputFromAnthropic(jw *jsonWriter, body []byte, scope string)
 				jw.EndObj()
 			case "tool_result":
 				flushContent()
-				block.Get("content").ForEach(func(_, inner gjson.Result) bool {
+				block.Get("content").ForEach(func(_, inner jsonpath.Result) bool {
 					if inner.Get("type").String() == "image" {
 						if part := buildResponsesImagePart(inner); part != "" {
 							imagePartRaws = append(imagePartRaws, part)
@@ -379,9 +377,9 @@ func writeResponsesInputFromAnthropic(jw *jsonWriter, body []byte, scope string)
 	jw.EndArr()
 }
 
-func latestUserPromptIndex(messages gjson.Result) int {
+func latestUserPromptIndex(messages jsonpath.Result) int {
 	latest, idx := -1, -1
-	messages.ForEach(func(_, msg gjson.Result) bool {
+	messages.ForEach(func(_, msg jsonpath.Result) bool {
 		idx++
 		if msg.Get("role").String() == "user" && hasTypedUserInput(msg.Get("content")) {
 			latest = idx
@@ -391,12 +389,12 @@ func latestUserPromptIndex(messages gjson.Result) int {
 	return latest
 }
 
-func hasTypedUserInput(content gjson.Result) bool {
-	if content.Type == gjson.String {
+func hasTypedUserInput(content jsonpath.Result) bool {
+	if content.Type == jsonpath.String {
 		return !isOnlyKnownInjectedText(content.String())
 	}
 	typed := false
-	content.ForEach(func(_, block gjson.Result) bool {
+	content.ForEach(func(_, block jsonpath.Result) bool {
 		switch block.Get("type").String() {
 		case "image":
 			typed = true
@@ -460,7 +458,7 @@ func writeResponsesContentMessage(jw *jsonWriter, role, text string, extraPartRa
 	jw.EndObj()
 }
 
-func buildResponsesImagePart(block gjson.Result) string {
+func buildResponsesImagePart(block jsonpath.Result) string {
 	src := block.Get("source")
 	if !src.Exists() {
 		return ""
@@ -495,16 +493,16 @@ func buildResponsesImagePart(block gjson.Result) string {
 	return string(inner.Bytes())
 }
 
-func flattenAnthropicToolResultContent(content gjson.Result) string {
+func flattenAnthropicToolResultContent(content jsonpath.Result) string {
 	switch content.Type {
-	case gjson.String:
+	case jsonpath.String:
 		return content.String()
-	case gjson.JSON:
+	case jsonpath.JSON:
 		if !content.IsArray() {
 			return content.Raw
 		}
 		var parts []string
-		content.ForEach(func(_, block gjson.Result) bool {
+		content.ForEach(func(_, block jsonpath.Result) bool {
 			if block.Get("type").String() == "text" {
 				if t := block.Get("text").String(); t != "" {
 					parts = append(parts, t)

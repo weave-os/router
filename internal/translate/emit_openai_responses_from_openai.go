@@ -1,9 +1,8 @@
 package translate
 
 import (
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/router"
-
-	"github.com/tidwall/gjson"
 )
 
 func (e *RequestEnvelope) buildResponsesFromOpenAI(opts EmitOptions) ([]byte, error) {
@@ -17,7 +16,7 @@ func (e *RequestEnvelope) buildResponsesFromOpenAI(opts EmitOptions) ([]byte, er
 	jw.Key("store")
 	jw.Bool(false)
 
-	messages := gjson.GetBytes(body, "messages")
+	messages := jsonpath.GetBytes(body, "messages")
 	hoisted, instructions := hoistOpenAIInstructions(messages)
 	if instructions != "" {
 		jw.Key("instructions")
@@ -52,24 +51,24 @@ func (e *RequestEnvelope) buildResponsesFromOpenAI(opts EmitOptions) ([]byte, er
 		return nil, err
 	}
 	writeResponsesToolChoiceFromOpenAI(jw, body)
-	if p := gjson.GetBytes(body, "parallel_tool_calls"); isJSONBool(p) {
+	if p := jsonpath.GetBytes(body, "parallel_tool_calls"); isJSONBool(p) {
 		jw.Key("parallel_tool_calls")
 		jw.Raw(p.Raw)
 	}
 	writeResponsesTextFormatFromOpenAI(jw, body)
 
-	mt := gjson.GetBytes(body, "max_completion_tokens")
-	if mt.Type != gjson.Number {
-		mt = gjson.GetBytes(body, "max_tokens")
+	mt := jsonpath.GetBytes(body, "max_completion_tokens")
+	if mt.Type != jsonpath.Number {
+		mt = jsonpath.GetBytes(body, "max_tokens")
 	}
-	if mt.Type == gjson.Number {
+	if mt.Type == jsonpath.Number {
 		want := reasoningOutputFloor(mt.Int(), opts.Capabilities.Supports(router.CapReasoning))
 		jw.Key("max_output_tokens")
 		jw.Int(clampToModelOutputCap(want, opts.TargetModel))
 	}
 	if samplersAccepted(opts) {
 		for _, key := range []string{"temperature", "top_p"} {
-			if r := gjson.GetBytes(body, key); r.Exists() {
+			if r := jsonpath.GetBytes(body, key); r.Exists() {
 				jw.Key(key)
 				jw.Raw(r.Raw)
 			}
@@ -82,14 +81,14 @@ func (e *RequestEnvelope) buildResponsesFromOpenAI(opts EmitOptions) ([]byte, er
 	return jw.Bytes(), nil
 }
 
-func isJSONBool(r gjson.Result) bool {
-	return r.Type == gjson.True || r.Type == gjson.False
+func isJSONBool(r jsonpath.Result) bool {
+	return r.Type == jsonpath.True || r.Type == jsonpath.False
 }
 
-func hoistOpenAIInstructions(messages gjson.Result) (int, string) {
+func hoistOpenAIInstructions(messages jsonpath.Result) (int, string) {
 	var parts []string
 	hoisted := 0
-	messages.ForEach(func(_, msg gjson.Result) bool {
+	messages.ForEach(func(_, msg jsonpath.Result) bool {
 		switch msg.Get("role").String() {
 		case "system", "developer":
 			if text := flattenOpenAIMessageText(msg.Get("content")); text != "" {
@@ -104,11 +103,11 @@ func hoistOpenAIInstructions(messages gjson.Result) (int, string) {
 	return hoisted, joinNonEmpty(parts)
 }
 
-func writeResponsesInputFromOpenAI(jw *jsonWriter, messages gjson.Result, skip int) {
+func writeResponsesInputFromOpenAI(jw *jsonWriter, messages jsonpath.Result, skip int) {
 	jw.Key("input")
 	jw.Arr()
 	idx := 0
-	messages.ForEach(func(_, msg gjson.Result) bool {
+	messages.ForEach(func(_, msg jsonpath.Result) bool {
 		defer func() { idx++ }()
 		if idx < skip {
 			return true
@@ -127,7 +126,7 @@ func writeResponsesInputFromOpenAI(jw *jsonWriter, messages gjson.Result, skip i
 			jw.EndObj()
 		case "assistant":
 			writeResponsesMessageFromOpenAI(jw, role, content)
-			msg.Get("tool_calls").ForEach(func(_, call gjson.Result) bool {
+			msg.Get("tool_calls").ForEach(func(_, call jsonpath.Result) bool {
 				if call.Get("type").String() == "custom" {
 					return true
 				}
@@ -155,8 +154,8 @@ func writeResponsesInputFromOpenAI(jw *jsonWriter, messages gjson.Result, skip i
 	jw.EndArr()
 }
 
-func writeResponsesMessageFromOpenAI(jw *jsonWriter, role string, content gjson.Result) {
-	if content.Type == gjson.String {
+func writeResponsesMessageFromOpenAI(jw *jsonWriter, role string, content jsonpath.Result) {
+	if content.Type == jsonpath.String {
 		writeResponsesContentMessage(jw, role, content.String(), nil)
 		return
 	}
@@ -164,7 +163,7 @@ func writeResponsesMessageFromOpenAI(jw *jsonWriter, role string, content gjson.
 		return
 	}
 	var textParts, extraPartRaws []string
-	content.ForEach(func(_, part gjson.Result) bool {
+	content.ForEach(func(_, part jsonpath.Result) bool {
 		switch part.Get("type").String() {
 		case "text", "":
 			if t := part.Get("text").String(); t != "" {
@@ -184,15 +183,15 @@ func writeResponsesMessageFromOpenAI(jw *jsonWriter, role string, content gjson.
 	writeResponsesContentMessage(jw, role, joinNonEmpty(textParts), extraPartRaws)
 }
 
-func flattenOpenAIMessageText(content gjson.Result) string {
-	if content.Type == gjson.String {
+func flattenOpenAIMessageText(content jsonpath.Result) string {
+	if content.Type == jsonpath.String {
 		return content.String()
 	}
 	if !content.IsArray() {
 		return ""
 	}
 	var parts []string
-	content.ForEach(func(_, part gjson.Result) bool {
+	content.ForEach(func(_, part jsonpath.Result) bool {
 		if t := part.Get("text").String(); t != "" {
 			parts = append(parts, t)
 		}
@@ -201,7 +200,7 @@ func flattenOpenAIMessageText(content gjson.Result) string {
 	return joinNonEmpty(parts)
 }
 
-func buildResponsesImagePartFromOpenAI(part gjson.Result) string {
+func buildResponsesImagePartFromOpenAI(part jsonpath.Result) string {
 	url := part.Get("image_url.url").String()
 	if url == "" {
 		return ""
@@ -220,7 +219,7 @@ func buildResponsesImagePartFromOpenAI(part gjson.Result) string {
 	return string(jw.Bytes())
 }
 
-func buildResponsesFilePartFromOpenAI(part gjson.Result) string {
+func buildResponsesFilePartFromOpenAI(part jsonpath.Result) string {
 	file := part.Get("file")
 	fileID := file.Get("file_id").String()
 	data := file.Get("file_data").String()
@@ -248,9 +247,9 @@ func buildResponsesFilePartFromOpenAI(part gjson.Result) string {
 }
 
 func writeResponsesToolsFromOpenAI(jw *jsonWriter, body []byte) error {
-	return writeCachedResponsesTools(jw, body, "openai-responses", func(tools gjson.Result) []responsesFunctionTool {
+	return writeCachedResponsesTools(jw, body, "openai-responses", func(tools jsonpath.Result) []responsesFunctionTool {
 		var collected []responsesFunctionTool
-		tools.ForEach(func(_, tool gjson.Result) bool {
+		tools.ForEach(func(_, tool jsonpath.Result) bool {
 			if t := tool.Get("type").String(); t != "function" && t != "" {
 				return true
 			}
@@ -291,7 +290,7 @@ func writeResponsesToolChoiceFromOpenAI(jw *jsonWriter, body []byte) {
 }
 
 func writeResponsesTextFormatFromOpenAI(jw *jsonWriter, body []byte) {
-	rf := gjson.GetBytes(body, "response_format")
+	rf := jsonpath.GetBytes(body, "response_format")
 	if !rf.IsObject() {
 		return
 	}

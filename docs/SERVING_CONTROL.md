@@ -448,7 +448,7 @@ error text.
 | `admission_lock_wait_ms` | Time in `GetServingConversationLock`; `0` when not persistent |
 | `admission_gcs_state_read_ms` | Authoritative `ReadServingState` |
 | `admission_gcs_selection_set_read_ms` | Sum of the selection-set reads |
-| `admission_gcs_selection_set_reads` | Number of distinct selection sets read (2 when a previous binding names another activation) |
+| `admission_gcs_selection_set_reads` | Number of distinct selection sets read (2 when a previous binding names another activation); `0` when the worker served a prepared release without reading any |
 | `admission_decide_ms` | `ServingAdmission.Decide` |
 | `admission_projection_queries_ms` | Identity, lane-enrollment, channel-permission, plan and assignment projection SQL, measured up to the conversation lock so neither the lock wait nor the session-binding read is attributed to it |
 | `admission_persistent` | Whether the request carried a conversation |
@@ -481,6 +481,7 @@ These rules in `internal/policyregistry` are pinned by tests rather than source 
 | --- | --- |
 | `policyregistry.ServingIdleLifetime` is measured from the last admitted request and matches the one-hour session-pin TTL: a rebind resets routing state, so it only happens once the provider prompt cache is cold | `TestSessionReleaseIdleBoundary` |
 | `policyregistry.ServingDrainGrace` outlasts the longest (600 s) worker request | `TestServingDrainGraceOutlastsLongestWorkerRequest` |
+| Every control-state read asks storage for the live generation; the held decoded and validated state is reused only when that answer names the same generation and CRC32C, and each caller gets its own activation map | `TestGCSServingStateDownloadsEachGenerationOnce`, `TestGCSServingStateDecodesEachGenerationOnce`, `TestGCSServingStateFollowsTheAuthoritativeGenerationOnTheNextRead` |
 | Admission samples the database clock after the authoritative state and selection-set reads, so an activation during GCS I/O cannot appear to come from the future | `TestAdmissionSamplesDatabaseClockAfterAuthoritativeReads` |
 | Anonymous turns bypass the admission cache; cache keys include the routing model; a racing miss cannot repopulate after installation or fleet invalidation; a leaving caller does not cancel the shared binding transaction | `TestAdmissionCacheSendsEveryAnonymousTurnToPrimaryAdmission`, `TestAdmissionCacheGlobalInvalidationDuringMissDoesNotRepopulate`, `TestAdmissionCacheCallerCancellationDoesNotCancelSharedBinding` |
 | Shared credentials keep the legacy preference-key bytes; personal subjects survive key rotation but are scoped per installation | `TestAdmittedCredentialIdentityKeepsSharedKeyBytesAndScopesPersonalSubjects` |
@@ -493,6 +494,8 @@ These rules in `internal/policyregistry` are pinned by tests rather than source 
 | Destination attestations, including failures, are memoized per revision binding for one activation only | `TestActivationMemoizesDestinationAttestationsPerRevisionBinding`, `TestActivationMemoizesDestinationFailuresFailClosed` |
 | A directory export writes the head last and atomically, so a failed export keeps the working head | `TestWriteDirectoryReleaseKeepsWorkingHeadWhenObjectWriteFails` |
 | Runtime-cache eviction never changes a request's pinned snapshot | `TestServingRuntimeCacheEvictsWithoutChangingPinnedSnapshots` |
+| A worker that holds a prepared release serves it without reading its selection set, candidate or classifier release again; a release or lane it has not prepared is read and fails closed; live control state still decides every uncached admission | `TestWarmWorkerDoesNotReadItsReleaseAgain`, `TestWorkerFailsClosedOnAReleaseItHasNotPrepared`, `TestWarmWorkerFollowsLiveControlState`, `TestSelectionSetReuseIsBoundedAndNeverMutated` |
+| A held selection set can only admit a lane whose prepared snapshot the request already has; every other decision is made from registry reads, so a refused admission writes no session binding it would not have written before | `TestRefusedAdmissionLeavesNoBinding`, `TestEvictionDuringAdmissionLeavesNoBinding`, `TestCanceledAdmissionLeavesNoBinding` |
 
 ## Local verification
 
@@ -627,6 +630,22 @@ classifier artifact, physical revision and bootstrap closure referenced by eligi
 sessions, feedback attribution or the supported rollback history. Cache eviction
 is not permission to delete an artifact. This runtime performs no history garbage
 collection.
+
+**To stop a release, withdraw its activation. Deleting its artifacts does not stop a
+warm worker.** A worker that has prepared a release can keep serving it from memory
+until the worker restarts or evicts it, even if its selection set, candidate or classifier
+release is deleted or becomes unreadable. A withdrawal reaches warm workers without a
+restart. It can take up to 30 seconds to reach every new request, because admission
+decisions are cached that long.
+
+**Withdraw first. Never delete the selection set, candidate or classifier release of a
+live or retained activation.** `serving apply` reads the outgoing release before it
+changes anything. Once one of that release's objects is gone, it refuses every new
+proposal for the target, including the withdrawal, while warm workers can keep serving
+the release and binding new conversations to it. If that has already happened, restart
+the workers: a cold worker refuses the release, and a worker whose deployment names it
+does not boot. Conversations bound to a deleted selection set then cannot be moved and
+must be started again.
 
 ### Reader gate and deployment integration
 

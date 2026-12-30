@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const GeminiPlaceholderThoughtSignature = "skip_thought_signature_validator"
@@ -39,17 +39,17 @@ func whollyUnsignedTurnSignatureEdits(e *RequestEnvelope) []unsignedCallEdit {
 	spec := unsignedToolCallSpec{list: "messages", role: "assistant", calls: "content", signature: "thought_signature"}
 	switch e.format {
 	case FormatAnthropic:
-		spec.isCall = func(block gjson.Result) bool { return block.Get("type").String() == "tool_use" }
-		spec.signed = func(block gjson.Result) bool { return extractThoughtSignature(block) != "" }
+		spec.isCall = func(block jsonpath.Result) bool { return block.Get("type").String() == "tool_use" }
+		spec.signed = func(block jsonpath.Result) bool { return extractThoughtSignature(block) != "" }
 	case FormatOpenAI:
 		spec.calls = "tool_calls"
-		spec.turnSigned = func(msg gjson.Result) bool { return msg.Get("thought_signature").String() != "" }
-		spec.isCall = func(gjson.Result) bool { return true }
-		spec.signed = func(call gjson.Result) bool { return extractThoughtSignature(call) != "" }
+		spec.turnSigned = func(msg jsonpath.Result) bool { return msg.Get("thought_signature").String() != "" }
+		spec.isCall = func(jsonpath.Result) bool { return true }
+		spec.signed = func(call jsonpath.Result) bool { return extractThoughtSignature(call) != "" }
 	case FormatGemini:
 		spec = unsignedToolCallSpec{list: "contents", role: "model", calls: "parts", signature: "thoughtSignature"}
-		spec.isCall = func(part gjson.Result) bool { return part.Get("functionCall").Exists() }
-		spec.signed = func(part gjson.Result) bool { return part.Get("thoughtSignature").String() != "" }
+		spec.isCall = func(part jsonpath.Result) bool { return part.Get("functionCall").Exists() }
+		spec.signed = func(part jsonpath.Result) bool { return part.Get("thoughtSignature").String() != "" }
 	default:
 		return nil
 	}
@@ -58,24 +58,24 @@ func whollyUnsignedTurnSignatureEdits(e *RequestEnvelope) []unsignedCallEdit {
 
 type unsignedToolCallSpec struct {
 	list, role, calls, signature string
-	turnSigned                   func(turn gjson.Result) bool
-	isCall, signed               func(call gjson.Result) bool
+	turnSigned                   func(turn jsonpath.Result) bool
+	isCall, signed               func(call jsonpath.Result) bool
 }
 
 type unsignedCallEdit struct {
-	call gjson.Result
+	call jsonpath.Result
 	key  string
 }
 
 func (s unsignedToolCallSpec) edits(body []byte) []unsignedCallEdit {
 	var edits []unsignedCallEdit
-	gjson.GetBytes(body, s.list).ForEach(func(_, turn gjson.Result) bool {
+	jsonpath.GetBytes(body, s.list).ForEach(func(_, turn jsonpath.Result) bool {
 		if turn.Get("role").String() != s.role || (s.turnSigned != nil && s.turnSigned(turn)) {
 			return true
 		}
 		var calls []unsignedCallEdit
 		signed := false
-		turn.Get(s.calls).ForEach(func(_, call gjson.Result) bool {
+		turn.Get(s.calls).ForEach(func(_, call jsonpath.Result) bool {
 			if s.signed(call) {
 				signed = true
 				return false

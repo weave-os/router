@@ -4,9 +4,8 @@ import (
 	"bytes"
 	"strings"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
-
-	"github.com/tidwall/gjson"
 )
 
 const previewMaxChars = 120
@@ -69,8 +68,8 @@ func (e *RequestEnvelope) routerReasoningTransportBytes() (signatureBytes, idByt
 		}
 		return 0
 	}
-	gjson.GetBytes(e.structuralBody(), "messages").ForEach(func(_, message gjson.Result) bool {
-		message.Get("content").ForEach(func(_, block gjson.Result) bool {
+	jsonpath.GetBytes(e.structuralBody(), "messages").ForEach(func(_, message jsonpath.Result) bool {
+		message.Get("content").ForEach(func(_, block jsonpath.Result) bool {
 			switch block.Get("type").String() {
 			case "thinking":
 				signature := block.Get("signature").String()
@@ -122,16 +121,16 @@ func (e *RequestEnvelope) RoutingFeatures() RoutingFeatures {
 
 func (e *RequestEnvelope) anthropicRoutingFeatures() RoutingFeatures {
 	var b strings.Builder
-	appendText(&b, systemTextGJSON(gjson.GetBytes(e.structuralBody(), "system")))
+	appendText(&b, systemTextGJSON(jsonpath.GetBytes(e.structuralBody(), "system")))
 
-	msgs := gjson.GetBytes(e.structuralBody(), "messages")
+	msgs := jsonpath.GetBytes(e.structuralBody(), "messages")
 	var (
 		msgCount               int
 		assistantToolCallCount int
-		lastMsg                gjson.Result
+		lastMsg                jsonpath.Result
 		onlyUserB              strings.Builder
 	)
-	msgs.ForEach(func(_, msg gjson.Result) bool {
+	msgs.ForEach(func(_, msg jsonpath.Result) bool {
 		msgCount++
 		content := msg.Get("content")
 		appendText(&b, contentTextGJSON(content))
@@ -158,7 +157,7 @@ func (e *RequestEnvelope) anthropicRoutingFeatures() RoutingFeatures {
 		PromptText:             text,
 		MessageCount:           msgCount,
 		AssistantToolCallCount: assistantToolCallCount,
-		MaxTokens:              intGJSON(gjson.GetBytes(e.structuralBody(), "max_tokens")),
+		MaxTokens:              intGJSON(jsonpath.GetBytes(e.structuralBody(), "max_tokens")),
 	}
 
 	if msgCount > 0 {
@@ -173,8 +172,8 @@ func (e *RequestEnvelope) anthropicRoutingFeatures() RoutingFeatures {
 	return feats
 }
 
-func intGJSON(v gjson.Result) int {
-	if !v.Exists() || v.Type != gjson.Number {
+func intGJSON(v jsonpath.Result) int {
+	if !v.Exists() || v.Type != jsonpath.Number {
 		return 0
 	}
 	n := v.Int()
@@ -185,10 +184,10 @@ func intGJSON(v gjson.Result) int {
 }
 
 func openAIMaxTokens(body []byte) int {
-	if n := intGJSON(gjson.GetBytes(body, "max_completion_tokens")); n > 0 {
+	if n := intGJSON(jsonpath.GetBytes(body, "max_completion_tokens")); n > 0 {
 		return n
 	}
-	return intGJSON(gjson.GetBytes(body, "max_tokens"))
+	return intGJSON(jsonpath.GetBytes(body, "max_tokens"))
 }
 
 func classifyLastMessageOpenAI(role string) string {
@@ -210,12 +209,12 @@ func previewText(text string) string {
 }
 
 func (e *RequestEnvelope) anthropicLastUserMessage() LastUserMessageInfo {
-	msgs := gjson.GetBytes(e.structuralBody(), "messages")
+	msgs := jsonpath.GetBytes(e.structuralBody(), "messages")
 	if !msgs.IsArray() {
 		return LastUserMessageInfo{}
 	}
-	var lastUser gjson.Result
-	msgs.ForEach(func(index, msg gjson.Result) bool {
+	var lastUser jsonpath.Result
+	msgs.ForEach(func(index, msg jsonpath.Result) bool {
 		if msg.Get("role").String() == "user" {
 			lastUser = e.originalMessage(int(index.Int()), msg)
 		}
@@ -225,7 +224,7 @@ func (e *RequestEnvelope) anthropicLastUserMessage() LastUserMessageInfo {
 		return LastUserMessageInfo{}
 	}
 	content := lastUser.Get("content")
-	if content.Type == gjson.String {
+	if content.Type == jsonpath.String {
 		s := content.String()
 		return LastUserMessageInfo{HasText: s != "", Text: s}
 	}
@@ -234,7 +233,7 @@ func (e *RequestEnvelope) anthropicLastUserMessage() LastUserMessageInfo {
 	}
 	info := LastUserMessageInfo{}
 	var b strings.Builder
-	content.ForEach(func(_, block gjson.Result) bool {
+	content.ForEach(func(_, block jsonpath.Result) bool {
 		switch block.Get("type").String() {
 		case "tool_result":
 			info.HasToolResult = true
@@ -260,7 +259,7 @@ func (e *RequestEnvelope) anthropicLastUserMessage() LastUserMessageInfo {
 }
 
 func openAILastUserMessage(body []byte) LastUserMessageInfo {
-	msgs := gjson.GetBytes(body, "messages")
+	msgs := jsonpath.GetBytes(body, "messages")
 	if !msgs.IsArray() {
 		return LastUserMessageInfo{}
 	}
@@ -290,12 +289,12 @@ func openAILastUserMessage(body []byte) LastUserMessageInfo {
 }
 
 func openAISystemText(body []byte) string {
-	msgs := gjson.GetBytes(body, "messages")
+	msgs := jsonpath.GetBytes(body, "messages")
 	if !msgs.IsArray() {
 		return ""
 	}
 	var b strings.Builder
-	msgs.ForEach(func(_, msg gjson.Result) bool {
+	msgs.ForEach(func(_, msg jsonpath.Result) bool {
 		if msg.Get("role").String() != "system" {
 			return true
 		}
@@ -312,28 +311,28 @@ func openAISystemText(body []byte) string {
 	return b.String()
 }
 
-func systemTextGJSON(v gjson.Result) string {
+func systemTextGJSON(v jsonpath.Result) string {
 	if !v.Exists() {
 		return ""
 	}
-	if v.Type == gjson.String {
+	if v.Type == jsonpath.String {
 		return v.String()
 	}
 	return contentTextGJSON(v)
 }
 
-func contentTextGJSON(v gjson.Result) string {
+func contentTextGJSON(v jsonpath.Result) string {
 	if !v.Exists() {
 		return ""
 	}
-	if v.Type == gjson.String {
+	if v.Type == jsonpath.String {
 		return v.String()
 	}
 	if !v.IsArray() {
 		return ""
 	}
 	var b strings.Builder
-	v.ForEach(func(_, block gjson.Result) bool {
+	v.ForEach(func(_, block jsonpath.Result) bool {
 		text := block.Get("text").String()
 		if text == "" {
 			return true
@@ -347,7 +346,7 @@ func contentTextGJSON(v gjson.Result) string {
 	return b.String()
 }
 
-func classifyLastMessageGJSON(role string, content gjson.Result) string {
+func classifyLastMessageGJSON(role string, content jsonpath.Result) string {
 	if role == "assistant" {
 		return "assistant"
 	}
@@ -355,7 +354,7 @@ func classifyLastMessageGJSON(role string, content gjson.Result) string {
 		return "user_prompt"
 	}
 	hasToolResult := false
-	content.ForEach(func(_, block gjson.Result) bool {
+	content.ForEach(func(_, block jsonpath.Result) bool {
 		if block.Get("type").String() == "tool_result" {
 			hasToolResult = true
 			return false
@@ -368,7 +367,7 @@ func classifyLastMessageGJSON(role string, content gjson.Result) string {
 	return "user_prompt"
 }
 
-func previewGJSON(content gjson.Result) string {
+func previewGJSON(content jsonpath.Result) string {
 	return previewText(contentTextGJSON(content))
 }
 
@@ -426,18 +425,18 @@ func leadingClaudeCodeInjectedBlockEnd(trimmed string) int {
 	return openingTagEnd + 1 + closingTagStart + len(closingTag)
 }
 
-func openAIContentTextGJSON(v gjson.Result) string {
+func openAIContentTextGJSON(v jsonpath.Result) string {
 	if !v.Exists() {
 		return ""
 	}
-	if v.Type == gjson.String {
+	if v.Type == jsonpath.String {
 		return v.String()
 	}
 	if !v.IsArray() {
 		return ""
 	}
 	var b strings.Builder
-	v.ForEach(func(_, part gjson.Result) bool {
+	v.ForEach(func(_, part jsonpath.Result) bool {
 		if part.Get("type").String() != "text" {
 			return true
 		}
@@ -466,22 +465,25 @@ func appendText(b *strings.Builder, s string) {
 
 func anthropicImageCount(body []byte) int {
 	count := 0
-	forEachAnthropicImage(body, func(gjson.Result) { count++ })
+	forEachAnthropicImage(body, func(jsonpath.Result) { count++ })
 	return count
 }
 
-func forEachAnthropicImage(body []byte, visit func(gjson.Result)) {
-	gjson.GetBytes(body, "messages").ForEach(func(_, msg gjson.Result) bool {
+func forEachAnthropicImage(body []byte, visit func(jsonpath.Result)) {
+	jsonpath.GetBytes(body, "messages").ForEach(func(_, msg jsonpath.Result) bool {
+		if !mayContainJSONString(msg.Raw, `"image"`) {
+			return true
+		}
 		content := msg.Get("content")
 		if !content.IsArray() {
 			return true
 		}
-		content.ForEach(func(_, block gjson.Result) bool {
+		content.ForEach(func(_, block jsonpath.Result) bool {
 			switch block.Get("type").String() {
 			case "image":
 				visit(block)
 			case "tool_result":
-				block.Get("content").ForEach(func(_, inner gjson.Result) bool {
+				block.Get("content").ForEach(func(_, inner jsonpath.Result) bool {
 					if inner.Get("type").String() == "image" {
 						visit(inner)
 					}
@@ -496,12 +498,15 @@ func forEachAnthropicImage(body []byte, visit func(gjson.Result)) {
 
 func openAIImageCount(body []byte) int {
 	count := 0
-	gjson.GetBytes(body, "messages").ForEach(func(_, msg gjson.Result) bool {
+	jsonpath.GetBytes(body, "messages").ForEach(func(_, msg jsonpath.Result) bool {
+		if !mayContainJSONString(msg.Raw, `"image_url"`) {
+			return true
+		}
 		content := msg.Get("content")
 		if !content.IsArray() {
 			return true
 		}
-		content.ForEach(func(_, part gjson.Result) bool {
+		content.ForEach(func(_, part jsonpath.Result) bool {
 			if part.Get("type").String() == "image_url" {
 				count++
 			}

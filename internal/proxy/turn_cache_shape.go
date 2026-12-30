@@ -12,11 +12,13 @@ import (
 )
 
 func turnCacheShape(ctx context.Context, env *translate.RequestEnvelope, feats translate.RoutingFeatures) routingpolicy.TurnCacheShape {
+	lastUserText := env.LastUserMessage().Text
 	return routingpolicy.TurnCacheShape{
-		MessageCount:  feats.MessageCount,
-		UserPrompt:    routingEndsWithUserPrompt(ctx, env),
-		SideRequest:   turntype.IsSideRequest(feats.Model, env.LastUserMessage().Text),
-		CacheWriteTTL: env.CacheWriteTTL(),
+		MessageCount:     feats.MessageCount,
+		UserPrompt:       routingEndsWithUserPrompt(ctx, env),
+		SideRequest:      turntype.IsSideRequest(feats.Model, lastUserText),
+		PromptSuggestion: turntype.IsPromptSuggestion(lastUserText),
+		CacheWriteTTL:    env.CacheWriteTTL(),
 	}
 }
 

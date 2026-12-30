@@ -3,7 +3,7 @@ package translate
 import (
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 func EchoedInAssistantText(body []byte, needles []string) map[string]bool {
@@ -15,17 +15,17 @@ func EchoedInAssistantText(body []byte, needles []string) map[string]bool {
 			}
 		}
 	}
-	for _, msg := range gjson.GetBytes(body, "messages").Array() {
+	for _, msg := range jsonpath.GetBytes(body, "messages").Array() {
 		if msg.Get("role").Str == "assistant" {
 			visit(assistantMessageText(msg))
 		}
 	}
-	for _, item := range gjson.GetBytes(body, "input").Array() {
+	for _, item := range jsonpath.GetBytes(body, "input").Array() {
 		if item.Get("role").Str != "assistant" {
 			continue
 		}
 		content := item.Get("content")
-		if content.Type == gjson.String {
+		if content.Type == jsonpath.String {
 			visit(content.Str)
 			continue
 		}
@@ -36,16 +36,16 @@ func EchoedInAssistantText(body []byte, needles []string) map[string]bool {
 	return echoed
 }
 
-func assistantMessageText(msg gjson.Result) string {
+func assistantMessageText(msg jsonpath.Result) string {
 	content := msg.Get("content")
-	if content.Type == gjson.String {
+	if content.Type == jsonpath.String {
 		return content.String()
 	}
 	if !content.IsArray() {
 		return ""
 	}
 	var b strings.Builder
-	content.ForEach(func(_, block gjson.Result) bool {
+	content.ForEach(func(_, block jsonpath.Result) bool {
 		if block.Get("type").String() != "text" {
 			return true
 		}

@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"log/slog"
 
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 )
 
 func stripInboundEchoes(ctx context.Context, log *slog.Logger, body []byte, protocol string) (context.Context, []byte, string, bool, error) {
+	stage := timing.PathFrom(ctx).Start(timing.RequestParsing)
+	defer stage.End()
 	ctx = withSubscriptionOnlyWarningEcho(ctx, body)
 	replayedModel := translate.LastAnnouncedMessagesModel(body)
 	stripped, err := stripRoutingMarkerFromMessages(body)

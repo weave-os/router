@@ -3,21 +3,21 @@ package anthropic
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/conversation"
+	"weave-os/router/internal/httpbody"
 	"weave-os/router/internal/ingress"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/server/middleware"
+	"weave-os/router/internal/timing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 func PrepareHandoffHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.ErrorVocabulary) gin.HandlerFunc {
@@ -36,6 +36,7 @@ type MessagesProxy interface {
 
 func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.ErrorVocabulary) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		timing.PathFrom(c.Request.Context()).PrepareUntilDispatch()
 		log := observability.FromGin(c)
 
 		body, err := readMessagesBody(c, log)
@@ -43,16 +44,16 @@ func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.Err
 			return
 		}
 
-		msgs := gjson.GetBytes(body, "messages")
+		stage := timing.PathFrom(c.Request.Context()).Start(timing.RequestParsing)
 		log.Debug("inbound anthropic request",
 			"body_bytes", len(body),
-			"message_count", int(msgs.Get("#").Int()),
-			"system_chars", len(gjson.GetBytes(body, "system").String()),
-			"model", gjson.GetBytes(body, "model").String(),
-			"max_tokens", gjson.GetBytes(body, "max_tokens").Int(),
+			"message_count", int(jsonpath.GetBytes(body, "messages").Get("#").Int()),
+			"system_chars", len(jsonpath.GetBytes(body, "system").String()),
+			"model", jsonpath.GetBytes(body, "model").String(),
+			"max_tokens", jsonpath.GetBytes(body, "max_tokens").Int(),
 			"session_id", c.Request.Header.Get("X-Claude-Code-Session-Id"),
 		)
-
+		stage.End()
 		ctx := stashClientIdentity(c.Request.Context(), c.Request.Header, body)
 		if _, agentShadow := requestcontext.AgentShadowEvalFromContext(ctx); !agentShadow {
 			ctx = auth.ResolveUserFromContext(ctx, authSvc, middleware.InstallationFrom(c), middleware.APIKeyFrom(c), requestcontext.CallerFrom(ctx))
@@ -98,7 +99,7 @@ func MessagesHandler(svc MessagesProxy, authSvc *auth.Service, vocab ingress.Err
 }
 
 func readMessagesBody(c *gin.Context, log *slog.Logger) ([]byte, error) {
-	body, err := io.ReadAll(io.LimitReader(c.Request.Body, requestcontext.MaxRequestBodyBytes+1))
+	body, err := httpbody.Read(c.Request.Context(), c.Request.Body)
 	if err != nil {
 		log.Debug("Failed to read request body", "err", err)
 		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "Failed to read request body.")
@@ -122,11 +123,13 @@ func withoutUpstreamGatewayEndUser(ctx context.Context, body []byte) ([]byte, er
 	if _, isUpstreamGateway := requestcontext.UpstreamGatewayFrom(ctx); !isUpstreamGateway {
 		return body, nil
 	}
-	return sjson.DeleteBytes(body, "metadata.user_id")
+	return jsonpath.DeleteBytes(body, "metadata.user_id")
 }
 
 func stashClientIdentity(ctx context.Context, h http.Header, body []byte) context.Context {
-	metaRaw := gjson.GetBytes(body, "metadata.user_id").String()
+	stage := timing.PathFrom(ctx).Start(timing.RequestParsing)
+	defer stage.End()
+	metaRaw := jsonpath.GetBytes(body, "metadata.user_id").String()
 	meta := requestcontext.ParseClaudeCodeMetadata(metaRaw)
 
 	id := requestcontext.ClientIdentityFromHeaders(h)

@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/translate"
 	providerusage "weave-os/router/internal/usage"
 
@@ -17,7 +18,7 @@ func TestResponsesUsageResetDropsFailedAttemptSource(t *testing.T) {
 	rec := httptest.NewRecorder()
 	writer := translate.NewResponsesWriter(rec, "synthetic-model")
 	writer.SetUsageSource(func() providerusage.Facts {
-		return providerusage.ParseOpenAI(gjson.Parse(`{"prompt_tokens":999,"completion_tokens":100,"prompt_tokens_details":{"cached_tokens":800,"cache_write_tokens":99}}`))
+		return providerusage.ParseOpenAI(jsonpath.Parse(`{"prompt_tokens":999,"completion_tokens":100,"prompt_tokens_details":{"cached_tokens":800,"cache_write_tokens":99}}`))
 	})
 	writer.ResetAttempt()
 	writer.Header().Set("Content-Type", "application/json")

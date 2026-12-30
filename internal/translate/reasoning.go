@@ -5,9 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/router"
-
-	"github.com/tidwall/gjson"
 )
 
 var ErrReasoningIncompatible = errors.New("reasoning intent is not representable")
@@ -38,20 +37,20 @@ func (e *RequestEnvelope) ReasoningIntent() ReasoningIntent {
 }
 
 func ParseReasoningIntent(format Format, body []byte) ReasoningIntent {
-	if intent := parseReasoningEffort(gjson.GetBytes(body, "reasoning_effort"), "openai.reasoning_effort"); intent.Kind != "" {
+	if intent := parseReasoningEffort(jsonpath.GetBytes(body, "reasoning_effort"), "openai.reasoning_effort"); intent.Kind != "" {
 		return intent
 	}
-	if intent := parseReasoningEffort(gjson.GetBytes(body, "reasoning.effort"), "openai.responses.reasoning.effort"); intent.Kind != "" {
+	if intent := parseReasoningEffort(jsonpath.GetBytes(body, "reasoning.effort"), "openai.responses.reasoning.effort"); intent.Kind != "" {
 		return intent
 	}
 
-	thinking := gjson.GetBytes(body, "thinking")
+	thinking := jsonpath.GetBytes(body, "thinking")
 	if thinking.Exists() {
 		switch thinking.Get("type").String() {
 		case "disabled":
 			return ReasoningIntent{Kind: ReasoningDisabled, Source: "anthropic.thinking", Explicit: true}
 		case "adaptive":
-			if intent := parseReasoningEffort(gjson.GetBytes(body, "output_config.effort"), "anthropic.output_config.effort"); intent.Kind != "" {
+			if intent := parseReasoningEffort(jsonpath.GetBytes(body, "output_config.effort"), "anthropic.output_config.effort"); intent.Kind != "" {
 				return intent
 			}
 			return ReasoningIntent{Kind: ReasoningAuto, Source: "anthropic.thinking", Explicit: true}
@@ -59,16 +58,16 @@ func ParseReasoningIntent(format Format, body []byte) ReasoningIntent {
 			return ReasoningIntent{Kind: ReasoningBudget, BudgetTokens: thinking.Get("budget_tokens").Int(), Source: "anthropic.thinking", Explicit: true}
 		}
 	}
-	if intent := parseReasoningEffort(gjson.GetBytes(body, "output_config.effort"), "anthropic.output_config.effort"); intent.Kind != "" {
+	if intent := parseReasoningEffort(jsonpath.GetBytes(body, "output_config.effort"), "anthropic.output_config.effort"); intent.Kind != "" {
 		return intent
 	}
 
 	if format == FormatGemini {
-		config := gjson.GetBytes(body, "generationConfig.thinkingConfig")
+		config := jsonpath.GetBytes(body, "generationConfig.thinkingConfig")
 		if level := config.Get("thinkingLevel"); level.Exists() {
 			return parseReasoningEffort(level, "gemini.thinkingConfig.thinkingLevel")
 		}
-		if budget := config.Get("thinkingBudget"); budget.Exists() && budget.Type == gjson.Number {
+		if budget := config.Get("thinkingBudget"); budget.Exists() && budget.Type == jsonpath.Number {
 			if budget.Int() == 0 {
 				return ReasoningIntent{Kind: ReasoningDisabled, Source: "gemini.thinkingConfig.thinkingBudget", Explicit: true}
 			}
@@ -78,8 +77,8 @@ func ParseReasoningIntent(format Format, body []byte) ReasoningIntent {
 	return ReasoningIntent{}
 }
 
-func parseReasoningEffort(value gjson.Result, source string) ReasoningIntent {
-	if !value.Exists() || value.Type != gjson.String {
+func parseReasoningEffort(value jsonpath.Result, source string) ReasoningIntent {
+	if !value.Exists() || value.Type != jsonpath.String {
 		return ReasoningIntent{}
 	}
 	effort := strings.ToLower(value.String())

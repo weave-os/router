@@ -4,7 +4,7 @@ How `internal/translate` reads an inbound request (`translate.RequestEnvelope`),
 
 ## Envelope
 
-- The parsed body is immutable after `ParseOpenAI`/`ParseAnthropic`/`ParseGemini`. Same-format emit applies byte-level `EmitOverrides` with gjson/sjson and no cloning; cross-format emit reads with gjson and writes with the package's JSON writer. `Clone` copies the body.
+- The parsed body is immutable after `ParseOpenAI`/`ParseAnthropic`/`ParseGemini`. Same-format emit applies byte-level `EmitOverrides` with [`internal/jsonpath`](JSON_PATHS.md) and no cloning; cross-format emit reads with it too and writes with the package's JSON writer. `Clone` copies the body.
 - `Stream` is true only for a JSON boolean `"stream": true`; a numeric value is not coerced. Gemini encodes streaming in the URL path, so the Gemini handler injects a synthetic `"stream": true`.
 - `ClientSessionID` is the client's own session id (the value a user sees in `/status`), taken from `metadata.user_id` (Anthropic, Gemini) or `user` (OpenAI chat). A UUID-shaped marker is returned bare, anything else is truncated to 64 bytes. It is for log correlation only and differs from the internal session key (sha256 of API key id and user id).
 - `SystemBlocks` keeps Anthropic content-block boundaries (Claude Code sends `gitStatus` as its own block); other formats yield one block.

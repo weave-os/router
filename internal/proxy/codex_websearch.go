@@ -11,14 +11,13 @@ import (
 	"time"
 
 	"weave-os/router/internal/credentials"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/subscriptions"
 	"weave-os/router/internal/websearch"
-
-	"github.com/tidwall/gjson"
 )
 
 type nativeSearchLoggerContextKey struct{}
@@ -152,7 +151,7 @@ func (b *nativeSearchBuffer) Write(p []byte) (int, error) {
 			}
 			b.scanOffset += consumed
 			_, data := sse.ParseJSONEvent(event)
-			value := gjson.ParseBytes(data)
+			value := jsonpath.ParseBytes(data)
 			kind := value.Get("type").String()
 			if kind != "response.web_search_call.in_progress" && (kind != "response.output_item.added" || value.Get("item.type").String() != "web_search_call") {
 				continue
@@ -212,12 +211,12 @@ func nativeSearchErrorResponse(status int, body []byte, cause error) *providers.
 	case 529:
 		kind = providers.ProviderErrorTypeOverloaded
 	}
-	if original, known := providers.KnownProviderErrorType(gjson.GetBytes(body, "error.type").String()); known && original != providers.ProviderErrorTypeServiceUnavailable {
+	if original, known := providers.KnownProviderErrorType(jsonpath.GetBytes(body, "error.type").String()); known && original != providers.ProviderErrorTypeServiceUnavailable {
 		kind = original
 	}
 	message := "Upstream web search failed."
 	for _, path := range []string{"error.message", "message", "detail"} {
-		if value := gjson.GetBytes(body, path); value.Type == gjson.String && value.String() != "" {
+		if value := jsonpath.GetBytes(body, path); value.Type == jsonpath.String && value.String() != "" {
 			message = value.String()
 			break
 		}

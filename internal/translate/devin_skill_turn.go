@@ -7,8 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 var devinExecResult = regexp.MustCompile(`^Output from command in shell [a-zA-Z0-9_-]+:\n ([^\r\n]+)\n+Exit code: 0\n?$`)
@@ -34,7 +33,7 @@ func (r *ResponsesConversion) NormalizeDevinForceModelSkill() error {
 	}
 	env := RequestEnvelope{body: r.Body, format: FormatOpenAI}
 	projected := env.WithoutDevinSkillsCatalogs()
-	messages := gjson.GetBytes(projected.body, "messages").Array()
+	messages := jsonpath.GetBytes(projected.body, "messages").Array()
 	if len(messages) < 3 {
 		return nil
 	}
@@ -48,12 +47,12 @@ func (r *ResponsesConversion) NormalizeDevinForceModelSkill() error {
 	if id == "" || len(calls) != 1 || calls[0].Get("id").Str != id || calls[0].Get("function.name").Str != "exec" {
 		return nil
 	}
-	command := gjson.Get(calls[0].Get("function.arguments").Str, "command").Str
+	command := jsonpath.Get(calls[0].Get("function.arguments").Str, "command").Str
 	directive := devinSkillDirective(messages[:last-1], command, output.Get("content").Str)
 	if directive == "" {
 		return nil
 	}
-	body, err := sjson.SetBytes(projected.body, "messages."+strconv.Itoa(last)+".content", directive)
+	body, err := jsonpath.SetBytes(projected.body, "messages."+strconv.Itoa(last)+".content", directive)
 	if err != nil {
 		return fmt.Errorf("normalize Desktop skill output: %w", err)
 	}
@@ -62,7 +61,7 @@ func (r *ResponsesConversion) NormalizeDevinForceModelSkill() error {
 	return nil
 }
 
-func devinSkillInvocation(history []gjson.Result, skill string) bool {
+func devinSkillInvocation(history []jsonpath.Result, skill string) bool {
 	for i := len(history) - 1; i >= 0; i-- {
 		msg := history[i]
 		if msg.Get("role").Str == "user" {
@@ -72,7 +71,7 @@ func devinSkillInvocation(history []gjson.Result, skill string) bool {
 	return false
 }
 
-func devinSkillDirective(history []gjson.Result, command, output string) string {
+func devinSkillDirective(history []jsonpath.Result, command, output string) string {
 	words := devinSkillWords(strings.TrimSpace(command))
 	if len(words) == 0 {
 		return ""
