@@ -191,7 +191,6 @@ func (r ResolvedCandidates) ArmCandidateScores(scores map[string]float32) map[st
 }
 
 type Resolver struct {
-	deployed         map[string]struct{}
 	deployedIDs      []string
 	available        map[string]struct{}
 	mapper           RosterMapper
@@ -203,7 +202,6 @@ type Resolver struct {
 
 func NewResolver(deployed, available map[string]struct{}, mapper RosterMapper, providerPolicy ProviderPolicy) *Resolver {
 	return &Resolver{
-		deployed:       deployed,
 		deployedIDs:    slices.Sorted(maps.Keys(deployed)),
 		available:      available,
 		mapper:         mapper,
@@ -231,7 +229,7 @@ type eligibleCandidate struct {
 
 func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 	diagnostics := make([]Diagnostic, 0)
-	base := make([]eligibleCandidate, 0, len(r.deployed))
+	base := make([]eligibleCandidate, 0, len(r.deployedIDs))
 	preferenceRanks := preferenceRanks(req.PreferredModels)
 	armContext := DeriveArmContext(req)
 
@@ -239,8 +237,11 @@ func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 	if providerSet == nil {
 		providerSet = r.available
 	}
-	baseAllowed := r.allowedProviders(providerSet, "")
 	gateways := req.GatewayProviders
+	var policyAllowed map[string]struct{}
+	if len(gateways) == 0 {
+		policyAllowed = r.allowedProviders(providerSet)
+	}
 
 	for _, id := range r.deployedIDs {
 		if req.Candidates.AllowedModels != nil {
@@ -315,7 +316,7 @@ func (r *Resolver) Resolve(req router.Request) ResolvedCandidates {
 			continue
 		}
 
-		allowedBindings, reason := r.providerBindings(id, providerSet, baseAllowed, req)
+		allowedBindings, reason := r.providerBindings(id, providerSet, policyAllowed, req)
 		if len(allowedBindings) == 0 {
 			diagnostics = append(diagnostics, Diagnostic{CatalogID: id, RosterID: rosterID, Reason: reason})
 			continue
@@ -500,9 +501,9 @@ func gatewayBindings(id string, gateways map[string]struct{}, custom map[string]
 	return catalog.EnumerateBindingsWithCustom(id, aliased, custom)
 }
 
-func (r *Resolver) providerBindings(id string, providerSet, baseAllowed map[string]struct{}, req router.Request) ([]catalog.IndexedBinding, ExclusionReason) {
+func (r *Resolver) providerBindings(id string, providerSet, policyAllowed map[string]struct{}, req router.Request) ([]catalog.IndexedBinding, ExclusionReason) {
 	preference := catalog.PreferredProviderFor(id, req.PreferredProvider, req.PlanProviders)
-	allowedSet := withPreferredProvider(baseAllowed, providerSet, preference.Provider)
+	allowedSet := withPreferredProvider(policyAllowed, providerSet, preference.Provider)
 	allowed := catalog.EnumerateBindingsWithCustomPreferring(id, allowedSet, req.CustomBindings, preference)
 	if len(allowed) > 0 {
 		return allowed, ""
@@ -511,16 +512,6 @@ func (r *Resolver) providerBindings(id string, providerSet, baseAllowed map[stri
 		return nil, ExclusionProviderPolicy
 	}
 	return nil, ExclusionNoProvider
-}
-
-func (r *Resolver) allowedProviders(in map[string]struct{}, preferredProvider string) map[string]struct{} {
-	allowed := make(map[string]struct{}, len(in))
-	for provider := range in {
-		if r.providerPolicy.Allows(provider) || provider == preferredProvider {
-			allowed[provider] = struct{}{}
-		}
-	}
-	return allowed
 }
 
 func softFilter(in []eligibleCandidate, active bool, drop map[string]struct{}, reason ExclusionReason, diagnostics []Diagnostic) ([]eligibleCandidate, []Diagnostic) {

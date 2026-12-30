@@ -37,13 +37,13 @@ func TestExcludeAdvisorOutrankingModels_NoAdvisorIsNoop(t *testing.T) {
 	assert.Nil(t, out)
 }
 
-func TestSafetyExcludedModelsIncludesAdvisorOutranking(t *testing.T) {
+func TestPrefilterSafetyIncludesAdvisorOutranking(t *testing.T) {
 	available := map[string]struct{}{"claude-fable-5-2": {}, "claude-opus-5-5": {}}
 	env, err := translate.ParseAnthropic([]byte(`{"model":"claude-opus-5-5","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"advisor_20260301","name":"advisor","model":"claude-opus-5-5"}]}`))
 	require.NoError(t, err)
 
-	_, advisorOutranking := ExcludeAdvisorOutrankingModels(env, nil, available)
-	assert.Equal(t, map[string]struct{}{"claude-fable-5-2": {}}, SafetyExcludedModels(env, 0, nil, nil, available, advisorOutranking))
+	pre := Prefilter(PrefilterRequest{Envelope: env, Available: available, AdvisorExclusions: AdvisorExclusions(env, available)})
+	assert.Equal(t, map[string]struct{}{"claude-fable-5-2": {}}, pre.Safety)
 }
 
 func TestAdvisorRejectsModel(t *testing.T) {
