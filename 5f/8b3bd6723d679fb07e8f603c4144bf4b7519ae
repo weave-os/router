@@ -1,0 +1,45 @@
+internal/api/openai/models.go
+  s_15a792f5e9962c::t_1f8d2803d43978 8,18,35,39,41,47,50-56
+internal/api/openai/models_test.go
+  s_15a792f5e9962c::t_d061ffae9361ac 11,36,38,65,68,77,85-86,94,100,102,104,110
+internal/providers/codex_catalog.go
+  s_15a792f5e9962c::t_87931603699411 1-21
+internal/providers/openai/client.go
+  s_15a792f5e9962c::t_96fb36b07e08b3 316
+internal/providers/openai/codex_models.go
+  s_15a792f5e9962c::t_f17fc0fb884602 11-13,18,21,25,36,44,48,52,55,57-62
+internal/providers/openai/codex_models_test.go
+  s_15a792f5e9962c::t_95bd2cc8ff83e5 22,33-34
+internal/proxy/codex_bundled_catalog.go
+  s_15a792f5e9962c::t_80eb7a701c4662 9,15,21-22
+internal/proxy/codex_catalog_etag_internal_test.go
+  s_15a792f5e9962c::t_1b0ab719036b44 1-113
+internal/proxy/codex_models.go
+  s_15a792f5e9962c::t_90d9eaaeed11b8 6-7,11,25,28,31,34,40,42-72,148-154,156,158
+internal/proxy/codex_models_test.go
+  s_15a792f5e9962c::t_ccd916e6929e33 42-44,48-54,58,62,88,109-110,124,129-130
+internal/proxy/openai_responses_entrypoint.go
+  s_15a792f5e9962c::t_646db9923b9684 19
+internal/requestcontext/codex_catalog.go
+  s_15a792f5e9962c::t_89f501a76f54ac 1-38
+internal/requestcontext/codex_catalog_test.go
+  s_15a792f5e9962c::t_0d5c083c0e6d51 1-45
+internal/server/services.go
+  s_15a792f5e9962c::t_8f287146a88363 16,32-33
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5f8b3bd6723d679fb07e8f603c4144bf4b7519ae",
+  "prompts": {},
+  "sessions": {
+    "s_15a792f5e9962c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b149d7f6-ee62-4f10-9d20-8eccdf543011",
+        "model": "unknown"
+      },
+      "human_author": "steventohme <steven@workweave.ai>"
+    }
+  }
+}
