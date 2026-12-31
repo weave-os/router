@@ -646,14 +646,7 @@ func (r *SidecarRouter) Route(ctx context.Context, req router.Request) (router.D
 		"score", res.Score, "requested_model", req.RequestedModel, "installation_id", req.InstallationID,
 	)
 	rescueGroups := EscalatingRescueGroups(res.PolicyGroup, req.ForceCluster, res.RankedFallback)
-	rescueOverrides := req.ClusterArmOverrides
-	if escalationDecision != nil && escalationDecision.Constrained {
-		groupNames := make([]string, 0, len(rescueGroups))
-		for _, group := range rescueGroups {
-			groupNames = append(groupNames, group.Group)
-		}
-		rescueOverrides = escalationArmOverrides(rescueOverrides, groupNames...)
-	}
+	rescueOverrides := escalationRescueOverrides(req.ClusterArmOverrides, rescueGroups, escalationDecision)
 	return router.Decision{
 		Provider: binding.Provider,
 		Model:    binding.CatalogID,
@@ -725,25 +718,9 @@ func (r *SidecarRouter) RouteWithoutUserText(ctx context.Context, req router.Req
 	if len(resolved.Candidates) == 0 {
 		return router.Decision{}, fmt.Errorf("%s: no eligible candidate for unscorable turn: %w", r.config.Strategy, emptyCandidateError(resolved.Diagnostics))
 	}
-	input := selectionInputFor(r.config.Strategy, ExecutionModeServing, req, Result{}, resolved)
-	input.Unscorable = true
-	if req.Escalation != nil && req.ForceCluster == "" {
-		input.MinimumGroup = escalation.Higher(req.Session.PreviousPolicyGroup, req.Escalation.Floor)
-		if req.Escalation.Escalate {
-			input.MinimumGroup = escalation.Maximum
-		}
-		if escalation.Rank(input.MinimumGroup) < 0 {
-			return router.Decision{}, fmt.Errorf("%s: unscorable escalation has no valid floor: %w: %w", r.config.Strategy, ErrNoEligibleArm, r.config.Unavailable)
-		}
-	} else {
-		for _, candidate := range resolved.Candidates {
-			if candidate.CatalogID == req.RequestedModel {
-				input.PreferredRosterID = candidate.RosterID
-				break
-			}
-		}
-	}
-	pick, err := r.armSelector(ctx, input)
+	baseInput := selectionInputFor(r.config.Strategy, ExecutionModeServing, req, Result{}, resolved)
+	baseInput.Unscorable = true
+	pick, input, escalationDecision, err := r.selectUnscorableArm(ctx, req, baseInput, resolved)
 	if err != nil {
 		if errors.Is(err, ErrNoEligibleArm) && req.ForceCluster != "" && input.ForcedGroup == req.ForceCluster {
 			return router.Decision{}, &ForcedClusterUnservableError{
@@ -756,24 +733,12 @@ func (r *SidecarRouter) RouteWithoutUserText(ctx context.Context, req router.Req
 		}
 		return router.Decision{}, armSelectionError(fmt.Sprintf("%s: unscorable roster selection", r.config.Strategy), err, r.config.Unavailable)
 	}
-	selectedArm := pick.Arm
-	selectedGroup := pick.Group
-	if req.ForceCluster != "" {
-		override, err := ApplyClusterArmOverridesRequireMatch(req.ClusterArmOverrides, pick.RankedFallback, resolved, selectedArm, req.ForceCluster)
-		if err != nil {
-			return router.Decision{}, err
-		}
-		selectedArm, selectedGroup = override.RosterID, override.Group
-	} else if len(req.ClusterArmOverrides) > 0 {
-		if req.Escalation != nil {
-			override, err := ApplyClusterArmOverridesRequireMatch(req.ClusterArmOverrides, pick.RankedFallback, resolved, selectedArm, selectedGroup)
-			if err != nil {
-				return router.Decision{}, err
-			}
-			selectedArm = override.RosterID
-		} else if override := ApplyClusterArmOverrides(req.ClusterArmOverrides, pick.RankedFallback, resolved, selectedArm); override.Applied && override.Constrained {
-			selectedArm, selectedGroup = override.RosterID, override.Group
-		}
+	selectedArm, selectedGroup, err := applyUnscorableOverrides(req, pick, resolved, escalationDecision)
+	if err != nil {
+		return router.Decision{}, err
+	}
+	if escalationDecision != nil {
+		escalationDecision.Effective = escalation.Group(selectedGroup)
 	}
 	binding, found := resolved.BindingForSelection("", selectedArm)
 	if !found {
@@ -782,17 +747,19 @@ func (r *SidecarRouter) RouteWithoutUserText(ctx context.Context, req router.Req
 	observability.FromContext(ctx).Info("HMM turn has no user text; selected eligible roster arm",
 		"strategy", r.config.Strategy, "model", binding.CatalogID, "provider", binding.Provider, "group", selectedGroup)
 	rescueGroups := EscalatingRescueGroups(selectedGroup, req.ForceCluster, pick.RankedFallback)
+	rescueOverrides := escalationRescueOverrides(req.ClusterArmOverrides, rescueGroups, escalationDecision)
 	return router.Decision{
 		Provider: binding.Provider,
 		Model:    binding.CatalogID,
 		Effort:   binding.Effort,
 		Reason:   UnscorableHMMDecisionReason,
 		Metadata: &router.RoutingMetadata{
+			Escalation:          escalationDecision,
 			Strategy:            string(r.config.Strategy),
 			PolicyGroup:         selectedGroup,
 			CandidateModels:     resolved.CandidateModels(),
-			RescueModels:        RescueModelOrder(req.ClusterArmOverrides, rescueGroups, resolved),
-			SidecarRescuePool:   RescueCoolingPool(req.ClusterArmOverrides, rescueGroups, resolved),
+			RescueModels:        RescueModelOrder(rescueOverrides, rescueGroups, resolved),
+			SidecarRescuePool:   RescueCoolingPool(rescueOverrides, rescueGroups, resolved),
 			RosterFailover:      len(pick.RankedFallback) > 0 && (req.ForceCluster != "" || escalation.Rank(escalation.Group(selectedGroup)) >= 0),
 			CandidateProviders:  resolved.CandidateProviders(),
 			SelectedArmID:       binding.ArmID,
