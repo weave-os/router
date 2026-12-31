@@ -11,13 +11,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/telemetry/capture"
 	"weave-os/router/internal/translate"
-
-	"github.com/tidwall/gjson"
 )
 
 func (s *Service) effectiveCaptureMode(ctx context.Context) capture.Mode {
@@ -343,7 +342,7 @@ func classifyPermanentError(proxyErr error, responsesSurface bool) permanentErro
 		return permanentErrorClassUnclassified
 	}
 	for _, path := range []string{"error.type", "type"} {
-		switch errorType, ok := providers.KnownProviderErrorType(gjson.GetBytes(bufferedErr.Body, path).String()); {
+		switch errorType, ok := providers.KnownProviderErrorType(jsonpath.GetBytes(bufferedErr.Body, path).String()); {
 		case !ok:
 			continue
 		case errorType == providers.ProviderErrorTypeInvalidRequest:
@@ -362,7 +361,7 @@ func classifyPermanentError(proxyErr error, responsesSurface bool) permanentErro
 			return permanentErrorClassProviderOverloaded
 		}
 	}
-	if gjson.GetBytes(bufferedErr.Body, "error.status").String() == "INVALID_ARGUMENT" {
+	if jsonpath.GetBytes(bufferedErr.Body, "error.status").String() == "INVALID_ARGUMENT" {
 		return permanentErrorClassInvalidRequest
 	}
 	return permanentErrorClassUnclassified

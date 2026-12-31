@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/policyregistry"
 	"weave-os/router/internal/requestcontext"
@@ -12,7 +13,6 @@ import (
 	"weave-os/router/internal/subscriptions/entitlement"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
 )
 
 const ModelPassthroughHeader = "X-Weave-Model-Passthrough"
@@ -87,5 +87,5 @@ func requestedModel(c *gin.Context, body []byte) string {
 	if model, _, _ := strings.Cut(c.Param("modelAction"), ":"); model != "" {
 		return model
 	}
-	return gjson.GetBytes(body, "model").String()
+	return jsonpath.GetBytes(body, "model").String()
 }

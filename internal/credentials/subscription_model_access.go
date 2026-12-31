@@ -5,9 +5,8 @@ import (
 	"net/http"
 	"strings"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
-
-	"github.com/tidwall/gjson"
 )
 
 func AnthropicSubscriptionModelRejected(err error) bool {
@@ -15,6 +14,6 @@ func AnthropicSubscriptionModelRejected(err error) bool {
 	if !errors.As(err, &upstream) || upstream.Status != http.StatusNotFound {
 		return false
 	}
-	return gjson.GetBytes(upstream.Body, "error.type").String() == "not_found_error" &&
-		strings.HasPrefix(strings.ToLower(gjson.GetBytes(upstream.Body, "error.message").String()), "model:")
+	return jsonpath.GetBytes(upstream.Body, "error.type").String() == "not_found_error" &&
+		strings.HasPrefix(strings.ToLower(jsonpath.GetBytes(upstream.Body, "error.message").String()), "model:")
 }

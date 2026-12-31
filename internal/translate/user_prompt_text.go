@@ -3,7 +3,7 @@ package translate
 import (
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 type clientWrapperPolicy int
@@ -14,11 +14,11 @@ const (
 	keepTextAfterLeadingClientWrappers
 )
 
-func userPromptTextGJSON(content gjson.Result) string {
+func userPromptTextGJSON(content jsonpath.Result) string {
 	return userPromptTextWithPolicy(content, dropClientWrapperBlocks)
 }
 
-func userPromptTextWithClientWrappers(content gjson.Result, normalizeKnownWrappers bool) string {
+func userPromptTextWithClientWrappers(content jsonpath.Result, normalizeKnownWrappers bool) string {
 	policy := dropClientWrapperBlocks
 	if normalizeKnownWrappers {
 		policy = stripLeadingClientWrappers
@@ -26,11 +26,11 @@ func userPromptTextWithClientWrappers(content gjson.Result, normalizeKnownWrappe
 	return userPromptTextWithPolicy(content, policy)
 }
 
-func userPromptTextWithPolicy(content gjson.Result, policy clientWrapperPolicy) string {
+func userPromptTextWithPolicy(content jsonpath.Result, policy clientWrapperPolicy) string {
 	if !content.Exists() {
 		return ""
 	}
-	if content.Type == gjson.String {
+	if content.Type == jsonpath.String {
 		if policy == stripLeadingClientWrappers {
 			return WithoutLeadingClientInjectedText(content.String())
 		}
@@ -40,7 +40,7 @@ func userPromptTextWithPolicy(content gjson.Result, policy clientWrapperPolicy) 
 		return ""
 	}
 	var b strings.Builder
-	content.ForEach(func(_, block gjson.Result) bool {
+	content.ForEach(func(_, block jsonpath.Result) bool {
 		if block.Get("type").String() == "tool_result" {
 			return true
 		}

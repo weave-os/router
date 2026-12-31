@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/translate"
 	usagefacts "weave-os/router/internal/usage"
 
@@ -29,7 +30,7 @@ func assertGeminiUsageSplitsReasoning(t *testing.T, meta gjson.Result) {
 	assert.EqualValues(t, 20, meta.Get("candidatesTokenCount").Int(), "candidates must exclude the 30 reasoning tokens: %s", meta.Raw)
 	assert.EqualValues(t, 30, meta.Get("thoughtsTokenCount").Int())
 	assert.EqualValues(t, 150, meta.Get("totalTokenCount").Int())
-	assert.Equal(t, 50, usagefacts.ParseGemini(meta).BilledOutputTokens(), "a Gemini reader must see the 50 output tokens the upstream reported")
+	assert.Equal(t, 50, usagefacts.ParseGemini(jsonpath.Parse(meta.Raw)).BilledOutputTokens(), "a Gemini reader must see the 50 output tokens the upstream reported")
 }
 
 func geminiUsageFromChatBody(t *testing.T, basis usagefacts.OutputBasis, usageJSON string) gjson.Result {

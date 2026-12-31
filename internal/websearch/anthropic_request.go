@@ -4,8 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const serverToolPrefix = "web_search_"
@@ -24,14 +23,14 @@ func isClaudeCodeSearchSystemPrompt(prompt string) bool {
 }
 
 func IsClaudeCodeWebSearchHelper(body []byte) bool {
-	if len(gjson.GetBytes(body, "tools").Array()) != 1 {
+	if len(jsonpath.GetBytes(body, "tools").Array()) != 1 {
 		return false
 	}
 	if _, search := DetectSearchTurn(body); !search {
 		return false
 	}
-	system := gjson.GetBytes(body, "system")
-	if system.Type == gjson.String {
+	system := jsonpath.GetBytes(body, "system")
+	if system.Type == jsonpath.String {
 		return isClaudeCodeSearchSystemPrompt(system.String())
 	}
 	blocks := system.Array()
@@ -45,7 +44,7 @@ type ServerTool struct {
 
 func FindServerTool(body []byte) (ServerTool, bool) {
 	var found ServerTool
-	gjson.GetBytes(body, "tools").ForEach(func(_, tool gjson.Result) bool {
+	jsonpath.GetBytes(body, "tools").ForEach(func(_, tool jsonpath.Result) bool {
 		toolType := tool.Get("type").String()
 		if !strings.HasPrefix(toolType, serverToolPrefix) {
 			return true
@@ -74,14 +73,14 @@ func isNativeServerTool(toolType string) bool {
 func StripServerTools(body []byte) ([]byte, int) {
 	removed := 0
 	strippedNames := make(map[string]struct{})
-	tools := gjson.GetBytes(body, "tools").Array()
+	tools := jsonpath.GetBytes(body, "tools").Array()
 	for i := len(tools) - 1; i >= 0; i-- {
 		tool := tools[i]
 		if !isNativeServerTool(tool.Get("type").String()) {
 			continue
 		}
 		name := tool.Get("name").String()
-		out, err := sjson.DeleteBytes(body, "tools."+strconv.Itoa(i))
+		out, err := jsonpath.DeleteBytes(body, "tools."+strconv.Itoa(i))
 		if err != nil {
 			continue
 		}
@@ -94,17 +93,17 @@ func StripServerTools(body []byte) ([]byte, int) {
 	if removed == 0 {
 		return body, 0
 	}
-	if len(gjson.GetBytes(body, "tools").Array()) == 0 {
-		if out, err := sjson.DeleteBytes(body, "tools"); err == nil {
+	if len(jsonpath.GetBytes(body, "tools").Array()) == 0 {
+		if out, err := jsonpath.DeleteBytes(body, "tools"); err == nil {
 			body = out
 		}
-		if out, err := sjson.DeleteBytes(body, "tool_choice"); err == nil {
+		if out, err := jsonpath.DeleteBytes(body, "tool_choice"); err == nil {
 			body = out
 		}
-	} else if gjson.GetBytes(body, "tool_choice.type").String() == "tool" {
-		choiceName := gjson.GetBytes(body, "tool_choice.name").String()
+	} else if jsonpath.GetBytes(body, "tool_choice.type").String() == "tool" {
+		choiceName := jsonpath.GetBytes(body, "tool_choice.name").String()
 		if _, ok := strippedNames[choiceName]; ok {
-			if out, err := sjson.DeleteBytes(body, "tool_choice"); err == nil {
+			if out, err := jsonpath.DeleteBytes(body, "tool_choice"); err == nil {
 				body = out
 			}
 		}
@@ -117,7 +116,7 @@ func DetectSearchTurn(body []byte) (Query, bool) {
 	if !ok {
 		return Query{}, false
 	}
-	messages := gjson.GetBytes(body, "messages").Array()
+	messages := jsonpath.GetBytes(body, "messages").Array()
 	if len(messages) != 1 || messages[0].Get("role").String() != "user" {
 		return Query{}, false
 	}
@@ -125,8 +124,8 @@ func DetectSearchTurn(body []byte) (Query, bool) {
 	if text == "" {
 		return Query{}, false
 	}
-	forced := gjson.GetBytes(body, "tool_choice.type").String() == "tool" &&
-		gjson.GetBytes(body, "tool_choice.name").String() == tool.Name
+	forced := jsonpath.GetBytes(body, "tool_choice.type").String() == "tool" &&
+		jsonpath.GetBytes(body, "tool_choice.name").String() == tool.Name
 	trimmed, prompted := cutSearchPrompt(text)
 	if !forced && !prompted {
 		return Query{}, false
@@ -149,13 +148,13 @@ func cutSearchPrompt(text string) (string, bool) {
 	return strings.Trim(query, `"`), true
 }
 
-func userText(message gjson.Result) string {
+func userText(message jsonpath.Result) string {
 	content := message.Get("content")
-	if content.Type == gjson.String {
+	if content.Type == jsonpath.String {
 		return content.String()
 	}
 	var b strings.Builder
-	content.ForEach(func(_, block gjson.Result) bool {
+	content.ForEach(func(_, block jsonpath.Result) bool {
 		if block.Get("type").String() != "text" {
 			return true
 		}

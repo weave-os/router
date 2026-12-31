@@ -5,10 +5,9 @@ import (
 	"strings"
 	"time"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/translate/toolcheck"
 	"weave-os/router/internal/usage"
-
-	"github.com/tidwall/gjson"
 )
 
 func clientFacingModel(requestModel, upstreamModel string) string {
@@ -19,17 +18,17 @@ func clientFacingModel(requestModel, upstreamModel string) string {
 }
 
 func AnthropicToOpenAIResponse(body []byte, requestModel string) ([]byte, error) {
-	translated, _, err := anthropicToOpenAIResponse(body, requestModel, usage.ParseAnthropic(gjson.GetBytes(body, "usage")), NewToolCallLedger())
+	translated, _, err := anthropicToOpenAIResponse(body, requestModel, usage.ParseAnthropic(jsonpath.GetBytes(body, "usage")), NewToolCallLedger())
 	return translated, err
 }
 
 func anthropicToOpenAIResponse(body []byte, requestModel string, facts usage.Facts, ledger *ToolCallLedger) ([]byte, []toolcheck.Issue, error) {
-	if !gjson.ValidBytes(body) {
+	if !jsonpath.ValidBytes(body) {
 		return nil, nil, fmt.Errorf("unmarshal anthropic response: invalid JSON")
 	}
-	msgID := gjson.GetBytes(body, "id").String()
-	model := clientFacingModel(requestModel, gjson.GetBytes(body, "model").String())
-	stopReason := mapStopReason(gjson.GetBytes(body, "stop_reason").String())
+	msgID := jsonpath.GetBytes(body, "id").String()
+	model := clientFacingModel(requestModel, jsonpath.GetBytes(body, "model").String())
+	stopReason := mapStopReason(jsonpath.GetBytes(body, "stop_reason").String())
 
 	jw := newJSONWriter()
 	jw.Obj()
@@ -47,7 +46,7 @@ func anthropicToOpenAIResponse(body []byte, requestModel string, facts usage.Fac
 	jw.Key("index")
 	jw.Int(0)
 	jw.Key("message")
-	acceptedCount, issues := writeOpenAIMessageFromAnthropic(jw, gjson.GetBytes(body, "content"), ledger)
+	acceptedCount, issues := writeOpenAIMessageFromAnthropic(jw, jsonpath.GetBytes(body, "content"), ledger)
 	stopReason = reconciledChatToolFinish(stopReason, acceptedCount)
 	jw.Key("finish_reason")
 	jw.Str(stopReason)
@@ -59,7 +58,7 @@ func anthropicToOpenAIResponse(body []byte, requestModel string, facts usage.Fac
 	return jw.Bytes(), issues, nil
 }
 
-func writeOpenAIMessageFromAnthropic(jw *jsonWriter, content gjson.Result, ledger *ToolCallLedger) (int, []toolcheck.Issue) {
+func writeOpenAIMessageFromAnthropic(jw *jsonWriter, content jsonpath.Result, ledger *ToolCallLedger) (int, []toolcheck.Issue) {
 	jw.Obj()
 	jw.Key("role")
 	jw.Str("assistant")
@@ -69,7 +68,7 @@ func writeOpenAIMessageFromAnthropic(jw *jsonWriter, content gjson.Result, ledge
 	var toolCallBlocks []AcceptedToolCall
 	var issues []toolcheck.Issue
 
-	content.ForEach(func(index, block gjson.Result) bool {
+	content.ForEach(func(index, block jsonpath.Result) bool {
 		switch block.Get("type").String() {
 		case "text":
 			if t := block.Get("text").String(); t != "" {
@@ -150,8 +149,8 @@ func mapStopReason(reason any) string {
 }
 
 func AnthropicToOpenAIError(body []byte) []byte {
-	errType := gjson.GetBytes(body, "error.type").String()
-	errMsg := gjson.GetBytes(body, "error.message").String()
+	errType := jsonpath.GetBytes(body, "error.type").String()
+	errMsg := jsonpath.GetBytes(body, "error.message").String()
 	if errType == "" && errMsg == "" {
 		return body
 	}
@@ -173,24 +172,24 @@ func AnthropicToOpenAIError(body []byte) []byte {
 }
 
 func OpenAIToAnthropicResponse(body []byte, requestModel string) ([]byte, error) {
-	out, _, err := openAIToAnthropicResponse(body, requestModel, nil, false, false, nil, usage.ParseOpenAI(gjson.GetBytes(body, "usage")), 1)
+	out, _, err := openAIToAnthropicResponse(body, requestModel, nil, false, false, nil, usage.ParseOpenAI(jsonpath.GetBytes(body, "usage")), 1)
 	return out, err
 }
 
 func openAIToAnthropicResponse(body []byte, requestModel string, toolValidator *toolcheck.Validator, thinkTagReasoning, escapeNormalize bool, seedToolNames map[string]string, facts usage.Facts, clientInputScale float64) ([]byte, []toolcheck.Issue, error) {
-	if !gjson.ValidBytes(body) {
+	if !jsonpath.ValidBytes(body) {
 		return nil, nil, fmt.Errorf("unmarshal openai response: invalid JSON")
 	}
-	id := gjson.GetBytes(body, "id").String()
+	id := jsonpath.GetBytes(body, "id").String()
 	if id == "" {
 
 		id = "msg_translated_" + randomHex(8)
 	}
 
 	toolIDNonce := randomHex(6)
-	model := clientFacingModel(requestModel, gjson.GetBytes(body, "model").String())
+	model := clientFacingModel(requestModel, jsonpath.GetBytes(body, "model").String())
 
-	firstChoice := gjson.GetBytes(body, "choices.0")
+	firstChoice := jsonpath.GetBytes(body, "choices.0")
 	message := firstChoice.Get("message")
 	finishReason := firstChoice.Get("finish_reason").String()
 	calls, issues := acceptedChatToolCalls(message.Get("tool_calls"), toolValidator, escapeNormalize)
@@ -238,7 +237,7 @@ func writeAnthropicThinkingBlock(jw *jsonWriter, thinking string) {
 	jw.EndObj()
 }
 
-func anthropicReasoningAndText(message gjson.Result, thinkTagReasoning bool) (string, string) {
+func anthropicReasoningAndText(message jsonpath.Result, thinkTagReasoning bool) (string, string) {
 	reasoning := message.Get("reasoning_content").String()
 	if reasoning == "" {
 		reasoning = message.Get("reasoning").String()
@@ -295,12 +294,12 @@ func writeAnthropicContentFromOpenAI(jw *jsonWriter, reasoning, text string, cal
 	jw.EndArr()
 }
 
-func acceptedChatToolCalls(toolCalls gjson.Result, validator *toolcheck.Validator, escapeNormalize bool) ([]AcceptedToolCall, []toolcheck.Issue) {
+func acceptedChatToolCalls(toolCalls jsonpath.Result, validator *toolcheck.Validator, escapeNormalize bool) ([]AcceptedToolCall, []toolcheck.Issue) {
 	return acceptedChatToolCallsWithMappings(toolCalls, validator, escapeNormalize, nil)
 }
 
 func acceptedChatToolCallsWithMappings(
-	toolCalls gjson.Result,
+	toolCalls jsonpath.Result,
 	validator *toolcheck.Validator,
 	escapeNormalize bool,
 	mappings map[string]ResponsesToolMapping,
@@ -358,8 +357,8 @@ func openAIFinishToAnthropicStopReason(s string) string {
 }
 
 func OpenAIToAnthropicError(body []byte) []byte {
-	errType := gjson.GetBytes(body, "error.type").String()
-	errMsg := gjson.GetBytes(body, "error.message").String()
+	errType := jsonpath.GetBytes(body, "error.type").String()
+	errMsg := jsonpath.GetBytes(body, "error.message").String()
 	if errType == "" && errMsg == "" {
 		return body
 	}
@@ -379,7 +378,7 @@ func OpenAIToAnthropicError(body []byte) []byte {
 }
 
 func AnthropicErrorAsOpenAI(body []byte) []byte {
-	if gjson.GetBytes(body, "type").String() != "error" || gjson.GetBytes(body, "error.code").Exists() {
+	if jsonpath.GetBytes(body, "type").String() != "error" || jsonpath.GetBytes(body, "error.code").Exists() {
 		return body
 	}
 	return AnthropicToOpenAIError(body)

@@ -2,11 +2,9 @@ package translate
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const routerReasoningItemIDPrefix = "rs_router"
@@ -18,7 +16,7 @@ type responsesSummaryItem struct {
 	encryptedContent string
 }
 
-func chatDeltaReasoning(delta gjson.Result) string {
+func chatDeltaReasoning(delta jsonpath.Result) string {
 	if reasoning := delta.Get("reasoning_content").Str; reasoning != "" {
 		return reasoning
 	}
@@ -80,34 +78,54 @@ func reasoningOutputItem(itemID, text string) map[string]any {
 	}
 }
 
-func isRouterReasoningItem(item gjson.Result) bool {
+func isRouterReasoningItem(item jsonpath.Result) bool {
 	if item.Get("type").Str != "reasoning" || !strings.HasPrefix(item.Get("id").Str, routerReasoningItemIDPrefix+"_") {
 		return false
 	}
-	if encrypted := item.Get("encrypted_content"); encrypted.Type == gjson.String && encrypted.Str != "" {
+	if encrypted := item.Get("encrypted_content"); encrypted.Type == jsonpath.String && encrypted.Str != "" {
 		return false
 	}
 	content := item.Get("content")
-	return content.Type == gjson.Null || (content.IsArray() && len(content.Array()) == 0)
+	return content.Type == jsonpath.Null || (content.IsArray() && len(content.Array()) == 0)
+}
+
+func isRouterOwnedReasoning(item jsonpath.Result) bool {
+	_, _, isSignatureCarrier := parseGeminiSignatureCarrier(item)
+	return isSignatureCarrier || isRouterReasoningItem(item)
 }
 
 func StripRouterReasoningFromResponsesInput(body []byte) ([]byte, error) {
-	items := gjson.GetBytes(body, "input").Array()
-	out := body
-	for index := len(items) - 1; index >= 0; index-- {
-		if _, _, isSignatureCarrier := parseGeminiSignatureCarrier(items[index]); !isRouterReasoningItem(items[index]) && !isSignatureCarrier {
-			continue
-		}
-		stripped, err := sjson.DeleteBytes(out, "input."+strconv.Itoa(index))
-		if err != nil {
-			return nil, fmt.Errorf("strip router reasoning input %d: %w", index, err)
-		}
-		out = stripped
+	if !bodyMayContainRouterReasoning(body) {
+		return body, nil
 	}
-	return out, nil
+	input := jsonpath.GetBytes(body, "input")
+	if !input.IsArray() {
+		return stripLoneRouterReasoningInput(body, input)
+	}
+	remover := responsesItemRemover{rw: bodySpanRewriter{body: body}}
+	input.ForEach(func(_, item jsonpath.Result) bool {
+		if isRouterOwnedReasoning(item) {
+			remover.remove(item)
+		} else {
+			remover.keep(item)
+		}
+		return true
+	})
+	return remover.finish(), nil
 }
 
-func (r *ResponsesConversion) addReasoningInput(item gjson.Result, path string) {
+func stripLoneRouterReasoningInput(body []byte, input jsonpath.Result) ([]byte, error) {
+	if !isRouterOwnedReasoning(input) {
+		return body, nil
+	}
+	stripped, err := jsonpath.DeleteBytes(body, "input.0")
+	if err != nil {
+		return nil, fmt.Errorf("strip router reasoning from lone Responses input: %w", err)
+	}
+	return stripped, nil
+}
+
+func (r *ResponsesConversion) addReasoningInput(item jsonpath.Result, path string) {
 	if _, _, isSignatureCarrier := parseGeminiSignatureCarrier(item); isSignatureCarrier {
 		r.Report = append(r.Report, ResponseTransform{Code: "responses_gemini_signature_restored", Action: "dropped", Path: path})
 		return
@@ -121,7 +139,7 @@ func (r *ResponsesConversion) addReasoningInput(item gjson.Result, path string) 
 	r.Report = append(r.Report, ResponseTransform{Code: "responses_reasoning_native_only", Action: "preserved", Path: path})
 }
 
-func (c *portableCodexResponsesConverter) convertReasoning(item gjson.Result, path string) {
+func (c *portableCodexResponsesConverter) convertReasoning(item jsonpath.Result, path string) {
 	if _, _, isSignatureCarrier := parseGeminiSignatureCarrier(item); isSignatureCarrier {
 		c.report("responses_gemini_signature_restored", "dropped", path)
 		return
@@ -137,13 +155,13 @@ func (c *portableCodexResponsesConverter) convertReasoning(item gjson.Result, pa
 		return
 	}
 	content := item.Get("content")
-	if content.Type != gjson.Null && (!content.IsArray() || len(content.Array()) > 0) {
+	if content.Type != jsonpath.Null && (!content.IsArray() || len(content.Array()) > 0) {
 		c.result.Requirements.ReasoningReplay = true
 		c.markNativeOnly("responses_reasoning_content_native_only", path+".content")
 		return
 	}
 	unknown := false
-	item.ForEach(func(key, _ gjson.Result) bool {
+	item.ForEach(func(key, _ jsonpath.Result) bool {
 		switch key.Str {
 		case "type", "id", "summary", "content", "encrypted_content", "status", "internal_chat_message_metadata_passthrough":
 		default:
@@ -156,7 +174,7 @@ func (c *portableCodexResponsesConverter) convertReasoning(item gjson.Result, pa
 		c.markNativeOnly("responses_reasoning_unknown_native_only", path)
 		return
 	}
-	if encrypted := item.Get("encrypted_content"); encrypted.Type != gjson.String || encrypted.Str == "" {
+	if encrypted := item.Get("encrypted_content"); encrypted.Type != jsonpath.String || encrypted.Str == "" {
 		c.result.Requirements.ReasoningReplay = true
 		c.markNativeOnly("responses_reasoning_replay_native_only", path)
 		return

@@ -3,17 +3,17 @@ package usage
 import (
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
-func count(field gjson.Result) Count {
-	if field.Type != gjson.Number || field.Int() < 0 {
+func count(field jsonpath.Result) Count {
+	if field.Type != jsonpath.Number || field.Int() < 0 {
 		return Count{}
 	}
 	return Reported(int(field.Int()))
 }
 
-func ParseAnthropic(object gjson.Result) Facts {
+func ParseAnthropic(object jsonpath.Result) Facts {
 	if !object.IsObject() {
 		return Facts{}
 	}
@@ -23,12 +23,12 @@ func ParseAnthropic(object gjson.Result) Facts {
 		Input: count(object.Get("input_tokens")), Output: count(object.Get("output_tokens")),
 		CacheWrite: count(object.Get("cache_creation_input_tokens")), CacheRead: count(object.Get("cache_read_input_tokens")),
 		CacheWrite5m: count(object.Get("cache_creation.ephemeral_5m_input_tokens")), CacheWrite1h: count(object.Get("cache_creation.ephemeral_1h_input_tokens")),
-		Speed: Speed(strings.Clone(speed.String())), SpeedReported: speed.Type == gjson.String,
-		InferenceGeo: InferenceGeo(strings.Clone(geo.String())), InferenceGeoReported: geo.Type == gjson.String,
+		Speed: Speed(strings.Clone(speed.String())), SpeedReported: speed.Type == jsonpath.String,
+		InferenceGeo: InferenceGeo(strings.Clone(geo.String())), InferenceGeoReported: geo.Type == jsonpath.String,
 	}
 }
 
-func ParseOpenAI(object gjson.Result) Facts {
+func ParseOpenAI(object jsonpath.Result) Facts {
 	if !object.IsObject() {
 		return Facts{}
 	}
@@ -63,7 +63,7 @@ func ParseOpenAI(object gjson.Result) Facts {
 	return f
 }
 
-func ParseGemini(object gjson.Result) Facts {
+func ParseGemini(object jsonpath.Result) Facts {
 	if !object.IsObject() {
 		return Facts{}
 	}

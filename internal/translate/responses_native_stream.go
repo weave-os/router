@@ -1,16 +1,15 @@
 package translate
 
 import (
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/sse"
-
-	"github.com/tidwall/gjson"
 )
 
 func (t *ResponsesWriter) PreserveNativeConversationCompletion() {
 	t.preserveConversationCompletion = true
 }
 
-func (t *ResponsesWriter) validateNativeResponsesEvent(event gjson.Result) error {
+func (t *ResponsesWriter) validateNativeResponsesEvent(event jsonpath.Result) error {
 	if nativeResponsesEventHasUsableOutput(event) {
 		t.hasUpstreamOutput = true
 	}
@@ -31,7 +30,7 @@ func (t *ResponsesWriter) validateNativeResponsesEvent(event gjson.Result) error
 	return nil
 }
 
-func nativeResponsesEventHasUsableOutput(event gjson.Result) bool {
+func nativeResponsesEventHasUsableOutput(event jsonpath.Result) bool {
 	switch responsesEventType(event.Get("type").Str) {
 	case responsesOutputTextDelta, responsesRefusalDelta, responsesReasoningSummaryDelta:
 		return event.Get("delta").Str != ""
@@ -59,14 +58,14 @@ func (t *ResponsesWriter) writeNativeResponsesFrame(event, delimiter []byte) err
 	}
 	t.nativeStreamStarted = true
 	_, payload := sse.ParseJSONEvent(event)
-	if !gjson.ValidBytes(payload) {
+	if !jsonpath.ValidBytes(payload) {
 		return nil
 	}
-	root := gjson.ParseBytes(payload)
+	root := jsonpath.ParseBytes(payload)
 	if id := root.Get("response.id").Str; id != "" {
 		t.nativeResponseID = id
 	}
-	if sequence := root.Get("sequence_number"); sequence.Type == gjson.Number && (!t.nativeLastSequenceSet || sequence.Int() > t.nativeLastSequence) {
+	if sequence := root.Get("sequence_number"); sequence.Type == jsonpath.Number && (!t.nativeLastSequenceSet || sequence.Int() > t.nativeLastSequence) {
 		t.nativeLastSequence = sequence.Int()
 		t.nativeLastSequenceSet = true
 	}

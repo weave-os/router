@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"weave-os/router/internal/observability"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 )
 
@@ -43,13 +44,19 @@ type CommandOutcome struct {
 func (d CommandDispatch) Run(ctx context.Context) (CommandOutcome, error) {
 	var out CommandOutcome
 	if d.ForceModelEnabled {
-		if cmd, hasCmd := d.Source.ExtractForceModelCommand(); hasCmd {
+		scan := timing.PathFrom(ctx).Start(timing.RequestAnalysis)
+		cmd, hasCmd := d.Source.ExtractForceModelCommand()
+		scan.End()
+		if hasCmd {
 			if err := d.forceModel(ctx, cmd, &out); err != nil || out.Handled {
 				return out, err
 			}
 		}
 	}
-	if cmd, hasCmd := d.Source.ExtractRouterFeedbackCommand(); hasCmd {
+	scan := timing.PathFrom(ctx).Start(timing.RequestAnalysis)
+	cmd, hasCmd := d.Source.ExtractRouterFeedbackCommand()
+	scan.End()
+	if hasCmd {
 		if err := d.routerFeedback(ctx, cmd, &out); err != nil || out.Handled {
 			return out, err
 		}
@@ -94,11 +101,11 @@ func (d CommandDispatch) routerInfo(ctx context.Context, out CommandOutcome) (Co
 	var name string
 	var answer func(context.Context) error
 	switch {
-	case d.Source.ExtractRouterSessionCommand():
+	case timing.Measure(ctx, timing.RequestAnalysis, d.Source.ExtractRouterSessionCommand):
 		name, answer = "router-session", d.Handlers.RouterSession
-	case d.Source.ExtractRouterHelpCommand():
+	case timing.Measure(ctx, timing.RequestAnalysis, d.Source.ExtractRouterHelpCommand):
 		name, answer = "router-help", d.Handlers.RouterHelp
-	case d.Source.ExtractListModelsCommand():
+	case timing.Measure(ctx, timing.RequestAnalysis, d.Source.ExtractListModelsCommand):
 		name, answer = "list-models", d.Handlers.ListModels
 	default:
 		return out, nil

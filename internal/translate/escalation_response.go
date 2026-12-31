@@ -7,9 +7,8 @@ import (
 	"sort"
 	"strings"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/sse"
-
-	"github.com/tidwall/gjson"
 )
 
 type EscalationResponseFormat string
@@ -86,16 +85,16 @@ func ParseEscalationResponse(body []byte, format EscalationResponseFormat) (Esca
 	}
 }
 
-func escalationResponseFrames(body []byte) ([]gjson.Result, bool, bool, error) {
+func escalationResponseFrames(body []byte) ([]jsonpath.Result, bool, bool, error) {
 	trimmed := bytes.TrimSpace(body)
 	if json.Valid(trimmed) {
-		root := gjson.ParseBytes(trimmed)
+		root := jsonpath.ParseBytes(trimmed)
 		if root.IsArray() {
 			return root.Array(), false, false, nil
 		}
-		return []gjson.Result{root}, false, false, nil
+		return []jsonpath.Result{root}, false, false, nil
 	}
-	frames := make([]gjson.Result, 0)
+	frames := make([]jsonpath.Result, 0)
 	done := false
 	remaining := body
 	for len(remaining) > 0 {
@@ -118,7 +117,7 @@ func escalationResponseFrames(body []byte) ([]gjson.Result, bool, bool, error) {
 		if !json.Valid(payload) {
 			return nil, true, done, fmt.Errorf("invalid JSON in escalation response event")
 		}
-		frames = append(frames, gjson.ParseBytes(payload))
+		frames = append(frames, jsonpath.ParseBytes(payload))
 	}
 	if len(frames) == 0 {
 		return nil, true, done, fmt.Errorf("response contains no JSON events")
@@ -126,7 +125,7 @@ func escalationResponseFrames(body []byte) ([]gjson.Result, bool, bool, error) {
 	return frames, true, done, nil
 }
 
-func escalationResponsesOutput(frames []gjson.Result, streaming bool) (EscalationResponse, error) {
+func escalationResponsesOutput(frames []jsonpath.Result, streaming bool) (EscalationResponse, error) {
 	for _, frame := range frames {
 		response := frame
 		if streaming {
@@ -158,7 +157,7 @@ func escalationResponsesOutput(frames []gjson.Result, streaming bool) (Escalatio
 	return EscalationResponse{}, fmt.Errorf("responses stream has no completed event")
 }
 
-func escalationAnthropicOutput(frames []gjson.Result, streaming bool) (EscalationResponse, error) {
+func escalationAnthropicOutput(frames []jsonpath.Result, streaming bool) (EscalationResponse, error) {
 	if !streaming {
 		if len(frames) != 1 || frames[0].Get("error").Exists() || !frames[0].Get("content").IsArray() {
 			return EscalationResponse{}, fmt.Errorf("invalid Anthropic response")
@@ -187,7 +186,7 @@ func escalationAnthropicOutput(frames []gjson.Result, streaming bool) (Escalatio
 		case escalationMessageStart:
 			responseID = frame.Get("message.id").String()
 		case escalationMessageDelta:
-			if reason := frame.Get("delta.stop_reason"); reason.Exists() && reason.Type != gjson.Null {
+			if reason := frame.Get("delta.stop_reason"); reason.Exists() && reason.Type != jsonpath.Null {
 				finishReason = escalationFinishReason(reason.String())
 				if !escalationAnthropicCompleted(finishReason) {
 					return EscalationResponse{}, fmt.Errorf("anthropic stream did not complete")
@@ -197,7 +196,7 @@ func escalationAnthropicOutput(frames []gjson.Result, streaming bool) (Escalatio
 			complete = true
 		case escalationContentStart:
 			content := frame.Get("content_block")
-			parsed, omittedMedia, err := escalationContentBlocks(gjson.Parse("[" + content.Raw + "]"))
+			parsed, omittedMedia, err := escalationContentBlocks(jsonpath.Parse("[" + content.Raw + "]"))
 			if err != nil {
 				return EscalationResponse{}, err
 			}
@@ -242,7 +241,7 @@ func escalationAnthropicOutput(frames []gjson.Result, streaming bool) (Escalatio
 	return EscalationResponse{ResponseID: responseID, Messages: []EscalationMessage{{Role: EscalationRoleAssistant, Blocks: ordered, HasOmittedMedia: hasOmittedMedia}}}, nil
 }
 
-func escalationChatOutput(frames []gjson.Result, streaming, done bool) (EscalationResponse, error) {
+func escalationChatOutput(frames []jsonpath.Result, streaming, done bool) (EscalationResponse, error) {
 	responseID := ""
 	var text strings.Builder
 	toolCalls := make(map[int]EscalationBlock)
@@ -266,7 +265,7 @@ func escalationChatOutput(frames []gjson.Result, streaming, done bool) (Escalati
 			continue
 		}
 		choice := choices[0]
-		if finish := choice.Get("finish_reason"); finish.Exists() && finish.Type != gjson.Null {
+		if finish := choice.Get("finish_reason"); finish.Exists() && finish.Type != jsonpath.Null {
 			switch escalationFinishReason(finish.String()) {
 			case escalationChatStop, escalationChatToolCalls, escalationChatFunctionCall:
 				complete = true
@@ -302,7 +301,7 @@ func escalationChatOutput(frames []gjson.Result, streaming, done bool) (Escalati
 				return EscalationResponse{}, fmt.Errorf("invalid legacy chat function call")
 			}
 			name, input := function.Get("name"), function.Get("arguments")
-			if (name.Exists() && name.Type != gjson.String) || (input.Exists() && input.Type != gjson.String) {
+			if (name.Exists() && name.Type != jsonpath.String) || (input.Exists() && input.Type != jsonpath.String) {
 				return EscalationResponse{}, fmt.Errorf("invalid legacy chat function call fields")
 			}
 			legacyCall = true
@@ -336,7 +335,7 @@ func escalationChatOutput(frames []gjson.Result, streaming, done bool) (Escalati
 	return EscalationResponse{ResponseID: responseID, Messages: []EscalationMessage{{Role: EscalationRoleAssistant, Blocks: blocks}}}, nil
 }
 
-func escalationGeminiOutput(frames []gjson.Result) (EscalationResponse, error) {
+func escalationGeminiOutput(frames []jsonpath.Result) (EscalationResponse, error) {
 	responseID := ""
 	complete := false
 	hasOmittedMedia := false
@@ -364,7 +363,7 @@ func escalationGeminiOutput(frames []gjson.Result) (EscalationResponse, error) {
 			continue
 		}
 		candidate := candidates[0]
-		if reason := candidate.Get("finishReason"); reason.Exists() && reason.Type != gjson.Null {
+		if reason := candidate.Get("finishReason"); reason.Exists() && reason.Type != jsonpath.Null {
 			if escalationFinishReason(reason.String()) != escalationGeminiStop {
 				return EscalationResponse{}, fmt.Errorf("gemini response did not complete")
 			}

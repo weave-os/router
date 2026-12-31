@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 const codexInstallationIDField = "x-codex-installation-id"
@@ -13,8 +13,8 @@ func CodexInstallationID(h http.Header, body []byte) string {
 	if id := normalizeCodexInstallationID(h.Get(codexInstallationIDField)); id != "" {
 		return id
 	}
-	field := gjson.GetBytes(body, "client_metadata."+gjson.Escape(codexInstallationIDField))
-	if field.Type != gjson.String {
+	field := jsonpath.GetBytes(body, "client_metadata."+jsonpath.Escape(codexInstallationIDField))
+	if field.Type != jsonpath.String {
 		return ""
 	}
 	return normalizeCodexInstallationID(field.Str)

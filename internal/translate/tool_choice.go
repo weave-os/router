@@ -1,6 +1,6 @@
 package translate
 
-import "github.com/tidwall/gjson"
+import "weave-os/router/internal/jsonpath"
 
 type toolChoiceKind int
 
@@ -14,7 +14,7 @@ const (
 )
 
 func anthropicToolChoice(body []byte) (toolChoiceKind, string) {
-	r := gjson.GetBytes(body, "tool_choice")
+	r := jsonpath.GetBytes(body, "tool_choice")
 	if !r.Exists() {
 		return toolChoiceAbsent, ""
 	}
@@ -30,7 +30,7 @@ func anthropicToolChoice(body []byte) (toolChoiceKind, string) {
 		return toolChoiceNone, ""
 	case "tool":
 		name := r.Get("name")
-		if name.Type != gjson.String || name.String() == "" {
+		if name.Type != jsonpath.String || name.String() == "" {
 			return toolChoiceUnrecognized, ""
 		}
 		return toolChoiceNamed, name.String()
@@ -40,11 +40,11 @@ func anthropicToolChoice(body []byte) (toolChoiceKind, string) {
 }
 
 func openAIToolChoice(body []byte) (toolChoiceKind, string) {
-	r := gjson.GetBytes(body, "tool_choice")
+	r := jsonpath.GetBytes(body, "tool_choice")
 	if !r.Exists() {
 		return toolChoiceAbsent, ""
 	}
-	if r.Type == gjson.String {
+	if r.Type == jsonpath.String {
 		switch r.String() {
 		case "auto":
 			return toolChoiceAuto, ""
@@ -58,7 +58,7 @@ func openAIToolChoice(body []byte) (toolChoiceKind, string) {
 	}
 	if r.IsObject() && r.Get("type").String() == "function" {
 		name := r.Get("function.name")
-		if name.Type != gjson.String || name.String() == "" {
+		if name.Type != jsonpath.String || name.String() == "" {
 			return toolChoiceUnrecognized, ""
 		}
 		return toolChoiceNamed, name.String()

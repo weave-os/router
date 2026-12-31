@@ -65,7 +65,8 @@ type RequestAttributionStore interface {
 }
 
 type ServingAdmission struct {
-	Store ServingStore
+	Store   ServingStore
+	Release *RequestRelease
 }
 
 func (a ServingAdmission) Decide(ctx context.Context, admission SerializedAdmission) (SessionReleaseBinding, error) {
@@ -90,6 +91,7 @@ func (a ServingAdmission) Decide(ctx context.Context, admission SerializedAdmiss
 		activationIDs = append(activationIDs, admission.Previous.ActivationID)
 	}
 	sets := make(map[string]SelectionSetView, len(activationIDs))
+	var held []ObjectRef
 	for _, id := range activationIDs {
 		activation, exists := snapshot.State.Activations[id]
 		if !exists {
@@ -98,14 +100,38 @@ func (a ServingAdmission) Decide(ctx context.Context, admission SerializedAdmiss
 		if _, exists := sets[activation.SelectionSet.SHA256]; exists {
 			continue
 		}
-		setStart := time.Now()
-		set, err := readSelectionSetView(ctx, a.Store, activation.SelectionSet)
-		admission.Timings.recordSelectionSetRead(time.Since(setStart))
-		if err != nil {
+		set, reused := a.Release.heldSelectionSet(activation.SelectionSet)
+		if reused {
+			held = append(held, activation.SelectionSet)
+		} else if set, err = a.readSelectionSet(ctx, admission.Timings, activation.SelectionSet); err != nil {
 			return SessionReleaseBinding{}, err
 		}
 		sets[activation.SelectionSet.SHA256] = set
 	}
+	admitted, err := a.selectRelease(ctx, admission, snapshot, sets, activationID)
+	if len(held) == 0 || (err == nil && a.Release.Prepared(admitted)) {
+		return admitted, err
+	}
+	for _, ref := range held {
+		if sets[ref.SHA256], err = a.readSelectionSet(ctx, admission.Timings, ref); err != nil {
+			return SessionReleaseBinding{}, err
+		}
+	}
+	return a.selectRelease(ctx, admission, snapshot, sets, activationID)
+}
+
+func (a ServingAdmission) readSelectionSet(ctx context.Context, timings *AdmissionTimings, ref ObjectRef) (SelectionSetView, error) {
+	started := time.Now()
+	set, err := readSelectionSetView(ctx, a.Store, ref)
+	timings.recordSelectionSetRead(time.Since(started))
+	if err != nil {
+		return SelectionSetView{}, err
+	}
+	a.Release.holdSelectionSet(ref, set)
+	return set, nil
+}
+
+func (a ServingAdmission) selectRelease(ctx context.Context, admission SerializedAdmission, snapshot ServingStateSnapshot, sets map[string]SelectionSetView, activationID string) (SessionReleaseBinding, error) {
 	now, err := admission.Clock(ctx)
 	if err != nil {
 		return SessionReleaseBinding{}, err

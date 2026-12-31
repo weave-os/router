@@ -8,13 +8,12 @@ import (
 	"strings"
 	"time"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/translate/toolcheck"
 	"weave-os/router/internal/usage"
-
-	"github.com/tidwall/gjson"
 )
 
 var _ providers.OutputProgressArmer = (*ResponsesToOpenAIChatWriter)(nil)
@@ -241,20 +240,20 @@ func (t *ResponsesToOpenAIChatWriter) translateEvent(raw []byte) error {
 			"frame_bytes", len(data))
 		return t.emitStreamError("api_error", malformedResponsesFrameMessage)
 	}
-	switch responsesEventType(gjson.GetBytes(data, "type").String()) {
+	switch responsesEventType(jsonpath.GetBytes(data, "type").String()) {
 	case responsesOutputItemAdded:
-		if responsesItemType(gjson.GetBytes(data, "item.type").String()) != responsesReasoningItem {
+		if responsesItemType(jsonpath.GetBytes(data, "item.type").String()) != responsesReasoningItem {
 			t.markOutputProgress()
 		}
 		return t.handleOutputItemAdded(data)
 	case "response.output_text.delta":
 		t.markOutputProgress()
-		return t.emitContentDelta(int(gjson.GetBytes(data, "output_index").Int()), gjson.GetBytes(data, "delta").String())
+		return t.emitContentDelta(int(jsonpath.GetBytes(data, "output_index").Int()), jsonpath.GetBytes(data, "delta").String())
 	case responsesReasoningSummaryDelta, responsesReasoningTextDelta:
-		if delta := gjson.GetBytes(data, "delta"); delta.Type == gjson.String && delta.Str != "" {
+		if delta := jsonpath.GetBytes(data, "delta"); delta.Type == jsonpath.String && delta.Str != "" {
 			t.markReasoningProgress()
 		}
-		return t.emitReasoningDelta(int(gjson.GetBytes(data, "output_index").Int()), gjson.GetBytes(data, "delta").String())
+		return t.emitReasoningDelta(int(jsonpath.GetBytes(data, "output_index").Int()), jsonpath.GetBytes(data, "delta").String())
 	case "response.function_call_arguments.delta":
 		t.markOutputProgress()
 		t.bufferToolArgs(data, "delta", true)
@@ -264,19 +263,19 @@ func (t *ResponsesToOpenAIChatWriter) translateEvent(raw []byte) error {
 		t.bufferToolArgs(data, "arguments", false)
 		return nil
 	case responsesOutputItemDone:
-		if responsesItemType(gjson.GetBytes(data, "item.type").String()) != responsesReasoningItem {
+		if responsesItemType(jsonpath.GetBytes(data, "item.type").String()) != responsesReasoningItem {
 			t.markOutputProgress()
-		} else if completedReasoningHasProgress(gjson.GetBytes(data, "item")) {
+		} else if completedReasoningHasProgress(jsonpath.GetBytes(data, "item")) {
 			t.markReasoningProgress()
 		}
 		return t.handleOutputItemDone(data)
 	case "error":
 		return t.emitStreamError(responsesErrorEventFailure(data))
 	case "response.failed":
-		errType, msg := responsesFailureFromResponse(gjson.GetBytes(data, "response"))
+		errType, msg := responsesFailureFromResponse(jsonpath.GetBytes(data, "response"))
 		return t.emitStreamError(errType, msg)
 	case "response.completed", "response.incomplete":
-		resp := gjson.GetBytes(data, "response")
+		resp := jsonpath.GetBytes(data, "response")
 		if responsesTerminalIsFailure(resp) {
 			errType, msg := responsesFailureFromResponse(resp)
 			return t.emitStreamError(errType, msg)
@@ -306,16 +305,16 @@ func (t *ResponsesToOpenAIChatWriter) translateEvent(raw []byte) error {
 }
 
 func (t *ResponsesToOpenAIChatWriter) handleOutputItemAdded(data []byte) error {
-	item := gjson.GetBytes(data, "item")
+	item := jsonpath.GetBytes(data, "item")
 	if responsesItemType(item.Get("type").String()) == responsesFunctionCallItem {
-		t.toolLedger.Upsert(int(gjson.GetBytes(data, "output_index").Int()), item.Get("call_id").String(), item.Get("name").String())
+		t.toolLedger.Upsert(int(jsonpath.GetBytes(data, "output_index").Int()), item.Get("call_id").String(), item.Get("name").String())
 	}
 	return nil
 }
 
 func (t *ResponsesToOpenAIChatWriter) handleOutputItemDone(data []byte) error {
-	oi := int(gjson.GetBytes(data, "output_index").Int())
-	item := gjson.GetBytes(data, "item")
+	oi := int(jsonpath.GetBytes(data, "output_index").Int())
+	item := jsonpath.GetBytes(data, "item")
 	switch responsesItemType(item.Get("type").String()) {
 	case responsesFunctionCallItem:
 		t.toolLedger.Close(oi, item.Get("call_id").String(), item.Get("name").String(), item.Get("arguments").String())
@@ -342,8 +341,8 @@ func (t *ResponsesToOpenAIChatWriter) handleOutputItemDone(data []byte) error {
 }
 
 func (t *ResponsesToOpenAIChatWriter) bufferToolArgs(data []byte, field string, appendMode bool) {
-	oi := int(gjson.GetBytes(data, "output_index").Int())
-	arguments := gjson.GetBytes(data, field).String()
+	oi := int(jsonpath.GetBytes(data, "output_index").Int())
+	arguments := jsonpath.GetBytes(data, field).String()
 	if appendMode {
 		t.toolLedger.AppendArguments(oi, "", "", arguments)
 	} else {
@@ -351,21 +350,11 @@ func (t *ResponsesToOpenAIChatWriter) bufferToolArgs(data []byte, field string, 
 	}
 }
 
-func (t *ResponsesToOpenAIChatWriter) settleTools(resp gjson.Result) error {
-	for index, item := range resp.Get("output").Array() {
-		if responsesItemType(item.Get("type").String()) == responsesFunctionCallItem {
-			t.toolLedger.Close(index, item.Get("call_id").String(), item.Get("name").String(), item.Get("arguments").String())
-		}
-	}
-	for _, entry := range t.toolLedger.Entries() {
-		if err := t.emitToolCall(entry.SourceIndex); err != nil {
-			return err
-		}
-	}
-	return nil
+func (t *ResponsesToOpenAIChatWriter) settleTools(resp jsonpath.Result) error {
+	return settleResponsesTools(t.toolLedger, resp, t.emitToolCall)
 }
 
-func (t *ResponsesToOpenAIChatWriter) captureFinalResponse(resp gjson.Result) {
+func (t *ResponsesToOpenAIChatWriter) captureFinalResponse(resp jsonpath.Result) {
 	if !resp.Exists() {
 		return
 	}
@@ -376,7 +365,7 @@ func (t *ResponsesToOpenAIChatWriter) captureFinalResponse(resp gjson.Result) {
 	t.recordUsage(resp.Get("usage"))
 }
 
-func (t *ResponsesToOpenAIChatWriter) recordUsage(object gjson.Result) {
+func (t *ResponsesToOpenAIChatWriter) recordUsage(object jsonpath.Result) {
 	if !object.IsObject() {
 		return
 	}
@@ -401,10 +390,10 @@ func (t *ResponsesToOpenAIChatWriter) hasPendingOutput() bool {
 	return false
 }
 
-func (t *ResponsesToOpenAIChatWriter) emitTerminalOutput(resp gjson.Result) error {
+func (t *ResponsesToOpenAIChatWriter) emitTerminalOutput(resp jsonpath.Result) error {
 	var emitErr error
 	index := 0
-	resp.Get("output").ForEach(func(_ gjson.Result, item gjson.Result) bool {
+	resp.Get("output").ForEach(func(_ jsonpath.Result, item jsonpath.Result) bool {
 		if emitErr != nil {
 			return false
 		}
@@ -413,7 +402,7 @@ func (t *ResponsesToOpenAIChatWriter) emitTerminalOutput(resp gjson.Result) erro
 		switch item.Get("type").String() {
 		case "message":
 			var text strings.Builder
-			item.Get("content").ForEach(func(_, part gjson.Result) bool {
+			item.Get("content").ForEach(func(_, part jsonpath.Result) bool {
 				if part.Get("type").String() == "output_text" {
 					text.WriteString(part.Get("text").String())
 				}
@@ -453,7 +442,7 @@ func (t *ResponsesToOpenAIChatWriter) finalizeBuffered() error {
 		t.log().Error("ResponsesToOpenAIChat: no terminal response event in stream")
 		return t.finalizeError()
 	}
-	resp := gjson.ParseBytes(finalResp)
+	resp := jsonpath.ParseBytes(finalResp)
 	if responsesTerminalIsFailure(resp) {
 		errType, errMsg := responsesFailureFromResponse(resp)
 		t.log().Error("ResponsesToOpenAIChat: upstream response failed",
@@ -470,14 +459,14 @@ func (t *ResponsesToOpenAIChatWriter) finalizeBuffered() error {
 		t.log().Error("ResponsesToOpenAIChat: translate failed", "err", err)
 		return t.finalizeError()
 	}
-	if !chatMessageHasUsableOutput(gjson.GetBytes(chat, "choices.0.message")) && !chatCompletionHasReasoningOutput(chat) {
+	if !chatMessageHasUsableOutput(jsonpath.GetBytes(chat, "choices.0.message")) && !chatCompletionHasReasoningOutput(chat) {
 		t.log().Error("ResponsesToOpenAIChat: upstream returned an empty completion",
 			"request_model", t.requestModel)
 		recordOutputLimit(t.usageSink, responsesOutputLimitReached(resp))
 		return t.finalizeEmptyCompletion()
 	}
 	recordOutputLimit(t.usageSink, responsesOutputLimitReached(resp))
-	root := gjson.ParseBytes(chat)
+	root := jsonpath.ParseBytes(chat)
 	t.emittedFinishReason = root.Get("choices.0.finish_reason").String()
 	t.upstreamFinishReason = responsesFinishReason(resp)
 	t.toolCallCount = int(root.Get("choices.0.message.tool_calls.#").Int())
@@ -513,9 +502,9 @@ func (t *ResponsesToOpenAIChatWriter) finalizeEmptyCompletion() error {
 
 func (t *ResponsesToOpenAIChatWriter) errorFromBuffer() (errType, msg string) {
 	b := t.buf.Bytes()
-	if gjson.ValidBytes(b) && gjson.GetBytes(b, "error").Exists() {
-		errType = gjson.GetBytes(b, "error.type").String()
-		return errType, gjson.GetBytes(b, "error.message").String()
+	if jsonpath.ValidBytes(b) && jsonpath.GetBytes(b, "error").Exists() {
+		errType = jsonpath.GetBytes(b, "error.type").String()
+		return errType, jsonpath.GetBytes(b, "error.message").String()
 	}
 	if errType, msg, found := responsesSSEFailure(b); found {
 		return errType, msg

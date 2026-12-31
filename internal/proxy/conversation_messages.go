@@ -7,12 +7,15 @@ import (
 
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 )
 
 type responsesRoutingEnvelopeContextKey struct{}
 
 func withResponsesRoutingEnvelope(ctx context.Context, body []byte) (context.Context, error) {
+	stage := timing.PathFrom(ctx).Start(timing.RequestParsing)
+	defer stage.End()
 	env, err := translate.ParseOpenAI(body)
 	if err != nil {
 		return ctx, fmt.Errorf("parse Responses routing history: %w", err)
@@ -50,6 +53,8 @@ func routingInputForRequest(ctx context.Context, env *translate.RequestEnvelope,
 }
 
 func routingTurnInputForRequest(ctx context.Context, env *translate.RequestEnvelope, feats translate.RoutingFeatures, promptText string) (translate.RoutingFeatures, string, []router.ConversationMessage) {
+	stage := timing.PathFrom(ctx).Start(timing.RequestAnalysis)
+	defer stage.End()
 	routingEnv := routingHistoryEnvelope(ctx, env)
 	if routingEnv != env {
 		features := routingEnv.RoutingFeatures()
@@ -75,6 +80,8 @@ func routingHistoryProfile(ctx context.Context) translate.RoutingHistoryProfile 
 }
 
 func routingEndsWithUserPrompt(ctx context.Context, env *translate.RequestEnvelope) bool {
+	stage := timing.PathFrom(ctx).Start(timing.RequestAnalysis)
+	defer stage.End()
 	return routingHistoryEnvelope(ctx, env).RoutingEndsWithUserPrompt(routingHistoryProfile(ctx))
 }
 

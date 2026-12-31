@@ -1,9 +1,19 @@
 import asyncio
+import math
+import struct
+import sys
+from array import array
+from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
-from hmm_sidecar.classifier_package import gemini_embeddings
+from hmm_sidecar.classifier_package import agent_flow_sidecar, gemini_embeddings
+from hmm_sidecar.classifier_package.state_representation import (
+    GEMINI_EMBEDDING_2_RAW_ROUTER_V5_ELEMENT,
+)
 from hmm_sidecar.inference_deadline import LastReadoutStore, infer_within_deadline
 from hmm_sidecar.inference_work import drain_retained_inference
 
@@ -146,3 +156,108 @@ async def test_provider_error_stops_outstanding_work(embed, failure, expected):
         async with asyncio.timeout(2):
             await embed(["slow", "bad", "queued"], provider, 2)
     assert stopped.is_set()
+
+
+class CacheOnlySidecar(agent_flow_sidecar.AgentFlowHMMSidecar):
+    sequence_representation = GEMINI_EMBEDDING_2_RAW_ROUTER_V5_ELEMENT
+    embedding_model = "google/gemini-embedding-2"
+
+    async def _ainfer_state_vectors(self, turns, state_vectors, **kwargs):
+        return [list(state_vector) for state_vector in state_vectors]
+
+    sequence_contract = {
+        "feature_schema": {"categorical_dim": 13},
+        "state_dimension": 3,
+    }
+
+    async def embed(self, text):
+        return await self.ainfer_turns([agent_flow_sidecar.LiveFlowTurn(text)])
+
+
+@pytest.fixture
+def cached_sidecar(monkeypatch):
+    models = SimpleNamespace()
+    client = SimpleNamespace(aio=SimpleNamespace(models=models))
+    monkeypatch.setenv("HMM_GEMINI_TRANSPORT", "vertex")
+    monkeypatch.setattr(gemini_embeddings, "_client", lambda *_: client)
+    monkeypatch.setattr(agent_flow_sidecar, "EMBEDDING_CACHE_MAX_TEXTS", 1)
+
+    def build(provider):
+        models.embed_content = provider
+        return CacheOnlySidecar(
+            workweave_dir=Path("."), bundle_dir=Path("unused"), vertex_project="test"
+        )
+
+    return build
+
+
+async def test_cache_packs_vectors_without_changing_any_bit(cached_sidecar):
+    values = [-0.0, 5e-324, sys.float_info.max, math.nextafter(1, 2), 0.1, 1 / 3] * 512
+    exact = struct.pack(f"={len(values)}d", *values)
+
+    async def provider(**kwargs):
+        return SimpleNamespace(embeddings=[SimpleNamespace(values=values)])
+
+    sidecar = cached_sidecar(provider)
+    (fetched,) = await sidecar.embed("text")
+    (cached,) = await sidecar.embed("text")
+
+    assert struct.pack(f"={len(values)}d", *fetched) == exact
+    assert struct.pack(f"={len(values)}d", *cached) == exact
+    assert sidecar._embedding_cache["text"].tobytes() == exact
+
+
+@pytest.mark.parametrize("failure", [None, ValueError, asyncio.CancelledError])
+async def test_embedding_cache_shares_fetches_and_recovers(cached_sidecar, failure):
+    calls = []
+    failures = [failure] if failure else []
+
+    async def provider(*, contents, **kwargs):
+        calls.append(contents)
+        await asyncio.sleep(0)
+        if failures:
+            raise failures.pop()()
+        return vector(contents)
+
+    sidecar = cached_sidecar(provider)
+    outcomes = await asyncio.gather(
+        sidecar.embed("one"), sidecar.embed("one"), return_exceptions=True
+    )
+    assert calls == ["one"]
+    if failure:
+        assert all(isinstance(outcome, BaseException) for outcome in outcomes)
+        assert not sidecar._embedding_cache
+    else:
+        assert outcomes == [[[3.0]], [[3.0]]]
+
+    calls.clear()
+    assert [await sidecar.embed(text) for text in ("one", "three", "one")] == [
+        [[3.0]],
+        [[5.0]],
+        [[3.0]],
+    ]
+    assert calls == (["one"] if failure else []) + ["three", "one"]
+    assert len(sidecar._embedding_cache) == 1
+
+
+@pytest.mark.parametrize("pack", [list, partial(array, "d")])
+def test_element_chain_reads_packed_vectors_and_rejects_non_finite(
+    cached_sidecar, pack
+):
+    sidecar = cached_sidecar(None)
+    turns = [agent_flow_sidecar.LiveFlowTurn("a"), agent_flow_sidecar.LiveFlowTurn("b")]
+    first, second = [0.1, -0.0, 5e-324], [1 / 3, 2.0, sys.float_info.max]
+
+    features = sidecar._raw_feature_matrix(turns, [pack(first), pack(second)])
+    width = 13 + 1
+    expected = np.array([first + [0.0] * width, second + [0.0] * 13 + [1.0]])
+    assert features.tobytes() == expected.tobytes()
+
+    for position, value in enumerate([math.nan, math.inf, -math.inf]):
+        broken = list(second)
+        broken[position] = value
+        with pytest.raises(
+            agent_flow_sidecar.AgentFlowSidecarError,
+            match="state encoder returned a non-finite vector",
+        ):
+            sidecar._raw_feature_matrix(turns, [pack(first), pack(broken)])

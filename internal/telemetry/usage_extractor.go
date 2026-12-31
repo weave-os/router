@@ -4,12 +4,11 @@ import (
 	"bytes"
 	"maps"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/sse"
 	"weave-os/router/internal/usage"
-
-	"github.com/tidwall/gjson"
 )
 
 var (
@@ -184,7 +183,7 @@ func (u *UsageExtractor) withPendingSSE() *UsageExtractor {
 		return u
 	}
 	eventType, payload := sse.ParseJSONEvent(u.leftover)
-	if !gjson.ValidBytes(payload) {
+	if !jsonpath.ValidBytes(payload) {
 		return u
 	}
 	view := *u
@@ -205,7 +204,7 @@ func (u *UsageExtractor) extractFromSSEEvent(eventType []byte, data []byte) {
 
 func (u *UsageExtractor) extractAnthropicSSE(eventType []byte, data []byte) {
 	if bytes.Equal(eventType, []byte(anthropicEventContentBlockStart)) {
-		if gjson.GetBytes(data, "content_block.type").String() == string(anthropicBlockToolUse) {
+		if jsonpath.GetBytes(data, "content_block.type").String() == string(anthropicBlockToolUse) {
 			u.toolUseBlocks++
 		}
 		return
@@ -215,7 +214,7 @@ func (u *UsageExtractor) extractAnthropicSSE(eventType []byte, data []byte) {
 	}
 
 	if bytes.Equal(eventType, []byte(anthropicEventMessageDelta)) {
-		if stop := gjson.GetBytes(data, "delta.stop_reason").String(); stop != "" {
+		if stop := jsonpath.GetBytes(data, "delta.stop_reason").String(); stop != "" {
 			u.stopReason = stop
 			if stop == anthropicStopMaxTokens {
 				u.RecordOutputLimitReached()
@@ -233,7 +232,7 @@ func (u *UsageExtractor) extractOpenAISSE(data []byte) {
 	}
 
 	u.extractOpenAIChatSSEResponse(trimmed)
-	if providers.FamilyFor(u.provider) == providers.FamilyGemini && gjson.GetBytes(trimmed, "candidates.0.finishReason").String() == geminiFinishMaxTokens {
+	if providers.FamilyFor(u.provider) == providers.FamilyGemini && jsonpath.GetBytes(trimmed, "candidates.0.finishReason").String() == geminiFinishMaxTokens {
 		u.RecordOutputLimitReached()
 	}
 
@@ -256,7 +255,7 @@ func (u *UsageExtractor) tryExtractFromJSON() {
 	case providers.FamilyOpenAICompat:
 		u.extractOpenAIChatJSONResponse(u.leftover)
 	case providers.FamilyGemini:
-		if gjson.GetBytes(u.leftover, "candidates.0.finishReason").String() == geminiFinishMaxTokens {
+		if jsonpath.GetBytes(u.leftover, "candidates.0.finishReason").String() == geminiFinishMaxTokens {
 			u.RecordOutputLimitReached()
 		}
 	case providers.FamilyUnknown:
@@ -266,7 +265,7 @@ func (u *UsageExtractor) tryExtractFromJSON() {
 }
 
 func (u *UsageExtractor) extractAnthropicJSONResponse(data []byte) {
-	stop := gjson.GetBytes(data, "stop_reason").String()
+	stop := jsonpath.GetBytes(data, "stop_reason").String()
 	if stop == "" {
 		return
 	}
@@ -275,7 +274,7 @@ func (u *UsageExtractor) extractAnthropicJSONResponse(data []byte) {
 		u.RecordOutputLimitReached()
 	}
 	u.toolUseBlocks = 0
-	for _, block := range gjson.GetBytes(data, "content").Array() {
+	for _, block := range jsonpath.GetBytes(data, "content").Array() {
 		if block.Get("type").String() == string(anthropicBlockToolUse) {
 			u.toolUseBlocks++
 		}
@@ -286,14 +285,14 @@ func (u *UsageExtractor) extractOpenAIChatSSEResponse(data []byte) {
 	if providers.FamilyFor(u.provider) != providers.FamilyOpenAICompat {
 		return
 	}
-	gjson.GetBytes(data, "choices").ForEach(func(_, choice gjson.Result) bool {
+	jsonpath.GetBytes(data, "choices").ForEach(func(_, choice jsonpath.Result) bool {
 		if reason := choice.Get("finish_reason").String(); reason != "" {
 			u.finishReason = reason
 			if reason == openAIFinishLength {
 				u.RecordOutputLimitReached()
 			}
 		}
-		choice.Get("delta.tool_calls").ForEach(func(_, call gjson.Result) bool {
+		choice.Get("delta.tool_calls").ForEach(func(_, call jsonpath.Result) bool {
 			u.observeOpenAIToolCall(int(call.Get("index").Int()))
 			return true
 		})
@@ -302,7 +301,7 @@ func (u *UsageExtractor) extractOpenAIChatSSEResponse(data []byte) {
 }
 
 func (u *UsageExtractor) extractOpenAIChatJSONResponse(data []byte) {
-	choice := gjson.GetBytes(data, "choices.0")
+	choice := jsonpath.GetBytes(data, "choices.0")
 	reason := choice.Get("finish_reason").String()
 	if reason == "" {
 		return
@@ -329,23 +328,23 @@ func (u *UsageExtractor) parseUsage(body []byte) usage.Facts {
 		return usage.ParseAnthropic(anthropicUsage(body))
 	}
 	if family == providers.FamilyGemini {
-		if meta := gjson.GetBytes(body, "usageMetadata"); meta.IsObject() {
+		if meta := jsonpath.GetBytes(body, "usageMetadata"); meta.IsObject() {
 			return usage.ParseGemini(meta)
 		}
 	}
 	if family == providers.FamilyOpenAICompat || family == providers.FamilyGemini {
-		object := gjson.GetBytes(body, "usage")
+		object := jsonpath.GetBytes(body, "usage")
 		if !object.IsObject() {
-			object = gjson.GetBytes(body, "response.usage")
+			object = jsonpath.GetBytes(body, "response.usage")
 		}
 		return usage.ParseOpenAI(object)
 	}
 	return usage.Facts{}
 }
 
-func anthropicUsage(body []byte) gjson.Result {
-	if object := gjson.GetBytes(body, "usage"); object.IsObject() {
+func anthropicUsage(body []byte) jsonpath.Result {
+	if object := jsonpath.GetBytes(body, "usage"); object.IsObject() {
 		return object
 	}
-	return gjson.GetBytes(body, "message.usage")
+	return jsonpath.GetBytes(body, "message.usage")
 }
