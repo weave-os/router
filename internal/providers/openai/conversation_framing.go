@@ -126,7 +126,7 @@ func (f *responseFrames) incomplete() bool {
 type frameSummary struct {
 	data                            []byte
 	total                           int64
-	start                           int
+	start, objectDepth              int
 	closers                         []byte
 	quoted, escaped, skipping, full bool
 }
@@ -139,9 +139,19 @@ func (s *frameSummary) scan(chunk []byte) {
 		}
 		switch {
 		case len(s.closers) > 0:
-			s.arrayByte(b)
+			s.containerByte(b)
 		case s.quoted:
 			s.stringByte(b)
+		case b == '{':
+			if s.keepObject() {
+				s.objectDepth++
+			} else {
+				s.closers = append(s.closers, '}')
+			}
+			s.data = append(s.data, b)
+		case b == '}':
+			s.objectDepth--
+			s.data = append(s.data, b)
 		case b == '[':
 			s.closers = append(s.closers, ']')
 			s.data = append(s.data, b)
@@ -162,7 +172,15 @@ func (s *frameSummary) scan(chunk []byte) {
 	}
 }
 
-func (s *frameSummary) arrayByte(b byte) {
+func (s *frameSummary) keepObject() bool {
+	if s.objectDepth == 0 {
+		return true
+	}
+	key := jsonpath.ParseBytes(s.data[s.start:]).Str
+	return key == "error" || key == "response"
+}
+
+func (s *frameSummary) containerByte(b byte) {
 	switch {
 	case s.escaped:
 		s.escaped = false

@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -144,10 +145,7 @@ func TestConversationOutcome_OversizedFailureAcrossChunks(t *testing.T) {
 func TestConversationOutcome_ManyOutputItems(t *testing.T) {
 	const item = `{"type":"message","content":[{"text":"escaped \" ] } ["}]}`
 	output := "[" + strings.Repeat(item+",", 40000) + item + "]"
-	for _, tc := range []struct {
-		name, body      string
-		failed, partial bool
-	}{
+	checkLargeFrames(t, []largeFrameCase{
 		{"raw", `{"output":` + output + `,"status":"completed"}`, false, false},
 		{"event", `data: {"response":{"output":` + output + `},"type":"response.completed"}` + "\r\n\r\n", false, false},
 		{"failure", `{"output":` + output + `,"status":"failed","error":{"code":"context_length_exceeded"}}`, true, false},
@@ -156,7 +154,33 @@ func TestConversationOutcome_ManyOutputItems(t *testing.T) {
 		{"crossed_delimiters", `data: {"type":"response.completed","response":{"output":` + output[:len(output)-1] + `,{[}] ]}}` + "\n\n", false, true},
 		{"excess_depth", `{"status":"completed","output":` + output[:len(output)-1] + "," + strings.Repeat("[", 10000) + strings.Repeat("]", 10000) + `]}`, false, true},
 		{"cut", `data: {"type":"response.completed","response":{"output":` + output[:len(output)-1], false, true},
-	} {
+	})
+}
+
+func TestConversationOutcome_LargeNestedObject(t *testing.T) {
+	var fields strings.Builder
+	for i := 0; i < 400; i++ {
+		fmt.Fprintf(&fields, `"field%d":{"description":"%s"},`, i, strings.Repeat("x", 3000))
+	}
+	text := `"text":{"format":{"schema":{"properties":{` + fields.String() + `"last":{"enum":["}", "{"]}}}}}`
+	checkLargeFrames(t, []largeFrameCase{
+		{"raw", `{` + text + `,"status":"completed"}`, false, false},
+		{"event", `data: {"response":{` + text + `},"type":"response.completed"}` + "\n\n", false, false},
+		{"failed", `{` + text + `,"status":"failed","error":{"code":"context_length_exceeded"}}`, true, false},
+		{"event_failed", `data: {"response":{` + text + `,"error":{"code":"context_length_exceeded"}},"type":"response.failed"}`, true, false},
+		{"cut", `{"status":"completed",` + text, false, true},
+		{"mismatch", `{"status":"completed",` + text[:len(text)-1] + `]}`, false, true},
+	})
+}
+
+type largeFrameCase struct {
+	name, body      string
+	failed, partial bool
+}
+
+func checkLargeFrames(t *testing.T, cases []largeFrameCase) {
+	t.Helper()
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			frames := responseFrames{stored: true}
 			body := []byte(tc.body)
