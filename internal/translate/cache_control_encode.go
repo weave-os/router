@@ -360,6 +360,10 @@ func appendGoJSONEscapeByte(dst []byte, b byte) []byte {
 		return append(dst, '\\', '"')
 	case '\\':
 		return append(dst, '\\', '\\')
+	case '\b':
+		return append(dst, '\\', 'b')
+	case '\f':
+		return append(dst, '\\', 'f')
 	case '\n':
 		return append(dst, '\\', 'n')
 	case '\r':

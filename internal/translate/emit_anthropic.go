@@ -406,7 +406,7 @@ func sourceMessageCacheControl(msg jsonpath.Result) string {
 }
 
 func buildToolResultBlock(toolUseID string, content jsonpath.Result) string {
-	jw := newJSONWriterCap(len(content.Raw) + len(content.Raw)/2 + len(toolUseID) + 96)
+	jw := newJSONWriterCap(toolResultBlockInitialCap(toolUseID, content))
 	jw.Obj()
 	jw.Key("type")
 	jw.Str("tool_result")

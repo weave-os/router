@@ -4,10 +4,14 @@ import (
 	"slices"
 	"strconv"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/sse"
 )
 
-const defaultJSONWriterCap = 256
+const (
+	defaultJSONWriterCap    = 256
+	maxJSONWriterInitialCap = 256 << 10
+)
 
 type jsonWriter struct {
 	buf           []byte
@@ -24,11 +28,20 @@ func newJSONWriter() *jsonWriter {
 func newJSONWriterCap(capacity int) *jsonWriter {
 	if capacity < 0 {
 		capacity = 0
+	} else if capacity > maxJSONWriterInitialCap {
+		capacity = maxJSONWriterInitialCap
 	}
 	return &jsonWriter{
 		buf:       make([]byte, 0, capacity),
 		firstMask: 1,
 	}
+}
+
+func toolResultBlockInitialCap(toolUseID string, content jsonpath.Result) int {
+	if content.Type != jsonpath.String {
+		return defaultJSONWriterCap
+	}
+	return len(content.Raw) + len(content.Raw)/2 + len(toolUseID) + 96
 }
 
 func (w *jsonWriter) sep() {
