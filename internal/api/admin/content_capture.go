@@ -59,7 +59,7 @@ func UpdateContentCaptureHandler(authSvc *auth.Service, deployment capture.Mode)
 
 		if err := authSvc.SetInstallationContentCaptureMode(c.Request.Context(), installation.ExternalID, installation.ID, req.Mode); err != nil {
 			if errors.Is(err, auth.ErrInvalidCaptureMode) {
-				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": publicAuthErrorMessage(err)})
 				return
 			}
 			log.Error("Failed to update content capture mode", "err", err, "installation_id", installation.ID)
