@@ -162,6 +162,15 @@ func ReadmitPinnedModel(req router.Request, model string) router.Request {
 		delete(pruned, model)
 		req.Candidates.ExcludedModels = pruned
 	}
-	delete(req.Candidates.SafetyExcludedModels, model)
+	if len(req.Candidates.SafetyExcludedModels) > 0 {
+		pruned := maps.Clone(req.Candidates.SafetyExcludedModels)
+		delete(pruned, model)
+		req.Candidates.SafetyExcludedModels = pruned
+	}
+	if len(req.Candidates.ContextWindowExcludedModels) > 0 {
+		pruned := maps.Clone(req.Candidates.ContextWindowExcludedModels)
+		delete(pruned, model)
+		req.Candidates.ContextWindowExcludedModels = pruned
+	}
 	return req
 }

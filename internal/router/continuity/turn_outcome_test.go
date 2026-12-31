@@ -6,6 +6,7 @@ import (
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/continuity"
+	"weave-os/router/internal/router/eligibility"
 	"weave-os/router/internal/router/planner"
 	"weave-os/router/internal/router/sessionpin"
 
@@ -30,4 +31,8 @@ func TestJudgeReanchorServesAnExpiredPinNoWeakerThanTheFreshPick(t *testing.T) {
 	assert.Equal(t, continuity.ReanchorServe, continuity.JudgeReanchor(pin, fresh, router.Request{}, available))
 	assert.Equal(t, continuity.ReanchorNone, continuity.JudgeReanchor(pin, fresh, router.Request{}, nil))
 	assert.Equal(t, continuity.ReanchorNone, continuity.JudgeReanchor(pin, fresh, router.Request{EnabledProviders: map[string]struct{}{"openai": {}}}, available))
+	assert.Equal(t, continuity.ReanchorNone, continuity.JudgeReanchor(pin, fresh, router.Request{Candidates: router.Candidates{AllowedModels: map[string]struct{}{fresh.Model: {}}}}, available))
+	assert.Equal(t, continuity.ReanchorNone, continuity.JudgeReanchor(pin, fresh, router.Request{Candidates: router.Candidates{SafetyExcludedModels: map[string]struct{}{pin.Model: {}}}}, available))
+	assert.Equal(t, continuity.ReanchorNone, continuity.JudgeReanchor(pin, fresh, router.Request{Candidates: router.Candidates{UnsignedHistoryExcludedModels: map[string]struct{}{pin.Model: {}}}}, available))
+	assert.Equal(t, continuity.ReanchorNone, continuity.JudgeReanchor(pin, fresh, router.Request{ProductEligibility: eligibility.MaxOpenSourceOnly}, available))
 }
