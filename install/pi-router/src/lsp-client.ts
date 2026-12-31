@@ -63,6 +63,11 @@ export function spawnTransport(command: string, args: string[], cwd: string, spa
 	// Server stderr is diagnostic noise (gopls indexing chatter); it feeds error
 	// messages only and is never streamed to the model.
 	child.stderr?.on("data", (chunk: Buffer) => appendStderr(chunk.toString("utf8")));
+	// A write to a server that has gone fails asynchronously, past the try/catch in
+	// send(). Without a listener that error is unhandled and takes down the whole
+	// process. The server cannot be reached again, so kill it and let `close`
+	// reject whatever is pending.
+	child.stdin?.on("error", () => child.kill("SIGKILL"));
 	child.on("close", (code) => emitClose(code));
 	child.on("error", (error: Error) => {
 		appendStderr(error.message);

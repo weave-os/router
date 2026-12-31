@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { PassThrough, Writable } from "node:stream";
 import test from "node:test";
 import { LspBrokerClient, startLspBroker } from "../src/lsp-broker.js";
-import { LspClient, planDocumentSync, type LspTransport, type TransportClose } from "../src/lsp-client.js";
+import { LspClient, planDocumentSync, spawnTransport, type LspTransport, type TransportClose } from "../src/lsp-client.js";
 import {
 	createLineReader,
 	formatDiagnostics,
@@ -453,6 +455,24 @@ test("a server that exits rejects everything in flight with its exit code and la
 	fake.close({ code: 2, stderr: "loading packages\ngopls: fatal: cannot find module\n" });
 
 	await assert.rejects(() => pending, /code 2.*cannot find module/s);
+	assert.equal(client.dead, true);
+});
+
+test("a failed write to a dead server rejects the request instead of crashing the process", async () => {
+	const child = Object.assign(new EventEmitter(), {
+		stdin: new Writable({
+			write: (_chunk, _encoding, callback) => callback(Object.assign(new Error("write EPIPE"), { code: "EPIPE" })),
+		}),
+		stdout: new PassThrough(),
+		stderr: new PassThrough(),
+		kill: () => {
+			child.emit("close", null);
+			return true;
+		},
+	});
+	const client = new LspClient("/repo", spawnTransport("gopls", [], "/repo", () => child as never), CLIENT_OPTIONS);
+
+	await assert.rejects(client.request("textDocument/hover", {}), /language server exited/);
 	assert.equal(client.dead, true);
 });
 
