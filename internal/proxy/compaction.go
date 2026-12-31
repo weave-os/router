@@ -17,6 +17,7 @@ import (
 	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/routingpolicy"
+	"weave-os/router/internal/timing"
 )
 
 const compactionSessionPinTier = "compaction_session_pin"
@@ -108,6 +109,8 @@ func (st sessionStrikes) apply(req router.Request) router.Request {
 }
 
 func (c compactionSession) decision(ctx context.Context, sessionKey [sessionpin.SessionKeyLen]byte, role string, req router.Request) (router.Decision, sessionStrikes, bool) {
+	stage := timing.PathFrom(ctx).Start(timing.Bookkeeping)
+	defer stage.End()
 	var served sessionpin.Pin
 	var strikes sessionStrikes
 	for _, pinRole := range []string{role, c.history.HistoryRole(role)} {

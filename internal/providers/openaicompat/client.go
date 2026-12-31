@@ -10,8 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/httputil"
@@ -205,12 +204,12 @@ func rewriteModelField(body []byte, modelIDMap map[string]string) []byte {
 	if len(modelIDMap) == 0 || len(body) == 0 {
 		return body
 	}
-	model := gjson.GetBytes(body, "model").String()
+	model := jsonpath.GetBytes(body, "model").String()
 	upstream, ok := modelIDMap[model]
 	if !ok {
 		return body
 	}
-	out, err := sjson.SetBytes(body, "model", upstream)
+	out, err := jsonpath.SetBytes(body, "model", upstream)
 	if err != nil {
 		return body
 	}
@@ -221,7 +220,7 @@ func stripSnowflakeCortexUnsupportedResponsesFields(body []byte, baseURL string,
 	if endpoint != providers.EndpointResponses || !providers.IsCortexBaseURL(baseURL) {
 		return body
 	}
-	out, err := sjson.DeleteBytes(body, "reasoning.summary")
+	out, err := jsonpath.DeleteBytes(body, "reasoning.summary")
 	if err != nil {
 		return body
 	}
@@ -289,22 +288,22 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 		upstream.Header.Set("Accept", v)
 	}
 
-	t := timing.TimingFrom(ctx)
-	t.StampUpstreamRequest()
+	attempt := timing.BeginUpstream(ctx)
+	defer attempt.End()
 	resp, err := c.httpFor(decision.Model).Do(upstream)
 	if err != nil {
 		return fmt.Errorf("upstream call: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	t.StampUpstreamHeaders()
+	attempt.StampUpstreamHeaders()
 
 	if resp.StatusCode >= 400 {
 		bufBody, totalRead, drainErr := httputil.ReadCapped(resp.Body, providers.MaxBufferedErrorBytes)
 		if len(bufBody) > 0 {
-			t.StampUpstreamFirstByte()
+			attempt.StampUpstreamFirstByte()
 		}
 		if drainErr == nil {
-			t.StampUpstreamEOF()
+			attempt.StampUpstreamEOF()
 		}
 		httputil.LogUpstreamStatus(
 			ctx,
@@ -349,7 +348,7 @@ func (c *Client) proxyTo(ctx context.Context, cancel context.CancelCauseFunc, ur
 		}
 	}
 
-	streamErr := httputil.StreamBody(ctx, cancel, c.idleTimeout(), resp.Body, resp.StatusCode, w, t)
+	streamErr := httputil.StreamBody(ctx, cancel, c.idleTimeout(), httputil.ObserveOutput(resp.Body, attempt, resp.Header, providers.FamilyOpenAICompat, prep.Endpoint), resp.StatusCode, w, attempt.Timing)
 	if errors.Is(streamErr, httputil.ErrUpstreamIdleTimeout) || errors.Is(streamErr, httputil.ErrUpstreamOutputStall) || errors.Is(streamErr, httputil.ErrUpstreamSlowThroughput) {
 		logStreamStall(ctx, decision.Model, baseURL, streamErr)
 	}

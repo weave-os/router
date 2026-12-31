@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/tidwall/gjson"
+	"weave-os/router/internal/jsonpath"
 )
 
 type ConversationSurface string
@@ -106,9 +106,9 @@ func MetadataSessionID(raw string) string {
 	if raw == "" {
 		return ""
 	}
-	if raw[0] == '{' && gjson.Valid(raw) {
+	if raw[0] == '{' && jsonpath.Valid(raw) {
 		for _, key := range [...]string{"session_id", "sessionId", "conversation_id", "conversationId"} {
-			if id := gjson.Get(raw, key).String(); id != "" {
+			if id := jsonpath.Get(raw, key).String(); id != "" {
 				return id
 			}
 		}
@@ -132,17 +132,17 @@ func MetadataSessionID(raw string) string {
 
 func BodySessionID(body []byte, surface ConversationSurface) string {
 	if surface == ConversationChat {
-		if raw := gjson.GetBytes(body, "user").String(); raw != "" {
+		if raw := jsonpath.GetBytes(body, "user").String(); raw != "" {
 			return MetadataSessionID(raw)
 		}
 	}
-	return MetadataSessionID(gjson.GetBytes(body, "metadata.user_id").String())
+	return MetadataSessionID(jsonpath.GetBytes(body, "metadata.user_id").String())
 }
 
 func CanonicalConversationID(headers http.Header, body []byte, surface ConversationSurface) string {
 	id := SessionIDFromHeaders(headers)
 	if surface == ConversationAnthropic {
-		id = AnthropicHeaderSessionID(headers, ParseClaudeCodeMetadata(gjson.GetBytes(body, "metadata.user_id").String()))
+		id = AnthropicHeaderSessionID(headers, ParseClaudeCodeMetadata(jsonpath.GetBytes(body, "metadata.user_id").String()))
 	}
 	if id != "" {
 		return id
@@ -155,7 +155,7 @@ func CanonicalConversationID(headers http.Header, body []byte, surface Conversat
 
 func ConversationFingerprint(body []byte, surface ConversationSurface) string {
 	if surface == ConversationResponses || surface == ConversationChat {
-		if key := NormalizeClientIdentifier(gjson.GetBytes(body, "prompt_cache_key").String()); key != "" {
+		if key := NormalizeClientIdentifier(jsonpath.GetBytes(body, "prompt_cache_key").String()); key != "" {
 			return "prompt_cache_key:" + key
 		}
 	}
@@ -168,19 +168,19 @@ func ConversationFingerprint(body []byte, surface ConversationSurface) string {
 }
 
 func firstUserMessageText(body []byte, surface ConversationSurface) string {
-	messages, contentField := gjson.GetBytes(body, "messages"), "content"
+	messages, contentField := jsonpath.GetBytes(body, "messages"), "content"
 	switch surface {
 	case ConversationResponses:
-		messages = gjson.GetBytes(body, "input")
-		if messages.Type == gjson.String {
+		messages = jsonpath.GetBytes(body, "input")
+		if messages.Type == jsonpath.String {
 			return messages.String()
 		}
 	case ConversationGemini:
-		messages, contentField = gjson.GetBytes(body, "contents"), "parts"
+		messages, contentField = jsonpath.GetBytes(body, "contents"), "parts"
 	case ConversationAnthropic, ConversationChat:
 	}
 	var text string
-	messages.ForEach(func(_, message gjson.Result) bool {
+	messages.ForEach(func(_, message jsonpath.Result) bool {
 		if !isUserMessage(message, surface) {
 			return true
 		}
@@ -199,7 +199,7 @@ func CursorAgentSessionID(body []byte) string {
 	return ""
 }
 
-func isUserMessage(message gjson.Result, surface ConversationSurface) bool {
+func isUserMessage(message jsonpath.Result, surface ConversationSurface) bool {
 	role := message.Get("role").String()
 	if role == "user" {
 		return true
@@ -217,13 +217,13 @@ func isUserMessage(message gjson.Result, surface ConversationSurface) bool {
 	return false
 }
 
-func contentText(content gjson.Result) string {
-	if content.Type == gjson.String {
+func contentText(content jsonpath.Result) string {
+	if content.Type == jsonpath.String {
 		return content.String()
 	}
 	var parts []string
-	content.ForEach(func(_, part gjson.Result) bool {
-		if value := part.Get("text"); value.Type == gjson.String {
+	content.ForEach(func(_, part jsonpath.Result) bool {
+		if value := part.Get("text"); value.Type == jsonpath.String {
 			parts = append(parts, value.String())
 		}
 		return true

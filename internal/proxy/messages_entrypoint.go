@@ -19,6 +19,7 @@ import (
 	"weave-os/router/internal/router/turntype"
 	"weave-os/router/internal/routingpolicy"
 	"weave-os/router/internal/telemetry/capture"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 	"weave-os/router/internal/websearch"
 )
@@ -27,13 +28,13 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 	ctx = credentials.WithWeaveCreditsFunding(ctx, r.Header)
 	w, finishBlindExperimentWriter := ingress.WithBlindExperimentWriter(ctx, w, body)
 	defer finishBlindExperimentWriter()
-	if websearch.IsClaudeCodeWebSearchHelper(body) {
+	if timing.Measure(ctx, timing.RequestParsing, func() bool { return websearch.IsClaudeCodeWebSearchHelper(body) }) {
 		r = r.Clone(ctx)
 		r.Header.Del(requestcontext.ForceModelHeader)
 	}
 	ctx = context.WithValue(ctx, nativeSearchLoggerContextKey{}, observability.FromContext(ctx))
 	ctx = s.withSubscriptionFundingAuthorization(ctx, r.Header)
-	body, threadContinued, threadErr := s.ingress.Anthropic.StripMessageThread(body, r.Header)
+	body, threadContinued, threadErr := s.ingress.Anthropic.StripMessageThread(ctx, body, r.Header)
 	if threadErr != nil {
 		return fmt.Errorf("strip message thread: %w", threadErr)
 	}
@@ -90,7 +91,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 		return err
 	}
 
-	feats := env.RoutingFeatures()
+	feats := timing.Measure(ctx, timing.RequestAnalysis, env.RoutingFeatures)
 	ctx = requestcontext.WithRequestImageCount(ctx, feats.ImageCount)
 	if err := validateHandoffEnvelope(ctx, env, r.Header, body); err != nil {
 		return err
@@ -99,7 +100,7 @@ func (s *Service) ProxyMessages(ctx context.Context, body []byte, w http.Respons
 		return writePreparedHandoff(w, preparedHandoff{Bypass: true})
 	}
 	promptText, embedInput := conversation.TurnPromptText(feats)
-	conversation.LogTurnStart(log, "ProxyMessages start", env.Stream(), feats, s.zdrLogField(ctx, observability.Preview(promptText, 200)))
+	conversation.LogTurnStart(log, "ProxyMessages start", timing.Measure(ctx, timing.RequestAnalysis, env.Stream), feats, s.zdrLogField(ctx, observability.Preview(promptText, 200)))
 
 	forceModelSessionKey := deriveForceModelSessionKeyForRequest(ctx, env, facts.APIKeyID, sessionKey)
 	if conversation.PreparingHandoff(ctx) && !s.authoritativePerTurnSelection(ctx, strategy) {

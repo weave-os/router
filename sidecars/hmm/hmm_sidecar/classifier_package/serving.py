@@ -361,7 +361,11 @@ class PackageClassifier:
         return f"provider {OPENAI_COMPATIBLE_PROVIDER!r}"
 
     async def classify(
-        self, payload: dict[str, Any], *, session_id: str | None = None
+        self,
+        payload: dict[str, Any],
+        *,
+        session_id: str | None = None,
+        include_attribution: bool = True,
     ) -> tuple[Readout, Any]:
         """Classify one turn.
 
@@ -447,7 +451,11 @@ class PackageClassifier:
             tool_context_features=None,
             belief_dynamics=readout.belief_dynamics,
         )
-        classification = await asyncio.to_thread(self.selector.classify, features)
+        classification = await asyncio.to_thread(
+            self.selector.classify,
+            features,
+            include_attribution=include_attribution,
+        )
         state_path = tuple(int(value) for value in readout.summary.state_path or ())
         state_id = int(readout.summary.state_id or 0)
         return (

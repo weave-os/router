@@ -260,15 +260,15 @@ func (projection AdmissionProjection) validateProfile() error {
 }
 
 func SelectSessionRelease(previous *SessionReleaseBinding, projection AdmissionProjection, snapshot ServingStateSnapshot, sets map[string]SelectionSetView, root string, now time.Time) (SessionReleaseBinding, error) {
+	if err := snapshot.State.Validate(root, projection.Target); err != nil {
+		return SessionReleaseBinding{}, err
+	}
 	return selectSessionRelease(previous, projection, snapshot, sets, root, now, snapshot.State.Activations[snapshot.State.CurrentActivationID])
 }
 
 func selectSessionRelease(previous *SessionReleaseBinding, projection AdmissionProjection, snapshot ServingStateSnapshot, sets map[string]SelectionSetView, root string, now time.Time, current Activation) (SessionReleaseBinding, error) {
 	if snapshot.Generation <= 0 || now.IsZero() || projection.EnrollmentGeneration < 0 || projection.AssignmentGeneration < 0 {
 		return SessionReleaseBinding{}, errors.New("admission requires authoritative state, projection and clock")
-	}
-	if err := snapshot.State.Validate(root, projection.Target); err != nil {
-		return SessionReleaseBinding{}, err
 	}
 	if err := projection.validateProfile(); err != nil {
 		return SessionReleaseBinding{}, err

@@ -6,16 +6,17 @@ import (
 	"net/http"
 	"weave-os/router/internal/conversation"
 	"weave-os/router/internal/ingress"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
-
-	"github.com/tidwall/gjson"
 )
 
 func (s *Service) ProxyOpenAIResponses(ctx context.Context, body []byte, w http.ResponseWriter, r *http.Request) error {
-	ctx = ingress.ApplyCodexModelPassthrough(ctx, r.Header, gjson.GetBytes(body, "model").String())
+	ctx = ingress.ApplyCodexModelPassthrough(ctx, r.Header, jsonpath.GetBytes(body, "model").String())
+	ctx = requestcontext.WithCodexCatalogRevision(ctx, codexCatalogRevision(ctx))
 	w, finishBlindExperimentWriter := ingress.WithBlindExperimentWriter(ctx, w, body)
 	defer finishBlindExperimentWriter()
 	ctx = withAttemptTrace(ctx, body, r.Header)
@@ -28,11 +29,11 @@ func (s *Service) ProxyOpenAIResponses(ctx context.Context, body []byte, w http.
 	clientApp := requestcontext.ClientIdentityFrom(ctx).ClientApp
 	portableCodex := clientApp == requestcontext.ClientAppCodex
 	terminalResponses := requestcontext.SupportsResponsesTerminalSurfaces(clientApp)
-	if translate.FeedbackFooterInResponsesHistory(body) {
+	if timing.Measure(ctx, timing.RequestParsing, func() bool { return translate.FeedbackFooterInResponsesHistory(body) }) {
 		ctx = context.WithValue(ctx, responsesFooterEchoedContextKey{}, true)
 	}
 	ctx = withSubscriptionOnlyWarningEcho(ctx, body)
-	nativeBody, conversionBody, err := s.ingress.Responses.DispatchBodies(body, clientApp)
+	nativeBody, conversionBody, err := s.ingress.Responses.DispatchBodies(ctx, body, clientApp)
 	if err != nil {
 		return err
 	}
@@ -93,7 +94,7 @@ func (s *Service) ProxyOpenAIResponses(ctx context.Context, body []byte, w http.
 		finalize := func() error { return wrapper.FinalizeError(proxyErr) }
 		if isContextOverflow(proxyErr) {
 			finalize = func() error {
-				return wrapper.FailContextOverflow(gjson.GetBytes(chatBody, "stream").Bool(), ingress.OpenAIContextOverflowCode, contextOverflowMessage)
+				return wrapper.FailContextOverflow(jsonpath.GetBytes(chatBody, "stream").Bool(), ingress.OpenAIContextOverflowCode, contextOverflowMessage)
 			}
 		}
 		if finErr := finalize(); finErr != nil {

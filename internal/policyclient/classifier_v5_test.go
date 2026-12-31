@@ -45,6 +45,49 @@ func TestClassifierV5ProjectsDeveloperInstructionsAsSystemEvidence(t *testing.T)
 	assert.Equal(t, "developer", query.ConversationMessages[0].Role)
 }
 
+func TestClassifierV5KeepsHistoricalRoundsBeforeOpenAssistantTail(t *testing.T) {
+	for _, variant := range []policy.ClassifierVariantID{
+		policy.ClassifierVariantPrimary,
+		policy.ClassifierVariantHMMBeta,
+		policy.ClassifierVariantQwen,
+	} {
+		t.Run(string(variant), func(t *testing.T) {
+			query := policy.Query{
+				SchemaVersion: policy.SchemaVersionV5, ClassifierSelectionID: classifierV5SelectionID,
+				ClassifierReleaseID: classifierV5ReleaseID, ClassifierVariantID: variant,
+				InteractionStateInputs: true,
+				ConversationMessages: []router.ConversationMessage{
+					{Role: "user", Text: "Inspect the sample."},
+					{Role: "assistant", Text: "The sample contains letters."},
+					{Role: "user", Text: "Count them now."},
+				},
+			}
+			for range maxRouteMessages {
+				query.ConversationMessages = append(query.ConversationMessages,
+					router.ConversationMessage{Role: "assistant", Text: "Counting."})
+			}
+
+			body, err := marshalClassifierRequestV5(query)
+			require.NoError(t, err)
+			var request classifierRequestV5
+			require.NoError(t, json.Unmarshal(body, &request))
+			assert.Equal(t, "Count them now.", request.LatestUserText)
+			require.NotNil(t, request.OmittedUserTurnCount)
+			if variant == policy.ClassifierVariantQwen {
+				assert.Equal(t, 1, *request.OmittedUserTurnCount)
+				assert.Len(t, request.ConversationMessages, maxRouteMessages)
+				return
+			}
+			assert.Equal(t, 0, *request.OmittedUserTurnCount)
+			assert.Equal(t, []routeMessage{
+				{Role: "user", Text: "Inspect the sample."},
+				{Role: "assistant", Text: "The sample contains letters."},
+				{Role: "user", Text: "Count them now."},
+			}, request.ConversationMessages)
+		})
+	}
+}
+
 func TestClassifierV5ClientPinsRelease(t *testing.T) {
 	var routeRequests []map[string]any
 	classifierServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {

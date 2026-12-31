@@ -7,6 +7,7 @@ import inspect
 import json
 import logging
 import time
+from array import array
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -547,7 +548,10 @@ class AgentFlowHMMSidecar:
             # so a failed provider call still counts there.
             embed_cache_misses = single_flight.fetched
             embeddings.update(new_embeddings)
-            self._embedding_cache.update(new_embeddings)
+            self._embedding_cache.update(
+                (document, array("d", vector))
+                for document, vector in new_embeddings.items()
+            )
             while len(self._embedding_cache) > EMBEDDING_CACHE_MAX_TEXTS:
                 eviction_candidate = next(
                     (
@@ -1000,7 +1004,7 @@ class AgentFlowHMMSidecar:
                     "state encoder vector width does not match active sidecar "
                     f"contract: got {len(embedding)}, expected {expected_state_dim}"
                 )
-            if not all(np.isfinite(value) for value in embedding):
+            if not np.isfinite(state_vector).all():
                 raise AgentFlowSidecarError(
                     "state encoder returned a non-finite vector"
                 )

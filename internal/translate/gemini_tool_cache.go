@@ -5,19 +5,18 @@ import (
 	"errors"
 	"fmt"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/observability"
-
-	"github.com/tidwall/gjson"
 )
 
 func geminiToolsFragmentCached(toolsRaw string) ([]byte, error) {
-	return cachedToolsFragment("openai-gemini", toolsRaw, func(tools gjson.Result) ([]byte, error) {
+	return cachedToolsFragment("openai-gemini", toolsRaw, func(tools jsonpath.Result) ([]byte, error) {
 		return buildGeminiToolsFragment([]byte(tools.Raw))
 	})
 }
 
 func buildGeminiToolsFragment(toolsRaw []byte) ([]byte, error) {
-	tools := gjson.ParseBytes(toolsRaw)
+	tools := jsonpath.ParseBytes(toolsRaw)
 	if !tools.IsArray() || tools.Get("#").Int() == 0 {
 		return nil, nil
 	}
@@ -25,7 +24,7 @@ func buildGeminiToolsFragment(toolsRaw []byte) ([]byte, error) {
 	declarations := make([]any, 0, int(tools.Get("#").Int()))
 	budget := newRequestSchemaInlineBudget()
 	var emitErr error
-	tools.ForEach(func(_, t gjson.Result) bool {
+	tools.ForEach(func(_, t jsonpath.Result) bool {
 		fn := t.Get("function")
 		if !fn.Exists() {
 			return true
@@ -76,7 +75,7 @@ func buildGeminiToolsFragment(toolsRaw []byte) ([]byte, error) {
 }
 
 func writeGeminiToolsFromAnthropic(jw *jsonWriter, body []byte) error {
-	tools := gjson.GetBytes(body, "tools")
+	tools := jsonpath.GetBytes(body, "tools")
 	if !tools.Exists() || !tools.IsArray() || tools.Get("#").Int() == 0 {
 		return nil
 	}
@@ -92,11 +91,11 @@ func writeGeminiToolsFromAnthropic(jw *jsonWriter, body []byte) error {
 	return nil
 }
 
-func buildGeminiToolsFragmentFromAnthropic(tools gjson.Result) ([]byte, error) {
+func buildGeminiToolsFragmentFromAnthropic(tools jsonpath.Result) ([]byte, error) {
 	declarations := make([]any, 0, int(tools.Get("#").Int()))
 	budget := newRequestSchemaInlineBudget()
 	var emitErr error
-	tools.ForEach(func(_, t gjson.Result) bool {
+	tools.ForEach(func(_, t jsonpath.Result) bool {
 		name := t.Get("name").String()
 		if name == "" {
 			return true

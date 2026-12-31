@@ -17,6 +17,7 @@ import (
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/sessionpin"
 	"weave-os/router/internal/routingpolicy"
+	"weave-os/router/internal/timing"
 	"weave-os/router/internal/translate"
 
 	"github.com/google/uuid"
@@ -309,6 +310,8 @@ func (s *Service) clearLegacyForceModelPins(
 	if s.pinStore == nil || installationID == uuid.Nil {
 		return nil
 	}
+	stage := timing.PathFrom(ctx).Start(timing.Bookkeeping)
+	defer stage.End()
 	for _, role := range forceModelClearRoles() {
 		pin, found, err := s.pinStore.Get(ctx, sessionKey, role)
 		if err != nil {

@@ -102,6 +102,88 @@ func TestRouteAnthropicRequest_CompactExplicitClaudeListKeepsOnlyTheClaudeModels
 	assert.Equal(t, map[string]struct{}{"claude-opus-5-5": {}, "claude-sonnet-5-5": {}, "claude-haiku-5-5": {}}, fr.capturedReq.Candidates.AllowedModels)
 }
 
+func TestCompactRouteHeaderOnlyModelsRespectBothAllowlists(t *testing.T) {
+	const base, headerSonnet, headerOpus = "claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"
+	ctx, headers := routeDecisionRosterCtx(base + ",header:" + headerSonnet + ",header:" + headerOpus)
+	for _, tc := range []struct {
+		header    string
+		installed []string
+		want      []string
+	}{
+		{"", nil, []string{base}},
+		{base, nil, []string{base}},
+		{"opus," + base, nil, []string{base}},
+		{"sonnet," + base, nil, []string{base}},
+		{"opus," + base + "," + headerOpus, nil, []string{base, headerOpus}},
+		{"sonnet," + headerSonnet + "," + base, nil, []string{base, headerSonnet}},
+		{headerSonnet, nil, []string{headerSonnet}},
+		{headerOpus, nil, []string{headerOpus}},
+		{headerSonnet + "," + headerOpus, nil, []string{headerSonnet, headerOpus}},
+		{base + "," + headerSonnet + "," + headerOpus, []string{base, headerOpus}, []string{base, headerOpus}},
+	} {
+		t.Run(tc.header, func(t *testing.T) {
+			store := newHistoryRowPinStore()
+			selected := tc.want[0]
+			fr := &fakeRouter{decision: hmmRouteDecision(selected, 0.9)}
+			svc := newHMMRouteDecisionSvc(fr, store).WithPiHandoffSecret(routeUsageTestSecret)
+			reqCtx := context.WithValue(ctx, requestcontext.InstallationAllowedModelsContextKey{}, tc.installed)
+			if tc.header != "" {
+				subset, err := proxy.ParseAllowedModelsHeader(tc.header, tc.installed, nil, nil)
+				require.NoError(t, err)
+				reqCtx = context.WithValue(reqCtx, requestcontext.RequestAllowedModelsContextKey{}, subset)
+			}
+			result, err := svc.RouteAnthropicRequest(reqCtx, []byte(routeForceFollowUp), headers)
+			require.NoError(t, err)
+			require.ElementsMatch(t, tc.want, result.DecisionModels)
+			require.Len(t, fr.capturedReq.Candidates.AllowedModels, len(tc.want))
+			for _, model := range tc.want {
+				require.Contains(t, fr.capturedReq.Candidates.AllowedModels, model)
+			}
+			require.Eventually(t, func() bool { return store.historyRow().LastServedModel != "" }, 2*time.Second, 10*time.Millisecond)
+			reported := tc.want[len(tc.want)-1]
+			applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, result.UsageToken, router.RouteUsageReport{Model: reported, InputTokens: 123})
+			require.NoError(t, err)
+			require.True(t, applied)
+			assert.Equal(t, reported, store.historyRow().LastServedModel)
+			assert.Equal(t, 123, store.historyRow().LastInputTokens)
+		})
+	}
+}
+
+func TestCompactRouteUsageRequiresDecisionTimeOptInForMarkedFallback(t *testing.T) {
+	const base, headerSonnet, headerOpus = "claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"
+	ctx, headers := routeDecisionRosterCtx(base + ",header:" + headerSonnet + ",header:" + headerOpus)
+	for _, tc := range []struct {
+		header string
+		want   string
+	}{
+		{"", base},
+		{base + ",opus", base},
+		{base + "," + headerSonnet, base},
+		{base + "," + headerOpus, headerOpus},
+	} {
+		t.Run(tc.header, func(t *testing.T) {
+			store := newHistoryRowPinStore()
+			svc := newHMMRouteDecisionSvc(&fakeRouter{decision: hmmRouteDecision(base, 0.9)}, store).WithPiHandoffSecret(routeUsageTestSecret)
+			routeCtx := ctx
+			if tc.header != "" {
+				subset, err := proxy.ParseAllowedModelsHeader(tc.header, nil, nil, nil)
+				require.NoError(t, err)
+				routeCtx = context.WithValue(ctx, requestcontext.RequestAllowedModelsContextKey{}, subset)
+			}
+			result, err := svc.RouteAnthropicRequest(routeCtx, []byte(routeForceFollowUp), headers)
+			require.NoError(t, err)
+			require.Equal(t, base, result.Model)
+			require.Eventually(t, func() bool { return store.historyRow().LastServedModel == base }, 2*time.Second, 10*time.Millisecond)
+			applied, err := proxy.NewRouteUsageRecorder(svc).RecordRouteUsage(ctx, result.UsageToken, router.RouteUsageReport{Model: headerOpus, InputTokens: 42})
+			require.NoError(t, err)
+			require.True(t, applied)
+			assert.Equal(t, tc.want, store.historyRow().LastServedModel)
+			assert.Equal(t, 42, store.historyRow().LastInputTokens)
+		})
+	}
+}
+
 func TestRouteAnthropicRequest_CompactExplicitOpenModelListStaysAHardLimit(t *testing.T) {
 	fr := &fakeRouter{decision: openModelRouteDecision(openModelFlash, 0.9)}
 	svc := newOpenModelRouteDecisionSvc(fr, newFakePinStore())

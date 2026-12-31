@@ -27,6 +27,7 @@ This page is the exhaustive reference; the [README](../README.md) has the
 - [Task-domain classifier](#task-domain-classifier)
 - [BYOK encryption](#byok-encryption)
 - [Telemetry (OpenTelemetry)](#telemetry-opentelemetry)
+- [Continuous profiling](#continuous-profiling)
 
 ## Task-domain classifier
 
@@ -593,6 +594,17 @@ than `gpt-5.6-sol`); the PUT returns 400 otherwise. A model new to
 the router still needs a catalog and roster entry before routing can pick it. Set `compact` on an upstream gateway's
 organization and restrict its installation's `AllowedModels` to the same
 models.
+
+To offer a model only on explicit opt-in, prefix its catalog ID with
+`header:` in the stored `route_decision_models` list. For example,
+`claude-sonnet-5-5,header:claude-sonnet-5-6` keeps Sonnet 5.5 as the
+default. A request can include `claude-sonnet-5-6` in
+`x-weave-allowed-models` to enable Sonnet 5.6 for that turn. Only the exact
+catalog ID opts in. Aliases such as `sonnet` still work for plain entries.
+A session pin or force command cannot opt in on its own. Usage callbacks
+can report the served model without repeating the header. A marked fallback
+requires opt-in on the original turn. A route-decision model map
+replaces the flag list, including these opt-in rules.
 
 `ROUTER_UPSTREAM_GATEWAY_ISSUERS` holds a JSON array. Unset or empty disables
 the mode, and an invalid entry aborts boot. An entry uses OIDC discovery
@@ -1507,6 +1519,13 @@ APM (HTTP server spans and Go runtime metrics, independent of the emitter above)
 The first five follow the [OTel SDK env spec](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/);
 `OTEL_BSP_*` follows the [Batch Span Processor spec](https://opentelemetry.io/docs/specs/otel/trace/sdk/#batch-span-processor).
 `OTEL_EXPORT_WORKERS` is a router-specific extension.
+
+## Continuous profiling
+
+`ROUTER_PROFILE_STORE_URI` turns on sampled allocation profiles, written to
+private storage as pprof files. It is unset by default. CPU profiles need a
+separate setting and are refused on arm64. See [PROFILING.md](PROFILING.md) for
+the settings, the known problem with CPU profiles, file layout, units and limits.
 
 ## Response context snapshot
 

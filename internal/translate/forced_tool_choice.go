@@ -3,10 +3,8 @@ package translate
 import (
 	"fmt"
 
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/router"
-
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 const forcedAnyToolInstruction = "This request requires a tool call. Respond by calling one of the provided tools."
@@ -30,7 +28,7 @@ func downgradeToolChoiceAndAppendSystem(body []byte, opts EmitOptions) ([]byte, 
 }
 
 func downgradeForcedToolChoiceBytes(body []byte) ([]byte, string, error) {
-	tc := gjson.GetBytes(body, "tool_choice")
+	tc := jsonpath.GetBytes(body, "tool_choice")
 	if !tc.IsObject() {
 		return body, "", nil
 	}
@@ -52,7 +50,7 @@ func downgradeForcedToolChoiceBytes(body []byte) ([]byte, string, error) {
 	default:
 		return body, "", nil
 	}
-	out, err := sjson.SetBytes(body, "tool_choice", choice)
+	out, err := jsonpath.SetBytes(body, "tool_choice", choice)
 	if err != nil {
 		return nil, "", fmt.Errorf("downgrade tool_choice: %w", err)
 	}

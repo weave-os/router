@@ -6,11 +6,9 @@ import (
 	"strings"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/providers"
 	"weave-os/router/internal/router/catalog"
-
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 const SubscriptionTokenPrefix = "sk-ant-oat"
@@ -99,10 +97,10 @@ func ApplyModelAlias(ctx context.Context, body []byte, model string) []byte {
 	if !aliased {
 		return body
 	}
-	if !gjson.GetBytes(body, "model").Exists() {
+	if !jsonpath.GetBytes(body, "model").Exists() {
 		return body
 	}
-	out, err := sjson.SetBytes(body, "model", upstreamModel)
+	out, err := jsonpath.SetBytes(body, "model", upstreamModel)
 	if err != nil {
 		return body
 	}
