@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"maps"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"weave-os/router/internal/auth"
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/providers/httputil"
 
 	"github.com/go-jose/go-jose/v4"
@@ -465,4 +467,84 @@ func TestIssueScopedAPIKey_RefusesSessionIssuerScope(t *testing.T) {
 	svc, _ := makeService(t)
 	_, _, err := svc.IssueScopedAPIKey(context.Background(), "inst-1", auth.ScopeSessionIssuer, nil, nil)
 	require.ErrorIs(t, err, auth.ErrInvalidKeyScope)
+}
+
+func TestVerifySessionToken_ExternalKeyFetchErrorSkipsCache(t *testing.T) {
+	f := newSessionIssuerFixture(t)
+	externalKey := &auth.ExternalAPIKey{
+		ID:             "ext-session-1",
+		InstallationID: f.inst.ID,
+		Provider:       providers.ProviderOpenAI,
+		Plaintext:      []byte("sk-openai-session-test"),
+	}
+	cache := newRecordingAPIKeyCache()
+	fakeExternal := &fakeExternalAPIKeyRepo{err: errors.New("external key repo unavailable")}
+	repo := &countingKeyRepo{
+		fakeAPIKeyRepository: &fakeAPIKeyRepository{
+			byHash: map[string]fakeKeyRow{f.apiKey.KeyHash: {apiKey: f.apiKey, installation: f.inst}},
+		},
+	}
+	svc := auth.NewService(&fakeInstallationRepository{}, repo, fakeExternal, nil, cache, nil, func() time.Time { return sessionClock })
+	token := f.sign(t, f.claims(), nil)
+
+	_, _, externalKeys, _, _, err := svc.VerifySessionToken(context.Background(), token, true)
+
+	require.NoError(t, err, "an external key fetch error must not fail session authentication")
+	assert.Nil(t, externalKeys, "a failed fetch serves this request without BYOK keys")
+	assert.Empty(t, cache.setSnapshot(),
+		"a transient external-key fetch error must NOT cache the degraded session issuer entry")
+
+	fakeExternal.err = nil
+	fakeExternal.keys = []*auth.ExternalAPIKey{externalKey}
+
+	_, _, externalKeys, _, _, err = svc.VerifySessionToken(context.Background(), token, true)
+
+	require.NoError(t, err)
+	require.Len(t, externalKeys, 1,
+		"once the external-key store recovers, the next session request must receive the installation's BYOK keys")
+	assert.Equal(t, externalKey.ID, externalKeys[0].ID)
+	require.Len(t, cache.setSnapshot(), 1, "the recovered lookup must populate the cache")
+
+	// A subsequent call hits the populated cache without another repository lookup.
+	_, _, externalKeys, _, _, err = svc.VerifySessionToken(context.Background(), token, true)
+	require.NoError(t, err)
+	require.Len(t, externalKeys, 1)
+	assert.Equal(t, externalKey.ID, externalKeys[0].ID)
+	assert.Equal(t, 2, repo.lookups)
+}
+
+func TestVerifyUpstreamGatewayToken_ExternalKeyFetchErrorSkipsCache(t *testing.T) {
+	f := newGatewayFixture(t)
+	externalKey := &auth.ExternalAPIKey{
+		ID:             "ext-gateway-1",
+		InstallationID: f.issuer.inst.ID,
+		Provider:       providers.ProviderAnthropic,
+		Plaintext:      []byte("sk-ant-gateway-test"),
+	}
+	cache := newRecordingAPIKeyCache()
+	fakeExternal := &fakeExternalAPIKeyRepo{err: errors.New("external key repo unavailable")}
+	repo := &fakeAPIKeyRepository{
+		byHash: map[string]fakeKeyRow{f.issuer.apiKey.KeyHash: {apiKey: f.issuer.apiKey, installation: f.issuer.inst}},
+	}
+	svc := auth.NewService(&fakeInstallationRepository{}, repo, fakeExternal, nil, cache, nil, func() time.Time { return sessionClock }).
+		WithUpstreamGatewayIssuers([]auth.UpstreamGatewayIssuer{f.config},
+			fakeOIDCKeySet{gatewayIssuerURL + "#" + gatewayKID: &f.signing.PublicKey})
+	token := f.sign(t, f.claims(), nil)
+
+	_, _, externalKeys, _, _, err := svc.VerifyUpstreamGatewayToken(context.Background(), token)
+
+	require.NoError(t, err, "an external key fetch error must not fail gateway authentication")
+	assert.Nil(t, externalKeys)
+	assert.Empty(t, cache.setSnapshot(),
+		"a transient external-key fetch error must NOT cache the degraded gateway issuer entry")
+
+	fakeExternal.err = nil
+	fakeExternal.keys = []*auth.ExternalAPIKey{externalKey}
+
+	_, _, externalKeys, _, _, err = svc.VerifyUpstreamGatewayToken(context.Background(), token)
+
+	require.NoError(t, err)
+	require.Len(t, externalKeys, 1,
+		"once the external-key store recovers, the next gateway request must receive the installation's BYOK keys")
+	assert.Equal(t, externalKey.ID, externalKeys[0].ID)
 }
