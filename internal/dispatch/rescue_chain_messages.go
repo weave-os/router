@@ -177,15 +177,16 @@ func (m *MessagesRescue) RedoIfStoppedEarly(ctx context.Context) {
 					})
 				},
 				Served: &EarlyStopServed{
-					Decision:   &m.Decision,
-					Bindings:   &m.Bindings,
-					Marker:     &m.Marker,
-					WinnerIdx:  &m.WinnerIdx,
-					Extractor:  m.Extractor,
-					Summary:    m.RespSummary,
-					ReqStats:   m.ReqStats,
-					FastServed: m.FastServed,
-					Effort:     &m.EffortServed,
+					Decision:                        &m.Decision,
+					Bindings:                        &m.Bindings,
+					Marker:                          &m.Marker,
+					WinnerIdx:                       &m.WinnerIdx,
+					Extractor:                       m.Extractor,
+					Summary:                         m.RespSummary,
+					ReqStats:                        m.ReqStats,
+					FastServed:                      m.FastServed,
+					Effort:                          &m.EffortServed,
+					SubscriptionStateWinnerProvider: &m.SubscriptionStateWinnerProvider,
 				},
 			})
 			if m.EarlyStopRedone {
