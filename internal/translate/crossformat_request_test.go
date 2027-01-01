@@ -633,6 +633,7 @@ func TestCrossFormat_OpenAIToAnthropic_BlankUserMessage(t *testing.T) {
 	msgs := anthropicMessages(t, env)
 	require.Len(t, msgs, 3, "dropping the question could make Claude continue its own reply")
 	assert.Equal(t, "user", msgs[2]["role"])
+	assert.Equal(t, "", msgAt(t, getArray(t, msgs[2], "content"), 0)["text"])
 }
 
 func TestCrossFormat_OpenAIToGemini_SimpleText(t *testing.T) {
