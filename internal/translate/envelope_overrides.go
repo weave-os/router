@@ -33,9 +33,6 @@ func applyOverrides(body []byte, ov EmitOverrides) ([]byte, error) {
 	if err := plan.applyEffortEdits(ov); err != nil {
 		return nil, err
 	}
-	if err := plan.applyToolChoiceEdits(ov); err != nil {
-		return nil, err
-	}
 	for _, key := range ov.DeleteKeys {
 		if err := plan.deletePath(key); err != nil {
 			return nil, fmt.Errorf("delete %s: %w", key, err)
@@ -193,30 +190,6 @@ func (p *overridePlan) applyEffortEdits(ov EmitOverrides) error {
 		}
 		if err := p.deletePath("effort"); err != nil {
 			return fmt.Errorf("delete effort (forced): %w", err)
-		}
-	}
-	return nil
-}
-
-func (p *overridePlan) applyToolChoiceEdits(ov EmitOverrides) error {
-	if !ov.DowngradeForcedToolChoice {
-		return nil
-	}
-	tc := p.get("tool_choice")
-	if !tc.IsObject() {
-		return nil
-	}
-	switch tc.Get("type").String() {
-	case "any", "tool":
-	default:
-		return nil
-	}
-	if err := p.setValue("tool_choice", map[string]string{"type": "auto"}); err != nil {
-		return fmt.Errorf("downgrade tool_choice: %w", err)
-	}
-	if dp := tc.Get("disable_parallel_tool_use"); dp.Exists() {
-		if err := p.setRaw("tool_choice.disable_parallel_tool_use", dp.Raw); err != nil {
-			return fmt.Errorf("downgrade tool_choice: %w", err)
 		}
 	}
 	return nil

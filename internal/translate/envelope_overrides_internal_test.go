@@ -95,7 +95,6 @@ func TestApplyOverridesMatchesSequentialSjson(t *testing.T) {
 			SanitizeAnthropicToolSchemas:     true,
 			StripUnsignedThinkingBlocks:      true,
 			StripForeignSignedThinkingBlocks: true,
-			DowngradeForcedToolChoice:        true,
 			StripOutputConfigFormat:          true,
 			ClampEffortXhighTo:               "max",
 			DeleteKeys:                       []string{"temperature", "top_p", "thinking"},
@@ -252,11 +251,6 @@ func referenceMessageEdits(out []byte, ov EmitOverrides) ([]byte, error) {
 			return nil, fmt.Errorf("sanitize anthropic tool schemas: %w", err)
 		}
 	}
-	if ov.DowngradeForcedToolChoice {
-		if out, err = referenceDowngradeForcedToolChoice(out); err != nil {
-			return nil, err
-		}
-	}
 	return out, nil
 }
 
@@ -337,28 +331,6 @@ func referenceSanitizeAnthropicToolSchemas(body []byte) ([]byte, error) {
 		return body, err
 	}
 	return sjson.SetRawBytes(body, "tools", []byte(raw))
-}
-
-func referenceDowngradeForcedToolChoice(body []byte) ([]byte, error) {
-	tc := gjson.GetBytes(body, "tool_choice")
-	if !tc.IsObject() {
-		return body, nil
-	}
-	switch tc.Get("type").String() {
-	case "any", "tool":
-	default:
-		return body, nil
-	}
-	out, err := sjson.SetBytes(body, "tool_choice", map[string]string{"type": "auto"})
-	if err != nil {
-		return nil, fmt.Errorf("downgrade tool_choice: %w", err)
-	}
-	if dp := tc.Get("disable_parallel_tool_use"); dp.Exists() {
-		if out, err = sjson.SetRawBytes(out, "tool_choice.disable_parallel_tool_use", []byte(dp.Raw)); err != nil {
-			return nil, fmt.Errorf("downgrade tool_choice: %w", err)
-		}
-	}
-	return out, nil
 }
 
 func referenceStripOutputConfigFormat(body []byte) ([]byte, error) {
