@@ -75,6 +75,122 @@ class AgentChecksTest(unittest.TestCase):
             receipt["commands"][0]["argv"][-1],
         )
 
+    def test_install_suite_installs_npm_dependencies_before_tests(self):
+        suite = next(
+            suite for suite in CHECKS.SUITES if suite.id == CHECKS.SuiteID.INSTALL
+        )
+        self.assertIn("npm", suite.prerequisites)
+        with patch.object(
+            CHECKS.shutil, "which", return_value="available"
+        ), patch.object(
+            CHECKS, "run_command", return_value=subprocess.CompletedProcess([], 0)
+        ):
+            receipt = CHECKS.run_suite(Path(__file__).resolve().parents[1], suite, False)
+        self.assertEqual(CHECKS.Outcome.PASSED, receipt["outcome"])
+        self.assertEqual(
+            ["make", "setup-install-tests"], receipt["commands"][0]["argv"]
+        )
+        shell_tests = receipt["commands"][1:-1]
+        self.assertTrue(shell_tests)
+        self.assertTrue(
+            all(
+                command["argv"][0] == "bash"
+                and command["argv"][-1].startswith("install/tests/")
+                for command in shell_tests
+            )
+        )
+        self.assertEqual(
+            [
+                "python3",
+                "-m",
+                "unittest",
+                "discover",
+                "-s",
+                "install/pi-router/test",
+                "-p",
+                "test_*.py",
+            ],
+            receipt["commands"][-1]["argv"],
+        )
+
+    def test_test_install_installs_missing_npm_dependencies(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "Makefile").write_bytes(
+                (Path(__file__).resolve().parents[1] / "Makefile").read_bytes()
+            )
+            package_lock = root / "install/npm/package-lock.json"
+            package_lock.parent.mkdir(parents=True)
+            package_lock.write_text("{}\n")
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            invocations = root / "npm-invocations"
+            npm = fake_bin / "npm"
+            npm.write_text(
+                "#!/bin/sh\n"
+                '[ "$1" = ci ] || exit 2\n'
+                'printf \'%s\\n\' "$*" >> "$NPM_INVOCATIONS"\n'
+                "mkdir -p install/npm/node_modules\n"
+            )
+            npm.chmod(0o755)
+            env = os.environ | {
+                "PATH": f"{fake_bin}:{os.environ['PATH']}",
+                "NPM_INVOCATIONS": str(invocations),
+            }
+            before = subprocess.run(
+                ["make", "-n", "test-install"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(0, before.returncode, before.stderr)
+            self.assertIn("npm ci --prefix install/npm", before.stdout)
+            setup = subprocess.run(
+                ["make", "setup-install-tests"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(0, setup.returncode, setup.stderr)
+            self.assertEqual(
+                ["ci --prefix install/npm --ignore-scripts --no-audit --no-fund"],
+                invocations.read_text().splitlines(),
+            )
+            repeat = subprocess.run(
+                ["make", "setup-install-tests"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(0, repeat.returncode, repeat.stderr)
+            self.assertEqual(
+                ["ci --prefix install/npm --ignore-scripts --no-audit --no-fund"],
+                invocations.read_text().splitlines(),
+            )
+            after = subprocess.run(
+                ["make", "-n", "test-install"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(0, after.returncode, after.stderr)
+            self.assertNotIn("npm ci --prefix install/npm", after.stdout)
+            future = time.time() + 5
+            os.utime(package_lock, (future, future))
+            changed = subprocess.run(
+                ["make", "-n", "test-install"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(0, changed.returncode, changed.stderr)
+            self.assertIn("npm ci --prefix install/npm", changed.stdout)
+
     def test_new_execution_boundaries_require_smoke(self):
         for path in (
             "internal/dispatch/executor.go",
@@ -371,6 +487,8 @@ class AgentChecksTest(unittest.TestCase):
                 "bash",
                 "python3",
                 "node",
+                "npm",
+                "make",
                 "jq",
                 "curl",
                 "uv",
@@ -410,7 +528,7 @@ class AgentChecksTest(unittest.TestCase):
             probes = [
                 json.loads(line) for line in probe_output.read_text().splitlines()
             ]
-            self.assertEqual(7, len(probes))  # Go x3, HMM x1, installer x2, smoke x1.
+            self.assertEqual(8, len(probes))  # Go x3, HMM x1, installer x3, smoke x1.
             for observed in probes:
                 environment = observed["environment"]
                 self.assertEqual(inherited_cache, environment.get("GOCACHE"))
@@ -423,6 +541,12 @@ class AgentChecksTest(unittest.TestCase):
                     )
                 else:
                     self.assertNotIn("SMOKE_PROXY_MODE", environment)
+            setup_command = next(
+                observed["argv"]
+                for observed in probes
+                if Path(observed["argv"][0]).name == "make"
+            )
+            self.assertEqual(["setup-install-tests"], setup_command[1:])
             hmm_command = next(
                 observed["argv"]
                 for observed in probes
