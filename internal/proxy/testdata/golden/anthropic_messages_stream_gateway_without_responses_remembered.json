@@ -503,7 +503,8 @@
             "ModelCaches": {
               "gpt-5.4-mini": {
                 "MessageCount": 1,
-                "PromptTokens": 12
+                "PromptTokens": 12,
+                "ServedProvider": "openai_gateway"
               }
             },
             "Provider": "openai_gateway",
@@ -555,7 +556,8 @@
             "ModelCaches": {
               "gpt-5.4-mini": {
                 "MessageCount": 1,
-                "PromptTokens": 12
+                "PromptTokens": 12,
+                "ServedProvider": "openai_gateway"
               }
             },
             "Reason": "degenerate_response",

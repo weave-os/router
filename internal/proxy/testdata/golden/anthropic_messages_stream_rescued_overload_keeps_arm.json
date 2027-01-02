@@ -619,7 +619,8 @@
             "ModelCaches": {
               "deepseek/deepseek-v4-pro": {
                 "MessageCount": 1,
-                "PromptTokens": 12
+                "PromptTokens": 12,
+                "ServedProvider": "fireworks"
               }
             },
             "PolicyGroup": "golden-group",

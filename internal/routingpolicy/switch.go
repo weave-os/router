@@ -32,6 +32,7 @@ const (
 type SwitchInput struct {
 	Current                string
 	Fresh                  string
+	freshCacheProvider     string
 	PriorPicks             []string
 	EstimatedInputTokens   int
 	PromptTokens           int
@@ -96,6 +97,7 @@ func DecideSwitch(input SwitchInput) SwitchVerdict {
 	}
 	currentTurn, _ := expectedTurnUSD(input.Current, predictCacheOutlook(input.Current, switchCurrentCache(input), true, switchTurn(input, tokens, 1)), tokens, output, input.CacheWriteTTL)
 	freshState, freshKnown := input.ModelCaches[input.Fresh]
+	freshKnown = freshKnown && !input.freshCacheFromOtherProvider(freshState.ServedProvider)
 	freshTurn, _ := expectedTurnUSD(input.Fresh, predictCacheOutlook(input.Fresh, freshState, freshKnown, switchTurn(input, tokens, 0)), tokens, output, input.CacheWriteTTL)
 	eviction := (freshTurn - freshWarm) - (currentTurn - currentWarm)
 	downgrade := freshWarm < currentWarm

@@ -29,6 +29,7 @@ func logSwitchShadow(ctx context.Context, shadow switchShadowTurn, res TurnRoute
 	input := SwitchInput{
 		Current:                stayPin.Model,
 		Fresh:                  gate.Fresh.Model,
+		freshCacheProvider:     gate.Fresh.Provider,
 		EstimatedInputTokens:   gate.EstimatedInputTokens,
 		PromptTokens:           PriorPromptTokens(stayPin),
 		CacheCold:              stayPin.Model != "" && PinCacheCold(stayPin, gate.PrefixBroken && providers.UsesBreakpointCache(stayPin.Provider), now),

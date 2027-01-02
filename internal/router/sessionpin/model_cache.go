@@ -7,6 +7,7 @@ import (
 
 type ModelCacheState struct {
 	ServedAt        time.Time `json:"served_at"`
+	ServedProvider  string    `json:"served_provider,omitempty"`
 	PromptTokens    int       `json:"prompt_tokens"`
 	MessageCount    int       `json:"message_count,omitempty"`
 	WriteTTLSeconds int       `json:"write_ttl_s,omitempty"`
@@ -27,6 +28,7 @@ func (u Usage) ModelCache(endedAt time.Time) (string, ModelCacheState, bool) {
 	}
 	return BaseModelOf(u.ServedModel), ModelCacheState{
 		ServedAt:        endedAt.UTC(),
+		ServedProvider:  u.ServedProvider,
 		PromptTokens:    u.PromptTokens,
 		MessageCount:    u.MessageCount,
 		WriteTTLSeconds: int(u.CacheWriteTTL / time.Second),

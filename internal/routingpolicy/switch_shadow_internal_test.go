@@ -218,3 +218,58 @@ func TestLogSwitchShadowKeepsThisThreadsCacheStateAcrossAHistoryTrim(t *testing.
 	assert.Equal(t, false, line["cache_cold"])
 	assert.Less(t, line["eviction_usd"], 0.5)
 }
+
+func TestLogSwitchShadowScopesFreshCacheToItsServingProvider(t *testing.T) {
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	const fresh = "claude-sonnet-4-6"
+	logLine := func(t *testing.T, servedProvider string, recordCache bool) map[string]any {
+		t.Helper()
+		caches := make(sessionpin.ModelCaches)
+		if recordCache {
+			model, state, ok := (sessionpin.Usage{
+				ServedModel: fresh, ServedProvider: servedProvider, PromptTokens: 100_000,
+				MessageCount: 98, CacheWriteTTL: 5 * time.Minute,
+			}).ModelCache(now.Add(-20 * time.Second))
+			require.True(t, ok)
+			caches[model] = state
+		}
+		var logs bytes.Buffer
+		ctx := observability.WithLogger(t.Context(), slog.New(slog.NewJSONHandler(&logs, nil)))
+		logSwitchShadow(ctx, switchShadowTurn{
+			StayPin: sessionpin.Pin{
+				Model: "claude-opus-4-8", Provider: providers.ProviderAnthropic,
+				LastServedModel: "claude-opus-4-8", LastTurnEndedAt: now.Add(-time.Minute),
+				LastCachedReadTokens: 100_000,
+			},
+			Gate: continuity.CostGateInput{
+				Fresh:      router.Decision{Model: fresh, Provider: providers.ProviderAnthropic},
+				HMMHistory: sessionpin.Pin{ModelCaches: caches}, EstimatedInputTokens: 100_000,
+			},
+			Now: now,
+		}, TurnRoute{
+			Decision:   router.Decision{Model: "claude-opus-4-8"},
+			cacheShape: TurnCacheShape{MessageCount: 100, UserPrompt: true},
+		})
+		var line map[string]any
+		require.NoError(t, json.Unmarshal(logs.Bytes(), &line))
+		require.Equal(t, "claude-opus-4-8", line["served_model"])
+		require.Equal(t, true, line["priced"])
+		return line
+	}
+
+	cold := logLine(t, "", false)
+	warm := logLine(t, providers.ProviderAnthropic, true)
+	legacy := logLine(t, "", true)
+	require.Equal(t, false, cold["fresh_cache_known"])
+	require.Equal(t, true, warm["fresh_cache_known"])
+	require.Less(t, warm["eviction_usd"], cold["eviction_usd"])
+	require.Equal(t, warm["eviction_usd"], legacy["eviction_usd"])
+	require.Equal(t, warm["would_reason"], legacy["would_reason"])
+
+	t.Run("different serving provider", func(t *testing.T) {
+		rebound := logLine(t, providers.ProviderOpenRouter, true)
+		assert.Equal(t, false, rebound["fresh_cache_known"])
+		assert.Equal(t, cold["eviction_usd"], rebound["eviction_usd"])
+		assert.Equal(t, cold["would_reason"], rebound["would_reason"])
+	})
+}
