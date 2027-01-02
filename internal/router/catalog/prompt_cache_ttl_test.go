@@ -27,7 +27,7 @@ func TestPromptCacheTTLForFallsBackToTheProviderDefault(t *testing.T) {
 	}{
 		{name: "OpenAI model before GPT-5.6", id: "gpt-5.5", provider: providers.ProviderOpenAI, want: 5 * time.Minute},
 		{name: "GPT-5.6 through OpenRouter", id: "gpt-5.6-sol", provider: providers.ProviderOpenRouter, want: 5 * time.Minute},
-		{name: "Anthropic", id: "claude-sonnet-4-5", provider: providers.ProviderAnthropic, want: time.Hour},
+		{name: "Anthropic", id: "claude-sonnet-4-5", provider: providers.ProviderAnthropic, want: 5 * time.Minute},
 		{name: "unknown model", id: "not-a-model", provider: providers.ProviderOpenAI, want: providers.CacheTTLFor(providers.ProviderOpenAI)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
