@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -330,7 +331,18 @@ func NormalizeBaseURL(raw *string) (*string, error) {
 		!validBaseURLPort(parsed) {
 		return nil, ErrInvalidBaseURL
 	}
+	if parsed.Scheme == "http" && !isLoopbackBaseURLHost(parsed.Hostname()) {
+		return nil, ErrInvalidBaseURL
+	}
 	return &trimmed, nil
+}
+
+func isLoopbackBaseURLHost(hostname string) bool {
+	if strings.EqualFold(hostname, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(hostname)
+	return ip != nil && ip.IsLoopback()
 }
 
 func validBaseURLPort(parsed *url.URL) bool {
