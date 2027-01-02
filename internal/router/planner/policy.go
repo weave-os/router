@@ -146,16 +146,18 @@ func effectiveRate(p catalog.Pricing, k float64) float64 {
 func correctedEV(pin, fresh catalog.Pricing, in Inputs, cfg EVConfig) (savings, eviction float64) {
 	tokens := float64(in.EstimatedInputTokens)
 	k := cacheableShare(in)
-	if in.PinCacheCold {
-		k = 0
-	}
 	perTurn := float64(tokens*(effectiveRate(pin, k)-effectiveRate(fresh, k))) +
 		float64(in.PriorOutputTokens)*(pin.OutputUSDPer1M-fresh.OutputUSDPer1M)/1e6
-	if !in.PinCacheCold {
-		eviction = tokens * k * fresh.InputUSDPer1M *
-			(fresh.EffectiveCacheWriteMultiplier() - fresh.EffectiveCacheReadMultiplier()) / 1e6
+	savings = float64(perTurn * float64(cfg.ExpectedRemainingTurns))
+	freshRebuild := rebuildPremium(fresh, tokens, k)
+	if in.PinCacheCold {
+		return float64(savings) + rebuildPremium(pin, tokens, k) - freshRebuild, 0
 	}
-	return perTurn * float64(cfg.ExpectedRemainingTurns), eviction
+	return savings, freshRebuild
+}
+
+func rebuildPremium(p catalog.Pricing, tokens, k float64) float64 {
+	return float64(tokens * k * p.InputUSDPer1M * (p.EffectiveCacheWriteMultiplier() - p.EffectiveCacheReadMultiplier()) / 1e6)
 }
 
 func cacheableShare(in Inputs) float64 {
