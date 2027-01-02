@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -65,11 +66,16 @@ func RecordDecisionHistory(ctx context.Context, rows continuity.HistoryRows, rec
 	usage := rec.Usage
 	prior := LoadHistory(ctx, rows, rec.SessionKey, rec.PinRole)
 	if candidates.BaseModelOf(cmp.Or(prior.LastServedModel, prior.Model)) == candidates.BaseModelOf(usage.ServedModel) {
-		usage.InputTokens = prior.LastInputTokens
-		usage.CachedReadTokens = prior.LastCachedReadTokens
-		usage.CachedWriteTokens = prior.LastCachedWriteTokens
+		prompt := routingpolicy.PriorPromptTokens(prior)
+		if prior.Provider != "" && usage.ServedProvider != "" && prior.Provider != usage.ServedProvider {
+			usage.InputTokens = min(prompt, math.MaxInt32)
+		} else {
+			usage.InputTokens = prior.LastInputTokens
+			usage.CachedReadTokens = prior.LastCachedReadTokens
+			usage.CachedWriteTokens = prior.LastCachedWriteTokens
+			usage.PromptTokens = prompt
+		}
 		usage.OutputTokens = prior.LastOutputTokens
-		usage.PromptTokens = routingpolicy.PriorPromptTokens(prior)
 		usage.OutputLimitReached = candidates.MaxedOutServedModel(prior) != ""
 	}
 	role := upsertHistory(ctx, rows, rec, prior, rec.Usage.ServedProvider)
