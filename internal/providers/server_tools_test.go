@@ -11,6 +11,7 @@ func TestSupportsAnthropicServerTools(t *testing.T) {
 		providers.ProviderAnthropic:            true,
 		providers.ProviderAnthropicGateway:     false,
 		providers.ProviderConcentrateAnthropic: false,
+		providers.ProviderScenepondAnthropic:   false,
 		providers.ProviderOpenAI:               false,
 		providers.ProviderBedrock:              false,
 	}

@@ -208,6 +208,9 @@ services:
       FIREWORKS_API_KEY: ${FIREWORKS_API_KEY:-}
       TOGETHER_API_KEY: ${TOGETHER_API_KEY:-}
       CONCENTRATE_API_KEY: ${CONCENTRATE_API_KEY:-}
+      SCENEPOND_API_KEY: ${SCENEPOND_API_KEY:-}
+      SCENEPOND_BASE_URL: ${SCENEPOND_BASE_URL:-}
+      SCENEPOND_MESSAGES_BASE_URL: ${SCENEPOND_MESSAGES_BASE_URL:-}
     depends_on:
       pubsub-emulator:
         condition: service_healthy

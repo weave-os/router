@@ -52,6 +52,7 @@ var defaultMechanismProviders = map[string]struct{}{
 	providers.ProviderMeta:        {},
 	providers.ProviderWafer:       {},
 	providers.ProviderConcentrate: {},
+	providers.ProviderScenepond:   {},
 }
 
 // TestSessionAffinityCoversEveryOpenAICompatProvider guards against a new

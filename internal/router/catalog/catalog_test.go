@@ -42,6 +42,8 @@ func TestCatalog_BindingsReferenceCanonicalProviders(t *testing.T) {
 		providers.ProviderWaferAnthropic:       {},
 		providers.ProviderConcentrate:          {},
 		providers.ProviderConcentrateAnthropic: {},
+		providers.ProviderScenepond:            {},
+		providers.ProviderScenepondAnthropic:   {},
 		providers.ProviderAnthropicGateway:     {},
 		providers.ProviderOpenAIGateway:        {},
 	}

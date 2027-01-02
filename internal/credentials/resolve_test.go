@@ -130,7 +130,7 @@ func TestKeyFirst_LastUsableKeyWins(t *testing.T) {
 }
 
 func TestResolve_InboundAnthropicCredentialsNeverReachThirdPartyMessagesHosts(t *testing.T) {
-	for _, provider := range []string{providers.ProviderConcentrateAnthropic, providers.ProviderWaferAnthropic} {
+	for _, provider := range []string{providers.ProviderConcentrateAnthropic, providers.ProviderScenepondAnthropic, providers.ProviderWaferAnthropic} {
 		for _, headers := range []http.Header{apiKeyHeaders("sk-ant-api03-client"), bearer(claudeToken)} {
 			res := credentials.Resolve(requestcontext.RequestFacts{Headers: headers}, provider, credentials.Suppression{})
 			assert.Equal(t, credentials.Resolution{Clear: true}, res, provider)
@@ -139,7 +139,7 @@ func TestResolve_InboundAnthropicCredentialsNeverReachThirdPartyMessagesHosts(t 
 }
 
 func TestResolve_InboundOpenAICredentialsNeverReachThirdPartyOpenAIHosts(t *testing.T) {
-	for _, provider := range []string{providers.ProviderConcentrate, providers.ProviderWafer} {
+	for _, provider := range []string{providers.ProviderConcentrate, providers.ProviderScenepond, providers.ProviderWafer} {
 		res := credentials.Resolve(requestcontext.RequestFacts{Headers: bearer("sk-proj-client")}, provider, credentials.Suppression{})
 		assert.Equal(t, credentials.Resolution{Clear: true}, res, provider)
 	}

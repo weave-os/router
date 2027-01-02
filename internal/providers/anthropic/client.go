@@ -40,6 +40,8 @@ const WaferMessagesBaseURL = "https://pass.wafer.ai"
 
 const ConcentrateMessagesBaseURL = "https://api.concentrate.ai"
 
+const ScenepondMessagesBaseURL = "https://open.scenepond.ai"
+
 type AuthScheme int
 
 const (
