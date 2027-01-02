@@ -55,6 +55,7 @@ func TestCacheShapeMatchesFullDecodeOnEdgeCases(t *testing.T) {
 		"whitespace":              " {\n \"b\" : [ 1 , 2 ] ,\t\"a\" : { } }\r\n",
 		"html and separators":     "{\"system\":[{\"type\":\"text\",\"text\":\"<a href='x'>&\u2028\u2029\u202a\"}]}",
 		"escapes":                 `{"messages":[{"role":"user","content":[{"type":"text","text":"\/ \u003c \u0041 \ud83d\ude00 \ud800 \b\f\n\r\t \u0000 \u007f \" \\"}]}]}`,
+		"string control escapes":  `{"messages":[{"role":"user","content":"a\bb\fc"}]}`,
 		"invalid utf8":            "{\"messages\":[{\"role\":\"user\",\"content\":\"a\xffb\xe2\x80\"}]}",
 		"escaped keys":            `{"messages":[{"\u0072ole":"assistant","content":[{"t\u0079pe":"thinking","thinking":"x"},{"type":"text","text":"y"}]}],"\u0061":1}`,
 		"duplicate keys":          `{"messages":[{"role":"user"}],"a":1,"messages":[{"role":"user","content":"one","content":"two","x":{"k":1,"k":2,"\u006b":3}}],"a":2}`,

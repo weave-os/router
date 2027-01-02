@@ -56,7 +56,7 @@ func (e *RequestEnvelope) PrepareGemini(_ http.Header, opts EmitOptions) (provid
 	}
 
 	var stats providers.RequestMutationStats
-	jw := newJSONWriter()
+	jw := newJSONWriterCap(len(e.body) + len(e.body)/2 + 256)
 	jw.Obj()
 	switch e.format {
 	case FormatOpenAI:
@@ -596,7 +596,7 @@ func geminiFunctionResponsePart(name, text string, isError bool) string {
 	if isError {
 		key = geminiFunctionResponseError
 	}
-	pw := newJSONWriter()
+	pw := newJSONWriterCap(len(text) + len(text)/2 + len(name) + 96)
 	pw.Obj()
 	pw.Key("functionResponse")
 	pw.Obj()

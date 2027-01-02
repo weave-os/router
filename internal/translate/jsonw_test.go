@@ -1,7 +1,12 @@
 package translate
 
 import (
+	"encoding/json"
+	"strconv"
+	"strings"
 	"testing"
+
+	"weave-os/router/internal/jsonpath"
 
 	"github.com/stretchr/testify/require"
 )
@@ -113,4 +118,53 @@ func TestJSONWriter_StringEscaping(t *testing.T) {
 
 	got := string(w.Bytes())
 	require.JSONEq(t, `{"q":"say \"hello\"","bs":"back\\slash","nl":"line1\nline2"}`, got)
+}
+
+func TestJSONWriter_DeepNestingExactSeparators(t *testing.T) {
+	w := newJSONWriter()
+	const depth = 70
+	var want strings.Builder
+	for i := 0; i < depth; i++ {
+		w.Obj()
+		w.Key("a")
+		w.Int(int64(i))
+		w.Key("next")
+		want.WriteString(`{"a":`)
+		want.WriteString(strconv.Itoa(i))
+		want.WriteString(`,"next":`)
+	}
+	w.Arr()
+	w.Int(1)
+	w.Int(2)
+	w.EndArr()
+	want.WriteString(`[1,2]`)
+	for i := 0; i < depth; i++ {
+		w.EndObj()
+		want.WriteByte('}')
+	}
+	got := w.Bytes()
+	require.True(t, json.Valid(got))
+	require.Equal(t, want.String(), string(got))
+}
+
+func TestJSONWriterCap_Bounded(t *testing.T) {
+	w := newJSONWriterCap(64 << 20)
+	require.Equal(t, maxJSONWriterInitialCap, cap(w.buf))
+
+	arrContent := jsonpath.Get(`[{"type":"unsupported","data":"`+strings.Repeat("x", 4096)+`"}]`, "@this")
+	require.Equal(t, defaultJSONWriterCap, toolResultBlockInitialCap("toolu_1", arrContent))
+}
+
+func TestJSONWriter_SmallObjectLowAllocs(t *testing.T) {
+	allocs := testing.AllocsPerRun(100, func() {
+		w := newJSONWriter()
+		w.Obj()
+		w.Key("role")
+		w.Str("tool")
+		w.Key("content")
+		w.Str("ok")
+		w.EndObj()
+		_ = w.Bytes()
+	})
+	require.LessOrEqual(t, allocs, 2.0)
 }
