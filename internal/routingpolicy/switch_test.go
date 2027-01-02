@@ -110,7 +110,7 @@ func TestDecideSwitchHoldsAnUpgradeTheHMMGateIsNotConfidentIn(t *testing.T) {
 func TestDecideSwitchIgnoresCacheStateRecordedByALongerSiblingThread(t *testing.T) {
 	sibling := routingpolicy.SwitchInput{
 		Current: "gpt-6-luna", Fresh: switchTestPrefixCached, EstimatedInputTokens: 40_000, PromptTokens: 800_000,
-		Now: switchTestNow, MessageCount: 40,
+		CachedPromptTokens: 600_000, Now: switchTestNow, MessageCount: 40,
 		ModelCaches: sessionpin.ModelCaches{
 			"gpt-6-luna":           {ServedAt: switchTestNow.Add(-10 * time.Second), PromptTokens: 800_000, MessageCount: 600},
 			switchTestPrefixCached: {ServedAt: switchTestNow.Add(-time.Minute), PromptTokens: 790_000, MessageCount: 590},
@@ -141,6 +141,88 @@ func TestDecideSwitchPricesATrimmedTurnAtItsPriorPromptSize(t *testing.T) {
 	atPriorSize.EstimatedInputTokens = trimmed.PromptTokens
 
 	assert.Equal(t, routingpolicy.DecideSwitch(atPriorSize).Economics, routingpolicy.DecideSwitch(trimmed).Economics)
+}
+
+// The first model lists input at under a third of the second's price but bills
+// a cache read at half of input, against under a tenth for the second. Priced
+// with every prompt token read from cache it is the dearer model; at a share a
+// real session reads, the cheaper one.
+const (
+	switchTestCheapInputDearCacheRead = "qwen/qwen3-coder-next"
+	switchTestDearInputCheapCacheRead = "deepseek/deepseek-v4-pro-0813"
+)
+
+func TestDecideSwitchPricesTheWarmTurnAtTheSessionsCacheShare(t *testing.T) {
+	observed := routingpolicy.SwitchInput{
+		Current: switchTestDearInputCheapCacheRead, Fresh: switchTestCheapInputDearCacheRead,
+		EstimatedInputTokens: 100_000, PromptTokens: 100_000, CachedPromptTokens: 85_000,
+		Now: switchTestNow, UpgradeConfidence: 0.3, UpgradeConfidenceLow: true,
+	}
+	unobserved := observed
+	unobserved.CachedPromptTokens = 0
+
+	fullyRead := routingpolicy.DecideSwitch(unobserved)
+	assert.InDelta(t, 1, fullyRead.Economics.WarmCacheShare, 0)
+	assert.False(t, fullyRead.Economics.Downgrade)
+	assert.Equal(t, routingpolicy.SwitchReasonUpgradeConfidenceLow, fullyRead.Reason)
+	assert.Equal(t, switchTestDearInputCheapCacheRead, fullyRead.Serve)
+	assert.False(t, fullyRead.Switch)
+
+	atShare := routingpolicy.DecideSwitch(observed)
+	assert.InDelta(t, 0.85, atShare.Economics.WarmCacheShare, 1e-9)
+	assert.True(t, atShare.Economics.Downgrade)
+	assert.Equal(t, routingpolicy.SwitchReasonDowngrade, atShare.Reason)
+	assert.Equal(t, switchTestCheapInputDearCacheRead, atShare.Serve)
+	assert.True(t, atShare.Switch)
+	assert.Less(t, atShare.Economics.HorizonTurns, fullyRead.Economics.HorizonTurns)
+	assert.InDelta(t, 0.01352, atShare.Economics.MoveValueUSD/float64(atShare.Economics.HorizonTurns), 1e-5)
+	assert.InDelta(t, fullyRead.Economics.EvictionUSD, atShare.Economics.EvictionUSD, 1e-12)
+
+	gated := observed
+	gated.DowngradeConfidence, gated.DowngradeConfidenceLow = 0.3, true
+	held := routingpolicy.DecideSwitch(gated)
+	assert.True(t, held.Economics.Downgrade)
+	assert.Equal(t, routingpolicy.SwitchReasonDowngradeConfidenceLow, held.Reason)
+	assert.Equal(t, switchTestDearInputCheapCacheRead, held.Serve)
+	assert.False(t, held.Switch)
+}
+
+func TestDecideSwitchKeepsTheObservedShareOnColdAndBrokenPrefixTurns(t *testing.T) {
+	observed := routingpolicy.SwitchInput{
+		Current: switchTestDearInputCheapCacheRead, Fresh: switchTestCheapInputDearCacheRead,
+		EstimatedInputTokens: 100_000, PromptTokens: 100_000, CachedPromptTokens: 85_000, Now: switchTestNow,
+	}
+	cold := observed
+	cold.CacheCold = true
+	broken := observed
+	broken.PrefixBroken = true
+
+	assert.InDelta(t, 0.85, routingpolicy.DecideSwitch(cold).Economics.WarmCacheShare, 1e-9)
+	assert.InDelta(t, 0.85, routingpolicy.DecideSwitch(broken).Economics.WarmCacheShare, 1e-9)
+}
+
+func TestDecideSwitchPricesAnUnusableCacheShareAsAFullyReadPrompt(t *testing.T) {
+	fullyRead := routingpolicy.SwitchInput{
+		Current: switchTestHigh, Fresh: switchTestMid, EstimatedInputTokens: 80_000, PromptTokens: 80_000,
+		CachedPromptTokens: 80_000, Now: switchTestNow,
+	}
+	cases := []struct {
+		name   string
+		cached int
+		prompt int
+	}{
+		{"no cached tokens recorded", 0, 80_000},
+		{"cached tokens without a prior prompt", 60_000, 0},
+		{"more cached tokens than the prior prompt", 120_000, 80_000},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			input := fullyRead
+			input.CachedPromptTokens = tc.cached
+			input.PromptTokens = tc.prompt
+			assert.Equal(t, routingpolicy.DecideSwitch(fullyRead).Economics, routingpolicy.DecideSwitch(input).Economics)
+		})
+	}
 }
 
 func TestDecideSwitchHoldsWarmDowngradeOnShortHorizon(t *testing.T) {
