@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"weave-os/router/internal/jsonpath"
@@ -43,7 +42,8 @@ type ResponsesToOpenAIChatWriter struct {
 	toolLedger         *ToolCallLedger
 	emittedTools       map[int]struct{}
 	outputLimitReached bool
-	streamedItems      map[int]struct{}
+	reasoningItems     map[int]struct{}
+	textProgress       responsesTextProgress
 
 	toolValidator  *toolcheck.Validator
 	toolCallIssues []toolcheck.Issue
@@ -74,18 +74,18 @@ func (t *ResponsesToOpenAIChatWriter) log() *slog.Logger {
 func NewResponsesToOpenAIChatWriter(w http.ResponseWriter, requestModel string, sink UsageSink) *ResponsesToOpenAIChatWriter {
 	flusher, _ := w.(http.Flusher)
 	return &ResponsesToOpenAIChatWriter{
-		inner:         w,
-		flusher:       flusher,
-		bw:            bufio.NewWriterSize(w, 8192),
-		requestModel:  requestModel,
-		usageSink:     sink,
-		chatID:        generateChatCmplID(),
-		created:       time.Now().Unix(),
-		statusCode:    http.StatusOK,
-		toolLedger:    NewToolCallLedger(),
-		emittedTools:  make(map[int]struct{}),
-		streamedItems: make(map[int]struct{}),
-		lifecycle:     NewStreamLifecycle(),
+		inner:          w,
+		flusher:        flusher,
+		bw:             bufio.NewWriterSize(w, 8192),
+		requestModel:   requestModel,
+		usageSink:      sink,
+		chatID:         generateChatCmplID(),
+		created:        time.Now().Unix(),
+		statusCode:     http.StatusOK,
+		toolLedger:     NewToolCallLedger(),
+		emittedTools:   make(map[int]struct{}),
+		reasoningItems: make(map[int]struct{}),
+		lifecycle:      NewStreamLifecycle(),
 	}
 }
 
@@ -177,6 +177,9 @@ func (t *ResponsesToOpenAIChatWriter) Finalize() error {
 	if err := t.processFinalTail(); err != nil {
 		return err
 	}
+	if t.closed {
+		return nil
+	}
 	if err := t.lifecycle.EOF(); err != nil {
 		if t.lifecycle.State() == StreamStarted {
 			if emitErr := t.emitStreamError("api_error", "upstream stream ended before a terminal event"); emitErr != nil {
@@ -227,7 +230,15 @@ func (t *ResponsesToOpenAIChatWriter) processFinalTail() error {
 }
 
 func (t *ResponsesToOpenAIChatWriter) translateEvent(raw []byte) error {
-	if t.closed {
+	err := t.translateResponsesFrame(raw)
+	if isResponsesTextIntegrityError(err) {
+		return t.emitStreamError("api_error", err.Error())
+	}
+	return err
+}
+
+func (t *ResponsesToOpenAIChatWriter) translateResponsesFrame(raw []byte) error {
+	if t.closed || t.lifecycle.State() == StreamTerminal {
 		return nil
 	}
 	_, data := sse.ParseJSONEvent(raw)
@@ -246,9 +257,10 @@ func (t *ResponsesToOpenAIChatWriter) translateEvent(raw []byte) error {
 			t.markOutputProgress()
 		}
 		return t.handleOutputItemAdded(data)
-	case "response.output_text.delta":
-		t.markOutputProgress()
-		return t.emitContentDelta(int(jsonpath.GetBytes(data, "output_index").Int()), jsonpath.GetBytes(data, "delta").String())
+	case responsesOutputTextDelta:
+		return t.textProgress.emit(responsesPositionFromEvent(data), jsonpath.GetBytes(data, "delta").String(), t.emitContentDelta)
+	case responsesOutputTextDone, responsesContentPartDone:
+		return t.textProgress.reconcile(responsesPositionFromEvent(data), responsesCheckpointText(data), t.emitContentDelta)
 	case responsesReasoningSummaryDelta, responsesReasoningTextDelta:
 		if delta := jsonpath.GetBytes(data, "delta"); delta.Type == jsonpath.String && delta.Str != "" {
 			t.markReasoningProgress()
@@ -281,23 +293,20 @@ func (t *ResponsesToOpenAIChatWriter) translateEvent(raw []byte) error {
 			return t.emitStreamError(errType, msg)
 		}
 
-		if !t.lifecycle.OutputStarted() && responsesResponseHasUsableOutput(resp) {
-			if err := t.emitTerminalOutput(resp); err != nil {
-				return err
-			}
+		t.captureFinalResponse(resp)
+		if err := t.emitTerminalOutput(resp); err != nil {
+			return err
 		}
 		if err := t.settleTools(resp); err != nil {
 			return err
 		}
 		if !t.lifecycle.OutputStarted() && !t.hasPendingOutput() {
-			t.captureFinalResponse(resp)
 			return t.emitEmptyCompletion()
 		}
 		t.markOutputProgress()
 		if err := t.lifecycle.Terminal(); err != nil {
 			return err
 		}
-		t.captureFinalResponse(resp)
 		return nil
 	default:
 	}
@@ -320,18 +329,9 @@ func (t *ResponsesToOpenAIChatWriter) handleOutputItemDone(data []byte) error {
 		t.toolLedger.Close(oi, item.Get("call_id").String(), item.Get("name").String(), item.Get("arguments").String())
 		return t.emitToolCall(oi)
 	case responsesMessageItem:
-		if _, streamed := t.streamedItems[oi]; streamed {
-			return nil
-		}
-		var content strings.Builder
-		for _, part := range item.Get("content").Array() {
-			if responsesContentType(part.Get("type").String()) == responsesOutputText {
-				content.WriteString(part.Get("text").String())
-			}
-		}
-		return t.emitContentDelta(oi, content.String())
+		return t.textProgress.reconcileItem(oi, item, t.emitContentDelta)
 	case responsesReasoningItem:
-		if _, streamed := t.streamedItems[oi]; streamed {
+		if _, streamed := t.reasoningItems[oi]; streamed {
 			return nil
 		}
 		return t.emitReasoningDelta(oi, joinReasoningSummary(item.Get("summary")))
@@ -388,36 +388,6 @@ func (t *ResponsesToOpenAIChatWriter) hasPendingOutput() bool {
 		}
 	}
 	return false
-}
-
-func (t *ResponsesToOpenAIChatWriter) emitTerminalOutput(resp jsonpath.Result) error {
-	var emitErr error
-	index := 0
-	resp.Get("output").ForEach(func(_ jsonpath.Result, item jsonpath.Result) bool {
-		if emitErr != nil {
-			return false
-		}
-		oi := index
-		index++
-		switch item.Get("type").String() {
-		case "message":
-			var text strings.Builder
-			item.Get("content").ForEach(func(_, part jsonpath.Result) bool {
-				if part.Get("type").String() == "output_text" {
-					text.WriteString(part.Get("text").String())
-				}
-				return true
-			})
-			if text.Len() > 0 {
-				emitErr = t.emitContentDelta(oi, text.String())
-			}
-		case "reasoning":
-			emitErr = t.emitReasoningDelta(oi, joinReasoningSummary(item.Get("summary")))
-
-		}
-		return emitErr == nil
-	})
-	return emitErr
 }
 
 func (t *ResponsesToOpenAIChatWriter) reconciledFinishReason() string {
@@ -512,14 +482,11 @@ func (t *ResponsesToOpenAIChatWriter) errorFromBuffer() (errType, msg string) {
 	return "api_error", "upstream Responses stream ended without a terminal response event"
 }
 
-func (t *ResponsesToOpenAIChatWriter) emitContentDelta(oi int, text string) error {
-	if text == "" {
-		return nil
-	}
+func (t *ResponsesToOpenAIChatWriter) emitContentDelta(_ responsesTextPosition, text string) error {
+	t.markOutputProgress()
 	if err := t.lifecycle.Output(0); err != nil {
 		return err
 	}
-	t.streamedItems[oi] = struct{}{}
 	t.writeChunkHeader()
 	t.bw.WriteString(`"choices":[{"index":0,"delta":{"content":`)
 	sse.WriteJSONString(t.bw, text)
@@ -535,7 +502,8 @@ func (t *ResponsesToOpenAIChatWriter) emitReasoningDelta(oi int, text string) er
 	if err := t.lifecycle.Output(0); err != nil {
 		return err
 	}
-	t.streamedItems[oi] = struct{}{}
+	t.reasoningItems[oi] = struct{}{}
+	t.textProgress.advanceItem(oi)
 	t.writeChunkHeader()
 	t.bw.WriteString(`"choices":[{"index":0,"delta":{"reasoning_content":`)
 	sse.WriteJSONString(t.bw, text)
@@ -563,6 +531,7 @@ func (t *ResponsesToOpenAIChatWriter) emitToolCall(oi int) error {
 		return err
 	}
 	t.toolCallCount++
+	t.textProgress.advanceItem(oi)
 	t.writeChunkHeader()
 	t.bw.WriteString(`"choices":[{"index":0,"delta":{"tool_calls":[{"index":`)
 	sse.WriteJSONInt(t.bw, int64(slot))
