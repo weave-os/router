@@ -87,6 +87,9 @@ func (c *NativeClient) outputStallTimeout() time.Duration {
 }
 
 func (c *NativeClient) Proxy(ctx context.Context, decision router.Decision, prep providers.PreparedRequest, w http.ResponseWriter, r *http.Request) error {
+	if creds := requestcontext.CredentialsFromContext(ctx); creds != nil && creds.CredentialError != nil {
+		return creds.CredentialError
+	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 
@@ -166,6 +169,9 @@ func (c *NativeClient) Proxy(ctx context.Context, decision router.Decision, prep
 }
 
 func (c *NativeClient) Passthrough(ctx context.Context, prep providers.PreparedRequest, w http.ResponseWriter, r *http.Request) error {
+	if creds := requestcontext.CredentialsFromContext(ctx); creds != nil && creds.CredentialError != nil {
+		return creds.CredentialError
+	}
 	suffix := r.URL.Path
 	if rest, ok := strings.CutPrefix(suffix, "/v1/"); ok {
 		suffix = "/v1beta/" + rest
@@ -209,8 +215,10 @@ func (c *NativeClient) Passthrough(ctx context.Context, prep providers.PreparedR
 }
 
 func (c *NativeClient) applyAPIKey(ctx context.Context, req *http.Request) {
-	if creds := requestcontext.CredentialsFromContext(ctx); creds != nil && len(creds.APIKey) > 0 {
-		req.Header.Set("x-goog-api-key", string(creds.APIKey))
+	if creds := requestcontext.CredentialsFromContext(ctx); creds != nil {
+		if len(creds.APIKey) > 0 {
+			req.Header.Set("x-goog-api-key", string(creds.APIKey))
+		}
 		return
 	}
 	if c.apiKey != "" {
