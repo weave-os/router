@@ -26,6 +26,8 @@ Three independent watchdogs share the request context; whichever trips first set
 | output stall (`StartIdleWatchdogCause`) | bytes keep arriving (keepalives, empty or role-only deltas, status events) but no output or advancing reasoning | `ErrUpstreamOutputStall` |
 | throughput (`StartThroughputWatchdog`) | output flows, but below the floor for two consecutive productive windows after warmup | `ErrUpstreamSlowThroughput` |
 
+For native Anthropic streams with `thinking.display: "omitted"` and output monitoring enabled, `StartIdleWatchdogWithInitialTimeout` allows four output-stall intervals for the first output delta (16 minutes at the default setting). Each output delta then resets the deadline to one interval (4 minutes by default). Pings reset only the byte-idle timer. If pings continue past either output deadline, the watchdog returns the retryable `ErrUpstreamOutputStall`. A caller deadline or byte-idle timeout can end the wait sooner.
+
 Translators decide what counts as output progress and call the mark function. The throughput watchdog never fires on a zero-mark window (silence is the output-stall watchdog's job, and reasoning models can be output-silent for minutes); a zero-mark window resets its streak, and warmup keeps the window anchored so the first evaluation sees only post-warmup traffic. `StreamBody` returns another watchdog's cause rather than a bare cancellation so the proxy can fail over. A `WithOnChunk` callback's `chunk` aliases `StreamBody`'s read buffer and is valid only during the call; copy it to retain it.
 
 ## Upstream errors
