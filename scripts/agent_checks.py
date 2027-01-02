@@ -223,7 +223,7 @@ SUITES = (
                 "test_*.py",
             ),
         ),
-        ("bash", "make", "node", "npm", "jq", "python3", "curl"),
+        ("bash", "node", "npm", "jq", "python3", "curl"),
         note="Install npm test dependencies, then run the offline install/tests/*_test.sh scripts and pi-router Python tests.",
     ),
     Suite(
@@ -504,7 +504,17 @@ def run_suite(root: Path, suite: Suite, integration: bool) -> dict:
     commands = suite.commands
     if suite.id == SuiteID.INSTALL:
         commands = (
-            (("make", "setup-install-tests"),)
+            (
+                (
+                    "npm",
+                    "ci",
+                    "--prefix",
+                    "install/npm",
+                    "--ignore-scripts",
+                    "--no-audit",
+                    "--no-fund",
+                ),
+            )
             + tuple(
                 ("bash", str(path.relative_to(root)))
                 for path in sorted((root / "install/tests").glob("*_test.sh"))

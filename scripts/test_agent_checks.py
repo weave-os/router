@@ -79,7 +79,6 @@ class AgentChecksTest(unittest.TestCase):
         suite = next(
             suite for suite in CHECKS.SUITES if suite.id == CHECKS.SuiteID.INSTALL
         )
-        self.assertIn("make", suite.prerequisites)
         self.assertIn("npm", suite.prerequisites)
         with patch.object(
             CHECKS.shutil, "which", return_value="available"
@@ -89,7 +88,16 @@ class AgentChecksTest(unittest.TestCase):
             receipt = CHECKS.run_suite(Path(__file__).resolve().parents[1], suite, False)
         self.assertEqual(CHECKS.Outcome.PASSED, receipt["outcome"])
         self.assertEqual(
-            ["make", "setup-install-tests"], receipt["commands"][0]["argv"]
+            [
+                "npm",
+                "ci",
+                "--prefix",
+                "install/npm",
+                "--ignore-scripts",
+                "--no-audit",
+                "--no-fund",
+            ],
+            receipt["commands"][0]["argv"],
         )
         shell_tests = receipt["commands"][1:-1]
         self.assertTrue(shell_tests)
@@ -500,7 +508,6 @@ class AgentChecksTest(unittest.TestCase):
                 "python3",
                 "node",
                 "npm",
-                "make",
                 "jq",
                 "curl",
                 "uv",
@@ -553,12 +560,22 @@ class AgentChecksTest(unittest.TestCase):
                     )
                 else:
                     self.assertNotIn("SMOKE_PROXY_MODE", environment)
-            setup_command = next(
+            install_command = next(
                 observed["argv"]
                 for observed in probes
-                if Path(observed["argv"][0]).name == "make"
+                if Path(observed["argv"][0]).name == "npm"
             )
-            self.assertEqual(["setup-install-tests"], setup_command[1:])
+            self.assertEqual(
+                [
+                    "ci",
+                    "--prefix",
+                    "install/npm",
+                    "--ignore-scripts",
+                    "--no-audit",
+                    "--no-fund",
+                ],
+                install_command[1:],
+            )
             hmm_command = next(
                 observed["argv"]
                 for observed in probes
