@@ -146,6 +146,7 @@ def test_analytics_rows_join_on_codex_session(two_arm_job: dict[str, Path]) -> N
     assert sol.router_billed_usd is None
     (pair,) = report.pairs
     assert pair.cost_ratio == pytest.approx(0.51 / (3 * SOL_TURN_LIST_USD))
+    assert pair.cost_ratio_incomplete is True
 
 
 def test_anthropic_rows_report_fresh_input_tokens_as_is(two_arm_job: dict[str, Path]) -> None:
@@ -215,3 +216,39 @@ def test_markdown_and_json_render_every_arm_and_pair(two_arm_job: dict[str, Path
     parsed = json.loads(report.to_json())
     assert [arm["arm"] for arm in parsed["arms"]] == ["router", "sol"]
     assert parsed["pairs"][0]["wins_ties_losses"] == {"wins": 2, "ties": 1, "losses": 1}
+
+
+def test_markdown_renders_incomplete_spend_and_claimed_elsewhere(two_arm_job: dict[str, Path]) -> None:
+    for task in ("t2", "t3"):
+        agent = two_arm_job["router"] / f"{task}__r1" / "agent"
+        (agent / "trajectory.json").write_text("{")
+        (agent / "codex.txt").write_text(json.dumps({"type": "thread.started", "thread_id": "shared"}) + "\n")
+    report = _report(two_arm_job, analytics_rows=[_analytics_row("shared", "gpt-5.6-sol", 0.30)])
+    router = report.arms[0]
+    (pair,) = report.pairs
+    markdown = render_markdown(report)
+    pair_row = next(line for line in markdown.splitlines() if line.startswith("| `router` vs `sol` |"))
+    assert pair.cost_ratio is not None
+    assert pair_row.endswith(f"**{pair.cost_ratio:.2f}× (incomplete)** |")
+    assert "$0.30 router-billed" in markdown
+    assert f"${0.30 / router.n_trials:,.2f} (incomplete)" in markdown
+    assert "## Trials whose spend was recovered by another arm or trial" in markdown
+    assert "- `router`: 1 trials — t3__r1" in markdown
+    assert json.loads(report.to_json())["pairs"][0]["cost_ratio_incomplete"] is True
+
+
+def test_no_matching_router_rows_marks_missing_ratio(two_arm_job: dict[str, Path]) -> None:
+    report = _report(two_arm_job, analytics_rows=[])
+    pair_row = next(line for line in render_markdown(report).splitlines() if line.startswith("| `router` vs `sol` |"))
+    assert report.pairs[0].cost_ratio is None
+    assert pair_row.endswith("**— incomplete** |")
+
+
+@pytest.mark.parametrize("covered", [1, 4])
+def test_pair_reflects_tap_coverage(two_arm_job: dict[str, Path], covered: int) -> None:
+    jobs = {"openrouter-beta": two_arm_job["router"], "sol": two_arm_job["sol"]}
+    rows = [{"session_id": f"router-t{i}", "cost_usd": 1.0} for i in range(1, covered + 1)]
+    report = _report(jobs, analytics_rows=None, tap_rows=rows)
+    (pair,) = report.pairs
+    assert pair.cost_ratio is not None
+    assert pair.cost_ratio_incomplete is (covered < 4)
