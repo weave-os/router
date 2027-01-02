@@ -1,13 +1,25 @@
 package proxy
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"net/http"
+	"strings"
+
+	"github.com/tidwall/gjson"
+
+	"weave-os/router/internal/billing"
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/inference"
+	"weave-os/router/internal/providers"
+	"weave-os/router/internal/router"
 	"weave-os/router/internal/router/candidates"
+	"weave-os/router/internal/router/eligibility"
+	"weave-os/router/internal/router/policy"
 	"weave-os/router/internal/subscriptions/entitlement"
+	"weave-os/router/internal/translate"
 )
 
 func fallbackFor(s *Service) dispatch.Fallback {
@@ -30,6 +42,7 @@ var _ dispatch.SubscriptionCoverage = subscriptionCoverage{}
 
 func (c subscriptionCoverage) Begin(ctx context.Context, in dispatch.FailoverInputs) context.Context {
 	ctx = credentials.WithClaudeEnterpriseTurn(ctx, in.InitialDecision)
+	ctx = credentials.WithClientAppRefusalPaidFallback(ctx, in.InitialDecision)
 	return c.s.withSubscriptionFundingAuthorization(ctx, in.SubscriptionStateHeaders)
 }
 
@@ -83,6 +96,135 @@ func (subscriptionCoverage) EligibilityRefusal(ctx context.Context, model string
 
 func (subscriptionCoverage) PoolExhausted(ctx context.Context) error {
 	return credentials.SubscriptionPoolExhausted(ctx)
+}
+
+func (subscriptionCoverage) MayTryAlternative(ctx context.Context, target router.Decision, err error) bool {
+	return mayTrySubscriptionAlternative(ctx, target, err)
+}
+
+func mayTrySubscriptionAlternative(ctx context.Context, target router.Decision, err error) bool {
+	if err == nil || nonAlternativeError(err) {
+		return false
+	}
+	var abort dispatch.Abort
+	if errors.As(err, &abort) {
+		return subscriptionAlternativePoolError(ctx, target, abort.Err)
+	}
+	if subscriptionAlternativePoolError(ctx, target, err) {
+		return true
+	}
+	return providers.IsRetryable(err) ||
+		providers.IsUpstreamModelNotFound(err) ||
+		providers.IsUpstreamProviderBillingBlocked(err)
+}
+
+func nonAlternativeError(err error) bool {
+	return isContextOverflow(err) ||
+		policy.IsPolicyRejection(err) ||
+		errors.Is(err, eligibility.ErrModelIneligible) ||
+		errors.Is(err, credentials.ErrClaudeEnterpriseSubscriptionUnavailable) ||
+		errors.Is(err, credentials.ErrSubscriptionClientAppRefused) ||
+		errors.Is(err, credentials.ErrWeaveCreditsDisabled) ||
+		errors.Is(err, dispatch.ErrAuthorizationDenied) ||
+		errors.Is(err, dispatch.ErrDispatchWithoutPurpose) ||
+		errors.Is(err, dispatch.ErrTargetMismatch) ||
+		errors.Is(err, dispatch.ErrProviderNotConfigured) ||
+		errors.Is(err, ErrProviderNotConfigured) ||
+		errors.Is(err, providers.ErrNotImplemented) ||
+		errors.Is(err, billing.ErrUserMonthlySpendLimitReached) ||
+		errors.Is(err, billing.ErrSpendLimitCheckUnavailable) ||
+		translate.IsIntrinsicallyIncompatible(err)
+}
+
+func subscriptionAlternativePoolError(ctx context.Context, target router.Decision, err error) bool {
+	if errors.Is(err, credentials.ErrSubscriptionClientAppRefused) {
+		return false
+	}
+	return credentials.IsSubscriptionPoolError(err) ||
+		credentials.SubscriptionLaneRefused(err) ||
+		codexSubscriptionModelRejected(target, err) ||
+		anthropicSubscriptionModelRejected(target, err) ||
+		codexOAuthAlternativeRejected(ctx, target, err) ||
+		anthropicOAuthAlternativeRejected(ctx, target, err) ||
+		anthropicClientAppRefusalContinuable(ctx, target, err)
+}
+
+func codexSubscriptionModelRejected(target router.Decision, err error) bool {
+	return target.Provider == providers.ProviderOpenAI && credentials.CodexSubscriptionModelRejected(err)
+}
+
+func anthropicSubscriptionModelRejected(target router.Decision, err error) bool {
+	return target.Provider == providers.ProviderAnthropic && credentials.AnthropicSubscriptionModelRejected(err)
+}
+
+func codexOAuthAlternativeRejected(ctx context.Context, target router.Decision, err error) bool {
+	if !codexSubscriptionAttempt(ctx, target) {
+		return false
+	}
+	return isExplicitCodexOAuthRejection(err)
+}
+
+func codexSubscriptionAttempt(ctx context.Context, target router.Decision) bool {
+	if target.Provider != providers.ProviderOpenAI || credentials.SubscriptionAPIOnly(ctx) {
+		return false
+	}
+	if credentials.ServedOnCodexSubscription(ctx) {
+		return true
+	}
+	if creds := credentials.CredentialsFromContext(ctx); creds != nil && !creds.OAuth {
+		return false
+	}
+	return credentials.ManagedSubscriptionCanServe(ctx, target.Provider, target.Model)
+}
+
+func isExplicitCodexOAuthRejection(err error) bool {
+	var buffered *providers.UpstreamErrorResponse
+	if !errors.As(err, &buffered) {
+		return false
+	}
+	if buffered.Status != http.StatusUnauthorized && buffered.Status != http.StatusForbidden {
+		return false
+	}
+	if !gjson.ValidBytes(buffered.Body) {
+		return false
+	}
+	if gjson.GetBytes(buffered.Body, "error.type").String() == "authentication_error" {
+		return true
+	}
+	code := cmp.Or(
+		gjson.GetBytes(buffered.Body, "error.code").String(),
+		gjson.GetBytes(buffered.Body, "detail.code").String(),
+	)
+	switch code {
+	case "token_revoked", "token_expired", "token_invalidated", "invalid_token", "invalid_api_key", "account_deactivated", "deactivated_workspace":
+		return true
+	}
+	return false
+}
+
+func anthropicOAuthAlternativeRejected(ctx context.Context, target router.Decision, err error) bool {
+	return anthropicSubscriptionAttempt(ctx, target) && credentials.AnthropicOAuthCredentialRejected(err)
+}
+
+func anthropicSubscriptionAttempt(ctx context.Context, target router.Decision) bool {
+	if target.Provider != providers.ProviderAnthropic || credentials.SubscriptionAPIOnly(ctx) {
+		return false
+	}
+	if creds := credentials.CredentialsFromContext(ctx); creds != nil {
+		return creds.OAuth
+	}
+	return credentials.ManagedSubscriptionCanServe(ctx, target.Provider, target.Model)
+}
+
+func anthropicClientAppRefusalContinuable(ctx context.Context, target router.Decision, err error) bool {
+	if target.Provider != providers.ProviderAnthropic || !credentials.AnthropicClientAppRefused(ctx, err) {
+		return false
+	}
+	if !strings.HasPrefix(target.Reason, router.ReasonUserForceModel) {
+		return true
+	}
+	return !credentials.ForcedClaudeClientAppRefused(ctx, target, nil) &&
+		credentials.ClientAppRefusalPaidFallback(ctx)
 }
 
 type subscriptionLanes struct{ s *Service }
