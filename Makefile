@@ -84,12 +84,13 @@ test-statusline: ## Run the cc-statusline.sh regression tests (offline)
 	@bash install/tests/context-status_test.sh
 
 INSTALL_NPM_STAMP := install/npm/node_modules/.weave-install-tests
-INSTALL_NPM_CI = npm ci --prefix install/npm --ignore-scripts --no-audit --no-fund && touch $(INSTALL_NPM_STAMP)
+INSTALL_NPM_INSTALL = npm ci --prefix install/npm --ignore-scripts --no-audit --no-fund && touch $(INSTALL_NPM_STAMP)
 
 $(INSTALL_NPM_STAMP): install/npm/package-lock.json
-	@$(INSTALL_NPM_CI)
+	@$(INSTALL_NPM_INSTALL)
 
-setup-install-tests: $(INSTALL_NPM_STAMP) ## Install npm dependencies before running offline installer tests
+setup-install-tests: ## Install npm dependencies before running offline installer tests
+	@$(INSTALL_NPM_INSTALL)
 
 test-install: $(INSTALL_NPM_STAMP) ## Run offline installer regression tests
 	@bash install/tests/jq_bootstrap_test.sh

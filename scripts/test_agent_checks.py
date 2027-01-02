@@ -79,6 +79,7 @@ class AgentChecksTest(unittest.TestCase):
         suite = next(
             suite for suite in CHECKS.SUITES if suite.id == CHECKS.SuiteID.INSTALL
         )
+        self.assertIn("make", suite.prerequisites)
         self.assertIn("npm", suite.prerequisites)
         with patch.object(
             CHECKS.shutil, "which", return_value="available"
@@ -167,7 +168,10 @@ class AgentChecksTest(unittest.TestCase):
             )
             self.assertEqual(0, repeat.returncode, repeat.stderr)
             self.assertEqual(
-                ["ci --prefix install/npm --ignore-scripts --no-audit --no-fund"],
+                [
+                    "ci --prefix install/npm --ignore-scripts --no-audit --no-fund",
+                    "ci --prefix install/npm --ignore-scripts --no-audit --no-fund",
+                ],
                 invocations.read_text().splitlines(),
             )
             after = subprocess.run(

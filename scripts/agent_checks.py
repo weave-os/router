@@ -223,7 +223,7 @@ SUITES = (
                 "test_*.py",
             ),
         ),
-        ("bash", "node", "npm", "jq", "python3", "curl"),
+        ("bash", "make", "node", "npm", "jq", "python3", "curl"),
         note="Install npm test dependencies, then run the offline install/tests/*_test.sh scripts and pi-router Python tests.",
     ),
     Suite(
