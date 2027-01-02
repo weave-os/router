@@ -27,7 +27,11 @@ func (e *ForcedModelExcludedError) Error() string { return e.Reason }
 
 func (e *ForcedModelExcludedError) Unwrap() []error {
 	if e.CreditsDisabled {
-		return []error{ErrForcedModelExcluded, e.FundingError}
+		fundingErr := e.FundingError
+		if fundingErr == nil {
+			fundingErr = credentials.ErrWeaveCreditsDisabled
+		}
+		return []error{ErrForcedModelExcluded, fundingErr}
 	}
 	return []error{ErrForcedModelExcluded}
 }
