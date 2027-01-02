@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"weave-os/router/internal/analytics"
 	"weave-os/router/internal/auth"
 	"weave-os/router/internal/postgres"
 	"weave-os/router/internal/telemetry/turnrecord"
@@ -51,9 +52,15 @@ func TestDashboardCredentialSourceAgainstPostgres(t *testing.T) {
 	repo := postgres.NewTelemetryRepo(tx)
 	from := time.Date(2026, time.January, 15, 10, 0, 0, 0, time.UTC)
 	to := from.Add(time.Hour)
+	const overageHeaders = `{"anthropic-ratelimit-unified-representative-claim":"overage","anthropic-ratelimit-unified-overage-in-use":"true"}`
+	const claimOnlyHeaders = `{"anthropic-ratelimit-unified-representative-claim":"overage"}`
+	const includedOverageHeaders = `{"anthropic-ratelimit-unified-representative-claim":"seven_day_overage_included","anthropic-ratelimit-unified-overage-in-use":"true"}`
 	sources := []struct {
 		name                  string
 		inputCost, outputCost float64
+		status                int32
+		headers               []byte
+		errorClass            turnrecord.TurnErrorClass
 	}{
 		{name: "", inputCost: 0.04, outputCost: 0.06},
 		{name: "client", inputCost: 0.08, outputCost: 0.12},
@@ -61,6 +68,11 @@ func TestDashboardCredentialSourceAgainstPostgres(t *testing.T) {
 		{name: "subscription", inputCost: 0.02, outputCost: 0.03},
 		{name: "codex_subscription", inputCost: 0.024, outputCost: 0.036},
 		{name: "subscription_overage", inputCost: 0.16, outputCost: 0.24},
+		{name: "subscription", inputCost: 0.60, outputCost: 0.40, status: 200, headers: []byte(overageHeaders)},
+		{name: "subscription", inputCost: 0.01, outputCost: 0.01, status: 200, headers: []byte(claimOnlyHeaders)},
+		{name: "subscription", inputCost: 0.02, outputCost: 0.03, status: 200, headers: []byte(includedOverageHeaders)},
+		{name: "subscription", inputCost: 0.02, outputCost: 0.01, status: 500},
+		{name: "subscription", inputCost: 0.02, outputCost: 0.02, errorClass: turnrecord.TurnErrorTimeout},
 	}
 	for i, source := range sources {
 		require.NoError(t, repo.InsertRequestTelemetry(ctx, turnrecord.InsertTelemetryParams{
@@ -72,13 +84,20 @@ func TestDashboardCredentialSourceAgainstPostgres(t *testing.T) {
 			RequestedModel:      "test-model",
 			DecisionModel:       "test-model",
 			DecisionProvider:    "test-provider",
+			DecisionReason:      "usage_bypass",
 			CredentialSource:    source.name,
+			UpstreamStatusCode:  source.status,
+			UnifiedLimitHeaders: source.headers,
+			ErrorClass:          source.errorClass,
 			InputTokens:         1000,
 			OutputTokens:        100,
 			ActualInputCostUSD:  source.inputCost,
 			ActualOutputCostUSD: source.outputCost,
 		}), "insert telemetry for credential source %q", source.name)
 	}
+	var recordedAt time.Time
+	require.NoError(t, tx.QueryRow(ctx, "SELECT transaction_timestamp()").Scan(&recordedAt))
+	checkFundingAcrossUsageReaders(t, ctx, tx, installation, recordedAt)
 
 	t.Run("dashboard facts", func(t *testing.T) {
 		facts, err := repo.GetTelemetryDashboardFacts(ctx, installation.ID, from, to, "hour")
@@ -102,6 +121,40 @@ func TestDashboardCredentialSourceAgainstPostgres(t *testing.T) {
 			facts = append(facts, row.TelemetryDashboardFact)
 		}
 		requireDashboardCredentialTotals(t, facts)
+	})
+}
+
+func checkFundingAcrossUsageReaders(t *testing.T, ctx context.Context, tx pgx.Tx, installation *auth.Installation, recordedAt time.Time) {
+	t.Helper()
+	from, to := recordedAt.Add(-time.Minute), recordedAt.Add(time.Minute)
+	t.Run("management usage", func(t *testing.T) {
+		rows, err := postgres.NewUsageRepo(tx).GetUsageRows(ctx, analytics.UsageQuery{
+			OrganizationID: installation.ExternalID, Start: from, End: to, Limit: 20,
+		})
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		require.EqualValues(t, 11, rows[0].Requests)
+		require.EqualValues(t, 4, rows[0].SubscriptionRequests)
+		require.EqualValues(t, 2_070_000, rows[0].CostUSDMicros)
+	})
+	t.Run("analytics export", func(t *testing.T) {
+		rows, err := postgres.NewAnalyticsRepo(tx).GetRoutingDecisions(ctx, analytics.Query{
+			InstallationID: installation.ID, From: from, To: to, Limit: 20,
+		})
+		require.NoError(t, err)
+		require.Len(t, rows, 11)
+		var included int
+		var billed float64
+		for _, row := range rows {
+			if row.SubscriptionServed {
+				included++
+			}
+			require.NotNil(t, row.ActualInputCostUSD)
+			require.NotNil(t, row.ActualOutputCostUSD)
+			billed += *row.ActualInputCostUSD + *row.ActualOutputCostUSD
+		}
+		require.Equal(t, 4, included)
+		require.InDelta(t, 2.07, billed, 0.000001)
 	})
 }
 
@@ -137,9 +190,11 @@ func requireDashboardCredentialTotals(t *testing.T, facts []turnrecord.Telemetry
 		}
 	}
 	require.NotNil(t, other)
-	require.EqualValues(t, 4, other.RequestCount, "non-subscription requests")
-	require.InDelta(t, 1.0, other.ActualCostUSD, 0.000001, "non-subscription cost in USD")
+	require.EqualValues(t, 7, other.RequestCount, "non-included requests")
+	require.InDelta(t, 2.07, other.ActualCostUSD, 0.000001, "non-included cost in USD")
+	require.Equal(t, "utility", other.DecisionType)
 	require.NotNil(t, subscription)
-	require.EqualValues(t, 2, subscription.RequestCount, "subscription requests")
-	require.InDelta(t, 0.11, subscription.ActualCostUSD, 0.000001, "subscription cost in USD")
+	require.EqualValues(t, 4, subscription.RequestCount, "included subscription requests")
+	require.InDelta(t, 0.18, subscription.ActualCostUSD, 0.000001, "included subscription cost in USD")
+	require.Equal(t, "subscription_bypass", subscription.DecisionType)
 }
