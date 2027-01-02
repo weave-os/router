@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"weave-os/router/internal/providers"
 	"weave-os/router/internal/telemetry/turnrecord"
 )
 
@@ -74,7 +75,7 @@ func MetricsDrillDownHandler(queries turnrecord.Queries) gin.HandlerFunc {
 		})
 		facts := make([]turnrecord.TelemetryDashboardFact, 0, len(rows))
 		for _, row := range rows {
-			facts = append(facts, row.TelemetryDashboardFact)
+			facts = append(facts, withTokenBasis(row))
 		}
 		comparisonModel, comparisonModels := comparisonSavings(facts)
 		c.JSON(http.StatusOK, dashboardDrillDownResponse{
@@ -138,7 +139,7 @@ func drillDownPeople(rows []turnrecord.TelemetryDrillDownRow) []dashboardDrillDo
 			DecisionModel:        row.DecisionModel,
 			Providers:            row.Providers,
 			CatalogCostUSD:       billedCost(row.TelemetryDashboardFact),
-			ComparisonCostUSD:    comparisonCost(row.TelemetryDashboardFact),
+			ComparisonCostUSD:    comparisonCost(withTokenBasis(row)),
 			Requests:             row.RequestCount,
 			SubscriptionRequests: subscriptionRequests,
 		})
@@ -171,4 +172,19 @@ func drillDownPeople(rows []turnrecord.TelemetryDrillDownRow) []dashboardDrillDo
 		return cmp.Compare(personCost(b), personCost(a))
 	})
 	return out
+}
+
+func withTokenBasis(row turnrecord.TelemetryDrillDownRow) turnrecord.TelemetryDashboardFact {
+	fact := row.TelemetryDashboardFact
+	if !row.ProvidersRecorded || len(row.Providers) == 0 {
+		return fact
+	}
+	anthropicBasis := providers.FamilyFor(row.Providers[0]) == providers.FamilyAnthropic
+	for _, provider := range row.Providers[1:] {
+		if (providers.FamilyFor(provider) == providers.FamilyAnthropic) != anthropicBasis {
+			return fact
+		}
+	}
+	fact.DecisionProvider = row.Providers[0]
+	return fact
 }
