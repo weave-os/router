@@ -1,6 +1,8 @@
 package providers
 
 import (
+	"errors"
+	"net/http"
 	"strings"
 	"sync"
 )
@@ -8,8 +10,10 @@ import (
 const versionSegment = "/v1"
 
 type GatewayVersionMemo struct {
-	learned sync.Map
+	preferAlternate sync.Map
 }
+
+type gatewayVersionRoute struct{ baseURL, suffix string }
 
 func (m *GatewayVersionMemo) URLs(baseURL, suffix string) []string {
 	primary := baseURL + suffix
@@ -17,14 +21,23 @@ func (m *GatewayVersionMemo) URLs(baseURL, suffix string) []string {
 	if alt == "" {
 		return []string{primary}
 	}
-	if _, ok := m.learned.Load(baseURL); ok {
+	if _, ok := m.preferAlternate.Load(gatewayVersionRoute{baseURL, suffix}); ok {
 		return []string{alt, primary}
 	}
 	return []string{primary, alt}
 }
 
-func (m *GatewayVersionMemo) Learn(baseURL string) {
-	m.learned.Store(baseURL, struct{}{})
+func (m *GatewayVersionMemo) Learn(baseURL, suffix, workingURL string, probeErr error) {
+	var response *UpstreamErrorResponse
+	if probeErr != nil && (!errors.As(probeErr, &response) || response.Status == http.StatusNotFound) {
+		return
+	}
+	route := gatewayVersionRoute{baseURL, suffix}
+	if workingURL == baseURL+suffix {
+		m.preferAlternate.Delete(route)
+		return
+	}
+	m.preferAlternate.Store(route, struct{}{})
 }
 
 func altVersionedURL(baseURL, suffix string) string {
