@@ -34,6 +34,7 @@ func (e *RequestEnvelope) TranslationRequirements(endpoint router.TranslationEnd
 		req.CitationsOrSearch = len(e.NativeServerTools()) > 0
 	case FormatGemini:
 		req.SourceFormat = router.WireFormatGemini
+		req.GeminiCandidateCountRequiresNative = geminiCandidateCountRequiresNative(jsonpath.ParseBytes(e.body))
 		req.NativeOnly = geminiReferencesCachedContent(jsonpath.ParseBytes(e.body))
 		req.ReasoningSignature = containsKey(e.body, "thoughtSignature") || containsKey(e.body, "thought_signature")
 		req.StructuredOutput = geminiStructuredOutput(e.body)
@@ -42,6 +43,23 @@ func (e *RequestEnvelope) TranslationRequirements(endpoint router.TranslationEnd
 	case FormatOpenAIResponses:
 	}
 	return req
+}
+
+func geminiCandidateCountRequiresNative(root jsonpath.Result) bool {
+	requiresNative := false
+	root.ForEach(func(key, config jsonpath.Result) bool {
+		if key.Str != "generationConfig" && key.Str != "generation_config" {
+			return true
+		}
+		config.ForEach(func(key, count jsonpath.Result) bool {
+			if key.Str == "candidateCount" || key.Str == "candidate_count" {
+				requiresNative = count.Type != jsonpath.Number || !geminiJSONNumbersEqual(count.Raw, "1")
+			}
+			return !requiresNative
+		})
+		return !requiresNative
+	})
+	return requiresNative
 }
 
 func hasContentType(body []byte, typ string) bool {

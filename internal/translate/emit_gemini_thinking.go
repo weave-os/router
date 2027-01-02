@@ -1,6 +1,24 @@
 package translate
 
-import "weave-os/router/internal/router"
+import (
+	"errors"
+
+	"weave-os/router/internal/jsonpath"
+	"weave-os/router/internal/router"
+)
+
+var ErrGeminiGenerationConfigAmbiguous = errors.New("ambiguous Gemini generation config")
+
+func setGeminiForcedThinking(body []byte, thinking string) ([]byte, error) {
+	if jsonpath.GetBytes(body, "generation_config").Exists() {
+		return mergeGeminiGenerationConfig(jsonpath.ParseBytes(body), thinking)
+	}
+	body, err := jsonpath.DeleteBytes(body, "generationConfig.thinking_config")
+	if err != nil {
+		return nil, err
+	}
+	return jsonpath.SetRawBytes(body, "generationConfig.thinkingConfig", []byte(thinking))
+}
 
 func thinkingConfigRaw(effort, model string) string {
 	if usesGemini3Contract(model) {
