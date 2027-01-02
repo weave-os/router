@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"weave-os/router/internal/observability"
 	"weave-os/router/internal/postgres"
 	"weave-os/router/internal/router/sessionpin"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func runSessionPinSweep(ctx context.Context, store sessionpin.Store) {
@@ -59,4 +62,30 @@ func runEscalationSweep(ctx context.Context, store escalationStateSweeper) {
 			cancel()
 		}
 	}
+}
+
+func runOrgMonthlySpendReservationSweep(ctx context.Context, sweeper *postgres.OrgMonthlySpendReservationSweeper) {
+	ticker := time.NewTicker(15 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			sweepCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			reclaimed, err := sweeper.SweepExpired(sweepCtx)
+			if err != nil {
+				observability.FromContext(ctx).Error("Org monthly spend reservation sweep failed", "err", err)
+			} else if reclaimed > 0 {
+				observability.FromContext(ctx).Info("Reclaimed stranded org monthly spend reservations", "reservations", reclaimed)
+			}
+			cancel()
+		}
+	}
+}
+
+func startOrgMonthlySpendReservationSweep(logger *slog.Logger, pool *pgxpool.Pool) {
+	safeGo(logger, "org-monthly-spend-reservation-sweep", func() {
+		runOrgMonthlySpendReservationSweep(context.Background(), postgres.NewOrgMonthlySpendReservationSweeper(pool))
+	})
 }

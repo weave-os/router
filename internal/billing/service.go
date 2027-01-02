@@ -12,6 +12,8 @@ import (
 	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/subscriptions/entitlement"
+
+	"github.com/google/uuid"
 )
 
 type hasOverrideContextKeyT struct{}
@@ -185,6 +187,48 @@ func (s *Service) CheckOrgMonthlySpend(ctx context.Context, organizationID strin
 		return MonthlySpendResult{}, err
 	}
 	return MonthlySpendResult{SpentMicros: spent, LimitMicros: limit}, nil
+}
+
+type OrgMonthlySpendReservation struct {
+	Capped         bool
+	Reserved       bool
+	ClaimedMicros  int64
+	SpentMicros    int64
+	LimitMicros    int64
+	Bucket         time.Time
+	OrganizationID string
+	ReservationID  uuid.UUID
+}
+
+func (r OrgMonthlySpendReservation) LimitReached() bool {
+	return r.Capped && !r.Reserved
+}
+
+func (s *Service) ReserveOrgMonthlySpend(ctx context.Context, organizationID string, boundMicros int64) (OrgMonthlySpendReservation, error) {
+	out, err := s.repo.ReserveOrgMonthlySpend(ctx, organizationID, boundMicros)
+	if err != nil {
+		return OrgMonthlySpendReservation{}, err
+	}
+	res := OrgMonthlySpendReservation{
+		Capped:         out.HasCap,
+		Reserved:       out.Reserved,
+		ClaimedMicros:  out.ClaimedMicros,
+		SpentMicros:    out.SpentMicros,
+		Bucket:         out.Bucket,
+		OrganizationID: organizationID,
+		ReservationID:  out.ReservationID,
+	}
+	if out.LimitUsdMicros != nil {
+		res.LimitMicros = *out.LimitUsdMicros
+	}
+	return res, nil
+}
+
+func (s *Service) ReleaseOrgMonthlySpend(ctx context.Context, reservationID uuid.UUID) error {
+	if reservationID == uuid.Nil {
+		return nil
+	}
+	return s.repo.ReleaseOrgMonthlySpend(ctx, reservationID)
 }
 
 type DebitInferenceParams struct {

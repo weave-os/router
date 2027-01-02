@@ -14,7 +14,7 @@ import (
 )
 
 // Regression: a reasoning model with no catalog MaxOutputTokens and no
-// modelMaxOutputTokens entry fell back to the 8192 default, so a Claude Code
+// catalog.outputTokenCaps entry fell back to the 8192 default, so a Claude Code
 // request asking for 32000 was clamped and spent the whole budget reasoning.
 func TestAnthropicToOpenAIChat_CatalogOutputCapNotDefaultClamped(t *testing.T) {
 	cases := []struct {

@@ -155,6 +155,105 @@ func (r *BillingRepo) GetOrgMonthlySpendAndLimit(ctx context.Context, organizati
 	return row.SpentUsdMicros, row.OrgLimitUsdMicros, nil
 }
 
+func (r *BillingRepo) ReserveOrgMonthlySpend(ctx context.Context, organizationID string, boundMicros int64) (billing.OrgMonthlySpendReservationRow, error) {
+	limitMicros, hasCap, err := r.orgMonthlyLimit(ctx, organizationID)
+	if err != nil || !hasCap {
+		return billing.OrgMonthlySpendReservationRow{HasCap: false}, err
+	}
+	var (
+		claimed      int64
+		spent        int64
+		reservedHeld int64
+		reserved     bool
+		bucket       time.Time
+		reservation  uuid.UUID
+	)
+	beginner, ok := r.tx.(interface {
+		Begin(ctx context.Context) (pgx.Tx, error)
+	})
+	if !ok {
+		return billing.OrgMonthlySpendReservationRow{}, errors.New("org monthly spend reservation requires a transactional handle")
+	}
+	err = pgx.BeginFunc(ctx, beginner, func(tx pgx.Tx) error {
+		q := dbbudget.Queries(tx)
+		if err := q.CreateOrgMonthlySpendRowIfMissing(ctx, organizationID); err != nil {
+			return err
+		}
+		row, err := q.GetOrgMonthlySpendForUpdate(ctx, organizationID)
+		if err != nil {
+			return err
+		}
+		spent = row.SpentUsdMicros
+		reservedHeld = row.ReservedUsdMicros
+		bucket = row.Month.Time
+		remaining := limitMicros - row.SpentUsdMicros - row.ReservedUsdMicros
+		if remaining <= 0 || (remaining < boundMicros && row.ReservedUsdMicros > 0) {
+			return nil
+		}
+		claimed = min(boundMicros, remaining)
+		if claimed <= 0 {
+			claimed = 1
+		}
+		if claimed > remaining {
+			claimed = remaining
+		}
+		if err := q.AddOrgMonthlySpendReservation(ctx, sqlc.AddOrgMonthlySpendReservationParams{
+			OrganizationID: organizationID,
+			AmountMicros:   claimed,
+			Month:          row.Month,
+		}); err != nil {
+			return err
+		}
+		reservationID, err := q.InsertOrgMonthlySpendReservation(ctx, sqlc.InsertOrgMonthlySpendReservationParams{
+			OrganizationID: organizationID,
+			Month:          row.Month,
+			AmountMicros:   claimed,
+		})
+		if err != nil {
+			return err
+		}
+		reservation = reservationID
+		reservedHeld += claimed
+		reserved = true
+		return nil
+	})
+	if err != nil {
+		return billing.OrgMonthlySpendReservationRow{}, err
+	}
+	return billing.OrgMonthlySpendReservationRow{
+		HasCap:         true,
+		Reserved:       reserved,
+		ClaimedMicros:  claimed,
+		SpentMicros:    spent,
+		ReservedMicros: reservedHeld,
+		LimitUsdMicros: &limitMicros,
+		Bucket:         bucket,
+		ReservationID:  reservation,
+	}, nil
+}
+
+func (r *BillingRepo) orgMonthlyLimit(ctx context.Context, organizationID string) (int64, bool, error) {
+	limit, err := dbbudget.Queries(r.tx).GetOrgMonthlyLimitValue(ctx, organizationID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, false, nil
+		}
+		return 0, false, err
+	}
+	if limit == nil {
+		return 0, false, nil
+	}
+	return *limit, true, nil
+}
+
+func (r *BillingRepo) ReleaseOrgMonthlySpend(ctx context.Context, reservationID uuid.UUID) error {
+	_, err := dbbudget.Queries(r.tx).ReleaseOrgMonthlySpendReservation(ctx, reservationID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	return err
+}
+
 func (r *BillingRepo) GetAutopayConfig(ctx context.Context, owner billing.Owner) (bool, int64, error) {
 	if err := owner.Validate(); err != nil {
 		return false, 0, err

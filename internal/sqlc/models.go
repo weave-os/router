@@ -960,10 +960,20 @@ type RouterOrganizationCreditLedger struct {
 }
 
 type RouterOrganizationMonthlySpend struct {
-	OrganizationID string
-	Month          pgtype.Date
-	SpentUsdMicros int64
-	UpdatedAt      pgtype.Timestamptz
+	OrganizationID    string
+	Month             pgtype.Date
+	SpentUsdMicros    int64
+	UpdatedAt         pgtype.Timestamptz
+	ReservedUsdMicros int64
+}
+
+type RouterOrganizationMonthlySpendReservation struct {
+	ReservationID   uuid.UUID
+	OrganizationID  string
+	Month           pgtype.Date
+	AmountUsdMicros int64
+	ClaimedAt       pgtype.Timestamptz
+	ReleasedAt      pgtype.Timestamptz
 }
 
 type RouterOrganizationSpendLimit struct {
