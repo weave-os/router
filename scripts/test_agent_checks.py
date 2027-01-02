@@ -120,33 +120,71 @@ class AgentChecksTest(unittest.TestCase):
             (root / "Makefile").write_bytes(
                 (Path(__file__).resolve().parents[1] / "Makefile").read_bytes()
             )
-            package_lock = root / "install/npm/package-lock.json"
-            package_lock.parent.mkdir(parents=True)
-            package_lock.write_text("{}\n")
+            package = root / "install/npm/package.json"
+            package.parent.mkdir(parents=True)
+            package.write_text("{}\n")
+            (root / "install/npm/package-lock.json").write_text("{}\n")
             fake_bin = root / "bin"
             fake_bin.mkdir()
             invocations = root / "npm-invocations"
+            installed = root / "npm-installed"
             npm = fake_bin / "npm"
             npm.write_text(
                 "#!/bin/sh\n"
-                '[ "$1" = ci ] || exit 2\n'
                 'printf \'%s\\n\' "$*" >> "$NPM_INVOCATIONS"\n'
-                "mkdir -p install/npm/node_modules\n"
+                'case "$1" in\n'
+                '  ls) [ -f "$NPM_INSTALLED" ] && exit 0; exit 1 ;;\n'
+                '  ci) : > "$NPM_INSTALLED"; exit 0 ;;\n'
+                '  *) exit 2 ;;\n'
+                "esac\n"
             )
             npm.chmod(0o755)
             env = os.environ | {
                 "PATH": f"{fake_bin}:{os.environ['PATH']}",
                 "NPM_INVOCATIONS": str(invocations),
+                "NPM_INSTALLED": str(installed),
             }
-            before = subprocess.run(
+            dry = subprocess.run(
                 ["make", "-n", "test-install"],
                 cwd=root,
                 env=env,
                 capture_output=True,
                 text=True,
             )
-            self.assertEqual(0, before.returncode, before.stderr)
-            self.assertIn("npm ci --prefix install/npm", before.stdout)
+            self.assertEqual(0, dry.returncode, dry.stderr)
+            self.assertIn("npm ls --prefix install/npm --depth=0", dry.stdout)
+            self.assertIn("npm ci --prefix install/npm", dry.stdout)
+            first = subprocess.run(
+                ["make", "install-test-deps"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(0, first.returncode, first.stderr)
+            self.assertEqual(
+                [
+                    "ls --prefix install/npm --depth=0",
+                    "ci --prefix install/npm --ignore-scripts --no-audit --no-fund",
+                ],
+                invocations.read_text().splitlines(),
+            )
+            again = subprocess.run(
+                ["make", "install-test-deps"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(0, again.returncode, again.stderr)
+            self.assertEqual(
+                [
+                    "ls --prefix install/npm --depth=0",
+                    "ci --prefix install/npm --ignore-scripts --no-audit --no-fund",
+                    "ls --prefix install/npm --depth=0",
+                ],
+                invocations.read_text().splitlines(),
+            )
             setup = subprocess.run(
                 ["make", "setup-install-tests"],
                 cwd=root,
@@ -156,44 +194,14 @@ class AgentChecksTest(unittest.TestCase):
             )
             self.assertEqual(0, setup.returncode, setup.stderr)
             self.assertEqual(
-                ["ci --prefix install/npm --ignore-scripts --no-audit --no-fund"],
-                invocations.read_text().splitlines(),
-            )
-            repeat = subprocess.run(
-                ["make", "setup-install-tests"],
-                cwd=root,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(0, repeat.returncode, repeat.stderr)
-            self.assertEqual(
                 [
+                    "ls --prefix install/npm --depth=0",
                     "ci --prefix install/npm --ignore-scripts --no-audit --no-fund",
+                    "ls --prefix install/npm --depth=0",
                     "ci --prefix install/npm --ignore-scripts --no-audit --no-fund",
                 ],
                 invocations.read_text().splitlines(),
             )
-            after = subprocess.run(
-                ["make", "-n", "test-install"],
-                cwd=root,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(0, after.returncode, after.stderr)
-            self.assertNotIn("npm ci --prefix install/npm", after.stdout)
-            future = time.time() + 5
-            os.utime(package_lock, (future, future))
-            changed = subprocess.run(
-                ["make", "-n", "test-install"],
-                cwd=root,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(0, changed.returncode, changed.stderr)
-            self.assertIn("npm ci --prefix install/npm", changed.stdout)
 
     def test_new_execution_boundaries_require_smoke(self):
         for path in (
