@@ -579,6 +579,8 @@ func main() {
 	allowedModelsHeader := config.GetOr("ROUTER_ALLOWED_MODELS_HEADER", "false") == "true"
 	committedStreamArmDemotion := config.GetOr("ROUTER_COMMITTED_STREAM_ARM_DEMOTION", "false") == "true"
 	rescuedFailureArmDemotion := config.GetOr("ROUTER_RESCUED_FAILURE_ARM_DEMOTION", "false") == "true"
+	maxMonthlyFlag, _ := flags.Lookup(flags.KeyMaxMonthlyOnly)
+	maxMonthlyOnly := config.GetOr(maxMonthlyFlag.EnvVar, "false") == "true"
 	transientRateLimit := config.GetOr("ROUTER_TRANSIENT_RATE_LIMIT", "false") == "true"
 	rateLimitCooldownSeconds := parseEnvInt("ROUTER_RATE_LIMIT_COOLDOWN_SECONDS", proxy.DefaultRateLimitCooldownSeconds)
 	providerOverloaded := config.GetOr("ROUTER_PROVIDER_OVERLOADED", "true") == "true"
@@ -845,10 +847,6 @@ func main() {
 		flags.KeyEscalationXGBoostShadowEnabled:       boolDefault(false),
 		flags.KeyEscalationXGBoostShadowMarkerEnabled: boolDefault(false),
 		flags.KeyEscalationXGBoostEpoch:               "0",
-		flags.KeySubscriptionPlanAwareRouting:         boolDefault(false),
-		flags.KeyClaudeEnterpriseOnly:                 boolDefault(true),
-		flags.KeySubscriptionExhaustedOpenRouterOnly:  boolDefault(false),
-		flags.KeyPlanUserClusterLists:                 boolDefault(false),
 		flags.KeyTurnSignalCapture:                    boolDefault(turnSignalCaptureEnabled),
 		flags.KeyPlannerEnabled:                       boolDefault(continuityConfig.PlannerEnabled),
 		flags.KeyScoreToolResultTurns:                 boolDefault(continuityConfig.ScoreToolResultTurns),
@@ -876,7 +874,7 @@ func main() {
 		flags.KeyCyberRefusalRetry:                    boolDefault(cyberRefusalRetry),
 		flags.KeyCyberRefusalFallback:                 cyberRefusalFallbackModel,
 		flags.KeyAnthropicServerFallback:              boolDefault(anthropicServerSideFallback),
-	}, hardPinExplore, ccOrchToolsCrossVendor, escapeNormalize, continuityConfig.Planner))
+	}, hardPinExplore, ccOrchToolsCrossVendor, escapeNormalize, maxMonthlyOnly, continuityConfig.Planner))
 
 	escalationStore := postgres.NewEscalationRepo(pool)
 	escalationDashboardStore := postgres.NewEscalationDashboardRepo(pool)
@@ -1013,7 +1011,7 @@ func main() {
 	if policyPinEnabled {
 		logger.Info("Policy pin header enabled", "header", middleware.PolicyPinOverrideHeader)
 	}
-	subscriberAllowanceSvc, billingSvc := newSubscriberAllowance(logger, pool, billingSvc)
+	subscriberAllowanceSvc, billingSvc := newSubscriberAllowance(logger, pool, billingSvc, maxMonthlyOnly)
 	var testPlans *policyregistry.TestPlanTools
 	if testPlansEnabled {
 		if servingAdmission == nil || billingSvc == nil {

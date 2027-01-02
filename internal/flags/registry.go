@@ -1,6 +1,6 @@
 package flags
 
-const RegistryVersion = 42
+const RegistryVersion = 43
 
 var Registry = []Definition{
 	{Key: KeyEscalationActiveClassifier, Kind: KindString, Description: "Active escalation classifier: none, xgb, switchyard_llm_v1, or llm_escalation. Absent preserves legacy XGB flags.", OrgOverridable: true},
@@ -197,6 +197,13 @@ var Registry = []Definition{
 		Kind:           KindBool,
 		Description:    "Withdraw the primary model from a session's automatic selection after an upstream response-header timeout, whether or not a model rescue ran, or after another pre-commit failure followed by a same-cluster sibling rescue. Off by default.",
 		OrgOverridable: true,
+	},
+	{
+		Key:            KeyMaxMonthlyOnly,
+		EnvVar:         "ROUTER_MAX_MONTHLY_ONLY",
+		Kind:           KindBool,
+		Description:    "Enforce only the projected billing-period allowance for Max. Off by default. Router subscriptions release flag until the Max pricing decision.",
+		OrgOverridable: false,
 	},
 	{
 		Key:            KeyTransientRateLimit,

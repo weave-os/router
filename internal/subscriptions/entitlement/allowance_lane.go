@@ -1,6 +1,10 @@
 package entitlement
 
-import "weave-os/router/internal/subscriptionlane"
+import (
+	"time"
+
+	"weave-os/router/internal/subscriptionlane"
+)
 
 var spentAllowancePeriods = map[subscriptionlane.Allowance]PeriodKind{
 	subscriptionlane.AllowanceBillingSpent: PeriodKindBilling,
@@ -8,20 +12,28 @@ var spentAllowancePeriods = map[subscriptionlane.Allowance]PeriodKind{
 	subscriptionlane.AllowanceSixHourSpent: PeriodKindSixHour,
 }
 
-func spentWindow(usage Usage) (bool, PeriodKind) {
+func spentWindow(usage Usage, billing, weekly, sixHour Period, monthlyOnly bool) (PeriodKind, time.Time) {
+	var resetsAt time.Time
 	allowance := subscriptionlane.AllowanceUnspent
-	for _, window := range [...]struct {
+	windows := []struct {
+		end   time.Time
 		usage WindowUsage
 		on    subscriptionlane.AllowanceEvent
 	}{
-		{usage: usage.Billing, on: subscriptionlane.BillingWindowSpent},
-		{usage: usage.Weekly, on: subscriptionlane.WeeklyWindowSpent},
-		{usage: usage.SixHour, on: subscriptionlane.SixHourWindowSpent},
-	} {
+		{end: billing.End, usage: usage.Billing, on: subscriptionlane.BillingWindowSpent},
+		{end: weekly.End, usage: usage.Weekly, on: subscriptionlane.WeeklyWindowSpent},
+		{end: sixHour.End, usage: usage.SixHour, on: subscriptionlane.SixHourWindowSpent},
+	}
+	if monthlyOnly {
+		windows = windows[:1]
+	}
+	for _, window := range windows {
 		if window.usage.ConsumedUsdMicros() >= window.usage.LimitUsdMicros {
+			if window.end.After(resetsAt) {
+				resetsAt = window.end
+			}
 			allowance = subscriptionlane.StepAllowance(allowance, window.on)
 		}
 	}
-	kind, spent := spentAllowancePeriods[allowance]
-	return spent, kind
+	return spentAllowancePeriods[allowance], resetsAt
 }

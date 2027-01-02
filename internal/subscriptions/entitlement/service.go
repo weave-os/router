@@ -42,13 +42,19 @@ type Admission struct {
 }
 
 type Service struct {
-	entitlements EntitlementRepository
-	allowances   AllowanceRepository
-	now          func() time.Time
+	entitlements   EntitlementRepository
+	allowances     AllowanceRepository
+	now            func() time.Time
+	maxMonthlyOnly bool
 }
 
 func NewService(entitlements EntitlementRepository, allowances AllowanceRepository) *Service {
 	return &Service{entitlements: entitlements, allowances: allowances, now: time.Now}
+}
+
+func (s *Service) WithMaxMonthlyOnly(enabled bool) *Service {
+	s.maxMonthlyOnly = enabled
+	return s
 }
 
 func (s *Service) WithClock(now func() time.Time) *Service {
@@ -83,23 +89,19 @@ func (s *Service) Admit(ctx context.Context, subscriberID SubscriberID) (Admissi
 	if err != nil {
 		return Admission{}, fmt.Errorf("read subscriber allowance usage: %w", err)
 	}
-	weeklyLimit := WeeklyAllowanceUsdMicros(current.NominalMonthlyAllowanceUsdMicros, current.BillingPeriod, weekly)
-	sixHourLimit := SixHourAllowanceUsdMicros(current.NominalMonthlyAllowanceUsdMicros, current.BillingPeriod, sixHour)
+	monthlyOnly := s.maxMonthlyOnly && current.Plan == PlanMax
 	usage.Billing.LimitUsdMicros = current.MonthlyAllowanceUsdMicros
-	usage.Weekly.LimitUsdMicros = weeklyLimit
-	usage.SixHour.LimitUsdMicros = sixHourLimit
+	if monthlyOnly {
+		usage.Weekly.LimitUsdMicros = current.MonthlyAllowanceUsdMicros
+		priorPeriodSpend := max(0, usage.SixHour.ConsumedUsdMicros()-usage.Billing.ConsumedUsdMicros())
+		usage.SixHour.LimitUsdMicros = current.MonthlyAllowanceUsdMicros + priorPeriodSpend
+	} else {
+		usage.Weekly.LimitUsdMicros = WeeklyAllowanceUsdMicros(current.NominalMonthlyAllowanceUsdMicros, current.BillingPeriod, weekly)
+		usage.SixHour.LimitUsdMicros = SixHourAllowanceUsdMicros(current.NominalMonthlyAllowanceUsdMicros, current.BillingPeriod, sixHour)
+	}
 
-	if exhausted, kind := spentWindow(usage); exhausted {
-		var resetsAt time.Time
-		for _, window := range []struct {
-			usage WindowUsage
-			end   time.Time
-		}{{usage.Billing, current.BillingPeriod.End}, {usage.Weekly, weekly.End}, {usage.SixHour, sixHour.End}} {
-			if window.usage.ConsumedUsdMicros() >= window.usage.LimitUsdMicros && window.end.After(resetsAt) {
-				resetsAt = window.end
-			}
-		}
-		return Admission{Outcome: AdmissionExhausted, Plan: current.Plan, ExhaustedPeriod: kind, ResetsAt: resetsAt, Usage: usage}, nil
+	if exhaustedPeriod, resetsAt := spentWindow(usage, current.BillingPeriod, weekly, sixHour, monthlyOnly); exhaustedPeriod != "" {
+		return Admission{Outcome: AdmissionExhausted, Plan: current.Plan, ExhaustedPeriod: exhaustedPeriod, ResetsAt: resetsAt, Usage: usage}, nil
 	}
 	return Admission{
 		Outcome: AdmissionCovered,
@@ -114,8 +116,8 @@ func (s *Service) Admit(ctx context.Context, subscriberID SubscriberID) (Admissi
 			WeeklyPeriod:          weekly,
 			SixHourPeriod:         sixHour,
 			BillingLimitUsdMicros: current.MonthlyAllowanceUsdMicros,
-			WeeklyLimitUsdMicros:  weeklyLimit,
-			SixHourLimitUsdMicros: sixHourLimit,
+			WeeklyLimitUsdMicros:  usage.Weekly.LimitUsdMicros,
+			SixHourLimitUsdMicros: usage.SixHour.LimitUsdMicros,
 			BillingUsedUsdMicros:  usage.Billing.ConsumedUsdMicros(),
 			WeeklyUsedUsdMicros:   usage.Weekly.ConsumedUsdMicros(),
 			SixHourUsedUsdMicros:  usage.SixHour.ConsumedUsdMicros(),

@@ -16,7 +16,7 @@ scope (`WithProductScope`) is stamped separately from allowance coverage
 
 ## Enforcement windows
 
-Three windows are enforced together, all derived from the plan's nominal
+By default three windows are enforced together, all derived from the plan's nominal
 monthly allowance so a mid-period plan change grants the target plan's whole
 window immediately while usage already booked keeps counting:
 
@@ -33,6 +33,18 @@ window immediately while usage already booked keeps counting:
 
 Integer remainders go to the earliest windows one micro each, so a window's cap
 does not depend on when it is read.
+
+Router subscriptions owns the default-off `ROUTER_MAX_MONTHLY_ONLY` release
+flag until the Max pricing decision. When enabled, only the projected billing
+allowance gates Max and its reset is the billing period end. Boost keeps all
+three gates. Settlement still records all three counters, using the billing
+allowance as the reference amount for the shorter Max windows. When a fixed
+six-hour bucket straddles renewal, its reference includes spend carried from
+the previous period so that spend cannot exhaust the new grant. Switching back
+immediately counts spend already recorded in each window.
+
+Apply the same setting across serving replicas. Readers of persisted limits
+can see the previous policy until a new settlement updates the row.
 
 ## Admission and settlement
 
