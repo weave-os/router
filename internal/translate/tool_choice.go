@@ -96,7 +96,7 @@ func writeOpenAIToolChoiceFromAnthropic(jw *jsonWriter, body []byte) {
 }
 
 func openAIAllowedTools(body []byte) (map[string]bool, toolChoiceKind, bool) {
-	tc := gjson.GetBytes(body, "tool_choice")
+	tc := jsonpath.GetBytes(body, "tool_choice")
 	if !tc.IsObject() || tc.Get("type").String() != "allowed_tools" {
 		return nil, toolChoiceAbsent, false
 	}
@@ -105,7 +105,7 @@ func openAIAllowedTools(body []byte) (map[string]bool, toolChoiceKind, bool) {
 		kind = toolChoiceRequired
 	}
 	names := make(map[string]bool)
-	tc.Get("tools").ForEach(func(_, tool gjson.Result) bool {
+	tc.Get("tools").ForEach(func(_, tool jsonpath.Result) bool {
 		name := tool.Get("function.name").String()
 		if name == "" {
 			name = tool.Get("name").String()
@@ -118,14 +118,14 @@ func openAIAllowedTools(body []byte) (map[string]bool, toolChoiceKind, bool) {
 	return names, kind, true
 }
 
-func anthropicToolKept(tool gjson.Result, allowed map[string]bool, restricted bool) bool {
+func anthropicToolKept(tool jsonpath.Result, allowed map[string]bool, restricted bool) bool {
 	fn := tool.Get("function")
 	return fn.Exists() && (!restricted || allowed[fn.Get("name").String()])
 }
 
-func countAnthropicTools(tools gjson.Result, allowed map[string]bool, restricted bool) int {
+func countAnthropicTools(tools jsonpath.Result, allowed map[string]bool, restricted bool) int {
 	kept := 0
-	tools.ForEach(func(_, tool gjson.Result) bool {
+	tools.ForEach(func(_, tool jsonpath.Result) bool {
 		if anthropicToolKept(tool, allowed, restricted) {
 			kept++
 		}
@@ -136,7 +136,7 @@ func countAnthropicTools(tools gjson.Result, allowed map[string]bool, restricted
 
 func hasAnthropicFunctionTools(body []byte) bool {
 	found := false
-	gjson.GetBytes(body, "tools").ForEach(func(_, tool gjson.Result) bool {
+	jsonpath.GetBytes(body, "tools").ForEach(func(_, tool jsonpath.Result) bool {
 		found = tool.Get("function").Exists()
 		return !found
 	})
@@ -146,7 +146,7 @@ func hasAnthropicFunctionTools(body []byte) bool {
 func writeAnthropicToolChoice(jw *jsonWriter, body []byte, autoOnly bool) {
 	kind, name := openAIToolChoice(body)
 	if allowed, allowedKind, restricted := openAIAllowedTools(body); restricted {
-		if countAnthropicTools(gjson.GetBytes(body, "tools"), allowed, true) == 0 {
+		if countAnthropicTools(jsonpath.GetBytes(body, "tools"), allowed, true) == 0 {
 			return
 		}
 		kind = allowedKind
@@ -154,7 +154,7 @@ func writeAnthropicToolChoice(jw *jsonWriter, body []byte, autoOnly bool) {
 	if autoOnly && (kind == toolChoiceRequired || kind == toolChoiceNamed) {
 		kind = toolChoiceAuto
 	}
-	parallel := gjson.GetBytes(body, "parallel_tool_calls")
+	parallel := jsonpath.GetBytes(body, "parallel_tool_calls")
 	disableParallel := isJSONBool(parallel) && !parallel.Bool() && hasAnthropicFunctionTools(body)
 	if disableParallel && kind == toolChoiceAbsent {
 		kind = toolChoiceAuto
