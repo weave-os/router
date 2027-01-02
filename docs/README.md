@@ -52,6 +52,7 @@ Index of Markdown documentation in the `router/` repo.
 | [CI.md](CI.md) | CI timing baseline, completed improvements, and the remaining optimization backlog. |
 | [REQUEST_CRITICAL_PATH.md](REQUEST_CRITICAL_PATH.md) | Per-request wall-clock attribution on the HTTP server span: attributes, stages, coverage and missing data. |
 | [PROXY_TURN_LOOP.md](PROXY_TURN_LOOP.md) | Turn-loop precedence, session-key derivation, force-model resolution and the handover credential boundary. |
+| [SWITCH_REGRET.md](SWITCH_REGRET.md) | Replaying `router.switch_shadow` logs to compare switch horizons against a seen-model benchmark. |
 
 For engineering conventions (layer model, package layout, recipes), see the
 root [`CLAUDE.md`](../CLAUDE.md) (and its mirror [`AGENTS.md`](../AGENTS.md)).
