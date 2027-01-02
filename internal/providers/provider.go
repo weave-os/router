@@ -339,7 +339,7 @@ func RetryAfter(err error, now time.Time) (delay time.Duration, ok bool) {
 }
 
 func IsRetryable(err error) bool {
-	if err == nil {
+	if err == nil || errors.Is(err, ErrConversationOutcomeUnknown) {
 		return false
 	}
 	if IsResponseHeaderTimeout(err) {

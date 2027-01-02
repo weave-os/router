@@ -189,8 +189,8 @@ func (c *Client) setAuth(ctx context.Context, upstream *http.Request, inbound *h
 	upstream.Header.Set("Authorization", v)
 }
 
-func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep providers.PreparedRequest, w http.ResponseWriter, r *http.Request) error {
-	ctx, cancel := context.WithCancelCause(ctx)
+func (c *Client) Proxy(callerCtx context.Context, decision router.Decision, prep providers.PreparedRequest, w http.ResponseWriter, r *http.Request) error {
+	ctx, cancel := context.WithCancelCause(callerCtx)
 	defer cancel(nil)
 
 	codexCreds := codexSubscriptionCreds(ctx)
@@ -225,7 +225,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 			return err
 		}
 	}
-	upstream, err := newInferenceRequest(ctx, baseURL+path, reqBody)
+	upstream, conversationAttempt, err := newConversationAwareRequest(ctx, baseURL+path, prep.Endpoint, useCodex, reqBody)
 	if err != nil {
 		return fmt.Errorf("build upstream request: %w", err)
 	}
@@ -256,7 +256,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 	defer attempt.End()
 	resp, err := c.http.Do(upstream)
 	if err != nil {
-		return fmt.Errorf("upstream call: %w", err)
+		return conversationAttempt.headersError(callerCtx, fmt.Errorf("upstream call: %w", err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	attempt.StampUpstreamHeaders()
@@ -333,28 +333,10 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 
 	body := &progressReader{r: httputil.ObserveOutput(resp.Body, attempt, resp.Header, providers.FamilyOpenAICompat, prep.Endpoint)}
 	debug := log.Enabled(ctx, slog.LevelDebug)
-	var opts []httputil.StreamOption
-	var responseFailure responsesFailureObserver
-	if prep.Endpoint == providers.EndpointResponses {
-		opts = append(opts, httputil.WithOnChunk(func(chunk []byte, first bool) {
-			if debug && first {
-				log.Debug("OpenAI upstream first chunk", "bytes", len(chunk))
-			}
-			responseFailure.observeChunk(chunk)
-		}))
-	}
-
-	if debug && prep.Endpoint != providers.EndpointResponses {
-		opts = append(opts, httputil.WithOnChunk(func(chunk []byte, first bool) {
-			if first {
-				log.Debug("OpenAI upstream first chunk",
-					"bytes", len(chunk),
-				)
-			}
-		}))
-	}
+	observer := responseStreamObserver{conversation: conversationAttempt}
+	opts := observer.options(prep.Endpoint, log, debug)
 	streamErr := httputil.StreamBody(ctx, cancel, idleTimeout, body, status, w, attempt.Timing, opts...)
-	streamErr = responseFailure.apply(streamErr)
+	streamErr = observer.finish(callerCtx, streamErr)
 	if streamErr == nil && collector != nil {
 		streamErr = collector.finish()
 	}
@@ -368,7 +350,7 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 	case debug:
 		log.Debug("OpenAI upstream stream complete", "bytes_total", body.n)
 	}
-	return streamErr
+	return conversationAttempt.bodyError(callerCtx, body.readErr, streamErr, observer.frames.failure)
 }
 
 func responsesFailureStatus(failureBody []byte) int {
@@ -381,13 +363,15 @@ func responsesFailureStatus(failureBody []byte) int {
 }
 
 type progressReader struct {
-	r    io.Reader
-	mark func()
-	n    int64
+	r       io.Reader
+	mark    func()
+	n       int64
+	readErr error
 }
 
 func (p *progressReader) Read(buf []byte) (n int, err error) {
 	n, err = p.r.Read(buf)
+	p.readErr = err
 	if n > 0 {
 		p.n += int64(n)
 		if p.mark != nil {
