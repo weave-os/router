@@ -106,6 +106,7 @@ type Features struct {
 	FeedbackLinks                 *feedback.Links
 	EscalationAdmin               admin.EscalationAdmin
 	UsageAnalytics                *analytics.UsageService
+	OrgSpendDecisions             *analytics.OrgSpendDecisionService
 	RouteRateLimiter              middleware.RouteRateLimiter
 	RouteDefaultRequestsPerMinute int
 }
@@ -122,9 +123,14 @@ func registerAnalytics(engine *gin.Engine, authSvc *auth.Service, analyticsSvc *
 		analyticsGroup.GET("/models", analyticsapi.ModelsHandler())
 		analyticsGroup.GET("/schema", analyticsapi.SchemaHandler())
 	}
-	if features.InternalServiceToken != "" && features.UsageAnalytics != nil {
+	if features.InternalServiceToken != "" && (features.UsageAnalytics != nil || features.OrgSpendDecisions != nil) {
 		internalAnalytics := engine.Group("/internal/v1/analytics", middleware.WithTimeout(analyticsTimeout), middleware.WithInternalServiceAuth(features.InternalServiceToken))
-		internalAnalytics.GET("/usage", analyticsapi.UsageHandler(features.UsageAnalytics))
+		if features.UsageAnalytics != nil {
+			internalAnalytics.GET("/usage", analyticsapi.UsageHandler(features.UsageAnalytics))
+		}
+		if features.OrgSpendDecisions != nil {
+			internalAnalytics.GET("/org-monthly-spend-decisions", analyticsapi.OrgSpendDecisionsHandler(features.OrgSpendDecisions))
+		}
 	}
 }
 

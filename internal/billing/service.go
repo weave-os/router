@@ -12,6 +12,8 @@ import (
 	"weave-os/router/internal/observability/logsafe"
 	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/subscriptions/entitlement"
+
+	"github.com/google/uuid"
 )
 
 type hasOverrideContextKeyT struct{}
@@ -49,12 +51,13 @@ const MaxByokFeeRate = 1.0
 const MinBalanceMicros int64 = 0
 
 type Service struct {
-	repo           Repo
-	autopay        AutopayNotifier
-	byokFeeRate    *big.Rat
-	allowances     SubscriberAllowanceSettler
-	prepaid        *PrepaidBooks
-	delegatedSpend DelegatedSpendReader
+	repo              Repo
+	autopay           AutopayNotifier
+	byokFeeRate       *big.Rat
+	orgSpendDecisions OrgSpendDecisionRecorder
+	allowances        SubscriberAllowanceSettler
+	prepaid           *PrepaidBooks
+	delegatedSpend    DelegatedSpendReader
 }
 
 func NewService(repo Repo) *Service {
@@ -84,6 +87,42 @@ func (s *Service) WithByokFeeRate(rate float64) *Service {
 	}
 	s.byokFeeRate = decimal
 	return s
+}
+
+const (
+	OrgSpendDecisionAdmitted = "admitted"
+	OrgSpendDecisionRefused  = "refused"
+)
+
+type OrgSpendDecisionRecord struct {
+	OrganizationID    string
+	InstallationID    string
+	APIKeyID          string
+	RequestID         string
+	Kind              string
+	Month             time.Time
+	BoundUSDMicros    int64
+	UnitUSDMicros     int64
+	SpentUSDMicros    int64
+	ReservedUSDMicros int64
+	LimitUSDMicros    int64
+	HeadroomUSDMicros int64
+}
+
+type OrgSpendDecisionRecorder interface {
+	RecordOrgSpendDecision(ctx context.Context, in OrgSpendDecisionRecord) error
+}
+
+func (s *Service) WithOrgSpendDecisionRecorder(recorder OrgSpendDecisionRecorder) *Service {
+	s.orgSpendDecisions = recorder
+	return s
+}
+
+func (s *Service) RecordOrgSpendDecision(ctx context.Context, in OrgSpendDecisionRecord) error {
+	if s.orgSpendDecisions == nil {
+		return nil
+	}
+	return s.orgSpendDecisions.RecordOrgSpendDecision(ctx, in)
 }
 
 type AutopayNotifier interface {
@@ -185,6 +224,50 @@ func (s *Service) CheckOrgMonthlySpend(ctx context.Context, organizationID strin
 		return MonthlySpendResult{}, err
 	}
 	return MonthlySpendResult{SpentMicros: spent, LimitMicros: limit}, nil
+}
+
+type OrgMonthlySpendReservation struct {
+	Capped         bool
+	Reserved       bool
+	ClaimedMicros  int64
+	SpentMicros    int64
+	ReservedMicros int64
+	LimitMicros    int64
+	Bucket         time.Time
+	OrganizationID string
+	ReservationID  uuid.UUID
+}
+
+func (r OrgMonthlySpendReservation) LimitReached() bool {
+	return r.Capped && !r.Reserved
+}
+
+func (s *Service) ReserveOrgMonthlySpend(ctx context.Context, organizationID string, boundMicros int64) (OrgMonthlySpendReservation, error) {
+	out, err := s.repo.ReserveOrgMonthlySpend(ctx, organizationID, boundMicros)
+	if err != nil {
+		return OrgMonthlySpendReservation{}, err
+	}
+	res := OrgMonthlySpendReservation{
+		Capped:         out.HasCap,
+		Reserved:       out.Reserved,
+		ClaimedMicros:  out.ClaimedMicros,
+		SpentMicros:    out.SpentMicros,
+		ReservedMicros: out.ReservedMicros,
+		Bucket:         out.Bucket,
+		OrganizationID: organizationID,
+		ReservationID:  out.ReservationID,
+	}
+	if out.LimitUsdMicros != nil {
+		res.LimitMicros = *out.LimitUsdMicros
+	}
+	return res, nil
+}
+
+func (s *Service) ReleaseOrgMonthlySpend(ctx context.Context, reservationID uuid.UUID) error {
+	if reservationID == uuid.Nil {
+		return nil
+	}
+	return s.repo.ReleaseOrgMonthlySpend(ctx, reservationID)
 }
 
 type DebitInferenceParams struct {

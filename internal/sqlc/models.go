@@ -909,6 +909,23 @@ type RouterModelRouterUserSpendLimit struct {
 	UpdatedAt             pgtype.Timestamptz
 }
 
+type RouterOrgMonthlySpendDecision struct {
+	ID                uuid.UUID
+	OrganizationID    string
+	InstallationID    pgtype.UUID
+	APIKeyID          pgtype.UUID
+	RequestID         string
+	Month             pgtype.Date
+	Kind              string
+	BoundUsdMicros    int64
+	UnitUsdMicros     int64
+	SpentUsdMicros    int64
+	ReservedUsdMicros int64
+	LimitUsdMicros    *int64
+	HeadroomUsdMicros int64
+	CreatedAt         pgtype.Timestamptz
+}
+
 type RouterOrganizationAutopayConfig struct {
 	OrganizationID              string
 	Enabled                     bool
@@ -960,10 +977,20 @@ type RouterOrganizationCreditLedger struct {
 }
 
 type RouterOrganizationMonthlySpend struct {
-	OrganizationID string
-	Month          pgtype.Date
-	SpentUsdMicros int64
-	UpdatedAt      pgtype.Timestamptz
+	OrganizationID    string
+	Month             pgtype.Date
+	SpentUsdMicros    int64
+	UpdatedAt         pgtype.Timestamptz
+	ReservedUsdMicros int64
+}
+
+type RouterOrganizationMonthlySpendReservation struct {
+	ReservationID   uuid.UUID
+	OrganizationID  string
+	Month           pgtype.Date
+	AmountUsdMicros int64
+	ClaimedAt       pgtype.Timestamptz
+	ReleasedAt      pgtype.Timestamptz
 }
 
 type RouterOrganizationSpendLimit struct {

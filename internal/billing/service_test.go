@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/google/uuid"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -40,6 +41,7 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 // hitting Postgres. Atomic fields keep the concurrent-debit test honest.
 type fakeRepo struct {
 	mu               sync.Mutex
+	orgMonthClaims   map[uuid.UUID]int64
 	balanceMicros    int64
 	hasOverride      bool
 	balanceErr       error
@@ -59,6 +61,7 @@ type fakeRepo struct {
 	orgMonthSpent    int64
 	orgMonthLimit    *int64
 	orgMonthErr      error
+	orgMonthReserved int64
 	replayDebit      bool
 }
 
@@ -117,6 +120,48 @@ func (r *fakeRepo) GetOrgMonthlySpendAndLimit(_ context.Context, _ string) (int6
 		return 0, nil, r.orgMonthErr
 	}
 	return r.orgMonthSpent, r.orgMonthLimit, nil
+}
+
+func (r *fakeRepo) ReserveOrgMonthlySpend(_ context.Context, _ string, boundMicros int64) (billing.OrgMonthlySpendReservationRow, error) {
+	if r.orgMonthErr != nil {
+		return billing.OrgMonthlySpendReservationRow{}, r.orgMonthErr
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.orgMonthLimit == nil {
+		return billing.OrgMonthlySpendReservationRow{HasCap: false}, nil
+	}
+	limit := *r.orgMonthLimit
+	remaining := limit - r.orgMonthSpent - r.orgMonthReserved
+	if remaining <= 0 || (remaining < boundMicros && r.orgMonthReserved > 0) {
+		return billing.OrgMonthlySpendReservationRow{HasCap: true, SpentMicros: r.orgMonthSpent, LimitUsdMicros: r.orgMonthLimit}, nil
+	}
+	claimed := min(boundMicros, remaining)
+	if claimed <= 0 {
+		claimed = 1
+	}
+	r.orgMonthReserved += claimed
+	reservationID := uuid.New()
+	if r.orgMonthClaims == nil {
+		r.orgMonthClaims = map[uuid.UUID]int64{}
+	}
+	r.orgMonthClaims[reservationID] = claimed
+	return billing.OrgMonthlySpendReservationRow{HasCap: true, Reserved: true, ClaimedMicros: claimed, SpentMicros: r.orgMonthSpent, LimitUsdMicros: r.orgMonthLimit, ReservationID: reservationID}, nil
+}
+
+func (r *fakeRepo) ReleaseOrgMonthlySpend(_ context.Context, reservationID uuid.UUID) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	amountMicros, held := r.orgMonthClaims[reservationID]
+	if !held {
+		return nil
+	}
+	delete(r.orgMonthClaims, reservationID)
+	r.orgMonthReserved -= amountMicros
+	if r.orgMonthReserved < 0 {
+		r.orgMonthReserved = 0
+	}
+	return nil
 }
 
 func (r *fakeRepo) GetAutopayConfig(_ context.Context, owner billing.Owner) (bool, int64, error) {
