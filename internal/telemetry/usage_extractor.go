@@ -61,7 +61,7 @@ func (u *UsageExtractor) Consume(p []byte) {
 		return
 	}
 	u.leftover = append(u.leftover, p...)
-	u.scanBuffer()
+	u.scanBuffer(p)
 }
 
 func (u *UsageExtractor) RecordProviderUsage(facts usage.Facts) {
@@ -154,7 +154,7 @@ func (u *UsageExtractor) OpenAIChatResponse() (finishReason string, toolCalls in
 	return u.finishReason, len(u.toolCallIdxs), true
 }
 
-func (u *UsageExtractor) scanBuffer() {
+func (u *UsageExtractor) scanBuffer(chunk []byte) {
 	data := u.leftover
 	for !sse.StartsJSONBody(data) {
 		event, n := u.framing.Next(data)
@@ -173,7 +173,7 @@ func (u *UsageExtractor) scanBuffer() {
 
 	n := copy(u.leftover, data)
 	u.leftover = u.leftover[:n]
-	if sse.StartsJSONBody(u.leftover) {
+	if sse.StartsJSONBody(u.leftover) && (u.facts.Present || bytes.ContainsRune(chunk, '}')) {
 		u.tryExtractFromJSON()
 	}
 }
@@ -222,7 +222,7 @@ func (u *UsageExtractor) extractAnthropicSSE(eventType []byte, data []byte) {
 		}
 	}
 
-	u.RecordProviderUsage(usage.ParseAnthropic(anthropicUsage(data)))
+	u.RecordProviderUsage(u.parseUsage(data))
 }
 
 func (u *UsageExtractor) extractOpenAISSE(data []byte) {
@@ -325,11 +325,11 @@ func (u *UsageExtractor) observeOpenAIToolCall(index int) {
 func (u *UsageExtractor) parseUsage(body []byte) usage.Facts {
 	family := providers.FamilyFor(u.provider)
 	if family == providers.FamilyAnthropic {
-		return usage.ParseAnthropic(anthropicUsage(body))
+		return usage.ParseAnthropic(completeUsageObject(anthropicUsage(body)))
 	}
 	if family == providers.FamilyGemini {
 		if meta := jsonpath.GetBytes(body, "usageMetadata"); meta.IsObject() {
-			return usage.ParseGemini(meta)
+			return usage.ParseGemini(completeUsageObject(meta))
 		}
 	}
 	if family == providers.FamilyOpenAICompat || family == providers.FamilyGemini {
@@ -337,7 +337,7 @@ func (u *UsageExtractor) parseUsage(body []byte) usage.Facts {
 		if !object.IsObject() {
 			object = jsonpath.GetBytes(body, "response.usage")
 		}
-		return usage.ParseOpenAI(object)
+		return usage.ParseOpenAI(completeUsageObject(object))
 	}
 	return usage.Facts{}
 }
@@ -347,4 +347,11 @@ func anthropicUsage(body []byte) jsonpath.Result {
 		return object
 	}
 	return jsonpath.GetBytes(body, "message.usage")
+}
+
+func completeUsageObject(object jsonpath.Result) jsonpath.Result {
+	if !object.IsObject() || !jsonpath.Valid(object.Raw) {
+		return jsonpath.Result{}
+	}
+	return object
 }

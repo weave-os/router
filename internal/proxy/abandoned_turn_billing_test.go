@@ -18,6 +18,7 @@ import (
 	"weave-os/router/internal/proxy"
 	"weave-os/router/internal/requestcontext"
 	"weave-os/router/internal/router"
+	"weave-os/router/internal/router/catalog"
 	"weave-os/router/internal/router/hmm"
 
 	"github.com/stretchr/testify/assert"
@@ -273,4 +274,42 @@ func abandonedBillingService(provider, model string, upstream *fakeProvider, rep
 func writeAbandonedBillingAnthropicStream(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	_, _ = io.WriteString(w, abandonedBillingAnthropicStart+abandonedBillingAnthropicText)
+}
+
+func TestAbandonBillingJSONUsageBoundary(t *testing.T) {
+	const body = `{"model":"claude-sonnet-4-6","stream":false,"messages":[{"role":"user","content":"hi"}]}`
+	const start = `{"type":"message","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":`
+	for _, tc := range []struct {
+		name, tail string
+		rows       int
+	}{
+		{"partial_input", "123", 0},
+		{"partial_output", `1234,"output_tokens":56`, 0},
+		{"usage_complete", `1234,"output_tokens":567}`, 1},
+		{"body_complete", `1234,"output_tokens":567}}`, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.WithValue(t.Context(), requestcontext.ExternalIDContextKey{}, "org-test"))
+			defer cancel()
+			repo := &capturingBillingRepo{}
+			up := &fakeProvider{proxyErr: context.Canceled, proxyResponse: func(w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, start+tc.tail)
+				cancel()
+			}}
+			svc := abandonedBillingService(providers.ProviderAnthropic, abandonedBillingAnthropicModel, up, repo)
+			err := svc.ProxyMessages(ctx, []byte(body), httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/messages", strings.NewReader(body)))
+			require.Error(t, err)
+			rows := repo.recordedDebits()
+			require.Len(t, rows, tc.rows)
+			if tc.rows > 0 {
+				price, ok := catalog.PriceFor(providers.ProviderAnthropic, abandonedBillingAnthropicModel)
+				require.True(t, ok)
+				want := catalog.USDToMicros(
+					catalog.EffectiveInputCost(1234, 0, 0, price, providers.ProviderAnthropic, catalog.UsageModifiers{}) +
+						catalog.EffectiveOutputCost(1234, 567, price, catalog.UsageModifiers{}))
+				require.Equal(t, want, rows[0].NotionalCostMicros)
+			}
+		})
+	}
 }
