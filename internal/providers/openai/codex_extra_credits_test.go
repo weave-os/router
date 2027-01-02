@@ -27,7 +27,7 @@ func TestCodexExtraCreditsExplicitOptIn(t *testing.T) {
 				inference++
 				require.Equal(t, "chatgpt.com", r.URL.Host)
 				require.Equal(t, "Bearer synthetic-token", r.Header.Get("Authorization"))
-				return creditsResponse(200, `{"id":"synthetic"}`), nil
+				return creditsResponse(200, `{"id":"synthetic","status":"completed","output":[]}`), nil
 			})}
 			err := creditsProxy(client, codexCtx("synthetic-token", "synthetic-account"))
 			if allowed {
@@ -92,7 +92,7 @@ func TestCodexExtraCreditsAdmissionBoundaries(t *testing.T) {
 					return creditsResponse(200, fmt.Sprintf(`{"rate_limit":%s,"credits":%s%s}`, tc.quota, tc.credits, tc.extra)), nil
 				}
 				inference++
-				return creditsResponse(200, `{"id":"synthetic"}`), nil
+				return creditsResponse(200, `{"id":"synthetic","status":"completed","output":[]}`), nil
 			})}
 			err := creditsProxy(client, codexCtx("synthetic-token", "synthetic-account"))
 			if tc.allowed {
@@ -158,7 +158,7 @@ func TestCodexExtraCreditsPreservesWindowlessPlans(t *testing.T) {
 						return creditsResponse(200, tc.body), nil
 					}
 					calls++
-					return creditsResponse(200, `{"id":"synthetic"}`), nil
+					return creditsResponse(200, `{"id":"synthetic","status":"completed","output":[]}`), nil
 				})}
 				err := creditsProxy(client, codexCtx("synthetic-token", "synthetic-account"))
 				if tc.allowed {
@@ -183,7 +183,7 @@ func TestCodexExtraCreditsAllowedPerRequest(t *testing.T) {
 					return creditsResponse(200, `{"rate_limit":{"allowed":false,"limit_reached":true,"primary_window":{"used_percent":100}},"credits":{"has_credits":true,"balance":"2"}}`), nil
 				}
 				inference++
-				return creditsResponse(200, `{"id":"synthetic"}`), nil
+				return creditsResponse(200, `{"id":"synthetic","status":"completed","output":[]}`), nil
 			})}
 			ctx := codexCtx("synthetic-token", "synthetic-account")
 			if allowed {

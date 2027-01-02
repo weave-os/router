@@ -19,6 +19,7 @@ type codexResponseCollector struct {
 	status   int
 	pending  []byte
 	framing  sse.Scanner
+	failure  *providers.UpstreamErrorResponse
 	items    translate.ResponsesItemSnapshot
 	response []byte
 	sawEvent bool
@@ -76,6 +77,18 @@ func (c *codexResponseCollector) Write(p []byte) (int, error) {
 }
 
 func (c *codexResponseCollector) observe(event []byte) {
+	if raw := bytes.TrimSpace(event); len(raw) > 0 && raw[0] == '{' {
+		if !jsonpath.ValidBytes(raw) {
+			return
+		}
+		status := jsonpath.GetBytes(raw, "status").Str
+		if status == "failed" {
+			c.recordFailure(raw)
+		} else if !c.sawEvent && (status == "completed" || status == "incomplete") {
+			c.response = bytes.Clone(raw)
+		}
+		return
+	}
 	_, payload := sse.ParseJSONEvent(event)
 	if !jsonpath.ValidBytes(payload) {
 		return
@@ -85,19 +98,28 @@ func (c *codexResponseCollector) observe(event []byte) {
 	c.items.Observe(root)
 	c.markProgress(root)
 	switch root.Get("type").Str {
+	case "response.failed", "error":
+		c.recordFailure(payload)
 	case "response.completed", "response.incomplete":
-		c.response = []byte(root.Get("response").Raw)
+		if response := root.Get("response"); response.IsObject() {
+			c.response = []byte(response.Raw)
+		}
+	}
+}
+
+func (c *codexResponseCollector) recordFailure(payload []byte) {
+	if c.failure == nil {
+		c.failure = &providers.UpstreamErrorResponse{Status: responsesFailureStatus(payload), Body: bytes.Clone(payload)}
 	}
 }
 
 func (c *codexResponseCollector) finish() error {
-	if tail := bytes.TrimSpace(c.pending); len(tail) > 0 {
-		if !c.sawEvent && tail[0] == '{' && jsonpath.ValidBytes(tail) {
-			c.response = bytes.Clone(tail)
-		} else {
-			c.observe(tail)
-		}
+	if len(c.pending) > 0 {
+		c.observe(c.pending)
 		c.pending = nil
+	}
+	if c.failure != nil {
+		return c.failure
 	}
 	if len(c.response) == 0 {
 		return errCodexStreamWithoutTerminal

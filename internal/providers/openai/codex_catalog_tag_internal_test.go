@@ -22,6 +22,10 @@ func TestCodexRepliesHideAnotherAccountsCatalogTag(t *testing.T) {
 			}
 			w.Header().Set(providers.CodexCatalogETagHeader, `W/"seat"`)
 			w.WriteHeader(status)
+			if status == http.StatusOK {
+				_, _ = io.WriteString(w, `{"status":"completed","output":[]}`)
+				return
+			}
 			_, _ = io.WriteString(w, `{}`)
 		}))
 		t.Cleanup(server.Close)

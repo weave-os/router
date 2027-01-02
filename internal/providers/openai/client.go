@@ -335,16 +335,14 @@ func (c *Client) Proxy(ctx context.Context, decision router.Decision, prep provi
 	debug := log.Enabled(ctx, slog.LevelDebug)
 	var opts []httputil.StreamOption
 	var responseFailure responsesFailureObserver
-	if prep.Endpoint == providers.EndpointResponses {
+	if prep.Endpoint == providers.EndpointResponses && collector == nil {
 		opts = append(opts, httputil.WithOnChunk(func(chunk []byte, first bool) {
 			if debug && first {
 				log.Debug("OpenAI upstream first chunk", "bytes", len(chunk))
 			}
 			responseFailure.observeChunk(chunk)
 		}))
-	}
-
-	if debug && prep.Endpoint != providers.EndpointResponses {
+	} else if debug {
 		opts = append(opts, httputil.WithOnChunk(func(chunk []byte, first bool) {
 			if first {
 				log.Debug("OpenAI upstream first chunk",
