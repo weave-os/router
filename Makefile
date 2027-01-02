@@ -9,7 +9,7 @@
 #   (and .env.local if present). Start Postgres via `make db` or point
 #   DATABASE_URL at any Postgres you already have running.
 
-.PHONY: generate generate-statusline generate-inference-policy check-inference-policy generate-candidate-requirements check-candidate-requirements inference-boundary generate-agent-guides check-agent-guides check-docs build test test-verbose test-statusline setup-install-tests test-install smoke initdb migrate-up migrate-down migrate-create seed setup full-setup db dev check fmt vet precommit install-hooks help install-cc uninstall-cc up up-hmm down down-hmm logs
+.PHONY: generate generate-statusline generate-inference-policy check-inference-policy generate-candidate-requirements check-candidate-requirements inference-boundary generate-agent-guides check-agent-guides check-docs build test test-verbose test-statusline install-test-deps setup-install-tests test-install smoke initdb migrate-up migrate-down migrate-create seed setup full-setup db dev check fmt vet precommit install-hooks help install-cc uninstall-cc up up-hmm down down-hmm logs
 
 # Load DATABASE_URL from .env files (matches docker-compose defaults).
 SAFE_AGENT_GOALS := doctor check-plan check-changed smoke setup-docs
@@ -83,10 +83,16 @@ test-statusline: ## Run the cc-statusline.sh regression tests (offline)
 	@bash install/tests/cc-statusline_test.sh
 	@bash install/tests/context-status_test.sh
 
-setup-install-tests: ## Install npm dependencies before running offline installer tests
-	@npm ci --prefix install/npm --ignore-scripts --no-audit --no-fund
+INSTALL_NPM_INSTALL = npm ci --prefix install/npm --ignore-scripts --no-audit --no-fund
+INSTALL_NPM_ENSURE = npm ls --prefix install/npm --depth=0 >/dev/null 2>&1 || $(INSTALL_NPM_INSTALL)
 
-test-install: ## Run offline installer regression tests (after make setup-install-tests)
+install-test-deps: ## Install npm dependencies if the installed tree is missing or stale
+	@$(INSTALL_NPM_ENSURE)
+
+setup-install-tests: ## Install npm dependencies before running offline installer tests
+	@$(INSTALL_NPM_INSTALL)
+
+test-install: install-test-deps ## Run offline installer regression tests
 	@bash install/tests/jq_bootstrap_test.sh
 	@bash install/tests/jq_compat_test.sh
 	@bash install/tests/claude-status_test.sh

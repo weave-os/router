@@ -20,6 +20,10 @@ npm_dir="$install_dir/npm"
 . "$install_dir/registry.sh"
 
 command -v npm >/dev/null 2>&1 || { echo "npm is required for the packaging tests" >&2; exit 1; }
+npm ls --prefix "$npm_dir" --depth=0 >/dev/null 2>&1 || {
+  echo "installer npm dependencies are missing or incomplete; run 'make setup-install-tests'" >&2
+  exit 1
+}
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

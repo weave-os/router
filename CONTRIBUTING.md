@@ -97,6 +97,7 @@ make generate     # regenerate SQLC + statusline (no DB required)
 make build        # typecheck the whole module
 make test         # run all tests
 make check        # local docs + generation + Go + installer checks
+make setup-install-tests # install npm deps for installer tests (also automatic)
 make doctor       # read-only prerequisites; no env files or services loaded
 make check-plan   # applicable suites including uncommitted changes
 make check-changed # local suites; required integrations remain visibly blocked
