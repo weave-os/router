@@ -6,6 +6,8 @@ var ErrInsufficientCredits = errors.New("billing: insufficient credits")
 
 var ErrBalanceRowMissing = errors.New("billing: balance row missing")
 
+var ErrBalanceFloorExceeded = errors.New("billing: balance floor exceeded")
+
 var ErrPrepaidDebitFailed = errors.New("billing: prepaid debit failed")
 
 var ErrAllowanceSettledBeforeDebit = errors.New("billing: allowance settled before debit failed")
