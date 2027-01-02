@@ -172,6 +172,11 @@ class InferTimings:
         )
 
 
+def _snapshot_embeddings(vectors: np.ndarray) -> tuple[memoryview, ...]:
+    """Keep an immutable copy without retaining a Python float per value."""
+    return tuple(memoryview(row.tobytes()).cast("d") for row in vectors)
+
+
 @dataclass(frozen=True)
 class AgentFlowHMMReadout:
     summary: HMMStateSummary
@@ -183,8 +188,8 @@ class AgentFlowHMMReadout:
     # All already in scope during ``ainfer_turns`` so route selection needs
     # no re-embed. ``prev_state`` follows the training convention: the
     # previous hard state, or the current state on the first turn.
-    latest_embedding: tuple[float, ...] = ()
-    embedding_prefix: tuple[tuple[float, ...], ...] = ()
+    latest_embedding: Sequence[float] = ()
+    embedding_prefix: tuple[Sequence[float], ...] = ()
     gamma_row: tuple[float, ...] = ()
     prev_state: int = 0
     prefix_length: int = 0
@@ -656,6 +661,9 @@ class AgentFlowHMMSidecar:
                 "live feature dimension does not match active sidecar contract: "
                 f"got {raw.shape[1]}, expected {expected_dim}"
             )
+        embedding_prefix = _snapshot_embeddings(
+            raw[:, : int(sequence_contract["state_dimension"])]
+        )
         projected = latent_model.projector.transform(raw)
         belief_dynamics = _live_belief_dynamics(latent_model.model, projected)
         posterior = latent_model.model.posterior(projected)
@@ -694,9 +702,6 @@ class AgentFlowHMMSidecar:
             posterior_margin,
             provider,
             resolved_model or state_encoder_model,
-        )
-        embedding_prefix = tuple(
-            tuple(float(value) for value in vector) for vector in state_vectors
         )
         return AgentFlowHMMReadout(
             summary=summary,
@@ -786,9 +791,7 @@ class AgentFlowHMMSidecar:
                 f"{state_path[-2]}->{state_path[-1]}" if len(state_path) >= 2 else None
             ),
         )
-        embedding_prefix = tuple(
-            tuple(float(value) for value in vector) for vector in vectors
-        )
+        embedding_prefix = _snapshot_embeddings(vectors)
         return AgentFlowHMMReadout(
             summary=summary,
             bundle_version=self.bundle_version,
@@ -991,20 +994,23 @@ class AgentFlowHMMSidecar:
             )
         relative_position_dim = raw_relative_position_dim(feature_schema)
         expected_state_dim = int(self.sequence_contract["state_dimension"])
-        rows: list[list[float]] = []
+        rows = np.empty(
+            (len(turns), expected_state_dim + categorical_dim + relative_position_dim),
+            dtype=float,
+        )
         denominator = max(len(turns) - 1, 1)
         for index, (turn, state_vector) in enumerate(
             zip(turns, state_vectors, strict=True)
         ):
-            embedding = list(state_vector)
-            if not embedding:
+            embedding = np.asarray(state_vector, dtype=float)
+            if not len(embedding):
                 raise AgentFlowSidecarError("state encoder returned an empty vector")
-            if len(embedding) != expected_state_dim:
+            if embedding.shape != (expected_state_dim,):
                 raise AgentFlowSidecarError(
                     "state encoder vector width does not match active sidecar "
                     f"contract: got {len(embedding)}, expected {expected_state_dim}"
                 )
-            if not np.isfinite(state_vector).all():
+            if not np.isfinite(embedding).all():
                 raise AgentFlowSidecarError(
                     "state encoder returned a non-finite vector"
                 )
@@ -1016,11 +1022,13 @@ class AgentFlowHMMSidecar:
                     "live categorical feature dimension does not match active sidecar "
                     f"contract: got {len(categorical)}, expected {categorical_dim}"
                 )
-            legacy_position = (
-                [float(index) / float(denominator)] if relative_position_dim else []
+            rows[index, :expected_state_dim] = embedding
+            rows[index, expected_state_dim : expected_state_dim + categorical_dim] = (
+                categorical
             )
-            rows.append([*embedding, *categorical, *legacy_position])
-        return np.asarray(rows, dtype=float)
+            if relative_position_dim:
+                rows[index, -1] = index / denominator
+        return rows
 
     def _resolve_path(self, path: Path) -> Path:
         if path.is_absolute():

@@ -8,6 +8,7 @@ during startup, and Torch-before-XGBoost can segfault in the local macOS venv.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from enum import StrEnum
 from typing import Any
 
@@ -138,7 +139,7 @@ def raw_relative_position_dim(schema: Any) -> int:
 
 
 def _raw_prefix_matrix(
-    embeddings: list[list[float]],
+    embeddings: Sequence[Sequence[float]],
     kinds: list[str] | None = None,
     *,
     relative_position_dim: int = RELATIVE_POSITION_DIM,
@@ -160,19 +161,20 @@ def _raw_prefix_matrix(
             f"unsupported relative_position_dim {relative_position_dim!r}; "
             "expected 0 or 1"
         )
-    denominator = max(len(embeddings) - 1, 1)
-    rows = []
-    for index, embedding in enumerate(embeddings):
-        categorical = [0.0] * CATEGORICAL_DIM
-        if kinds is not None:
+    vectors = np.asarray(embeddings, dtype=float)
+    if not len(embeddings):
+        return vectors
+    count, width = vectors.shape
+    rows = np.zeros((count, width + CATEGORICAL_DIM + relative_position_dim))
+    rows[:, :width] = vectors
+    if kinds is not None:
+        for index in range(count):
             slot = ELEMENT_KIND_SLOTS.get(kinds[index])
             if slot is not None:
-                categorical[slot] = 1.0
-        legacy_position = (
-            [float(index) / float(denominator)] if relative_position_dim else []
-        )
-        rows.append([*embedding, *categorical, *legacy_position])
-    return np.asarray(rows, dtype=float)
+                rows[index, width + slot] = 1.0
+    if relative_position_dim:
+        rows[:, -1] = np.arange(count, dtype=float) / max(count - 1, 1)
+    return rows
 
 
 def belief_dynamics_features(
@@ -273,7 +275,7 @@ def harness_features_from_packet(packet: Any | None) -> np.ndarray:
 
 def _feature_row(
     *,
-    embedding: list[float],
+    embedding: Sequence[float],
     gamma_row: np.ndarray,
     current_state: int,
     previous_state: int,

@@ -440,13 +440,13 @@ class PackageClassifier:
         )
         features = await asyncio.to_thread(
             self.selector.serving_features,
-            embedding=list(readout.latest_embedding),
+            embedding=readout.latest_embedding,
             gamma_row=list(readout.gamma_row),
             current_state=int(readout.summary.state_id or 0),
             previous_state=int(readout.prev_state),
             position=max(prefix_length - 1, 0),
             prefix_length=prefix_length,
-            embedding_prefix=[list(row) for row in readout.embedding_prefix] or None,
+            embedding_prefix=readout.embedding_prefix or None,
             packet=packet,
             tool_context_features=None,
             belief_dynamics=readout.belief_dynamics,
