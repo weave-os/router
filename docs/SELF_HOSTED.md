@@ -73,7 +73,9 @@ fields in the release notes before you deploy.
    - `ROUTER_POSTGRES_PASSWORD`
    - `DATABASE_URL`: `postgres://router:<password>@postgres:5432/router?sslmode=disable`, with the password URL-encoded.
    - `EXTERNAL_KEY_ENCRYPTION_KEY`
-   - `ROUTER_ADMIN_PASSWORD`
+
+   Also set `ROUTER_ADMIN_PASSWORD`. Compose does not enforce it, but without
+   it the `/ui` login is disabled and you cannot create a router key.
 4. Set at least one provider key, plus `GEMINI_API_KEY` or the three Vertex
    variables for classifier embeddings (the `classifier` service reads them).
    Off a GCP VM, Vertex also needs a service-account key mounted through
