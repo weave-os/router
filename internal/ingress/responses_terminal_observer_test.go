@@ -1,6 +1,7 @@
 package ingress_test
 
 import (
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -248,4 +249,47 @@ func TestResponsesTerminalObserverState(t *testing.T) {
 			assert.ErrorIs(t, o.Err(), tc.want)
 		})
 	}
+}
+
+func TestNativeIncompleteTerminalIsDeliveredOnceOnCleanEOF(t *testing.T) {
+	const record = "event: response.incomplete\ndata: " + `{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"content_filter"}}}`
+	for _, tc := range []struct{ tail, boundary string }{
+		{"", "\n\n"}, {"\n", "\n"}, {"\r\n", "\r\n"}, {"\r", "\n\r\n"}, {"\n\n", ""},
+	} {
+		t.Run(fmt.Sprintf("%q", tc.tail), func(t *testing.T) {
+			out := httptest.NewRecorder()
+			o := ingress.NewResponsesTerminalObserver(out)
+			_, err := o.Write([]byte(record + tc.tail))
+			require.NoError(t, err)
+			for range 2 {
+				require.ErrorIs(t, o.FinalizeStream(), translate.ErrResponsesContentFiltered)
+				require.Equal(t, record+tc.tail+tc.boundary, out.Body.String())
+			}
+		})
+	}
+}
+
+func TestNativeIncompleteTerminalDoesNotFinishTruncatedJSON(t *testing.T) {
+	const created = "event: response.created\ndata: " + `{"type":"response.created","response":{"status":"in_progress"}}` + "\n\n"
+	const truncated = "event: response.incomplete\ndata: " + `{"type":"response.incomplete","response":{"status":"incomplete"`
+	out := httptest.NewRecorder()
+	o := ingress.NewResponsesTerminalObserver(out)
+	_, err := o.Write([]byte(created + truncated))
+	require.NoError(t, err)
+	require.NoError(t, o.FinalizeStream())
+	require.ErrorIs(t, o.Err(), translate.ErrStreamIncomplete)
+	require.Equal(t, created+truncated, out.Body.String())
+}
+
+func TestNativeIncompleteMultilineAtCleanEOF(t *testing.T) {
+	const first = "event: response.incomplete\r\ndata: " + `{"type":"response.incomplete",` + "\r\n"
+	const last = "data: " + `"response":{"status":"incomplete","incomplete_details":{"reason":"content_filter"}}}`
+	out := httptest.NewRecorder()
+	o := ingress.NewResponsesTerminalObserver(out)
+	for _, chunk := range []string{first, last} {
+		_, err := o.Write([]byte(chunk))
+		require.NoError(t, err)
+	}
+	require.ErrorIs(t, o.FinalizeStream(), translate.ErrResponsesContentFiltered)
+	require.Equal(t, first+last+"\n\n", out.Body.String())
 }

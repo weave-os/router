@@ -255,3 +255,30 @@ func TestResponsesWriter_NativeTerminalOutputLeftAloneWhenPopulated(t *testing.T
 	require.NoError(t, w.Finalize())
 	assert.Equal(t, native, rec.Body.String())
 }
+
+func TestResponsesWriter_EmptyNativeIncompleteNeedsMatchingFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, payload string
+		preserve      bool
+	}{
+		{"missing_reason", `{"type":"response.incomplete","response":{"status":"incomplete","output":[]}}`, false},
+		{"contradictory_event", `{"type":"response.completed","response":{"status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[]}}`, false},
+		{"filtered", `{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[]}}`, true},
+		{"unknown_reason", `{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"unknown"},"output":[]}}`, true},
+		{"explicit_error", `{"type":"response.incomplete","response":{"status":"incomplete","error":{"message":"failed"},"output":[]}}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, rec := newNativeStreamWriter(false)
+			frame := nativeStreamFrame(tc.payload)
+			_, err := w.Write([]byte(frame))
+			if !tc.preserve {
+				require.ErrorIs(t, err, providers.ErrUpstreamEmptyCompletion)
+				require.Empty(t, rec.Body.String())
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, w.Finalize())
+			require.Equal(t, frame, rec.Body.String())
+		})
+	}
+}

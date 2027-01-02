@@ -10,6 +10,9 @@ func (t *ResponsesWriter) PreserveNativeConversationCompletion() {
 }
 
 func (t *ResponsesWriter) validateNativeResponsesEvent(event jsonpath.Result) error {
+	if !t.hasUpstreamOutput && nativeResponsesExplicitIncompleteFailure(event) {
+		return nil
+	}
 	if nativeResponsesEventHasUsableOutput(event) {
 		t.hasUpstreamOutput = true
 	}

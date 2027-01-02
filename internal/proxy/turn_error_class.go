@@ -3,14 +3,19 @@ package proxy
 import (
 	"errors"
 	"net/http"
+
 	"weave-os/router/internal/credentials"
 	"weave-os/router/internal/dispatch"
 	"weave-os/router/internal/ingress"
 	"weave-os/router/internal/telemetry/turnrecord"
+	"weave-os/router/internal/translate"
 )
 
 func classifyTurnError(err error, stopReason string, invalidToolArgsBlocks int) turnrecord.TurnErrorClass {
 	if err != nil {
+		if errors.Is(err, translate.ErrResponsesContentFiltered) {
+			return turnrecord.TurnErrorRefusal
+		}
 		if isUpstreamWatchdogError(err) {
 			return turnrecord.TurnErrorStreamStalled
 		}
