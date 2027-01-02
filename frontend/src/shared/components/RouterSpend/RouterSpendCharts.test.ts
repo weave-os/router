@@ -1,4 +1,5 @@
-import { RouterCostType } from "../../data";
+import { RouterCostType, RouterTurnType } from "../../data";
+import { ROUTER_TURN_TYPE_SERIES_CONFIGS } from "../RouterCharts/routerSeriesConfigs";
 import { costBuckets, costTotals, cumulativeSavings, rangeSavings } from "./RouterSpendCharts";
 
 function point(group: RouterCostType, time: number, value: number) {
@@ -57,5 +58,28 @@ describe("cumulativeSavings", () => {
       { savings: 2, time: 1 },
       { savings: 1, time: 3 },
     ]);
+  });
+});
+
+describe("ROUTER_TURN_TYPE_SERIES_CONFIGS", () => {
+  it("labels every activity bucket the Spend tab charts", () => {
+    expect(Object.keys(ROUTER_TURN_TYPE_SERIES_CONFIGS).sort()).toEqual(
+      [
+        RouterTurnType.Background,
+        RouterTurnType.SubAgents,
+        RouterTurnType.Unclassified,
+        RouterTurnType.Work,
+      ].sort(),
+    );
+    expect(
+      Object.fromEntries(
+        Object.entries(ROUTER_TURN_TYPE_SERIES_CONFIGS).map(([key, config]) => [key, config.label]),
+      ),
+    ).toEqual({
+      [RouterTurnType.Background]: "Background (compaction, titles, recaps)",
+      [RouterTurnType.SubAgents]: "Sub-agents",
+      [RouterTurnType.Unclassified]: "Unclassified",
+      [RouterTurnType.Work]: "Your work",
+    });
   });
 });

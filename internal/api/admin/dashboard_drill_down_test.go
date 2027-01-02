@@ -1,9 +1,11 @@
 package admin
 
 import (
+	"slices"
 	"testing"
 	"time"
 
+	"weave-os/router/internal/router/turntype"
 	"weave-os/router/internal/telemetry/turnrecord"
 )
 
@@ -27,6 +29,7 @@ func drillDownRow(person, session, model string, at time.Time, cost float64, sub
 func TestDrillDownMatchesClickedSeries(t *testing.T) {
 	at := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	row := drillDownRow("key", "s1", "claude-haiku-4-5", at, 1, true)
+	row.TurnType = string(turntype.MainLoop)
 
 	cases := []struct {
 		name                       string
@@ -47,11 +50,30 @@ func TestDrillDownMatchesClickedSeries(t *testing.T) {
 		{name: "passthrough only", routingState: routingStatePassthrough, want: false},
 		{name: "maker models", models: []string{"gpt-5", "claude-haiku-4-5"}, want: true},
 		{name: "cost type key keeps every row", group: dashboardGroupCostType, key: costTypeActual, want: true},
+		{name: "turn type of this row", group: dashboardGroupTurnType, key: turnTypeWork, want: true},
+		{name: "other turn type", group: dashboardGroupTurnType, key: turnTypeSubAgents, want: false},
 	}
 	for _, tc := range cases {
 		if got := drillDownMatches(row, tc.group, tc.key, tc.models, tc.billing, tc.routingState); got != tc.want {
 			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestDrillDownMatchesTurnTypeBuckets(t *testing.T) {
+	at := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	mainLoop := drillDownRow("key", "s1", "claude-haiku-4-5", at, 1, false)
+	mainLoop.TurnType = string(turntype.MainLoop)
+	unclassified := drillDownRow("key", "s2", "claude-haiku-4-5", at, 1, false)
+
+	if !drillDownMatches(mainLoop, dashboardGroupTurnType, turnTypeWork, nil, "", "") {
+		t.Error("main_loop row excluded from the work bucket")
+	}
+	if drillDownMatches(mainLoop, dashboardGroupTurnType, turnTypeSubAgents, nil, "", "") {
+		t.Error("main_loop row matched the sub_agents bucket")
+	}
+	if !drillDownMatches(unclassified, dashboardGroupTurnType, turnTypeUnclassified, nil, "", "") {
+		t.Error("row with no turn type excluded from the unclassified bucket")
 	}
 }
 
@@ -80,5 +102,30 @@ func TestDrillDownPeopleGroupsSessionsAndSortsByCost(t *testing.T) {
 	}
 	if got := sessions[0].Models[0]; got.CatalogCostUSD != 0 || got.SubscriptionRequests != 2 {
 		t.Fatalf("subscription pair = %+v, want zero billed cost and 2 subscription requests", got)
+	}
+}
+
+func TestDrillDownPeopleMergesTurnTypesOfOneModel(t *testing.T) {
+	at := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	work := drillDownRow("pricey", "s1", "claude-haiku-4-5", at, 3, false)
+	work.TurnType = string(turntype.MainLoop)
+	work.Providers = []string{"anthropic"}
+	compaction := drillDownRow("pricey", "s1", "claude-haiku-4-5", at.Add(time.Hour), 1, false)
+	compaction.TurnType = string(turntype.Compaction)
+	compaction.Providers = []string{"bedrock"}
+	other := drillDownRow("pricey", "s1", "gpt-5", at, 2, false)
+
+	people := drillDownPeople([]turnrecord.TelemetryDrillDownRow{work, compaction, other})
+
+	models := people[0].Sessions[0].Models
+	if len(models) != 2 {
+		t.Fatalf("models = %+v, want one entry per model pair, not per turn type", models)
+	}
+	merged := models[0]
+	if merged.DecisionModel != "claude-haiku-4-5" || merged.Requests != 4 || merged.CatalogCostUSD != 4 {
+		t.Fatalf("merged = %+v, want both turn types summed into one entry", merged)
+	}
+	if !slices.Equal(merged.Providers, []string{"anthropic", "bedrock"}) {
+		t.Fatalf("providers = %v, want the union of both turn types", merged.Providers)
 	}
 }

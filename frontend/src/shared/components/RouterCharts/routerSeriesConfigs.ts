@@ -1,4 +1,10 @@
-import { RouterBilling, RouterDecisionType, RouterRoutingState, RouterUserLink } from "../../data";
+import {
+  RouterBilling,
+  RouterDecisionType,
+  RouterRoutingState,
+  RouterTurnType,
+  RouterUserLink,
+} from "../../data";
 import { AccountChartColorToken, ChartColorToken } from "../../tools/chartColors";
 import { type ChartSeriesConfig } from "../Chart";
 
@@ -31,4 +37,17 @@ export const ROUTER_ROUTING_STATE_SERIES_CONFIGS: RouterSeriesConfigs = {
 export const ROUTER_USER_LINK_SERIES_CONFIGS: RouterSeriesConfigs = {
   [RouterUserLink.Unlinked]: { color: AccountChartColorToken.Gray, label: "Unlinked router users" },
   [RouterUserLink.Linked]: { color: ChartColorToken.Scale1, label: "Linked people" },
+};
+
+export const ROUTER_TURN_TYPE_SERIES_CONFIGS: RouterSeriesConfigs = {
+  [RouterTurnType.Work]: { color: ChartColorToken.Scale1, label: "Your work" },
+  [RouterTurnType.SubAgents]: { color: ChartColorToken.Scale3, label: "Sub-agents" },
+  [RouterTurnType.Background]: {
+    color: ChartColorToken.Scale5,
+    label: "Background (compaction, titles, recaps)",
+  },
+  [RouterTurnType.Unclassified]: {
+    color: AccountChartColorToken.Gray,
+    label: "Unclassified",
+  },
 };

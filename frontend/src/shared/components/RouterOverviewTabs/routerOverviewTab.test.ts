@@ -4,6 +4,7 @@ test.each([
   ["router_requests_by_decision", RouterOverviewTab.Routing],
   ["router_cost_per_request", RouterOverviewTab.Spend],
   ["router_model_spend", RouterOverviewTab.Models],
+  ["router_spend_by_activity", RouterOverviewTab.Spend],
 ])("a %s chart deep link opens the %s tab", (chart, tab) => {
   expect(resolveRouterOverviewTab(RouterOverviewTab.Activity, chart, true)).toBe(tab);
 });
