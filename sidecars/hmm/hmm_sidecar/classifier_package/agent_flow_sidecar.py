@@ -422,6 +422,27 @@ class AgentFlowHMMSidecar:
         readout, _ = await self.ainfer_turns_with_timings(turns)
         return readout
 
+    def _cache_embeddings(self, vectors: dict[str, EmbeddingVector]) -> int:
+        evictions = 0
+        self._embedding_cache.update(
+            (document, array("d", vector)) for document, vector in vectors.items()
+        )
+        while len(self._embedding_cache) > EMBEDDING_CACHE_MAX_TEXTS:
+            eviction_candidate = next(
+                (
+                    document
+                    for document in self._embedding_cache
+                    if document not in self._pinned_embedding_texts
+                ),
+                None,
+            )
+            if eviction_candidate is None:
+                break
+            self._embedding_cache.pop(eviction_candidate)
+            evictions += 1
+        self._embed_cache_evictions_total += evictions
+        return evictions
+
     async def ainfer_turns_with_timings(
         self, turns: list[LiveFlowTurn], *, rolling_concurrency: int | None = None
     ) -> tuple[AgentFlowHMMReadout, InferTimings | None]:
@@ -513,6 +534,8 @@ class AgentFlowHMMSidecar:
             async def fetch_missing(
                 documents_to_fetch: list[str],
             ) -> tuple[dict[str, EmbeddingVector], Any]:
+                nonlocal evictions
+
                 # Counted at fetch initiation, not after resolve() returns: a
                 # provider call that fails or is cancelled mid-flight still
                 # consumed Vertex quota, and misses_total is documented as
@@ -520,19 +543,24 @@ class AgentFlowHMMSidecar:
                 # the owned documents, so joins never inflate it.
                 self._embed_cache_misses_total += len(documents_to_fetch)
                 if self.embedding_cache_path is not None:
-                    return await embed_texts(
+                    vectors, info = await embed_texts(
                         documents_to_fetch,
                         **self._cached_embedding_call_kwargs(
                             embedding_model,
                             self.embedding_cache_path,
                         ),
                     )
-                return await self._embed_uncached(
-                    documents_to_fetch,
-                    **self._uncached_embedding_call_kwargs(
-                        embedding_model, rolling_concurrency
-                    ),
-                )
+                else:
+                    vectors, info = await self._embed_uncached(
+                        documents_to_fetch,
+                        **self._uncached_embedding_call_kwargs(
+                            embedding_model, rolling_concurrency
+                        ),
+                    )
+                # Publish before dropping ownership. A joined document may
+                # still be pending long after this batch has succeeded.
+                evictions = self._cache_embeddings(vectors)
+                return vectors, info
 
             single_flight = await self._embedding_single_flight.resolve(
                 missing,
@@ -548,27 +576,6 @@ class AgentFlowHMMSidecar:
             # so a failed provider call still counts there.
             embed_cache_misses = single_flight.fetched
             embeddings.update(new_embeddings)
-            self._embedding_cache.update(
-                (document, array("d", vector))
-                for document, vector in new_embeddings.items()
-            )
-            while len(self._embedding_cache) > EMBEDDING_CACHE_MAX_TEXTS:
-                eviction_candidate = next(
-                    (
-                        document
-                        for document in self._embedding_cache
-                        if document not in self._pinned_embedding_texts
-                    ),
-                    None,
-                )
-                if eviction_candidate is None:
-                    break
-                self._embedding_cache.pop(eviction_candidate)
-                evictions += 1
-            # Fold into the cumulative counter once, after the loop, so the
-            # per-request delta returned below and the running total can never
-            # drift apart from a mid-loop miscount.
-            self._embed_cache_evictions_total += evictions
         embedding_prefix = [embeddings[document] for document in documents]
         embed_ms = (time.perf_counter() - embed_started) * 1000.0
         posterior_started = time.perf_counter()
