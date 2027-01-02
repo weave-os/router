@@ -139,7 +139,7 @@ func TestResolve_InboundAnthropicCredentialsNeverReachThirdPartyMessagesHosts(t 
 }
 
 func TestResolve_InboundOpenAICredentialsNeverReachThirdPartyOpenAIHosts(t *testing.T) {
-	for _, provider := range []string{providers.ProviderConcentrate, providers.ProviderWafer} {
+	for _, provider := range []string{providers.ProviderConcentrate, providers.ProviderWafer, providers.ProviderIONet} {
 		res := credentials.Resolve(requestcontext.RequestFacts{Headers: bearer("sk-proj-client")}, provider, credentials.Suppression{})
 		assert.Equal(t, credentials.Resolution{Clear: true}, res, provider)
 	}

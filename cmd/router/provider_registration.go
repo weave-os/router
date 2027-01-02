@@ -35,6 +35,21 @@ func registerDeploymentKeyedProvider(
 	}
 }
 
+func registerIONetProvider(
+	providerMap map[string]providers.Client,
+	envKeyedProviders map[string]struct{},
+	logger *slog.Logger,
+	byokOnly bool,
+	discoveryHTTPClient *http.Client,
+) {
+	registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
+		providers.ProviderIONet, "IO Intelligence", providers.APIKeyEnvVar(providers.ProviderIONet),
+		config.GetOr("IONET_BASE_URL", openaiCompatProvider.IONetBaseURL), byokOnly,
+		func(key, baseURL string) providers.Client {
+			return openaiCompatProvider.NewClientWithModelIDMap(key, baseURL, upstreamIDsForProvider(providers.ProviderIONet), openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient))
+		})
+}
+
 func registerConcentrateProviders(
 	providerMap map[string]providers.Client,
 	envKeyedProviders map[string]struct{},
@@ -70,13 +85,23 @@ func registerConcentrateProviders(
 	}
 }
 
-func registerWaferAnthropicProvider(
+func registerWaferProviders(
 	providerMap map[string]providers.Client,
 	envKeyedProviders map[string]struct{},
 	logger *slog.Logger,
 	byokOnly bool,
 	discoveryHTTPClient *http.Client,
 ) {
+	{
+		waferBaseURL := config.GetOr("WAFER_BASE_URL", openaiCompatProvider.WaferBaseURL)
+		registerDeploymentKeyedProvider(providerMap, envKeyedProviders, logger,
+			providers.ProviderWafer, "Wafer", "WAFER_API_KEY", waferBaseURL, byokOnly,
+			func(key, baseURL string) providers.Client {
+				return openaiCompatProvider.NewClientWithModelIDMap(key, baseURL, upstreamIDsForProvider(providers.ProviderWafer), openaiCompatProvider.WithModelListHTTPClient(discoveryHTTPClient)).
+					WithProtectedHeaders(http.Header{"Wafer-ZDR": []string{"required"}})
+			})
+	}
+
 	{
 		waferAnthropicKey := ""
 		if !byokOnly {

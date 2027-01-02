@@ -208,6 +208,8 @@ services:
       FIREWORKS_API_KEY: ${FIREWORKS_API_KEY:-}
       TOGETHER_API_KEY: ${TOGETHER_API_KEY:-}
       CONCENTRATE_API_KEY: ${CONCENTRATE_API_KEY:-}
+      IONET_API_KEY: ${IONET_API_KEY:-}
+      IONET_BASE_URL: ${IONET_BASE_URL:-https://api.intelligence.io.solutions/api/v1}
     depends_on:
       pubsub-emulator:
         condition: service_healthy
