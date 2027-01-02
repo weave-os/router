@@ -19,3 +19,13 @@ func TestContextWindowConstraintDefersToOverflowAdmission(t *testing.T) {
 	assert.Empty(t, constraintViolation(ConstraintContextWindow, request, BudgetSpec{}, binding),
 		"the plan's proof must agree with the resolver that kept the admitted model")
 }
+
+func TestContextWindowConstraintEnforcesInputLimit(t *testing.T) {
+	const model = "gpt-6.2-sol"
+	binding := plannedBinding{Binding: Binding{CatalogID: model}}
+	request := router.Request{EstimatedInputTokens: 922_001}
+	assert.NotEmpty(t, constraintViolation(ConstraintContextWindow, request, BudgetSpec{}, binding))
+
+	request.Candidates.OverflowAdmittedModels = map[string]struct{}{model: {}}
+	assert.Empty(t, constraintViolation(ConstraintContextWindow, request, BudgetSpec{}, binding))
+}

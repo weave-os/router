@@ -101,3 +101,10 @@ func TestSSEErrorEventsCarryNativeOverflow(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), `"code":"context_length_exceeded"`)
 	assert.Contains(t, rec.Body.String(), `prompt is too long`)
 }
+
+func TestPastRequestedWindowRecognizesTheModelInputLimit(t *testing.T) {
+	const requested = "gpt-6.2-sol"
+	const served = "claude-opus-4-8"
+	assert.False(t, pastRequestedWindow(requested, served, 922_000, 8_000))
+	assert.True(t, pastRequestedWindow(requested, served, 922_001, 8_000))
+}

@@ -56,7 +56,7 @@ func pastRequestedWindow(requestedModel, servedModel string, estimate, outputRes
 	if _, known := catalog.ByID(requested); !known || requested == servedModel || estimate <= 0 {
 		return false
 	}
-	return estimate+outputReserve > candidates.ContextWindow(requested)
+	return !catalog.FitsContextBudget(requested, estimate, outputReserve, candidates.ContextWindow(requested))
 }
 
 func asRequestedWindowOverflow(err error, pastWindow, committed bool) error {

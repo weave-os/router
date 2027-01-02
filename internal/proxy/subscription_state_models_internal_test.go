@@ -1094,6 +1094,19 @@ func TestSubscriptionStatePreFilteredContextOverflowPreservesOverflowSignal(t *t
 	require.NotErrorIs(t, err, policy.ErrContextWindowExceeded)
 }
 
+func TestSubscriptionStateInputLimitOnlyReportsOverflow(t *testing.T) {
+	models := []string{stateCodexModel}
+	req := router.Request{Candidates: router.Candidates{
+		AllowedModels:            candidates.ModelSet(models),
+		ExcludedModels:           candidates.ModelSet(models),
+		SafetyExcludedModels:     candidates.ModelSet(models),
+		InputLimitExcludedModels: candidates.ModelSet(models),
+	}}
+	require.False(t, admittedBy(req)(stateCodexModel))
+	require.ErrorIs(t, subscriptionLaneOverflow(req, nil, models, nil), policy.ErrContextWindowExceeded)
+	require.NoError(t, subscriptionLaneOverflow(req, nil, []string{stateClaudeModel}, nil))
+}
+
 func TestSubscriptionAttemptRequestFallsBackToLastResort(t *testing.T) {
 	svc := withHMMPorts(NewService(stateModelRouter{}, dispatch.NewClients(nil), nil, nil, false, "", "", nil))
 	ctx := requestcontext.WithClientIdentity(managedSubscriptionTestContext(), requestcontext.ClientIdentity{SessionID: "sess-last-resort"})

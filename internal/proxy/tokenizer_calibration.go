@@ -95,6 +95,7 @@ func (s *Service) excludeObservedOverflowModels(ctx context.Context, req router.
 	}
 	cortexGateways := cortexGatewayProvidersForRequest(ctx)
 	var overWindow []string
+	var overInputCap map[string]struct{}
 	for model := range candidates {
 		if _, excluded := req.Candidates.ExcludedModels[model]; excluded {
 			continue
@@ -108,10 +109,13 @@ func (s *Service) excludeObservedOverflowModels(ctx context.Context, req router.
 			provider = binding.Provider
 		}
 		projected, ok := res.TokenizerCalibration.ProjectedPrompt(tokenizerFamilyFor(provider), res.ContextEstimate)
-		if !ok || projected+outputReserve <= gatewayContextWindow(cortexGateways, model, provider) {
+		if !ok || catalog.FitsContextBudget(model, projected, outputReserve, gatewayContextWindow(cortexGateways, model, provider)) {
 			continue
 		}
 		overWindow = append(overWindow, model)
+		if entry, known := catalog.ByID(model); known && entry.MaxInputTokens > 0 && projected > entry.MaxInputTokens {
+			overInputCap = addToSet(overInputCap, model)
+		}
 	}
 	if len(overWindow) == 0 {
 		return req, nil
@@ -124,7 +128,11 @@ func (s *Service) excludeObservedOverflowModels(ctx context.Context, req router.
 	)
 	for _, model := range overWindow {
 		req.Candidates.ExcludedModels = candidatefilter.ExcludingModel(req.Candidates.ExcludedModels, model)
-		req.Candidates.ContextWindowExcludedModels = addToSet(req.Candidates.ContextWindowExcludedModels, model)
+		if _, hardLimit := overInputCap[model]; hardLimit {
+			req.Candidates.InputLimitExcludedModels = addToSet(req.Candidates.InputLimitExcludedModels, model)
+		} else {
+			req.Candidates.ContextWindowExcludedModels = addToSet(req.Candidates.ContextWindowExcludedModels, model)
+		}
 		req.Candidates.SafetyExcludedModels = addToSet(req.Candidates.SafetyExcludedModels, model)
 	}
 	req.Candidates.OverflowAdmittedModels = candidatefilter.WithoutModels(req.Candidates.OverflowAdmittedModels, overWindow)

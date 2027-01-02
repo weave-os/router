@@ -331,6 +331,13 @@ func ContextWindowFor(id string) int {
 	return m.ContextWindowOrDefault()
 }
 
+func FitsContextBudget(modelID string, input, output, contextWindow int) bool {
+	model, _ := ByID(modelID)
+	input = max(input, 0)
+	return (model.MaxInputTokens <= 0 || input <= model.MaxInputTokens) &&
+		input <= contextWindow-max(output, 0)
+}
+
 func (m Model) ContextWindowOrDefault() int {
 	if m.ContextWindow <= 0 {
 		return DefaultContextWindow
