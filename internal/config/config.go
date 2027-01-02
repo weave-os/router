@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -76,13 +77,15 @@ func PostgresDSN() string {
 	}
 
 	host := MustGet("POSTGRES_HOST")
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
 	port := GetOr("POSTGRES_PORT", "5432")
 	sslMode := GetOr("POSTGRES_SSLMODE", "require")
 	return fmt.Sprintf(
-		"postgres://%s@%s:%s/%s?sslmode=%s",
+		"postgres://%s@%s/%s?sslmode=%s",
 		credentials,
-		host,
-		port,
+		net.JoinHostPort(host, port),
 		url.PathEscape(db),
 		sslMode,
 	)
