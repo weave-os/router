@@ -489,7 +489,6 @@ func (t *ResponsesToAnthropicWriter) captureFinalResponse(data []byte) {
 		}
 		if item.Get("type").String() == "function_call" {
 			hasToolCall = true
-			return false
 		}
 		outputIndex++
 		return true
