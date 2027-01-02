@@ -274,6 +274,7 @@ router "$claude_home" beta on || fail "beta on failed"
 uninstall_for "$claude_home" claude
 [ ! -e "$beta_file" ] || fail "uninstall left weave-beta.json"
 [ ! -e "$launcher" ] || fail "uninstall left claude-beta"
+[ ! -e "$(dirname "$launcher")" ] || fail "uninstall left an empty .weave/bin"
 [ ! -e "$claude_home/.claude/.weave-beta-switch.json" ] || fail "uninstall left the beta switch sidecar"
 ln -sf "$work/elsewhere-beta.json" "$user_home/.claude/weave-beta.json"
 uninstall_for "$user_home" claude
