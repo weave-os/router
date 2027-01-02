@@ -1172,6 +1172,7 @@ SELECT
         ELSE 'router_pick'
     END)::text AS decision_type,
     (CASE WHEN lower(COALESCE(t.requested_model, '')) = 'weave-auto-efficient' THEN 'weave-auto-efficient' ELSE '' END)::text AS comparison_routing_model,
+    COALESCE(t.decision_provider, '')::text AS decision_provider,
     COUNT(*)::bigint AS request_count,
     COALESCE(SUM(t.input_tokens), 0)::bigint AS input_tokens,
     COALESCE(SUM(t.output_tokens), 0)::bigint AS output_tokens,
@@ -1185,5 +1186,5 @@ WHERE t.span_type = 'router.upstream'
   AND t.timestamp >= @from_time::timestamptz
   AND t.timestamp < @to_time::timestamptz
   AND (sqlc.narg(installation_id)::uuid IS NULL OR t.installation_id = sqlc.narg(installation_id)::uuid)
-GROUP BY 1, 2, 5, 6, 7, 8, 9
+GROUP BY 1, 2, 5, 6, 7, 8, 9, 10
 ORDER BY 5;

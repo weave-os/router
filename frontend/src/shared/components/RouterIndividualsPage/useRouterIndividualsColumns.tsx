@@ -6,8 +6,13 @@ import { useMemo } from "react";
 
 import { type DateRange } from "../../data";
 import { COLLATOR } from "../../tools/collator";
-import { formatBigDecimal, formatRouterModelName, formatUSD } from "../../tools/format";
-import { totalTokens } from "./buildRouterIndividualRows";
+import {
+  formatBigDecimal,
+  formatPercentage,
+  formatRouterModelName,
+  formatUSD,
+} from "../../tools/format";
+import { cacheReadShare, totalTokens } from "./buildRouterIndividualRows";
 import {
   RouterExplainedEmptyCell,
   RouterIndividualNameCell,
@@ -117,31 +122,40 @@ export function useRouterIndividualsColumns({
         sortDescFirst: true,
       }),
       columnHelper.accessor(row => totalTokens(row.usage), {
-        cell: props => (
-          <RouterSessionDrillDownCell
-            range={range}
-            row={props.row.original}
-            tooltip={
-              <dl className="grid grid-cols-[auto_auto] gap-x-3 text-caption">
-                {(
-                  [
-                    ["Input", props.row.original.usage.inputTokens],
-                    ["Output", props.row.original.usage.outputTokens],
-                    ["Cache read", props.row.original.usage.cacheReadTokens],
-                    ["Cache write", props.row.original.usage.cacheCreationTokens],
-                  ] as const
-                ).map(([label, tokens]) => (
-                  <div key={label} className="contents">
-                    <dt className="text-wv-secondary">{label}</dt>
-                    <dd className="text-right tabular-nums">{formatBigDecimal(tokens)}</dd>
-                  </div>
-                ))}
-              </dl>
-            }
-          >
-            <RouterTotalCell value={props.getValue()} />
-          </RouterSessionDrillDownCell>
-        ),
+        cell: props => {
+          const share = cacheReadShare(props.row.original.usage);
+          return (
+            <RouterSessionDrillDownCell
+              range={range}
+              row={props.row.original}
+              tooltip={
+                <dl className="grid grid-cols-[auto_auto] gap-x-3 text-caption">
+                  {(
+                    [
+                      ["Input", props.row.original.usage.inputTokens],
+                      ["Output", props.row.original.usage.outputTokens],
+                      ["Cache read", props.row.original.usage.cacheReadTokens],
+                      ["Cache write", props.row.original.usage.cacheCreationTokens],
+                    ] as const
+                  ).map(([label, tokens]) => (
+                    <div key={label} className="contents">
+                      <dt className="text-wv-secondary">{label}</dt>
+                      <dd className="text-right tabular-nums">{formatBigDecimal(tokens)}</dd>
+                    </div>
+                  ))}
+                  {share != null && (
+                    <div className="contents">
+                      <dt className="text-wv-secondary">Input served from cache</dt>
+                      <dd className="text-right tabular-nums">{formatPercentage(share)}</dd>
+                    </div>
+                  )}
+                </dl>
+              }
+            >
+              <RouterTotalCell value={props.getValue()} />
+            </RouterSessionDrillDownCell>
+          );
+        },
         header: RouterIndividualsHeaderCell,
         id: RouterIndividualsColumn.Tokens,
         size: DATA_COLUMN_SIZE,

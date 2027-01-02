@@ -243,6 +243,7 @@ export interface IndividualsResponse {
     input_tokens: number;
     output_tokens: number;
     cache_read_tokens: number;
+    prompt_tokens?: number | null;
     cache_creation_tokens: number;
     passthrough_requests: number;
     request_activity: ActivityPoint[];

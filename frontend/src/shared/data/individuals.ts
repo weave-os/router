@@ -25,6 +25,8 @@ export interface RouterIndividual {
   usage: {
     cacheCreationTokens: number;
     cacheReadTokens: number;
+    /** All prompt tokens, including reads and writes, when the input basis is known. */
+    promptTokens?: number | null;
     cost: number;
     costActivity: readonly RouterActivityPoint[];
     inputTokens: number;

@@ -70,6 +70,7 @@ export const selfHostedDataSource: RouterDashboardDataSource = {
         usage: {
           cacheCreationTokens: person.cache_creation_tokens,
           cacheReadTokens: person.cache_read_tokens,
+          promptTokens: person.prompt_tokens ?? null,
           cost: person.cost_usd,
           costActivity: points(person.cost_activity),
           inputTokens: person.input_tokens,
