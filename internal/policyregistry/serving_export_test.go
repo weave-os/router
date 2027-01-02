@@ -255,6 +255,72 @@ func TestExportSelfHostedServingGraphRequiresTheCandidateRouterImage(t *testing.
 	require.ErrorContains(t, err, "self-hosted workers must run the exact candidate image")
 }
 
+func TestExportSelfHostedRebindsCandidateRouterImageWhenExplicitlyAllowed(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	replacement := "sha256:" + strings.Repeat("d", 64)
+	request := selfHostedExportRequest(dir)
+	request.Worker.ImageDigest = replacement
+	request.RebindRouterDigest = true
+
+	exported, err := policyregistry.ExportSelfHostedServingGraph(ctx, newGCSShapedExportSource(t), request)
+	require.NoError(t, err)
+	require.True(t, exported.Router.Rebound)
+	require.Equal(t, replacement, exported.Router.ImageDigest)
+	require.Equal(t, replacement, exported.RouterEnv.ImageDigest)
+	require.Contains(t, exported.Router.RebindReason, hmmstub.ServingImageDigest)
+	require.Contains(t, exported.Router.RebindReason, replacement)
+	require.NotNil(t, exported.Router.ReboundFrom)
+	require.Equal(t, hmmstub.ServingImageDigest, exported.Router.ReboundFrom.ImageDigest)
+	require.Equal(t, strings.Repeat("0", 40), exported.Router.ReboundFrom.RouterRevision)
+	require.Equal(t, strings.Repeat("0", 40), exported.Router.ReboundFrom.WeaveRevision)
+	managedAttestationSHA := policyregistry.Digest([]byte("hmm-stub-router-build"))
+	require.Equal(t, policyregistry.ObjectRef{
+		URI: hmmstub.RegistryRoot + "/artifacts/" + managedAttestationSHA + ".json", SHA256: managedAttestationSHA, Generation: 1,
+	}, exported.Router.ReboundFrom.BuildAttestation)
+
+	selectionBytes, err := os.ReadFile(filepath.Join(dir, exported.ClassifierEnv.SelectionPath))
+	require.NoError(t, err)
+	var selection policyregistry.SelectionSetV4
+	require.NoError(t, policyregistry.StrictDecode(selectionBytes, &selection))
+	require.Equal(t, replacement, selection.Code.Router.ImageDigest)
+
+	store, err := policyregistry.NewDirectoryServingStore(dir)
+	require.NoError(t, err)
+	manifest, candidateBytes, err := store.ReadServingObject(ctx, policyregistry.ServingCandidate, selection.Code.Candidate)
+	require.NoError(t, err)
+	candidate := mustAs[*policyregistry.CandidateV3](t, manifest)
+	require.Equal(t, replacement, candidate.RouterImageDigest)
+	require.True(t, candidate.Rebound)
+	require.Empty(t, candidate.Provenance.RouterRevision)
+	require.Empty(t, candidate.Provenance.WeaveRevision)
+	require.Equal(t, policyregistry.ObjectRef{}, candidate.Provenance.BuildAttestation)
+	require.NoError(t, candidate.Validate(store.RootURI()))
+	require.Equal(t, selection.Code.Candidate.SHA256, policyregistry.Digest(candidateBytes))
+
+	worker, selectionRef := exportedWorker(exported)
+	cache, err := policyregistry.NewServingRuntimeCache(store, noRouters)
+	require.NoError(t, err)
+	prepared, err := cache.PrepareWorker(ctx, worker, selectionRef)
+	require.NoError(t, err)
+	require.NotNil(t, prepared)
+	selectionView, err := policyregistry.ReadPreparedSelection(ctx, store, selection.Target, "", selection.View(selectionRef).Default)
+	require.NoError(t, err)
+	require.NoError(t, worker.ValidateBinding(selectionView.Target, selectionView.Binding))
+}
+
+func TestExportSelfHostedRouterRebindStillRejectsMalformedDigest(t *testing.T) {
+	for _, digest := range []string{"not-a-digest", "sha256:" + strings.Repeat("g", 64), "sha256:" + strings.Repeat("a", 63)} {
+		t.Run(digest, func(t *testing.T) {
+			request := selfHostedExportRequest(t.TempDir())
+			request.Worker.ImageDigest = digest
+			request.RebindRouterDigest = true
+			_, err := policyregistry.ExportSelfHostedServingGraph(context.Background(), newGCSShapedExportSource(t), request)
+			require.ErrorContains(t, err, "exact router image digest")
+		})
+	}
+}
+
 func TestExportSelfHostedServingGraphRefusesNonEmptyDirectory(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "stale"), []byte("x"), 0o600))
