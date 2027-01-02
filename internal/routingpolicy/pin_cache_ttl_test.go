@@ -21,6 +21,8 @@ func TestCacheWarmUsesTheLifetimeOfTheModelThatServedTheLastTurn(t *testing.T) {
 		want       bool
 	}{
 		{name: "GPT-5.6+ served the last turn", pinModel: "gpt-5.5", lastServed: "gpt-6.2-sol", gap: 10 * time.Minute, want: true},
+		{name: "Astra after ten minutes", pinModel: "gpt-5.5", lastServed: "gpt-6.3-astra", gap: 10 * time.Minute, want: true},
+		{name: "Astra at the minimum lifetime", pinModel: "gpt-6.3-astra", gap: 30 * time.Minute, want: false},
 		{name: "pre-5.6 model served the last turn", pinModel: "gpt-6.2-sol", lastServed: "gpt-5.5", gap: 10 * time.Minute, want: false},
 		{name: "effort suffix on the served model", pinModel: "gpt-5.5", lastServed: "gpt-6.2-sol:high", gap: 10 * time.Minute, want: true},
 		{name: "no served model recorded falls back to the pin", pinModel: "gpt-6.2-sol", gap: 10 * time.Minute, want: true},
