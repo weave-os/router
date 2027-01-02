@@ -13,6 +13,26 @@ import (
 	"weave-os/router/internal/router/sessionpin"
 )
 
+func TestBuildRouteUsageParamsRequiresSupportedCompactEffort(t *testing.T) {
+	for name, compact := range map[string]string{"legacy decision": "", "unsupported level": "xhigh"} {
+		t.Run(name, func(t *testing.T) {
+			payload, err := MarshalRouteUsageTelemetry(RouteUsageTelemetry{
+				RequestID: "test", EffortSelected: "high", EffortSent: "high", EffortSource: "arm", CompactEffort: compact,
+			})
+			require.NoError(t, err)
+			params, fields, ok := BuildRouteUsageParams(RouteUsageParamsInput{
+				InstallationID: uuid.New(), OriginalBinding: true, TelemetryPayload: payload,
+				ServedProvider: providers.ProviderAnthropic,
+				Usage:          sessionpin.Usage{ServedModel: "claude-sonnet-4-6:high"},
+			})
+			require.True(t, ok)
+			assert.Empty(t, fields.RecommendedEffort)
+			assert.Equal(t, "high", params.EffortSent)
+			assert.Equal(t, "arm", params.EffortSource)
+		})
+	}
+}
+
 func TestBuildRouteUsageParamsUsesServedProviderPricing(t *testing.T) {
 	const model = "qwen/qwen3-coder-next"
 	primary, ok := catalog.PrimaryPriceFor(model)
