@@ -152,6 +152,7 @@ func TestResponseHeadersExposeRequestIDInCORS(t *testing.T) {
 		requestcontext.HeaderRouterCostOutputUSD,
 		requestcontext.HeaderRouterCacheReadTokens,
 		requestcontext.HeaderRouterCacheCreationTokens,
+		requestcontext.HeaderRouterToolChoiceDowngraded,
 		"X-Request-Id",
 	}
 	assert.ElementsMatch(t, want, exposed)

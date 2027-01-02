@@ -30,6 +30,7 @@ var exposedRouterHeaders = strings.Join([]string{
 	requestcontext.HeaderRouterCostOutputUSD,
 	requestcontext.HeaderRouterCacheReadTokens,
 	requestcontext.HeaderRouterCacheCreationTokens,
+	requestcontext.HeaderRouterToolChoiceDowngraded,
 	headerRequestID,
 }, ", ")
 
