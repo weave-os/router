@@ -12,6 +12,7 @@ import (
 
 	"weave-os/router/internal/billing"
 	"weave-os/router/internal/config"
+	"weave-os/router/internal/flags"
 	"weave-os/router/internal/postgres"
 	servingpostgres "weave-os/router/internal/postgres/serving"
 	"weave-os/router/internal/server"
@@ -44,8 +45,17 @@ func configureBilling(mode server.DeploymentMode, logger *slog.Logger, pool *pgx
 	}
 	logger.Info("Router billing enabled", "min_balance_usd_micros", billing.MinBalanceMicros, "byok_fee_rate", rate)
 	return billing.NewService(repo).WithByokFeeRate(rate).
+		WithRouterServiceCapture(routerServiceCaptureEnabled()).
 		WithInternalTestPrepaid(servingpostgres.NewInternalTestBook(pool)).
 		WithDelegatedSpend(repo)
+}
+
+func routerServiceCaptureEnabled() bool {
+	def, ok := flags.Lookup(flags.KeyRouterServiceCapture)
+	if !ok {
+		panic("router service capture flag is not registered")
+	}
+	return config.GetOr(def.EnvVar, "false") == "true"
 }
 
 func configuredByokFeeRate() (float64, error) {

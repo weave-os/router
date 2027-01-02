@@ -615,3 +615,15 @@ func TestResolveUserIdentityFromContext_PersonalKeyEmailLookupErrorFallsBackWith
 	require.Equal(t, "user-fallback", auth.UserIDFrom(ctx))
 	assert.Equal(t, 2, subjects.calls)
 }
+
+func TestSharedKeyBindingRequiresResolvedUserAndMatchingKey(t *testing.T) {
+	svc := makeServiceWithUsers(t, &fakeUserRepo{user: &auth.User{ID: "pool-user"}})
+	for range 2 {
+		ctx := svc.ResolveAndStashUnidentifiedKeyUser(t.Context(), "installation", "shared")
+		require.True(t, auth.IsUnidentifiedKeyUser(ctx, "shared"))
+		require.False(t, auth.IsUnidentifiedKeyUser(ctx, "different"))
+		require.False(t, auth.IsUnidentifiedKeyUser(context.WithValue(ctx, auth.UserIDContextKey{}, "member"), "shared"))
+	}
+	failed := makeServiceWithUsers(t, &fakeUserRepo{err: errors.New("failed")})
+	require.False(t, auth.IsUnidentifiedKeyUser(failed.ResolveAndStashUnidentifiedKeyUser(t.Context(), "installation", "shared"), "shared"))
+}

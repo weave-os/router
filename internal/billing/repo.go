@@ -24,6 +24,7 @@ type Repo interface {
 }
 
 type DebitParams struct {
+	Settlement         *ServiceSettlement `json:",omitempty"`
 	ServedAt           time.Time
 	OrganizationID     string
 	DeltaUsdMicros     int64

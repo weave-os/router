@@ -55,9 +55,10 @@ func capturedResponse(c *capture.Writer) (body []byte, truncated bool) {
 }
 
 type deferredCallLog struct {
-	escalation  func(error)
-	fn          func()
-	requestBody []byte
+	finalizeResponse func() error
+	escalation       func(error)
+	fn               func()
+	requestBody      []byte
 }
 
 type deferredCallLogKey struct{}

@@ -1149,6 +1149,15 @@ type RouterRouterFeedback struct {
 	RouteID *string
 }
 
+type RouterServiceSettlement struct {
+	OrganizationID string
+	ActionID       string
+	AdmittedAt     pgtype.Timestamptz
+	SettledAt      pgtype.Timestamptz
+	Facts          []byte
+	CreatedAt      pgtype.Timestamptz
+}
+
 type RouterServingRequestAttribution struct {
 	RequestID      string
 	InstallationID uuid.UUID
