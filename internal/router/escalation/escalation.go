@@ -67,10 +67,11 @@ const (
 )
 
 type Decision struct {
-	Baseline    Group   `json:"baseline"`
-	Effective   Group   `json:"effective"`
-	Outcome     Outcome `json:"outcome"`
-	Constrained bool    `json:"constrained"`
+	Baseline       Group   `json:"baseline"`
+	Effective      Group   `json:"effective"`
+	Outcome        Outcome `json:"outcome"`
+	Constrained    bool    `json:"constrained"`
+	TurnOnlyTarget string  `json:"-"`
 }
 
 type Prediction struct {

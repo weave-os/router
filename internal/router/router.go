@@ -255,6 +255,7 @@ type SelectionOverrideReason string
 const (
 	SelectionOverrideNone         SelectionOverrideReason = ""
 	SelectionOverrideForceCluster SelectionOverrideReason = "force_cluster"
+	SelectionOverrideEscalation   SelectionOverrideReason = "turn_only_escalation"
 	SelectionOverrideCluster      SelectionOverrideReason = "cluster_override"
 )
 
