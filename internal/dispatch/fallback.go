@@ -200,7 +200,14 @@ func (f Fallback) dispatchPlanned(ctx context.Context, in FailoverInputs, plan i
 	lastIdx := 0
 	lastProvider := in.InitialDecision.Provider
 	ctx, accounts := f.Accounts.Begin(ctx, in.InitialDecision)
+	var servedCtx context.Context
 	transport := Transport{
+		FailedContext: func(ctx context.Context) context.Context {
+			if servedCtx == nil {
+				return ctx
+			}
+			return servedCtx
+		},
 		OperationID: string(in.Purpose),
 		Committed:   func() bool { return preludeCommitted(in.Prelude) },
 		Reset: func() {
@@ -224,7 +231,9 @@ func (f Fallback) dispatchPlanned(ctx context.Context, in FailoverInputs, plan i
 		RetryDelay: ThrottleLedgerFromContext(ctx).RetryDelay(f.Now),
 	}
 	transport.Attempt = func(attemptCtx context.Context, attempt Attempt, client providers.Client) error {
-		return accounts.Serve(ctx, attemptCtx, AccountAttempt{Inputs: in, Plan: plan, Attempt: attempt, Client: client})
+		var serveErr error
+		servedCtx, serveErr = accounts.Serve(ctx, attemptCtx, AccountAttempt{Inputs: in, Plan: plan, Attempt: attempt, Client: client})
+		return serveErr
 	}
 
 	if trace := f.Diagnostics.Trace(ctx); trace != nil {

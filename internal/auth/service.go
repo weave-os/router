@@ -460,14 +460,9 @@ func (s *Service) UpsertExternalAPIKey(ctx context.Context, installationID strin
 		return nil, fmt.Errorf("%w: %s", ErrBaseURLRequired, provider)
 	}
 	externalID := GenerateID("ekid")
-	ciphertext := []byte{}
-	var hash, prefix, suffix string
-	if authType != AuthTypeWIF && authType != AuthTypeAnthropicWIF {
-		ciphertext, err = s.encryptor.Encrypt([]byte(rawKey), externalID, provider)
-		if err != nil {
-			return nil, err
-		}
-		hash, prefix, suffix = APITokenFingerprint(rawKey)
+	secret, err := s.prepareProviderSecret(rawKey, externalID, provider, authType)
+	if err != nil {
+		return nil, err
 	}
 	if err := s.externalKeys.SoftDeleteByProvider(ctx, installationID, provider); err != nil {
 		return nil, err
@@ -476,10 +471,10 @@ func (s *Service) UpsertExternalAPIKey(ctx context.Context, installationID strin
 		InstallationID: installationID,
 		ExternalID:     externalID,
 		Provider:       provider,
-		KeyCiphertext:  ciphertext,
-		KeyPrefix:      prefix,
-		KeySuffix:      suffix,
-		KeyFingerprint: hash,
+		KeyCiphertext:  secret.ciphertext,
+		KeyPrefix:      secret.prefix,
+		KeySuffix:      secret.suffix,
+		KeyFingerprint: secret.hash,
 		Name:           params.Name,
 		BaseURL:        normalizedBaseURL,
 		ModelAliases:   normalizedAliases,

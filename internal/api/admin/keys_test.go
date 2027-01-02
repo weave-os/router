@@ -787,3 +787,30 @@ func TestDeleteAPIKeyHandler_ForeignKeyIDReturnsNotFound(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, rr.Code)
 	assert.Empty(t, repo.softDeletedSnapshot())
 }
+
+func TestReplaceBearerKeysByID(t *testing.T) {
+	key := &auth.ExternalAPIKey{ID: "ext-1", InstallationID: "inst-1", Provider: providers.ProviderOpenAIGateway, AuthType: auth.AuthTypeBearer}
+	repo := &fakeExternalAPIKeyRepo{keys: []*auth.ExternalAPIKey{key}}
+	engine := gin.New()
+	engine.PUT("/provider-keys/:id/bearer", func(c *gin.Context) { c.Set("router_installation", &auth.Installation{ID: "inst-1"}) }, admin.ReplaceBearerKeysHandler(newUpsertKeyService(repo)))
+	for id, want := range map[string]int{"ext-1": http.StatusOK, "foreign": http.StatusNotFound} {
+		body, _ := json.Marshal(map[string]string{"provider": key.Provider, "key": "synthetic-primary\nsynthetic-backup"})
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/provider-keys/"+id+"/bearer", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		require.Equal(t, want, rec.Code)
+		require.NotContains(t, rec.Body.String(), "synthetic-backup")
+	}
+	require.Equal(t, "mary", key.KeySuffix)
+	require.Zero(t, repo.softDeletedByProvider)
+}
+
+func (f *fakeExternalAPIKeyRepo) ReplaceBearerKeys(ctx context.Context, id string, params auth.CreateExternalAPIKeyParams) (*auth.ExternalAPIKey, error) {
+	for _, key := range f.keys {
+		if key.ID == id && key.InstallationID == params.InstallationID && key.Provider == params.Provider && key.AuthType == auth.AuthTypeBearer {
+			key.KeySuffix = params.KeySuffix
+			return key, nil
+		}
+	}
+	return nil, auth.ErrExternalAPIKeyNotFound
+}

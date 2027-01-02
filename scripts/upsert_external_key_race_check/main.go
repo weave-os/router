@@ -258,3 +258,7 @@ func (r *holdingExternalRepo) ActiveFundingPriority(ctx context.Context, install
 func (r *holdingExternalRepo) MarkUsed(ctx context.Context, id string) error {
 	return r.inner.MarkUsed(ctx, id)
 }
+
+func (r *holdingExternalRepo) ReplaceBearerKeys(ctx context.Context, id string, params auth.CreateExternalAPIKeyParams) (*auth.ExternalAPIKey, error) {
+	return r.inner.ReplaceBearerKeys(ctx, id, params)
+}

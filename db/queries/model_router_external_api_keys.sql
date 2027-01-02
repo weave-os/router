@@ -110,3 +110,18 @@ UPDATE router.model_router_external_api_keys
 SET last_used_at = NOW()
 WHERE id = @id::uuid
   AND deleted_at IS NULL;
+
+-- name: UpdateExternalAPIKeyBearerSecrets :one
+UPDATE router.model_router_external_api_keys
+SET external_id = @external_id::varchar,
+    key_ciphertext = @key_ciphertext::bytea,
+    key_prefix = @key_prefix::varchar,
+    key_suffix = @key_suffix::varchar,
+    key_fingerprint = @key_fingerprint::varchar,
+    updated_at = CURRENT_TIMESTAMP
+WHERE installation_id = @installation_id::uuid
+  AND id = @id::uuid
+  AND provider = @provider::varchar
+  AND auth_type = 'bearer'
+  AND deleted_at IS NULL
+RETURNING *;

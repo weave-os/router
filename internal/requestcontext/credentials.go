@@ -42,6 +42,8 @@ type Credentials struct {
 	CredentialError        error
 	PrincipalID            string
 	ExternalKeyID          string
+	BYOKProvider           string
+	BackupKeys             [][]byte `json:"-"`
 }
 
 func (c *Credentials) UpstreamPrincipal() (principal string, secret bool) {

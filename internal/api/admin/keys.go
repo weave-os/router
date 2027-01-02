@@ -288,7 +288,7 @@ func UpsertExternalKeyHandler(authSvc *auth.Service, models HMMRosterSource, cfg
 				errors.Is(err, auth.ErrInvalidIdentityHeader) || errors.Is(err, auth.ErrInvalidForwardedHeader) ||
 				errors.Is(err, auth.ErrInvalidKeypairAuth) ||
 				errors.Is(err, auth.ErrInvalidEntraAuth) || errors.Is(err, auth.ErrInvalidAnthropicFederation) ||
-				errors.Is(err, auth.ErrInvalidFundingPriority) {
+				errors.Is(err, auth.ErrInvalidFundingPriority) || errors.Is(err, auth.ErrInvalidBearerKeys) {
 				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 				return
 			}
@@ -417,5 +417,33 @@ func DeleteExternalKeyHandler(authSvc *auth.Service) gin.HandlerFunc {
 			return
 		}
 		c.Status(http.StatusNoContent)
+	}
+}
+
+func ReplaceBearerKeysHandler(svc *auth.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		installation, ok := resolveInstallation(c, svc)
+		if !ok {
+			return
+		}
+		var req struct {
+			Provider string `json:"provider" binding:"required"`
+			Key      string `json:"key" binding:"required"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "Provider and key are required."})
+			return
+		}
+		key, err := svc.ReplaceBearerKeys(c.Request.Context(), installation.ID, c.Param("id"), req.Provider, req.Key)
+		switch {
+		case errors.Is(err, auth.ErrExternalAPIKeyNotFound):
+			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "Provider key not found."})
+		case errors.Is(err, auth.ErrInvalidBearerKeys):
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		case err != nil:
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "Failed to replace provider keys."})
+		default:
+			c.JSON(http.StatusOK, toExternalKeyResponse(key))
+		}
 	}
 }

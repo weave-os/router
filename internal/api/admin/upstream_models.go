@@ -31,7 +31,7 @@ func DiscoverModelsHandler(lister dispatch.UpstreamModelLister) gin.HandlerFunc 
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		key := &auth.ExternalAPIKey{Provider: req.Provider, Plaintext: []byte(req.Key)}
+		key := &auth.ExternalAPIKey{Provider: req.Provider, AuthType: auth.AuthTypeBearer, Plaintext: []byte(req.Key)}
 		if baseURL != nil {
 			key.BaseURL = *baseURL
 		}

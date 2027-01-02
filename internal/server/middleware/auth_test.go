@@ -696,3 +696,7 @@ func TestSubscriptionManagementReturnsUnavailableOnLiveIdentityLookupFailure(t *
 	require.Equal(t, http.StatusServiceUnavailable, response.Code)
 	assert.Contains(t, response.Body.String(), "subscription_owner_unavailable")
 }
+
+func (f *fakeExternalAPIKeyRepository) ReplaceBearerKeys(ctx context.Context, id string, params auth.CreateExternalAPIKeyParams) (*auth.ExternalAPIKey, error) {
+	return nil, auth.ErrExternalAPIKeyNotFound
+}
