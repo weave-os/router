@@ -1,0 +1,19 @@
+name: Weave Router
+description: Run a text prompt through Weave Router in a GitHub Actions workflow.
+author: Weave
+inputs:
+  router-key:
+    description: Weave Router key from a GitHub Actions secret.
+    required: true
+  prompt:
+    description: Text to send to the router.
+    required: true
+  base-url:
+    description: Router API base URL, including /v1.
+    default: https://router.weaveos.com/v1
+outputs:
+  response:
+    description: Text returned by the routed model.
+runs:
+  using: node24
+  main: install/github-action/run.cjs
