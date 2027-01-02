@@ -20,6 +20,8 @@ type usageResponse struct {
 }
 
 type usageRowResponse struct {
+	AttributionKind      string  `json:"attribution_kind,omitempty"`
+	AttributionLabel     string  `json:"attribution_label,omitempty"`
 	Date                 string  `json:"date"`
 	RouterUserID         *string `json:"router_user_id"`
 	Email                *string `json:"email"`
@@ -142,14 +144,14 @@ func parseUsageGroups(raw string) (map[analytics.UsageGroup]struct{}, error) {
 		}
 		return groups, nil
 	}
-	valid := make(map[analytics.UsageGroup]struct{}, len(analytics.UsageGroups))
-	for _, g := range analytics.UsageGroups {
+	valid := make(map[analytics.UsageGroup]struct{}, len(analytics.ValidUsageGroups))
+	for _, g := range analytics.ValidUsageGroups {
 		valid[g] = struct{}{}
 	}
 	for _, part := range splitCommaList(raw) {
 		g := analytics.UsageGroup(part)
 		if _, ok := valid[g]; !ok {
-			return nil, errors.New("group_by must be a comma list of user, api_key, served_model, requested_model")
+			return nil, errors.New("group_by must be a comma list of user, api_key, served_model, requested_model, attribution")
 		}
 		groups[g] = struct{}{}
 	}
@@ -170,6 +172,8 @@ func mapUsageRows(rows []analytics.UsageRow) []usageRowResponse {
 	out := make([]usageRowResponse, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, usageRowResponse{
+			AttributionKind:      r.AttributionKind,
+			AttributionLabel:     r.AttributionLabel,
 			Date:                 r.Date,
 			RouterUserID:         r.RouterUserID,
 			Email:                r.Email,

@@ -406,6 +406,10 @@ type RouterModelRouterAPIKey struct {
 	PublicJwk                  []byte
 	RetiredCredentialSubjectID pgtype.UUID
 	FirstRoutedPromptAt        pgtype.Timestamptz
+	// Reporting attribution for a routing key; does not change billing or request identity.
+	AttributionKind string
+	// Report bucket label for a pipeline or project. Current values apply to historical spend.
+	AttributionLabel *string
 }
 
 // Customer-owned provider API keys for BYOK routing

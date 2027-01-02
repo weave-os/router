@@ -7,12 +7,12 @@ import type {
 } from "@/shared/data";
 import type {
   AnthropicFederationConfig,
-  APIKey,
+  APIKey as SharedAPIKey,
   APIKeyScope,
   ExcludedModelsResponse,
   ExcludedProvidersResponse,
   ExternalKey,
-  IssueAPIKeyResponse,
+  IssueAPIKeyResponse as SharedIssueAPIKeyResponse,
   MeResponse,
   MetricsDetails,
   MetricsModelBreakdown,
@@ -25,6 +25,17 @@ import type {
 } from "@/shared/data/types";
 
 export type * from "@/shared/data/types";
+
+export type APIKeyAttributionKind = "person" | "pipeline" | "project";
+
+export interface APIKey extends SharedAPIKey {
+  attribution_kind?: APIKeyAttributionKind;
+  attribution_label?: string;
+}
+
+export interface IssueAPIKeyResponse extends SharedIssueAPIKeyResponse {
+  key: APIKey;
+}
 
 const BASE = "/admin/v1";
 
@@ -129,6 +140,11 @@ export const api = {
     // The previous token stops working immediately. Carries forward the
     // previous key's name server-side.
     rotate: (id: string) => request<IssueAPIKeyResponse>(`/keys/${id}/rotate`, { method: "POST" }),
+    setAttribution: (id: string, kind: APIKeyAttributionKind, label: string) =>
+      request<APIKey>(`/keys/${id}/attribution`, {
+        method: "PUT",
+        body: JSON.stringify({ kind, label }),
+      }),
     delete: (id: string) => request<void>(`/keys/${id}`, { method: "DELETE" }),
   },
   providerKeys: {
@@ -233,6 +249,7 @@ interface ActivityPoint {
 
 export interface IndividualsResponse {
   individuals: {
+    attribution_label?: string;
     id: string;
     linked: boolean;
     display_name: string;
@@ -256,6 +273,7 @@ export interface IndividualsResponse {
 export interface DrillDownResponse {
   comparison_model: string;
   people: {
+    attribution_label?: string;
     display_name: string;
     email: string;
     id: string;

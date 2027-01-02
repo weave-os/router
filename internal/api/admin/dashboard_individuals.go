@@ -27,6 +27,7 @@ type dashboardIndividual struct {
 	Linked              bool                       `json:"linked"`
 	DisplayName         string                     `json:"display_name"`
 	Email               string                     `json:"email"`
+	AttributionLabel    string                     `json:"attribution_label,omitempty"`
 	LastRequestAt       *string                    `json:"last_request_at"`
 	Requests            int64                      `json:"requests"`
 	CostUSD             float64                    `json:"cost_usd"`
@@ -97,6 +98,7 @@ func dashboardIndividuals(facts []turnrecord.TelemetryIndividualFact, people []t
 	}
 	for _, fact := range facts {
 		individual := individualFor(fact.PersonID, fact.Linked, fact.DisplayName, fact.Email)
+		individual.AttributionLabel = fact.AttributionLabel
 		personActivity := activity[fact.PersonID]
 		bucket := fact.Bucket.UnixMilli()
 		cost := billedCost(fact.TelemetryDashboardFact)

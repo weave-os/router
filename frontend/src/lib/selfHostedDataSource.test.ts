@@ -124,3 +124,33 @@ test("subscription pool reads /admin/v1/subscription-pool and maps each seat", a
     servedRequests: 12,
   });
 });
+
+test("individuals use the attribution label for an unlinked pipeline key", async () => {
+  fetchMock.mockResolvedValueOnce(
+    new Response(
+      JSON.stringify({
+        individuals: [
+          {
+            id: "pipeline-key",
+            linked: false,
+            display_name: "Build key",
+            email: "",
+            attribution_label: "Build pipeline",
+            models: [],
+            request_activity: [],
+            cost_activity: [],
+            passthrough_activity: [],
+          },
+        ],
+      }),
+    ),
+  );
+  const { individuals } = selfHostedDataSource;
+  if (isUnavailable(individuals)) throw new Error("individuals unavailable");
+  const [pipeline] = await individuals.list({
+    granularity: "day",
+    range: { from: "2026-11-01T00:00:00Z", to: "2026-11-02T00:00:00Z" },
+  });
+  expect(pipeline.name).toBe("Build pipeline");
+  expect(pipeline.linked).toBe(false);
+});

@@ -33,12 +33,13 @@ type dashboardDrillDownSession struct {
 }
 
 type dashboardDrillDownPerson struct {
-	ID           string                      `json:"id"`
-	Linked       bool                        `json:"linked"`
-	DisplayName  string                      `json:"display_name"`
-	Email        string                      `json:"email"`
-	SessionCount int                         `json:"session_count"`
-	Sessions     []dashboardDrillDownSession `json:"sessions"`
+	ID               string                      `json:"id"`
+	Linked           bool                        `json:"linked"`
+	DisplayName      string                      `json:"display_name"`
+	Email            string                      `json:"email"`
+	AttributionLabel string                      `json:"attribution_label,omitempty"`
+	SessionCount     int                         `json:"session_count"`
+	Sessions         []dashboardDrillDownSession `json:"sessions"`
 }
 
 type dashboardDrillDownResponse struct {
@@ -114,7 +115,7 @@ func drillDownPeople(rows []turnrecord.TelemetryDrillDownRow) []dashboardDrillDo
 	var order []string
 	for _, row := range rows {
 		if _, ok := people[row.PersonID]; !ok {
-			people[row.PersonID] = &dashboardDrillDownPerson{ID: row.PersonID, Linked: row.Linked, DisplayName: row.DisplayName, Email: row.Email}
+			people[row.PersonID] = &dashboardDrillDownPerson{ID: row.PersonID, Linked: row.Linked, DisplayName: row.DisplayName, Email: row.Email, AttributionLabel: row.AttributionLabel}
 			order = append(order, row.PersonID)
 		}
 		sessionKey := [2]string{row.PersonID, row.SessionID}

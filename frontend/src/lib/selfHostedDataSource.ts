@@ -23,7 +23,7 @@ async function loadDrillDown(request: RouterDrillDownRequest) {
   return {
     comparisonModel: comparison_model,
     people: people.map(person => ({
-      displayName: person.display_name,
+      displayName: (!person.linked && person.attribution_label) || person.display_name,
       email: person.email,
       id: person.id,
       linked: person.linked,
@@ -47,6 +47,8 @@ async function loadDrillDown(request: RouterDrillDownRequest) {
   };
 }
 
+const apiKeyAttribution = { setAttribution: api.keys.setAttribution };
+
 export const selfHostedDataSource: RouterDashboardDataSource = {
   drillDown: {
     Modal: props => createElement(RouterDrillDownModal, { ...props, load: loadDrillDown }),
@@ -66,7 +68,11 @@ export const selfHostedDataSource: RouterDashboardDataSource = {
           person.models.length === 0
             ? null
             : { models: person.models, otherRequests: person.other_requests },
-        name: person.display_name || person.email || "Unlinked router user",
+        name:
+          (!person.linked && person.attribution_label) ||
+          person.display_name ||
+          person.email ||
+          "Unlinked router user",
         usage: {
           cacheCreationTokens: person.cache_creation_tokens,
           cacheReadTokens: person.cache_read_tokens,
@@ -121,6 +127,7 @@ export const selfHostedDataSource: RouterDashboardDataSource = {
       issue: ({ name, scope }) => api.keys.issue(name, scope),
       list: async () => (await api.keys.list()).keys,
       rotate: id => api.keys.rotate(id),
+      ...apiKeyAttribution,
     },
     models: {
       get: () => api.excludedModels.get(),

@@ -5,7 +5,7 @@
 --
 -- Every grouping dimension is always selected here. The caller passes a flag
 -- per dimension (@group_user, @group_api_key, @group_served_model,
--- @group_requested_model); a dimension that is not grouped is returned as NULL
+-- @group_requested_model, @group_attribution); a dimension that is not grouped is returned as NULL
 -- and collapsed into one bucket. This keeps a single planned statement rather
 -- than one query per group_by combination.
 --
@@ -73,7 +73,7 @@ WITH scoped AS (
 )
 SELECT
     s.usage_date,
-    COALESCE((CASE WHEN @group_user::boolean THEN s.router_user_id END)::text, '')::text AS router_user_id,
+    COALESCE((CASE WHEN @group_user::boolean THEN a.attributed_user END)::text, '')::text AS router_user_id,
     COALESCE(CASE WHEN @group_user::boolean THEN u.email END, '')::text AS email,
     COALESCE(CASE WHEN @group_user::boolean THEN u.display_name END, '')::text AS display_name,
     COALESCE((CASE WHEN @group_api_key::boolean THEN s.api_key_id END)::text, '')::text AS api_key_id,
@@ -89,31 +89,46 @@ SELECT
     COALESCE(SUM(s.cache_read_tokens), 0)::bigint AS cache_read_tokens,
     COALESCE(SUM(s.cache_write_tokens), 0)::bigint AS cache_write_tokens,
     COALESCE(SUM(s.cost_usd_micros), 0)::bigint AS cost_usd_micros,
-    COALESCE(SUM(s.api_rate_cost_usd_micros), 0)::bigint AS api_rate_cost_usd_micros
+    COALESCE(SUM(s.api_rate_cost_usd_micros), 0)::bigint AS api_rate_cost_usd_micros,
+    a.attribution_kind,
+    a.attribution_label
 FROM scoped s
-LEFT JOIN router.model_router_users u
-    ON u.id = s.router_user_id
-    AND u.deleted_at IS NULL
 LEFT JOIN router.model_router_api_keys k
     ON k.id = s.api_key_id
-WHERE (sqlc.narg('emails')::text[] IS NULL OR u.email = ANY(sqlc.narg('emails')::text[]))
+LEFT JOIN LATERAL (
+    SELECT
+        CASE WHEN k.attribution_kind IN ('pipeline', 'project') THEN NULL ELSE s.router_user_id END AS attributed_user,
+        CASE WHEN (@group_user::boolean OR @group_attribution::boolean OR sqlc.narg('api_key_ids')::uuid[] IS NOT NULL)
+                  AND k.attribution_kind IN ('pipeline', 'project') THEN k.attribution_kind END AS attribution_kind,
+        CASE WHEN (@group_user::boolean OR @group_attribution::boolean OR sqlc.narg('api_key_ids')::uuid[] IS NOT NULL)
+                  AND k.attribution_kind IN ('pipeline', 'project') THEN k.attribution_label END AS attribution_label
+) a ON true
+LEFT JOIN router.model_router_users u
+    ON u.id = a.attributed_user
+    AND u.deleted_at IS NULL
+WHERE (sqlc.narg('emails')::text[] IS NULL OR (u.email = ANY(sqlc.narg('emails')::text[])
+       AND (k.attribution_kind IS NULL OR k.attribution_kind = 'person')))
   AND (sqlc.narg('api_key_ids')::uuid[] IS NULL OR s.api_key_id = ANY(sqlc.narg('api_key_ids')::uuid[]))
 GROUP BY
     s.usage_date,
-    CASE WHEN @group_user::boolean THEN s.router_user_id END,
+    CASE WHEN @group_user::boolean THEN a.attributed_user END,
     CASE WHEN @group_user::boolean THEN u.email END,
     CASE WHEN @group_user::boolean THEN u.display_name END,
     CASE WHEN @group_api_key::boolean THEN s.api_key_id END,
     CASE WHEN @group_api_key::boolean THEN k.name END,
     CASE WHEN @group_served_model::boolean THEN s.decision_model END,
     CASE WHEN @group_served_model::boolean THEN s.decision_provider END,
-    CASE WHEN @group_requested_model::boolean THEN s.requested_model END
+    CASE WHEN @group_requested_model::boolean THEN s.requested_model END,
+    a.attribution_kind,
+    a.attribution_label
 ORDER BY
     s.usage_date,
     router_user_id,
     api_key_id,
     served_model,
     served_provider,
-    requested_model
+    requested_model,
+    a.attribution_kind,
+    a.attribution_label
 LIMIT @row_limit::int
 OFFSET @row_offset::int;

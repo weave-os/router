@@ -281,3 +281,14 @@ model usage costs (for example, an evaluation run on a subscription); use
 - If the endpoints return `404`, the router was started without an analytics
   service — check that the process has database wiring; the routes mount only
   when it is present.
+
+## Reporting attribution
+
+The raw routing-decision export is unchanged. The internal usage endpoint
+reads each key's current attribution when the report runs. Retagging a key
+moves its past spend between reporting buckets, including periods already
+reported. Attribution changes are recorded in structured logs, so audit history
+is bounded by log retention. Billing and telemetry writes are unchanged:
+per-user monthly spend caps still count pipeline and project key traffic under
+the user the request resolved to. External allocation and ROI views must adopt
+the attribution fields and grouping contract in [the endpoint reference](ENDPOINTS.md#routing-key-attribution).
