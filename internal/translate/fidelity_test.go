@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 type schemaFidelityCase struct {
@@ -147,6 +148,37 @@ func TestPrepare_MinimalReasoningEffortClampsToLowestOfferedLevel(t *testing.T) 
 			assert.Equal(t, tt.want, tt.prepare(t, env, opts))
 		})
 	}
+}
+
+func TestPrepareOpenAIResponses_MaxEffortServesTheTargetsHighestLevel(t *testing.T) {
+	messages, err := translate.ParseAnthropic([]byte(`{"thinking":{"type":"adaptive"},"output_config":{"effort":"max"},"messages":[{"role":"user","content":"hi"}]}`))
+	require.NoError(t, err)
+	chat, err := translate.ParseOpenAI([]byte(`{"reasoning_effort":"max","messages":[{"role":"user","content":"hi"}]}`))
+	require.NoError(t, err)
+	for _, tt := range []struct {
+		target string
+		want   string
+	}{
+		{target: "gpt-5.6-sol", want: "xhigh"},
+		{target: "gpt-5.4-pro", want: "xhigh"},
+		{target: "gpt-5.5", want: "high"},
+		{target: "gpt-6-sol", want: "max"},
+	} {
+		t.Run(tt.target, func(t *testing.T) {
+			opts := translate.EmitOptions{TargetModel: tt.target, Capabilities: router.Lookup(tt.target)}
+			for client, env := range map[string]*translate.RequestEnvelope{"messages": messages, "chat": chat} {
+				prep, err := env.PrepareOpenAIResponses(http.Header{}, opts)
+				require.NoError(t, err, client)
+				assert.Equal(t, tt.want, gjson.GetBytes(prep.Body, "reasoning.effort").String(), client)
+			}
+		})
+	}
+}
+
+func TestClampReasoningLevel_RespectsTheTargetsOwnMaximum(t *testing.T) {
+	assert.Equal(t, "xhigh", translate.ClampReasoningLevel(router.Lookup("muse-spark-1.3"), "max"))
+	assert.Equal(t, "xhigh", translate.ClampReasoningLevel(router.Lookup("gpt-5.6-sol"), "xhigh"))
+	assert.Equal(t, "max", translate.ClampReasoningLevel(router.Lookup("claude-sonnet-5"), "xhigh"))
 }
 
 func TestAdaptiveReasoningDelegatesToCrossFormatTargetDefault(t *testing.T) {

@@ -128,7 +128,7 @@ func ApplyReasoningIntent(intent ReasoningIntent, spec router.ModelSpec, forcedL
 		if containsReasoningLevel(caps.Levels, intent.Level) {
 			return intent, nil
 		}
-		clamped := nearestReasoningLevel(caps.Levels, intent.Level)
+		clamped := ClampReasoningLevel(spec, intent.Level)
 		intent.NormalizationNotes = append(intent.NormalizationNotes, "unsupported reasoning level clamped to "+clamped)
 		intent.Level = clamped
 		return intent, nil
