@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"weave-os/router/internal/dispatch"
+	"weave-os/router/internal/jsonpath"
 	"weave-os/router/internal/router"
 	"weave-os/router/internal/telemetry"
 	"weave-os/router/internal/translate"
@@ -47,4 +48,9 @@ func effortResolutionFor(caps router.ModelSpec, arm, level, source string) dispa
 		return dispatch.EffortResolution{Arm: arm}
 	}
 	return dispatch.EffortResolution{Arm: arm, Selected: selected, Sent: sent, Source: source}
+}
+
+func nativeResponsesEffort(ctx context.Context) string {
+	native, _ := ctx.Value(nativeResponsesBodyContextKey{}).([]byte)
+	return jsonpath.GetBytes(native, "reasoning.effort").String()
 }

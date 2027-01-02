@@ -21,6 +21,8 @@ type EmitOptions struct {
 
 	ForceEffort string
 
+	ClientEffort string
+
 	EnableExtendedContext bool
 
 	EnableServerSideFallback bool

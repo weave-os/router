@@ -228,7 +228,7 @@ func (e *RequestEnvelope) buildAnthropicFromOpenAI(opts EmitOptions) []byte {
 	writeAnthropicSystemAndMessages(jw, e.body)
 	writeAnthropicMaxTokens(jw, e.body, opts.TargetModel, opts.Capabilities)
 	writeAnthropicStopSequences(jw, e.body)
-	writeAnthropicSamplingParams(jw, e.body, opts.Capabilities)
+	writeAnthropicModelControls(jw, e.body, opts)
 
 	kind, _ := openAIToolChoice(e.body)
 	suppressTools := kind == toolChoiceNone
